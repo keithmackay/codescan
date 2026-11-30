@@ -1,0 +1,67 @@
+{
+  "bundle_version": "1.0",
+  "id": "python",
+  "name": "Python",
+  "extensions": [
+    ".py",
+    ".pyi"
+  ],
+  "detection": "filename_extension",
+  "ambiguity": "Extension selects grammar; unsupported or error-recovered syntax is partial, never guessed. See README.md.",
+  "runtime_scope": "Syntax accepted by the pinned grammar; no runtime or compiler compatibility certification.",
+  "parser": {
+    "name": "Python ast",
+    "distribution": "stdlib",
+    "version": "runtime",
+    "license": "PSF-2.0"
+  },
+  "metric_profile": "syntax-decisions-v1",
+  "metrics": [
+    {
+      "id": "complexity.functions.count",
+      "status": "supported",
+      "implementation": "codescan.languages.python.complexity"
+    },
+    {
+      "id": "complexity.cyclomatic.syntax",
+      "status": "supported",
+      "implementation": "codescan.languages.python.complexity"
+    },
+    {
+      "id": "complexity.function.physical_lines",
+      "status": "supported",
+      "implementation": "codescan.languages.python.complexity"
+    },
+    {
+      "id": "complexity.nesting.syntax",
+      "status": "supported",
+      "implementation": "codescan.languages.python.complexity"
+    },
+    {
+      "id": "security.code.candidates",
+      "status": "supported",
+      "implementation": "codescan.languages.python.security"
+    }
+  ],
+  "unsupported_metrics": [
+    "security.taint_flow",
+    "complexity.control_flow_graph",
+    "coverage.runtime",
+    "observability.runtime"
+  ],
+  "resource_limits": {
+    "max_file_bytes": 2097152,
+    "parser_timeout_seconds": null
+  },
+  "privacy": {
+    "reads_source": true,
+    "emits_source": false,
+    "executes_target": false,
+    "network": false
+  },
+  "fixtures": "tests/fixtures/languages/python/conformance.json",
+  "references": [
+    "https://docs.python.org/3/library/ast.html"
+  ],
+  "provenance": "CodeScan-authored implementations and synthetic fixtures; upstream grammar separately attributed."
+}

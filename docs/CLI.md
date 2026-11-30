@@ -2,20 +2,49 @@
 
 ```shell
 codescan --version
-codescan scan PATH [--output DIR] [--exclude PATTERN] [--include-hidden] [--force]
-codescan scan PATH --encrypt-developer-identities
-codescan scan PATH --vulnerability-scan offline --osv-scanner /path/to/osv-scanner
-codescan scan PATH --vulnerability-scan online
-codescan scan PATH --vulnerability-scan online --license-scan
+codescan scan PATH [--output DIR] [--exclude PATTERN] [--include-hidden] [--force] [--since YYYY-MM-DD] [--until YYYY-MM-DD]
+codescan scan PATH [--minimal]
+codescan scan PATH --vulnerability-scan offline --no-license-scan --no-developer-tracking
+codescan tools preflight [--format text|json] [--timeout-seconds SECONDS]
+codescan tools list [--catalog FILE] [--format text|json]
+codescan tools recommend PATH --format json [--exclude PATTERN] [--include-hidden]
+codescan scan PATH --developer-mapping MAP.json
 codescan decrypt-identities ENCRYPTED_FILE
+codescan integrate github OWNER/REPOSITORY --output hosted/github.json [--encrypt-developer-identities]
+codescan agent-bundle RESULTS_JSON --output agent-bundle.json [--finding-id FINDING_ID]
+codescan agent-commentary BUNDLE.json RESPONSE.md --output commentary.json --assistant NAME --prompt-version VERSION
 ```
 
-A scan writes `report.md`, `files.csv`, and `results.json`. By default the output directory is `PATH/codescan-output`; use `--output` to choose another location. Existing report artifacts are protected unless `--force` is supplied. Repeat `--exclude` to omit matching relative glob patterns. A pattern without `/` matches a path component at any depth; `/` anchors it to the project root; `**` spans zero or more directories. Backslashes are normalized to `/`, so patterns behave consistently on Windows and Linux. Excluding a directory also skips its subtree. Hidden files and folders are excluded by default; `--include-hidden` includes them.
+`codescan tools preflight` checks whether Docker or Podman is installed and whether a local runtime is available. It performs version/context probes only: it does not install a runtime, pull images, contact an explicitly configured remote Docker context, or scan a project. Docker is checked using its local `default` context; remote endpoints are reported as skipped. Podman is forced into local mode. Remote-runtime selection variables are removed from the probe environment and each probe is bounded by `--timeout-seconds` (1–30, default 5).
 
-CodeScan skips common generated/vendor folders and does not follow symlinks. It does not execute target project code or make network requests by default. The MVP reports file inventory, basic repository hygiene indicators, conventional test/documentation artifact discovery, parsed supported coverage artifacts, Python AST complexity signals, and locally parsed dependency inventories. Other languages and hosted integrations are not yet measured through complexity analysis.
+Use `--format json` for a machine-readable preflight record with host platform and per-runtime status/version, including explicit `image_pull_performed: false` and `project_scanned: false` fields. A successful preflight command exits zero even when no runtime is installed; inspect `local_runtime_available` in JSON or the text status.
 
-Both `report.md` and `results.json` record the scan scope: whether hidden files were included, explicit `--exclude` patterns, default ignored directories, and symlink handling.
+`codescan tools recommend PATH --format json` inventories local filenames/extensions and emits an inert recommendation plan using [`analyzer-recommendation-plan-v1`](../schemas/analyzer-recommendation-plan-v1.schema.json). It does not read source contents, check tool availability, contact services, install tools, or execute repository configuration. Use `--exclude` and `--include-hidden` to match intended source scope. Networked advisory tools and test runners are marked as requiring explicit opt-in; destinations and tool versions are not checked. The output is a heuristic selection aid, not a scan result or authorization to run tools. Digest-pinned tool preparation and analyzer execution are planned but not implemented yet.
 
-Developer identity tracking is opt-in. `--encrypt-developer-identities` prompts for a seed twice using a non-echoing terminal prompt, includes seed-scoped developer IDs in the report, and writes names/emails only to an encrypted identity map. `decrypt-identities` prompts for that seed and emits a CSV mapping to standard output. See [Developer identity workflow](DEVELOPER_IDENTITIES.md) for handling guidance.
+`codescan tools list` shows analyzer bundles and each tool's declared candidate/approval status, version, digest, applicability, and license-review state. It uses the bundled diligence proposal by default; `--catalog` selects another catalog JSON. The list is metadata only: execution is unavailable even if a custom catalog declares an approved bundle. It performs no tool, network, or runtime checks.
 
-Vulnerability scanning is disabled by default and requires an installed OSV-Scanner executable. `--vulnerability-scan offline` uses its pre-downloaded local advisory database and performs no network requests. `--vulnerability-scan online` explicitly enables API lookups; CodeScan prints a data-transfer notice before scanning. `--license-scan` adds OSV-Scanner's deps.dev-backed license lookup and requires online mode. Local license file detection is performed without network access and does not interpret terms. Use `--osv-scanner` to select a binary, including a compatible fork build. CodeScan does not download tools or invoke the scanner's remediation commands. See [OSV-Scanner integration](OSV_SCANNER.md).
+A scan writes `report.html`, `report.md`, `files.csv`, and `results.json`. Open `report.html` for the offline interactive report; it uses only bundled CSS and native links/disclosures. `report.md` remains the lightweight text alternative. By default the output directory is `PATH/codescan-output`; use `--output` to choose another location. If the output directory is inside the scan root, CodeScan excludes it from inventory and all file-based analyzers, including on later `--force` scans. The excluded output path is recorded in report scope. Existing report artifacts are protected unless `--force` is supplied. Repeat `--exclude` to omit matching relative glob patterns from CodeScan's file-based analyzers. A pattern without `/` matches a path component at any depth; `/` anchors it to the project root; `**` spans zero or more directories. Backslashes are normalized to `/`, so patterns behave consistently on Windows and Linux. Excluding a directory also skips its subtree. Hidden files and folders are excluded by default; `--include-hidden` includes them. CodeScan does not forward these patterns to OSV-Scanner; see its independent ignore behavior in [OSV-Scanner integration](OSV_SCANNER.md).
+
+Invalid paths, invalid option combinations, and protected existing output use exit code `2`. Output-writing failures use exit code `1`. Individual analyzer failures are recorded in the artifacts; the scan continues and returns `0` when the artifacts are written successfully.
+
+CodeScan skips common generated/vendor folders and does not follow symlinks. Standard scans make online OSV.dev and deps.dev lookups; `--minimal` suppresses these and developer tracking. CodeScan does not execute target project code. The report identifies the selected profile and individual analyzer statuses.
+
+`report.html`, `report.md`, and `results.json` record the scan scope: whether hidden files were included, explicit `--exclude` patterns, default ignored directories, and symlink handling.
+
+Git analysis reads at most 10,000 commits and has a 20-second command timeout. Reaching the commit limit produces partial status and labels contribution measures as a sample. `--since` and `--until` bound Git activity by UTC committer date; the ending date includes the entire UTC day. Yearly activity is grouped by UTC committer year. The selected window is recorded in the report and JSON artifacts. This option does not fetch missing or shallow history.
+
+Standard local scans include pseudonymous developer activity and prompt twice for a seed using a non-echoing terminal prompt. Names/emails are written only to an encrypted identity map. `--no-developer-tracking` or `--minimal` omits these metrics. On `integrate`, identity pseudonymization remains opt-in with `--encrypt-developer-identities`; it writes an adjacent encrypted identity map. `decrypt-identities` prompts for the seed and emits a CSV mapping to standard output. See [Developer identity workflow](DEVELOPER_IDENTITIES.md) and [hosted integration documentation](INTEGRATIONS.md) for handling details.
+
+`agent-bundle` builds a separate bundle from `results.json` without making network requests. Findings are the default section; repeat `--finding-id` to narrow them and use `--section analyzers` to include analyzer statuses. Absolute paths, emails, and developer IDs are redacted by default. Review the result before sharing; see [Agent bundle format and privacy](AGENT_BUNDLE.md).
+
+`agent-commentary` saves an assistant response separately from scan outputs. It records assistant/model, prompt version, UTC timestamp, human-review status, and bracketed finding references validated against the bundle. It redacts absolute paths, emails, and `DEV-...` IDs from the response, but does not guarantee removal of every secret or sensitive detail. Review the response before sharing; see [Attributed agent commentary](AGENT_COMMENTARY.md).
+
+Standard local scans default to online OSV vulnerability lookup and deps.dev package-license lookup and require an installed OSV-Scanner executable. CodeScan prints a data-transfer notice before scanning. `--vulnerability-scan offline` uses its pre-downloaded local advisory database and performs no network requests; pair it with `--no-license-scan` because deps.dev lookup is online-only. `--vulnerability-scan disabled` omits advisory matching. `--no-license-scan` omits package-license metadata. `--minimal` disables all three default diligence areas (advisories, package-license metadata, and pseudonymous developer activity); individual flags support custom profiles. Local license-file detection is offline and does not interpret terms. Use `--osv-scanner` to select a binary. CodeScan does not download tools or invoke remediation commands. See [OSV-Scanner integration](OSV_SCANNER.md).
+
+## Language pack inspection and validation
+
+`codescan languages list [--format text|json]` shows the six reviewed packs, extensions, parser provenance and baseline metric declarations without scanning a target.
+
+`codescan languages validate [python|javascript|java|csharp|typescript|php] [--format text|json] [--fixtures-root PATH]` runs deterministic offline conformance checks. Omit the ID to validate all packs. Exit 0 means pass, 1 means a contract/fixture failure, and 2 means invalid CLI arguments. `PATH` contains per-language fixture directories; by default use a development checkout's `tests/fixtures/languages`. Fixtures are not shipped in runtime wheels. The validator imports contributor implementation modules, like pytest; use trusted code or isolated PR CI, not an untrusted target checkout.
+
+All scan profiles include these local packs for eligible files; `--minimal` still disables online lookups/developer tracking only. Pack coverage/values appear in `results.json` under `language_analysis`, with the same descriptive summary in HTML/Markdown. See [the contract](LANGUAGE_BUNDLE_SPEC.md) and [contributor checklist](../CONTRIBUTING.md).

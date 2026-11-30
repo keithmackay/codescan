@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import subprocess
 from collections import Counter
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 
 from codescan.models import Evidence, Finding
+
+HISTORY_COMMIT_LIMIT = 10_000
 
 
 def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
@@ -23,13 +26,24 @@ def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
 
 
 def analyze_git_history(
-    root: Path,
+    root: Path, since: str | None = None, until: str | None = None
 ) -> tuple[list[Finding], Literal["completed", "partial", "skipped"]]:
     try:
         check = _git(root, "rev-parse", "--is-inside-work-tree")
         if check.returncode or check.stdout.strip() != "true":
             return [], "skipped"
-        history = _git(root, "log", "--format=%an%x1f%aI")
+        window_args = [f"--since={since}T00:00:00Z"] if since else []
+        if until:
+            # Date-only CLI bounds include the whole final UTC day.
+            window_args.append(f"--until={until}T23:59:59Z")
+        history = _git(
+            root,
+            "log",
+            *window_args,
+            f"--max-count={HISTORY_COMMIT_LIMIT}",
+            "--format=%an%x1f%ae%x1f%cI",
+            "--numstat",
+        )
         shallow = _git(root, "rev-parse", "--is-shallow-repository")
     except (OSError, subprocess.TimeoutExpired):
         return [], "partial"
@@ -37,40 +51,107 @@ def analyze_git_history(
     if history.returncode:
         return [], "partial"
     commits_by_author: Counter[str] = Counter()
+    commits_by_year: Counter[str] = Counter()
+    files_by_year: Counter[str] = Counter()
+    authors_by_year: dict[str, Counter[str]] = {}
     commit_dates: list[str] = []
+    current_year: str | None = None
     for line in history.stdout.splitlines():
-        author, separator, authored_at = line.partition("\x1f")
-        if separator:
-            commits_by_author[author] += 1
-            commit_dates.append(authored_at)
+        if "\x1f" in line:
+            author_name, author_email, authored_at = line.split("\x1f", 2)
+            author_key = f"{author_name.strip().casefold()}<{author_email.strip().casefold()}>"
+            commits_by_author[author_key] += 1
+            try:
+                parsed_date = datetime.fromisoformat(authored_at)
+            except ValueError:
+                current_year = None
+            else:
+                if parsed_date.tzinfo is None or parsed_date.utcoffset() is None:
+                    current_year = None
+                else:
+                    normalized_date = parsed_date.astimezone(UTC)
+                    current_year = str(normalized_date.year)
+                    commit_dates.append(normalized_date.isoformat().replace("+00:00", "Z"))
+            if current_year is not None:
+                commits_by_year[current_year] += 1
+                authors_by_year.setdefault(current_year, Counter())[author_key] += 1
+        elif current_year is not None and "\t" in line:
+            fields = line.split("\t", 2)
+            if len(fields) == 3 and fields[2]:
+                files_by_year[current_year] += 1
     if not commits_by_author:
         return [], "completed"
+    if not commit_dates:
+        return [], "partial"
 
     total = sum(commits_by_author.values())
     top_share = max(commits_by_author.values()) / total
+    history_limited = sum(commits_by_author.values()) >= HISTORY_COMMIT_LIMIT
     shallow_history = shallow.returncode == 0 and shallow.stdout.strip() == "true"
-    status: Literal["completed", "partial"] = "partial" if shallow_history else "completed"
+    status: Literal["completed", "partial"] = (
+        "partial" if shallow_history or history_limited else "completed"
+    )
+    period_evidence = []
+    for year in sorted(commits_by_year):
+        year_commits = commits_by_year[year]
+        year_authors = authors_by_year[year]
+        top_share_by_year = max(year_authors.values()) / year_commits
+        period_evidence.append(
+            Evidence(
+                kind="git_activity_by_year",
+                detail=(
+                    f"{year}: {year_commits} commit(s), {files_by_year[year]} numstat file-change "
+                    f"entry/entries, {len(year_authors)} author account(s), "
+                    f"top account share {top_share_by_year:.0%}"
+                ),
+            )
+        )
     findings = [
         Finding(
             id="GIT-CONCENTRATION-001",
             category="contributor_concentration",
             title="Contributor activity concentration",
             summary=(
-                f"The most active author accounts for {top_share:.0%} of {total} locally available commits "
+                f"The most active author accounts for {top_share:.0%} of "
+                f"{'at least ' if history_limited else ''}{total} locally available commit(s) "
                 f"across {len(commits_by_author)} author account(s). Author identities are omitted by default."
             ),
             evidence=[
                 Evidence(
                     kind="git_commit_summary",
-                    detail=f"{total} commits; local date range {min(commit_dates)} to {max(commit_dates)}",
-                )
+                    detail=(
+                        f"{total} commits; observed date range {min(commit_dates)} to {max(commit_dates)}; "
+                        f"requested window since={since or 'unbounded'}, until={until or 'unbounded'}"
+                    ),
+                ),
+                *period_evidence,
             ],
             limitations=[
                 "Commit counts do not measure productivity, code quality, or individual contribution value.",
                 "Author aliases are not merged; shallow clones omit history.",
-            ],
+                "Yearly changed-file records use Git numstat; merge commits can omit file records under Git's default merge-diff behavior.",
+            ]
+            + (
+                [
+                    f"History analysis is capped at {HISTORY_COMMIT_LIMIT:,} commits; concentration and yearly measures use the observed sample."
+                ]
+                if history_limited
+                else []
+            ),
         )
     ]
+    if history_limited:
+        findings.append(
+            Finding(
+                id="GIT-HISTORY-LIMIT-001",
+                category="history_coverage",
+                title="Git history analysis reached its commit limit",
+                summary=f"Analysis stopped after {HISTORY_COMMIT_LIMIT:,} commits; reported contribution measures cover only the observed sample.",
+                evidence=[
+                    Evidence(kind="git_history_limit", detail=f"{HISTORY_COMMIT_LIMIT} commits")
+                ],
+            )
+        )
     if shallow_history:
         findings.append(
             Finding(

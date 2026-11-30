@@ -1,0 +1,91 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:codescan:schema:analyzer-recommendation-plan:1.0",
+  "title": "CodeScan analyzer recommendation plan v1",
+  "description": "Inert, target-specific analyzer recommendations. This document never authorizes installation, network access, or execution.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "plan_id", "created_at", "target", "discovery", "recommendations", "limitations"],
+  "properties": {
+    "schema_version": { "const": "1.0" },
+    "plan_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "created_at": { "type": "string", "format": "date-time" },
+    "target": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path_label"],
+      "properties": {
+        "path_label": { "type": "string", "minLength": 1, "maxLength": 256, "description": "Display label only; must not contain an absolute local path." },
+        "revision": { "type": ["string", "null"], "maxLength": 128 }
+      }
+    },
+    "discovery": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["file_count", "languages", "assets"],
+      "properties": {
+        "file_count": { "type": "integer", "minimum": 0 },
+        "languages": { "type": "array", "uniqueItems": true, "items": { "type": "string", "minLength": 1 } },
+        "assets": { "type": "array", "uniqueItems": true, "items": { "type": "string", "minLength": 1 } }
+      }
+    },
+    "recommendations": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/recommendation" }
+    },
+    "limitations": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1, "maxLength": 1000 }
+    }
+  },
+  "$defs": {
+    "recommendation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tool_id", "purpose", "selection_reason", "execution_class", "plan_status", "scope", "network", "executes_target_code", "requires_explicit_opt_in", "availability", "limitations"],
+      "properties": {
+        "tool_id": { "type": "string", "pattern": "^[a-z][a-z0-9-]{1,47}$" },
+        "purpose": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "selection_reason": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "execution_class": { "enum": ["static_local", "advisory_lookup", "secret_verification", "image_analysis", "project_execution", "mutation_execution", "local_service"] },
+        "plan_status": { "enum": ["suggested", "requires_explicit_opt_in", "not_assessed", "excluded"] },
+        "scope": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["asset_types", "path_patterns"],
+          "properties": {
+            "asset_types": { "type": "array", "uniqueItems": true, "items": { "type": "string", "minLength": 1 } },
+            "path_patterns": { "type": "array", "uniqueItems": true, "items": { "type": "string", "minLength": 1 } },
+            "image_reference": { "type": ["string", "null"], "maxLength": 512 }
+          }
+        },
+        "network": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["default", "destinations", "destinations_status", "data_sent"],
+          "properties": {
+            "default": { "enum": ["disabled", "registry_only", "allowlisted", "required"] },
+            "destinations": { "type": "array", "uniqueItems": true, "items": { "type": "string", "minLength": 1 } },
+            "destinations_status": { "enum": ["declared", "not_checked", "not_required"] },
+            "data_sent": { "type": "array", "uniqueItems": true, "items": { "type": "string", "minLength": 1 } }
+          }
+        },
+        "executes_target_code": { "type": "boolean" },
+        "requires_explicit_opt_in": { "type": "boolean" },
+        "availability": { "enum": ["unknown", "available", "unavailable", "not_checked"] },
+        "version": { "type": ["string", "null"], "maxLength": 128 },
+        "limitations": { "type": "array", "items": { "type": "string", "minLength": 1, "maxLength": 1000 } }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "execution_class": { "enum": ["advisory_lookup", "project_execution", "mutation_execution", "secret_verification", "image_analysis", "local_service"] } }, "required": ["execution_class"] },
+          "then": { "properties": { "requires_explicit_opt_in": { "const": true }, "plan_status": { "enum": ["requires_explicit_opt_in", "not_assessed", "excluded"] } } }
+        },
+        {
+          "if": { "properties": { "execution_class": { "const": "advisory_lookup" } }, "required": ["execution_class"] },
+          "then": { "properties": { "network": { "properties": { "default": { "enum": ["allowlisted", "required"] } } } } }
+        }
+      ]
+    }
+  }
+}

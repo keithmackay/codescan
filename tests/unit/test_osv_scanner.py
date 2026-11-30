@@ -1,6 +1,8 @@
 import json
 import subprocess
 
+import pytest
+
 from codescan.analyzers.osv_scanner import normalize_osv_results, run_osv_scanner
 
 
@@ -17,7 +19,19 @@ def test_normalization_keeps_advisory_provenance_and_relative_paths(tmp_path):
                                 "id": "GHSA-test-1234-abcd",
                                 "aliases": ["CVE-2025-0001"],
                                 "summary": "Synthetic issue",
-                                "affected": [{"ranges": [{"events": [{"fixed": "2.20.0"}]}]}],
+                                "affected": [
+                                    {
+                                        "ranges": [
+                                            {
+                                                "type": "SEMVER",
+                                                "events": [
+                                                    {"introduced": "0"},
+                                                    {"fixed": "2.20.0"},
+                                                ],
+                                            }
+                                        ]
+                                    }
+                                ],
                                 "severity": [{"type": "CVSS_V3", "score": "8.1"}],
                                 "modified": "2026-10-01T12:00:00Z",
                             }
@@ -33,6 +47,7 @@ def test_normalization_keeps_advisory_provenance_and_relative_paths(tmp_path):
     assert result.advisory_id == "GHSA-test-1234-abcd"
     assert result.aliases == ["CVE-2025-0001"]
     assert result.fixed_versions == ["2.20.0"]
+    assert result.affected_ranges == ["SEMVER: introduced=0; fixed=2.20.0"]
     assert result.severity == "CVSS_V3: 8.1"
     assert result.modified == "2026-10-01T12:00:00Z"
     assert result.source_path == "requirements.txt"
@@ -186,3 +201,101 @@ def test_package_license_evidence_reaches_scan_artifacts(tmp_path, monkeypatch):
     report = (output / "report.md").read_text(encoding="utf-8")
     assert results["package_licenses"][0]["licenses"] == ["MIT"]
     assert "Dependency license evidence" in report
+
+
+def test_offline_results_do_not_claim_freshness_when_database_age_is_unknown(tmp_path, monkeypatch):
+    from codescan.analyzers.osv_scanner import OsvScanResult
+    from codescan.scan import write_scan
+
+    monkeypatch.setattr(
+        "codescan.scan.run_osv_scanner",
+        lambda *_args, **_kwargs: OsvScanResult("completed", "offline", "2.0.0"),
+    )
+    output = tmp_path / "output"
+
+    write_scan(tmp_path, output, vulnerability_mode="offline")
+
+    import json
+
+    results = json.loads((output / "results.json").read_text(encoding="utf-8"))
+    status = next(item for item in results["analyzers"] if item["name"] == "vulnerability_lookup")
+    assert status["status"] == "partial"
+    assert "freshness is unknown" in status["message"]
+
+
+@pytest.mark.parametrize("identifiers,expected_status", [(["MIT"], "completed"), ([], "partial")])
+def test_http_license_fallback_requires_an_identifier_for_complete_coverage(
+    monkeypatch, identifiers, expected_status
+):
+    from codescan.analyzers.dependencies import Dependency
+    from codescan.analyzers.osv_scanner import _deps_dev_http_batch_fallback
+
+    version_key = {"system": "NPM", "name": "example", "version": "1.0.0"}
+    response = {
+        "responses": [
+            {
+                "request": {"versionKey": version_key},
+                "version": {"versionKey": version_key, "licenses": identifiers},
+            }
+        ]
+    }
+
+    def fake_run(command, **kwargs):
+        request = json.loads(kwargs["input"])
+        assert request["requests"] == [{"versionKey": version_key}]
+        assert command[-1] == "https://api.deps.dev/v3alpha/versionbatch"
+        return subprocess.CompletedProcess(command, 0, json.dumps(response) + "\n200", "")
+
+    monkeypatch.setattr("codescan.analyzers.osv_scanner.shutil.which", lambda _: "curl")
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    licenses, status, message = _deps_dev_http_batch_fallback(
+        [Dependency("npm", "example", "1.0.0", "package-lock.json")]
+    )
+
+    assert status == expected_status
+    assert len(licenses) == 1
+    assert licenses[0].licenses == identifiers
+    assert licenses[0].source_path == "package-lock.json"
+    assert ("0 returned no identifier" if identifiers else "1 returned no identifier") in message
+
+
+@pytest.mark.parametrize(
+    "returned_version_key",
+    [
+        None,
+        {},
+        {"system": "NPM", "name": "example"},
+        {"system": "PYPI", "name": "example", "version": "1.0.0"},
+        {"system": "NPM", "name": "different-package", "version": "1.0.0"},
+        {"system": "NPM", "name": "example", "version": "2.0.0"},
+        {"system": "NPM", "name": "example", "version": 1},
+    ],
+)
+def test_http_license_fallback_rejects_missing_or_mismatched_version_identity(
+    monkeypatch, returned_version_key
+):
+    from codescan.analyzers.dependencies import Dependency
+    from codescan.analyzers.osv_scanner import _deps_dev_http_batch_fallback
+
+    requested_key = {"system": "NPM", "name": "example", "version": "1.0.0"}
+    version_metadata = {"licenses": ["MIT"]}
+    if returned_version_key is not None:
+        version_metadata["versionKey"] = returned_version_key
+    response = {
+        "responses": [{"request": {"versionKey": requested_key}, "version": version_metadata}]
+    }
+
+    def fake_run(command, **kwargs):
+        assert json.loads(kwargs["input"])["requests"] == [{"versionKey": requested_key}]
+        return subprocess.CompletedProcess(command, 0, json.dumps(response) + "\n200", "")
+
+    monkeypatch.setattr("codescan.analyzers.osv_scanner.shutil.which", lambda _: "curl")
+    monkeypatch.setattr(subprocess, "run", fake_run)
+
+    licenses, status, message = _deps_dev_http_batch_fallback(
+        [Dependency("npm", "example", "1.0.0", "package-lock.json")]
+    )
+
+    assert licenses == []
+    assert status == "partial"
+    assert "1 exact version response(s) were missing" in message

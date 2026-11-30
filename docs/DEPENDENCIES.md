@@ -2,6 +2,8 @@
 
 Dependency discovery reads local manifests and lockfiles as data. It does not run a package manager, resolve ranges, contact registries, or compare installed versions with the latest release. `results.json` records the ecosystem, package name, version or constraint, whether that value was declared or resolved, a primary manifest path, and all contributing paths in `source_paths`. Identical package coordinates from multiple manifests are merged while retaining their source paths. PyPI names use the PEP 503 normalization rule for identity comparisons; NuGet IDs compare case-insensitively. Other ecosystems retain exact package-name matching. The displayed spelling is selected deterministically from the source records.
 
+Package license declarations are collected separately from dependency coordinates for `package.json`, `composer.json`, `pyproject.toml`, `pom.xml`, and `*.csproj`. The report and `results.json` preserve the declared string, package label/version when supplied, source path, and `declared` confidence. Declarations are not SPDX-validated and referenced license files are not opened. deps.dev results are enabled by default in the standard scan and remain separate registry metadata with their own provenance and confidence label; `--minimal` and `--no-license-scan` omit the online lookup.
+
 ## Supported inputs
 
 | Input | Ecosystem | Extracted evidence | Important limits |
@@ -26,4 +28,8 @@ Unsupported formats include Gradle, `build.sbt`, `Pipfile.lock`, `uv.lock`, Yarn
 - `partial`: one or more supported manifests were too large or could not be parsed. Check the dependency parse finding and analyzer status.
 - `failed`: an unexpected analyzer error occurred; other scan analyzers continue.
 
-Vulnerability findings require the separate OSV-Scanner option. Package license metadata requires explicit online license scanning. Neither feature currently reports whether a package is behind the latest release. See [OSV-Scanner integration](OSV_SCANNER.md) for vulnerability and license data behavior.
+The standard local scan queries OSV-Scanner online for known advisories and deps.dev package license metadata. Use `--minimal` to omit both, or `--vulnerability-scan offline --no-license-scan` for local-cache-only advisory checks. Neither feature currently reports whether a package is behind the latest release. See [OSV-Scanner integration](OSV_SCANNER.md) for vulnerability and license data behavior.
+
+## CodeScan parser dependencies
+
+CodeScan itself pins Tree-sitter 0.25.2 and the JavaScript 0.25.0, TypeScript/TSX 0.23.2, Java 0.23.5, C# 0.23.1 and PHP 0.24.1 grammar distributions in `pyproject.toml`. These upstream projects declare MIT licenses; Python uses the standard-library AST under the PSF license. Manifests record grammar provenance/references, and output records the actual grammar distribution or interpreter version. These are analyzer dependencies, not target dependencies; installation happens during CodeScan setup, never during scans. Public-distribution notices and supported-platform build/wheel verification remain release-review tasks. Grammar changes must rerun all conformance and unit tests and receive compatibility review.

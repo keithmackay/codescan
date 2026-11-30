@@ -44,9 +44,13 @@ def _coverage_totals(path: Path) -> tuple[int, int] | None:
     return None
 
 
-def analyze_tests_docs(root: Path) -> tuple[list[Finding], Literal["completed", "partial"]]:
+def analyze_tests_docs(
+    root: Path, excludes: tuple[str, ...] = (), exclude_paths: tuple[Path, ...] = ()
+) -> tuple[list[Finding], Literal["completed", "partial"]]:
     findings: list[Finding] = []
-    entries = discover_files(root, include_hidden=True)
+    entries = discover_files(
+        root, excludes=excludes, include_hidden=True, exclude_paths=exclude_paths
+    )
     test_evidence: list[Evidence] = []
     doc_evidence: list[Evidence] = []
     coverage_evidence: list[Evidence] = []

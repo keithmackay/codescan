@@ -1,0 +1,51 @@
+{
+  "cases": [
+    {
+      "name": "portable branch profile",
+      "kind": "portable",
+      "path": "portable.php",
+      "status": "completed",
+      "functions": [{"line": 2, "end_line": 11, "cyclomatic": 5, "nesting": 3}],
+      "security": []
+    },
+    {
+      "name": "review candidate APIs and shell operator",
+      "kind": "positive",
+      "path": "positive.php.txt",
+      "suffix": ".php",
+      "status": "completed",
+      "functions": [{"line": 2, "end_line": 8, "cyclomatic": 1, "nesting": 0}],
+      "security": [
+        {"rule_id": "SEC-PHP-DYNAMIC-EXEC-001", "line": 3},
+        {"rule_id": "SEC-PHP-UNSERIALIZE-001", "line": 4},
+        {"rule_id": "SEC-PHP-SHELL-EXEC-001", "line": 5},
+        {"rule_id": "SEC-PHP-SHELL-EXEC-001", "line": 6}
+      ]
+    },
+    {
+      "name": "noncalls and other call targets",
+      "kind": "negative",
+      "path": "negative.php.txt",
+      "suffix": ".php",
+      "status": "completed",
+      "functions": [{"line": 2, "end_line": 11, "cyclomatic": 1, "nesting": 0}],
+      "security": []
+    },
+    {
+      "name": "incomplete function",
+      "kind": "malformed",
+      "path": "malformed.php",
+      "status": "partial",
+      "functions": [],
+      "security": []
+    },
+    {
+      "name": "mixed PHP and literal HTML",
+      "kind": "ambiguity",
+      "path": "ambiguity.php",
+      "status": "completed",
+      "functions": [{"line": 3, "end_line": 5, "cyclomatic": 1, "nesting": 0}],
+      "security": []
+    }
+  ]
+}

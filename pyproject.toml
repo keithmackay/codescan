@@ -10,7 +10,15 @@ readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "Proprietary" }
 authors = [{ name = "CodeScan contributors" }]
-dependencies = ["cryptography>=42"]
+dependencies = [
+    "cryptography>=42",
+    "tree-sitter==0.25.2",
+    "tree-sitter-javascript==0.25.0",
+    "tree-sitter-typescript==0.23.2",
+    "tree-sitter-java==0.23.5",
+    "tree-sitter-c-sharp==0.23.1",
+    "tree-sitter-php==0.24.1",
+]
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "ruff>=0.6", "mypy>=1.11"]
@@ -21,6 +29,9 @@ codescan = "codescan.cli:entrypoint"
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+codescan = ["data/*.json", "languages/*/bundle.json"]
+
 [tool.pytest.ini_options]
 pythonpath = ["src"]
 testpaths = ["tests"]
@@ -28,6 +39,8 @@ testpaths = ["tests"]
 [tool.ruff]
 line-length = 100
 target-version = "py311"
+# Golden inputs include intentionally malformed code and fixed evidence line numbers.
+extend-exclude = ["tests/fixtures/languages"]
 
 [tool.mypy]
 python_version = "3.11"

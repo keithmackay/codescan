@@ -1,0 +1,9 @@
+{
+  "cases": [
+    {"name":"shared decision profile","kind":"portable","path":"Portable.java","status":"completed","functions":[{"line":2,"end_line":11,"cyclomatic":5,"nesting":3}],"security":[]},
+    {"name":"API candidates","kind":"positive","path":"Positive.java","status":"completed","functions":[{"line":2,"end_line":6,"cyclomatic":1,"nesting":0}],"security":[{"rule_id":"SEC-JAVA-HASH-WEAK-001","line":3},{"rule_id":"SEC-JAVA-RUNTIME-EXEC-001","line":4},{"rule_id":"SEC-JAVA-OBJECTINPUTSTREAM-001","line":5}]},
+    {"name":"nonmatching and literal code","kind":"negative","path":"Negative.java","status":"completed","functions":[{"line":2,"end_line":9,"cyclomatic":1,"nesting":0}],"security":[]},
+    {"name":"extension disambiguates shared interface syntax","kind":"ambiguity","path":"Ambiguous.java","status":"completed","functions":[],"security":[]},
+    {"name":"syntax unavailable","kind":"malformed","path":"Malformed.java","status":"partial","functions":[],"security":[]}
+  ]
+}

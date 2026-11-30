@@ -1,0 +1,143 @@
+"""Shared syntax traversal. Grammars are installed with CodeScan, never a target."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from functools import cache
+from importlib import import_module
+from time import monotonic
+
+from tree_sitter import Language, Node, Parser
+
+from codescan.languages.base import FunctionMetric
+
+GRAMMARS = {
+    "javascript": ("tree_sitter_javascript", "language"),
+    "typescript": ("tree_sitter_typescript", "language_typescript"),
+    "tsx": ("tree_sitter_typescript", "language_tsx"),
+    "java": ("tree_sitter_java", "language"),
+    "csharp": ("tree_sitter_c_sharp", "language"),
+    "php": ("tree_sitter_php", "language_php"),
+}
+
+
+@cache
+def _language(language_id: str) -> Language:
+    module_name, factory_name = GRAMMARS[language_id]
+    return Language(getattr(import_module(module_name), factory_name)())
+
+
+def parse_source(language_id: str, source: bytes, suffix: str = "") -> Node:
+    """Reject error-recovered trees instead of treating malformed files as measured."""
+    grammar = "tsx" if language_id == "typescript" and suffix == ".tsx" else language_id
+    parser = Parser(_language(grammar))
+    deadline = monotonic() + 2
+
+    def read_chunk(offset: int, point: object) -> bytes:
+        return source[offset : offset + 8192]
+
+    def should_stop(offset: int, has_error: bool) -> bool:
+        return monotonic() > deadline
+
+    # Callback parsing enables the native parser's cooperative deadline in v0.25.
+    tree = parser.parse(read_chunk, progress_callback=should_stop)
+    if tree is None or tree.root_node.has_error:
+        raise ValueError("source syntax unavailable")
+    return tree.root_node
+
+
+def walk(root: Node) -> Iterator[Node]:
+    """Iterative traversal avoids Python recursion failures on deeply nested syntax."""
+    pending = [root]
+    while pending:
+        node = pending.pop()
+        yield node
+        pending.extend(reversed(node.named_children))
+
+
+def text(node: Node, source: bytes) -> str:
+    """Internal matching only; returned source must never enter report evidence."""
+    return source[node.start_byte : node.end_byte].decode("utf-8")
+
+
+def measure(
+    root: Node,
+    source: bytes,
+    *,
+    function_types: frozenset[str],
+    decision_types: frozenset[str],
+    nesting_types: frozenset[str],
+    boolean_types: frozenset[str],
+    case_types: frozenset[str] = frozenset(),
+) -> list[FunctionMetric]:
+    """Measure the shared syntax profile with isolated nested callable scopes."""
+    values: list[FunctionMetric] = []
+    class_types = {
+        "class_declaration",
+        "class",
+        "class_definition",
+        "interface_declaration",
+        "record_declaration",
+        "enum_declaration",
+        "annotation_type_declaration",
+        "struct_declaration",
+        "class_body",
+    }
+    for function in walk(root):
+        if function.type not in function_types:
+            continue
+        body = function.child_by_field_name("body")
+        if body is None:  # Abstract signatures and declarations have no executable body.
+            continue
+        decisions, nesting = 1, 0
+        pending = [(body, 0)]
+        while pending:
+            node, depth = pending.pop()
+            if node.type in {"when_clause", "guard"}:
+                continue
+            if node.type in function_types or node.type in class_types:
+                continue
+            if node.type in decision_types:
+                decisions += 1
+            if node.type in boolean_types:
+                operator = node.child_by_field_name("operator")
+                operators = (
+                    [text(operator, source)]
+                    if operator is not None
+                    else [text(child, source) for child in node.children if not child.is_named]
+                )
+                decisions += sum(op in {"&&", "||", "and", "or"} for op in operators)
+            # An explicit default label contributes no decision.
+            if node.type in case_types and not any(
+                child.type == "default"
+                or (
+                    child.type == "discard"
+                    and not any(c.type == "when_clause" for c in node.children)
+                )
+                for child in node.children
+            ):
+                decisions += 1
+            if node.type in nesting_types:
+                parent = node.parent
+                # Else-if chains have the same control nesting as their initial if.
+                is_else_if = (
+                    node.type == "if_statement"
+                    and parent is not None
+                    and (
+                        parent.type in {"else_clause", "else"}
+                        or (
+                            parent.type == "if_statement"
+                            and parent.child_by_field_name("alternative") == node
+                        )
+                    )
+                )
+                if not is_else_if:
+                    depth += 1
+                nesting = max(nesting, depth)
+            pending.extend((child, depth) for child in reversed(node.named_children))
+        values.append(
+            FunctionMetric(
+                function.start_point.row + 1, function.end_point.row + 1, decisions, nesting
+            )
+        )
+    return sorted(values, key=lambda item: (item.line, item.end_line))

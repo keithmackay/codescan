@@ -1,0 +1,195 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:codescan:schema:container-tool-bundle:1.0",
+  "title": "CodeScan container tool bundle v1",
+  "description": "Declarative registry for external container analyzers. A proposal is not executable; ready bundles require approved, digest-pinned tools.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "bundle_id",
+    "status",
+    "description",
+    "platforms",
+    "tools"
+  ],
+  "properties": {
+    "schema_version": { "const": "1.0" },
+    "bundle_id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{1,47}$"
+    },
+    "status": { "enum": ["proposal", "ready", "deprecated"] },
+    "description": { "type": "string", "minLength": 1, "maxLength": 500 },
+    "platforms": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "enum": ["linux/amd64", "linux/arm64", "windows/amd64", "darwin/arm64", "darwin/amd64"] }
+    },
+    "network_policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["scan_default", "prepare_default"],
+      "properties": {
+        "scan_default": { "const": "disabled" },
+        "prepare_default": { "const": "registry-only" },
+        "notes": { "type": "string", "maxLength": 1000 }
+      }
+    },
+    "tools": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/tool" }
+    }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "status": { "const": "ready" } }, "required": ["status"] },
+      "then": {
+        "properties": {
+          "network_policy": { "$ref": "#/$defs/networkPolicy" },
+          "tools": {
+            "items": {
+              "properties": { "status": { "const": "approved" } },
+              "required": ["status"]
+            }
+          }
+        },
+        "required": ["network_policy"]
+      }
+    }
+  ],
+  "$defs": {
+    "networkPolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["scan_default", "prepare_default"],
+      "properties": {
+        "scan_default": { "const": "disabled" },
+        "prepare_default": { "const": "registry-only" },
+        "notes": { "type": "string", "maxLength": 1000 }
+      }
+    },
+    "tool": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "tool_id",
+        "status",
+        "purpose",
+        "project_url",
+        "applicability",
+        "license_review",
+        "network",
+        "resources",
+        "output"
+      ],
+      "properties": {
+        "tool_id": { "type": "string", "pattern": "^[a-z][a-z0-9-]{1,47}$" },
+        "status": { "enum": ["candidate", "approved", "disabled", "deprecated"] },
+        "purpose": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "project_url": { "type": "string", "format": "uri" },
+        "applicability": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["trigger_paths", "languages"],
+          "properties": {
+            "trigger_paths": { "type": "array", "uniqueItems": true, "items": { "type": "string", "minLength": 1 } },
+            "languages": { "type": "array", "uniqueItems": true, "items": { "type": "string", "minLength": 1 } },
+            "assets": { "type": "array", "uniqueItems": true, "items": { "type": "string", "minLength": 1 } }
+          }
+        },
+        "version": { "type": "string", "minLength": 1 },
+        "image": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["reference", "platforms"],
+          "properties": {
+            "reference": {
+              "type": "string",
+              "pattern": "^[^\\s@]+@sha256:[a-f0-9]{64}$",
+              "description": "OCI image reference pinned by immutable sha256 manifest digest; mutable tags are not accepted."
+            },
+            "platforms": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": { "enum": ["linux/amd64", "linux/arm64", "windows/amd64", "darwin/arm64", "darwin/amd64"] }
+            }
+          }
+        },
+        "license_review": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["software", "rules", "data", "review_status"],
+          "properties": {
+            "software": { "type": "string", "minLength": 1 },
+            "rules": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+            "data": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+            "review_status": { "enum": ["not-reviewed", "review-required", "approved"] },
+            "notice_url": { "type": "string", "format": "uri" }
+          }
+        },
+        "provenance": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["source_repository", "release_url"],
+          "properties": {
+            "source_repository": { "type": "string", "format": "uri" },
+            "release_url": { "type": "string", "format": "uri" },
+            "signature_or_attestation": { "type": ["string", "null"], "format": "uri" }
+          }
+        },
+        "network": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["scan", "prepare_hosts", "data_sent"],
+          "properties": {
+            "scan": { "enum": ["disabled", "allowlisted"] },
+            "prepare_hosts": { "type": "array", "uniqueItems": true, "items": { "type": "string", "minLength": 1 } },
+            "scan_hosts": { "type": "array", "uniqueItems": true, "items": { "type": "string", "minLength": 1 } },
+            "data_sent": { "type": "array", "uniqueItems": true, "items": { "type": "string", "minLength": 1 } },
+            "reason": { "type": "string", "maxLength": 1000 }
+          }
+        },
+        "resources": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["timeout_seconds", "memory_mb", "cpu_count", "pids", "max_output_bytes"],
+          "properties": {
+            "timeout_seconds": { "type": "integer", "minimum": 1, "maximum": 86400 },
+            "memory_mb": { "type": "integer", "minimum": 128, "maximum": 131072 },
+            "cpu_count": { "type": "number", "exclusiveMinimum": 0, "maximum": 64 },
+            "pids": { "type": "integer", "minimum": 16, "maximum": 65536 },
+            "max_output_bytes": { "type": "integer", "minimum": 1024, "maximum": 10737418240 }
+          }
+        },
+        "output": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["format", "adapter_id", "source_excerpt_policy"],
+          "properties": {
+            "format": { "enum": ["sarif-2.1.0", "json", "spdx-json", "cyclonedx-json"] },
+            "adapter_id": { "type": "string", "pattern": "^[a-z][a-z0-9-]{1,47}$" },
+            "source_excerpt_policy": { "const": "omit-from-shareable-output" },
+            "raw_output_private_only": { "type": "boolean", "default": true }
+          }
+        },
+        "limitations": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "status": { "const": "approved" } }, "required": ["status"] },
+          "then": {
+            "required": ["version", "image", "provenance"],
+            "properties": {
+              "license_review": { "properties": { "review_status": { "const": "approved" } } },
+              "network": { "properties": { "scan": { "const": "disabled" } } }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

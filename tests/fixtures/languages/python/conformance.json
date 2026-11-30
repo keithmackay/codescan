@@ -1,0 +1,105 @@
+{
+  "cases": [
+    {
+      "name": "portable",
+      "kind": "portable",
+      "path": "portable.py",
+      "status": "completed",
+      "functions": [
+        {
+          "line": 1,
+          "end_line": 6,
+          "cyclomatic": 5,
+          "nesting": 3
+        }
+      ],
+      "security": []
+    },
+    {
+      "name": "positive",
+      "kind": "positive",
+      "path": "positive.py",
+      "status": "completed",
+      "functions": [
+        {
+          "line": 2,
+          "end_line": 10,
+          "cyclomatic": 1,
+          "nesting": 0
+        }
+      ],
+      "security": [
+        {
+          "rule_id": "SEC-PY-DYNAMIC-EXEC-001",
+          "line": 3
+        },
+        {
+          "rule_id": "SEC-PY-PICKLE-LOAD-001",
+          "line": 4
+        },
+        {
+          "rule_id": "SEC-PY-SUBPROCESS-SHELL-001",
+          "line": 5
+        },
+        {
+          "rule_id": "SEC-PY-OS-SHELL-001",
+          "line": 6
+        },
+        {
+          "rule_id": "SEC-PY-TEMPFILE-MKTEMP-001",
+          "line": 7
+        },
+        {
+          "rule_id": "SEC-PY-TLS-VERIFY-DISABLED-001",
+          "line": 8
+        },
+        {
+          "rule_id": "SEC-PY-HASH-WEAK-001",
+          "line": 9
+        },
+        {
+          "rule_id": "SEC-PY-YAML-UNSAFE-LOAD-001",
+          "line": 10
+        }
+      ]
+    },
+    {
+      "name": "negative",
+      "kind": "negative",
+      "path": "negative.py",
+      "status": "completed",
+      "functions": [
+        {
+          "line": 1,
+          "end_line": 4,
+          "cyclomatic": 1,
+          "nesting": 0
+        }
+      ],
+      "security": []
+    },
+    {
+      "name": "malformed",
+      "kind": "malformed",
+      "path": "malformed.py",
+      "status": "partial",
+      "functions": [],
+      "security": []
+    },
+    {
+      "name": "ambiguity",
+      "kind": "ambiguity",
+      "path": "ambiguity.pyi",
+      "status": "completed",
+      "functions": [
+        {
+          "line": 1,
+          "end_line": 1,
+          "cyclomatic": 1,
+          "nesting": 0
+        }
+      ],
+      "security": []
+    }
+  ]
+}

@@ -6,13 +6,44 @@ import argparse
 import csv
 import getpass
 import io
+import json
 import sys
 from collections.abc import Sequence
+from datetime import UTC, date, datetime, time
 from pathlib import Path
+from typing import Literal, cast
 
 from codescan import __version__
-from codescan.identity_crypto import decrypt_identity_map
+from codescan.agent_bundle import AgentBundleError, create_agent_bundle
+from codescan.agent_commentary import AgentCommentaryError, create_agent_commentary
+from codescan.container_runtime import check_container_runtimes, render_preflight_text
+from codescan.identity_crypto import decrypt_identity_map, encrypt_identity_map
+from codescan.identity_mapping import load_identity_mapping
+from codescan.integrations.azure_boards import collect_azure_boards
+from codescan.integrations.azure_devops_git import collect_azure_devops_git
+from codescan.integrations.azure_devops_tfvc import collect_azure_devops_tfvc
+from codescan.integrations.base import IntegrationResult
+from codescan.integrations.bitbucket import collect_bitbucket_cloud
+from codescan.integrations.github import collect_github
+from codescan.integrations.gitlab import collect_gitlab
+from codescan.integrations.jira import collect_jira_cloud
+from codescan.integrations.privacy import protect_integration_identities
+from codescan.integrations.youtrack import collect_youtrack
+from codescan.languages.registry import PACK_IDS, manifest
+from codescan.languages.validation import validate_packs
 from codescan.scan import write_scan
+from codescan.tool_catalog import ToolCatalogError, create_tool_list, render_tool_list_text
+from codescan.tool_recommendations import RecommendationError, create_recommendation_plan
+
+
+def _iso_date(value: str) -> str:
+    try:
+        parsed = date.fromisoformat(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("date must use YYYY-MM-DD") from exc
+    if parsed.isoformat() != value:
+        raise argparse.ArgumentTypeError("date must use YYYY-MM-DD")
+    return value
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -33,15 +64,36 @@ def build_parser() -> argparse.ArgumentParser:
     )
     scan.add_argument("--force", action="store_true", help="overwrite existing CodeScan artifacts")
     scan.add_argument(
+        "--minimal",
+        action="store_true",
+        help="run a minimized scan without online OSV/license lookups or developer activity tracking",
+    )
+    scan.add_argument(
+        "--since", type=_iso_date, help="include Git activity on or after this date (YYYY-MM-DD)"
+    )
+    scan.add_argument(
+        "--until", type=_iso_date, help="include Git activity on or before this date (YYYY-MM-DD)"
+    )
+    scan.add_argument(
         "--encrypt-developer-identities",
         action="store_true",
-        help="prompt for a seed and include pseudonymous developer tracking plus an encrypted identity map",
+        help=argparse.SUPPRESS,
+    )
+    scan.add_argument(
+        "--no-developer-tracking",
+        action="store_true",
+        help="omit developer activity tracking (default prompts for an encryption seed; --minimal also omits it)",
+    )
+    scan.add_argument(
+        "--developer-mapping",
+        type=Path,
+        help="optional JSON file that explicitly maps Git author aliases before pseudonymization",
     )
     scan.add_argument(
         "--vulnerability-scan",
         choices=("disabled", "offline", "online"),
-        default="disabled",
-        help="use OSV-Scanner; online explicitly sends dependency metadata to OSV.dev",
+        default="online",
+        help="use OSV-Scanner (default: online; sends dependency metadata to OSV.dev)",
     )
     scan.add_argument(
         "--osv-scanner",
@@ -50,13 +102,221 @@ def build_parser() -> argparse.ArgumentParser:
     )
     scan.add_argument(
         "--license-scan",
+        dest="license_scan",
         action="store_true",
-        help="use OSV-Scanner license metadata from deps.dev (requires --vulnerability-scan online)",
+        help="use OSV-Scanner license metadata from deps.dev (default)",
     )
+    scan.add_argument(
+        "--no-license-scan",
+        dest="license_scan",
+        action="store_false",
+        help="omit package license lookup",
+    )
+    scan.set_defaults(license_scan=True)
+    languages = commands.add_parser(
+        "languages", help="inspect and validate reviewed language packs"
+    )
+    language_commands = languages.add_subparsers(dest="languages_command", required=True)
+    language_list = language_commands.add_parser("list", help="list language and metric support")
+    language_list.add_argument("--format", choices=("text", "json"), default="text")
+    validate = language_commands.add_parser(
+        "validate", help="run offline contributor conformance checks"
+    )
+    validate.add_argument("language", nargs="?", choices=PACK_IDS, help="pack ID (default: all)")
+    validate.add_argument(
+        "--fixtures-root", type=Path, help="directory containing language fixture directories"
+    )
+    validate.add_argument("--format", choices=("text", "json"), default="text")
+    tools = commands.add_parser("tools", help="inspect optional analysis tooling")
+    tool_commands = tools.add_subparsers(dest="tools_command", required=True)
+    preflight = tool_commands.add_parser(
+        "preflight", help="check local Docker/Podman availability without pulling images"
+    )
+    preflight.add_argument(
+        "--format", choices=("text", "json"), default="text", help="output format"
+    )
+    preflight.add_argument(
+        "--timeout-seconds",
+        type=int,
+        default=5,
+        help="timeout per runtime probe, from 1 to 30 seconds (default: 5)",
+    )
+    list_tools = tool_commands.add_parser(
+        "list", help="list declared optional analyzer bundles without running them"
+    )
+    list_tools.add_argument(
+        "--catalog",
+        type=Path,
+        help="optional analyzer catalog JSON (default: bundled diligence proposal)",
+    )
+    list_tools.add_argument(
+        "--format", choices=("text", "json"), default="text", help="output format"
+    )
+    recommend = tool_commands.add_parser(
+        "recommend", help="create a local-only optional analyzer recommendation plan"
+    )
+    recommend.add_argument("path", metavar="PATH", type=Path, help="project folder to inventory")
+    recommend.add_argument(
+        "--exclude", action="append", default=[], help="relative glob to omit (repeatable)"
+    )
+    recommend.add_argument(
+        "--include-hidden", action="store_true", help="include files in hidden folders"
+    )
+    recommend.add_argument("--format", choices=("json",), default="json", help="output format")
     decrypt = commands.add_parser(
         "decrypt-identities", help="decrypt an encrypted developer identity map to CSV on stdout"
     )
     decrypt.add_argument("file", type=Path, help="developer-identities.enc.json file")
+    bundle = commands.add_parser(
+        "agent-bundle", help="create a selective, redacted bundle from results.json"
+    )
+    bundle.add_argument("results", type=Path, help="CodeScan results.json input")
+    bundle.add_argument(
+        "--output", type=Path, required=True, help="path for the separate bundle JSON"
+    )
+    bundle.add_argument(
+        "--section",
+        choices=("findings", "analyzers"),
+        action="append",
+        help="include a report section; repeat to include both (default: findings only)",
+    )
+    bundle.add_argument(
+        "--finding-id",
+        action="append",
+        default=[],
+        help="include this finding ID only; repeat for multiple IDs",
+    )
+    bundle.add_argument(
+        "--include-developer-ids",
+        action="store_true",
+        help="include pseudonymous DEV IDs instead of redacting them",
+    )
+    bundle.add_argument("--force", action="store_true", help="overwrite an existing bundle")
+    commentary = commands.add_parser(
+        "agent-commentary", help="store an attributed assistant response separately"
+    )
+    commentary.add_argument("bundle", type=Path, help="CodeScan agent bundle JSON input")
+    commentary.add_argument("response", type=Path, help="assistant response Markdown input")
+    commentary.add_argument("--output", type=Path, required=True, help="commentary artifact JSON")
+    commentary.add_argument("--assistant", required=True, help="assistant/provider name")
+    commentary.add_argument("--model", default="unknown", help="model identifier, or unknown")
+    commentary.add_argument("--prompt-version", required=True, help="instruction/prompt version")
+    commentary.add_argument("--created-at", help="ISO 8601 timestamp with timezone (default: now)")
+    commentary.add_argument(
+        "--review-status",
+        choices=("not_reviewed", "reviewed", "rejected"),
+        default="not_reviewed",
+        help="human review state (default: not_reviewed)",
+    )
+    commentary.add_argument("--reviewer", help="reviewer name or pseudonymous ID")
+    commentary.add_argument("--reviewed-at", help="ISO 8601 timestamp with timezone")
+    commentary.add_argument("--force", action="store_true", help="overwrite existing artifact")
+    integrate = commands.add_parser("integrate", help="collect optional hosted-service evidence")
+    integrations = integrate.add_subparsers(dest="provider")
+    github = integrations.add_parser("github", help="collect read-only GitHub repository evidence")
+    github.add_argument("repository", help="explicit GitHub owner/repository")
+    github.add_argument(
+        "--output", type=Path, required=True, help="path for separate integration JSON"
+    )
+    github.add_argument(
+        "--since", type=_iso_date, help="include hosted activity on or after this date"
+    )
+    github.add_argument("--until", type=_iso_date, help="include hosted activity through this date")
+    gitlab = integrations.add_parser("gitlab", help="collect read-only GitLab project evidence")
+    gitlab.add_argument(
+        "project", help="explicit GitLab project path, such as group/subgroup/project"
+    )
+    gitlab.add_argument("--host", default="https://gitlab.com", help="GitLab HTTPS origin")
+    gitlab.add_argument(
+        "--output", type=Path, required=True, help="path for separate integration JSON"
+    )
+    gitlab.add_argument(
+        "--since", type=_iso_date, help="include hosted activity on or after this date"
+    )
+    gitlab.add_argument("--until", type=_iso_date, help="include hosted activity through this date")
+    azdo = integrations.add_parser(
+        "azure-devops-git", help="collect read-only Azure DevOps Git pull request evidence"
+    )
+    azdo.add_argument("organization")
+    azdo.add_argument("project")
+    azdo.add_argument("repository")
+    azdo.add_argument(
+        "--output", type=Path, required=True, help="path for separate integration JSON"
+    )
+    azdo.add_argument(
+        "--since", type=_iso_date, help="include hosted activity on or after this date"
+    )
+    azdo.add_argument("--until", type=_iso_date, help="include hosted activity through this date")
+    boards = integrations.add_parser(
+        "azure-boards", help="collect read-only Azure Boards work-item evidence"
+    )
+    boards.add_argument("organization")
+    boards.add_argument("project")
+    boards.add_argument(
+        "--output", type=Path, required=True, help="path for separate integration JSON"
+    )
+    boards.add_argument(
+        "--since", type=_iso_date, help="include work items created on or after this date"
+    )
+    boards.add_argument(
+        "--until", type=_iso_date, help="include work items created through this date"
+    )
+    jira = integrations.add_parser("jira", help="collect read-only Jira Cloud issue evidence")
+    jira.add_argument("site", help="Jira Cloud HTTPS origin, such as https://example.atlassian.net")
+    jira.add_argument("project", help="explicit Jira project key")
+    jira.add_argument(
+        "--output", type=Path, required=True, help="path for separate integration JSON"
+    )
+    jira.add_argument(
+        "--since", type=_iso_date, help="include issues created on or after this date"
+    )
+    jira.add_argument("--until", type=_iso_date, help="include issues created through this date")
+    bitbucket = integrations.add_parser(
+        "bitbucket-cloud", help="collect read-only Bitbucket Cloud pull request evidence"
+    )
+    bitbucket.add_argument("workspace")
+    bitbucket.add_argument("repository")
+    bitbucket.add_argument(
+        "--output", type=Path, required=True, help="path for separate integration JSON"
+    )
+    bitbucket.add_argument(
+        "--since", type=_iso_date, help="include pull requests created on or after this date"
+    )
+    bitbucket.add_argument(
+        "--until", type=_iso_date, help="include pull requests created through this date"
+    )
+    tfvc = integrations.add_parser(
+        "azure-devops-tfvc", help="collect read-only Azure DevOps TFVC changeset evidence"
+    )
+    tfvc.add_argument("organization", help="Azure DevOps organization; use '-' with --host")
+    tfvc.add_argument("project", help="explicit Azure DevOps project containing TFVC")
+    tfvc.add_argument(
+        "--host",
+        help="optional HTTPS Azure DevOps Server collection URL (API 7.1 / Server 2022.1+)",
+    )
+    tfvc.add_argument(
+        "--output", type=Path, required=True, help="path for separate integration JSON"
+    )
+    tfvc.add_argument("--since", type=_iso_date, help="include changesets from this date")
+    tfvc.add_argument("--until", type=_iso_date, help="include changesets through this date")
+    youtrack = integrations.add_parser("youtrack", help="collect read-only YouTrack issue evidence")
+    youtrack.add_argument("site", help="YouTrack HTTPS base URL, including deployment path if any")
+    youtrack.add_argument("project", help="explicit YouTrack project short name")
+    youtrack.add_argument(
+        "--output", type=Path, required=True, help="path for separate integration JSON"
+    )
+    youtrack.add_argument(
+        "--since", type=_iso_date, help="include issues created on or after this date"
+    )
+    youtrack.add_argument(
+        "--until", type=_iso_date, help="include issues created through this date"
+    )
+    for provider_parser in (github, gitlab, azdo, boards, jira, bitbucket, tfvc, youtrack):
+        provider_parser.add_argument(
+            "--encrypt-developer-identities",
+            action="store_true",
+            help="replace hosted reviewer/author names with seed-scoped IDs and write an encrypted identity map",
+        )
     return parser
 
 
@@ -66,13 +326,125 @@ def _prompt_seed(prompt: str) -> str:
     return getpass.getpass(prompt)
 
 
+def _write_integration_output(output: Path, result: IntegrationResult, seed: str | None) -> bool:
+    private_map_path: Path | None = None
+    if seed is not None:
+        result, identities = protect_integration_identities(result, seed)
+        if identities:
+            private_map_path = output.with_name(f"{output.stem}.identities.enc.json")
+    try:
+        output.parent.mkdir(parents=True, exist_ok=True)
+        if seed is not None and private_map_path is not None:
+            private_map_path.write_text(encrypt_identity_map(identities, seed), encoding="utf-8")
+        output.write_text(
+            json.dumps(result.to_dict(), indent=2, sort_keys=True) + "\n", encoding="utf-8"
+        )
+    except OSError as exc:
+        print(
+            f"codescan: unable to write integration output: {type(exc).__name__}",
+            file=sys.stderr,
+        )
+        return False
+    if private_map_path is not None:
+        print(f"Encrypted developer identity map written to {private_map_path}")
+    return True
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     try:
         args = parser.parse_args(argv)
     except SystemExit as exc:
         return exc.code if isinstance(exc.code, int) else 1
+    if args.command == "languages":
+        if args.languages_command == "list":
+            packs = [manifest(key) for key in PACK_IDS]
+            if args.format == "json":
+                print(
+                    json.dumps(
+                        {"contract_version": "1.0", "packs": packs}, indent=2, sort_keys=True
+                    )
+                )
+            else:
+                for pack in packs:
+                    print(
+                        f"{pack['id']}: {pack['name']} ({', '.join(pack['extensions'])}); "
+                        f"{pack['metric_profile']}; {len(pack['metrics'])} metric definitions"
+                    )
+            return 0
+        verification = validate_packs(
+            (args.language,) if args.language else PACK_IDS, args.fixtures_root
+        )
+        if args.format == "json":
+            print(json.dumps(verification, indent=2, sort_keys=True))
+        else:
+            for pack_result in cast(list[dict[str, object]], verification["packs"]):
+                print(
+                    f"{pack_result['id']}: {'PASS' if pack_result['passed'] else 'FAIL'} "
+                    f"({pack_result['cases_checked']} fixtures)"
+                )
+                for error in cast(list[str], pack_result["errors"]):
+                    print(f"  {error}")
+        return 0 if verification["passed"] else 1
+    if args.command == "tools" and args.tools_command == "preflight":
+        try:
+            preflight_result = check_container_runtimes(args.timeout_seconds)
+        except ValueError as exc:
+            print(f"codescan: {exc}", file=sys.stderr)
+            return 2
+        if args.format == "json":
+            print(json.dumps(preflight_result, indent=2, sort_keys=True))
+        else:
+            print(render_preflight_text(preflight_result))
+        return 0
+    if args.command == "tools" and args.tools_command == "recommend":
+        try:
+            plan = create_recommendation_plan(
+                args.path,
+                excludes=tuple(args.exclude),
+                include_hidden=args.include_hidden,
+            )
+        except RecommendationError as exc:
+            print(f"codescan: {exc}", file=sys.stderr)
+            return 2
+        print(json.dumps(plan, indent=2, sort_keys=True))
+        return 0
+    if args.command == "tools" and args.tools_command == "list":
+        try:
+            tool_list_result = create_tool_list(args.catalog)
+        except ToolCatalogError as exc:
+            print(f"codescan: {exc}", file=sys.stderr)
+            return 2
+        if args.format == "json":
+            print(json.dumps(tool_list_result, indent=2, sort_keys=True))
+        else:
+            print(render_tool_list_text(tool_list_result))
+        return 0
+    integration_seed = None
+    if args.command == "integrate" and args.encrypt_developer_identities:
+        try:
+            integration_seed = _prompt_seed("Encryption seed: ")
+            confirmation = _prompt_seed("Confirm encryption seed: ")
+        except RuntimeError as exc:
+            print(f"codescan: {exc}", file=sys.stderr)
+            return 2
+        if not integration_seed.strip():
+            print("codescan: encryption seed must not be empty", file=sys.stderr)
+            return 2
+        if integration_seed != confirmation:
+            print("codescan: seeds did not match", file=sys.stderr)
+            return 2
     if args.command == "scan":
+        if args.since and args.until and args.since > args.until:
+            print("codescan: --since must be on or before --until", file=sys.stderr)
+            return 2
+        developer_tracking = not args.minimal and not args.no_developer_tracking
+        if args.developer_mapping and not developer_tracking:
+            print(
+                "codescan: --developer-mapping requires developer tracking",
+                file=sys.stderr,
+            )
+            return 2
         if not args.path.exists():
             print(f"codescan: path does not exist: {args.path}", file=sys.stderr)
             return 2
@@ -80,30 +452,50 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"codescan: path is not a directory: {args.path}", file=sys.stderr)
             return 2
         output = args.output or (args.path / "codescan-output")
+        vulnerability_mode: Literal["disabled", "offline", "online"] = (
+            "disabled" if args.minimal else args.vulnerability_scan
+        )
+        include_package_licenses = not args.minimal and args.license_scan
+        if include_package_licenses and vulnerability_mode != "online":
+            print(
+                "codescan: --license-scan requires --vulnerability-scan online because OSV-Scanner retrieves license metadata from deps.dev",
+                file=sys.stderr,
+            )
+            return 2
         identity_seed = None
-        if args.encrypt_developer_identities:
+        identity_mapping = None
+        if args.developer_mapping:
+            try:
+                identity_mapping = load_identity_mapping(args.developer_mapping)
+            except ValueError as exc:
+                print(f"codescan: {exc}", file=sys.stderr)
+                return 2
+        if developer_tracking:
             try:
                 identity_seed = _prompt_seed("Encryption seed: ")
                 confirmation = _prompt_seed("Confirm encryption seed: ")
             except RuntimeError as exc:
                 print(f"codescan: {exc}", file=sys.stderr)
                 return 2
+            if not identity_seed.strip():
+                print("codescan: encryption seed must not be empty", file=sys.stderr)
+                return 2
             if identity_seed != confirmation:
                 print("codescan: seeds did not match", file=sys.stderr)
                 return 2
-        if args.vulnerability_scan == "online":
+        if vulnerability_mode == "online":
             print(
                 "Online vulnerability scanning sends package names, versions, and ecosystems "
-                "to OSV.dev; OSV-Scanner may contact documented supporting services.",
+                "to OSV.dev. "
+                + (
+                    "License lookup sends package metadata to deps.dev. "
+                    if include_package_licenses
+                    else ""
+                )
+                + "No source files are intentionally sent.",
                 file=sys.stderr,
             )
-        if args.license_scan and args.vulnerability_scan != "online":
-            print(
-                "codescan: --license-scan requires --vulnerability-scan online because OSV-Scanner retrieves license metadata from deps.dev",
-                file=sys.stderr,
-            )
-            return 2
-        if args.license_scan:
+        if include_package_licenses:
             print(
                 "Package license metadata is retrieved through deps.dev; review identifiers with appropriate legal counsel.",
                 file=sys.stderr,
@@ -116,9 +508,24 @@ def main(argv: Sequence[str] | None = None) -> int:
                 args.include_hidden,
                 args.force,
                 identity_seed,
-                None if args.vulnerability_scan == "disabled" else args.vulnerability_scan,
+                None if vulnerability_mode == "disabled" else vulnerability_mode,
                 args.osv_scanner,
-                args.license_scan,
+                include_package_licenses,
+                args.since,
+                args.until,
+                identity_mapping,
+                args.developer_mapping,
+                (
+                    "minimal"
+                    if args.minimal
+                    else "custom"
+                    if (
+                        args.no_developer_tracking
+                        or not include_package_licenses
+                        or vulnerability_mode != "online"
+                    )
+                    else "full"
+                ),
             )
         except FileExistsError as exc:
             print(f"codescan: {exc}", file=sys.stderr)
@@ -143,7 +550,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         buffer = io.StringIO(newline="")
         writer = csv.writer(buffer, lineterminator="\n")
         writer.writerow(
-            ["developer_id", "name", "email", "commits", "files_changed", "additions", "deletions"]
+            [
+                "developer_id",
+                "name",
+                "email",
+                "commits",
+                "files_changed",
+                "additions",
+                "deletions",
+                "activity_by_year",
+                "aliases",
+            ]
         )
         for identifier, identity in sorted(identities.items()):
             writer.writerow(
@@ -155,10 +572,205 @@ def main(argv: Sequence[str] | None = None) -> int:
                     identity.get("files_changed", ""),
                     identity.get("additions", ""),
                     identity.get("deletions", ""),
+                    identity.get("activity_by_year", ""),
+                    identity.get("aliases", ""),
                 ]
             )
         sys.stdout.write(buffer.getvalue())
         return 0
+    if args.command == "agent-bundle":
+        if args.results.resolve() == args.output.resolve():
+            print(
+                "codescan: input results and output bundle must be different files", file=sys.stderr
+            )
+            return 2
+        if args.output.exists() and not args.force:
+            print("codescan: agent bundle output already exists; use --force", file=sys.stderr)
+            return 2
+        try:
+            source = args.results.read_text(encoding="utf-8")
+            bundle_text = create_agent_bundle(
+                source,
+                finding_ids=args.finding_id,
+                sections=args.section or ("findings",),
+                include_developer_ids=args.include_developer_ids,
+            )
+        except (OSError, AgentBundleError) as exc:
+            print(f"codescan: unable to create agent bundle: {exc}", file=sys.stderr)
+            return 2
+        try:
+            args.output.parent.mkdir(parents=True, exist_ok=True)
+            args.output.write_text(bundle_text, encoding="utf-8")
+        except OSError as exc:
+            print(f"codescan: unable to write agent bundle: {type(exc).__name__}", file=sys.stderr)
+            return 1
+        print(f"Redacted agent bundle written to {args.output}")
+        return 0
+    if args.command == "agent-commentary":
+        input_paths = {args.bundle.resolve(), args.response.resolve()}
+        if args.output.resolve() in input_paths:
+            print("codescan: commentary output must not overwrite an input file", file=sys.stderr)
+            return 2
+        if args.output.exists() and not args.force:
+            print("codescan: commentary output already exists; use --force", file=sys.stderr)
+            return 2
+        try:
+            bundle_source = args.bundle.read_text(encoding="utf-8")
+            response = args.response.read_text(encoding="utf-8")
+            artifact = create_agent_commentary(
+                bundle_source,
+                response,
+                assistant=args.assistant,
+                model=args.model,
+                prompt_version=args.prompt_version,
+                created_at=args.created_at,
+                review_status=args.review_status,
+                reviewer=args.reviewer,
+                reviewed_at=args.reviewed_at,
+            )
+        except (OSError, AgentCommentaryError) as exc:
+            print(f"codescan: unable to create agent commentary: {exc}", file=sys.stderr)
+            return 2
+        try:
+            args.output.parent.mkdir(parents=True, exist_ok=True)
+            args.output.write_text(artifact, encoding="utf-8")
+        except OSError as exc:
+            print(
+                f"codescan: unable to write agent commentary: {type(exc).__name__}",
+                file=sys.stderr,
+            )
+            return 1
+        print(f"Attributed agent commentary written to {args.output}")
+        return 0
+    if args.command == "integrate" and args.provider == "github":
+        if args.since and args.until and args.since > args.until:
+            print("codescan: --since must be on or before --until", file=sys.stderr)
+            return 2
+        since = (
+            datetime.combine(date.fromisoformat(args.since), time.min, UTC) if args.since else None
+        )
+        until = (
+            datetime.combine(date.fromisoformat(args.until), time.max, UTC) if args.until else None
+        )
+        result = collect_github(args.repository, since=since, until=until)
+        if not _write_integration_output(args.output, result, integration_seed):
+            return 1
+        print(f"GitHub integration {result.status}; evidence written to {args.output}")
+        return 0 if result.status in {"completed", "skipped"} else 1
+    if args.command == "integrate" and args.provider == "gitlab":
+        if args.since and args.until and args.since > args.until:
+            print("codescan: --since must be on or before --until", file=sys.stderr)
+            return 2
+        since = (
+            datetime.combine(date.fromisoformat(args.since), time.min, UTC) if args.since else None
+        )
+        until = (
+            datetime.combine(date.fromisoformat(args.until), time.max, UTC) if args.until else None
+        )
+        try:
+            result = collect_gitlab(args.project, since=since, until=until, host=args.host)
+        except ValueError as exc:
+            print(f"codescan: {exc}", file=sys.stderr)
+            return 2
+        if not _write_integration_output(args.output, result, integration_seed):
+            return 1
+        print(f"GitLab integration {result.status}; evidence written to {args.output}")
+        return 0 if result.status in {"completed", "skipped"} else 1
+    if args.command == "integrate" and args.provider == "azure-devops-git":
+        if args.since and args.until and args.since > args.until:
+            print("codescan: --since must be on or before --until", file=sys.stderr)
+            return 2
+        since = (
+            datetime.combine(date.fromisoformat(args.since), time.min, UTC) if args.since else None
+        )
+        until = (
+            datetime.combine(date.fromisoformat(args.until), time.max, UTC) if args.until else None
+        )
+        result = collect_azure_devops_git(
+            args.organization, args.project, args.repository, since=since, until=until
+        )
+        if not _write_integration_output(args.output, result, integration_seed):
+            return 1
+        print(f"Azure DevOps Git integration {result.status}; evidence written to {args.output}")
+        return 0 if result.status in {"completed", "skipped"} else 1
+    if args.command == "integrate" and args.provider == "azure-boards":
+        if args.since and args.until and args.since > args.until:
+            print("codescan: --since must be on or before --until", file=sys.stderr)
+            return 2
+        since = (
+            datetime.combine(date.fromisoformat(args.since), time.min, UTC) if args.since else None
+        )
+        until = (
+            datetime.combine(date.fromisoformat(args.until), time.max, UTC) if args.until else None
+        )
+        result = collect_azure_boards(args.organization, args.project, since=since, until=until)
+        if not _write_integration_output(args.output, result, integration_seed):
+            return 1
+        print(f"Azure Boards integration {result.status}; evidence written to {args.output}")
+        return 0 if result.status in {"completed", "skipped"} else 1
+    if args.command == "integrate" and args.provider == "jira":
+        if args.since and args.until and args.since > args.until:
+            print("codescan: --since must be on or before --until", file=sys.stderr)
+            return 2
+        since = (
+            datetime.combine(date.fromisoformat(args.since), time.min, UTC) if args.since else None
+        )
+        until = (
+            datetime.combine(date.fromisoformat(args.until), time.max, UTC) if args.until else None
+        )
+        result = collect_jira_cloud(args.site, args.project, since=since, until=until)
+        if not _write_integration_output(args.output, result, integration_seed):
+            return 1
+        print(f"Jira Cloud integration {result.status}; evidence written to {args.output}")
+        return 0 if result.status in {"completed", "skipped"} else 1
+    if args.command == "integrate" and args.provider == "bitbucket-cloud":
+        if args.since and args.until and args.since > args.until:
+            print("codescan: --since must be on or before --until", file=sys.stderr)
+            return 2
+        since = (
+            datetime.combine(date.fromisoformat(args.since), time.min, UTC) if args.since else None
+        )
+        until = (
+            datetime.combine(date.fromisoformat(args.until), time.max, UTC) if args.until else None
+        )
+        result = collect_bitbucket_cloud(args.workspace, args.repository, since=since, until=until)
+        if not _write_integration_output(args.output, result, integration_seed):
+            return 1
+        print(f"Bitbucket Cloud integration {result.status}; evidence written to {args.output}")
+        return 0 if result.status in {"completed", "skipped"} else 1
+    if args.command == "integrate" and args.provider == "youtrack":
+        if args.since and args.until and args.since > args.until:
+            print("codescan: --since must be on or before --until", file=sys.stderr)
+            return 2
+        since = (
+            datetime.combine(date.fromisoformat(args.since), time.min, UTC) if args.since else None
+        )
+        until = (
+            datetime.combine(date.fromisoformat(args.until), time.max, UTC) if args.until else None
+        )
+        result = collect_youtrack(args.site, args.project, since=since, until=until)
+        if not _write_integration_output(args.output, result, integration_seed):
+            return 1
+        print(f"YouTrack integration {result.status}; evidence written to {args.output}")
+        return 0 if result.status in {"completed", "skipped"} else 1
+    if args.command == "integrate" and args.provider == "azure-devops-tfvc":
+        if args.since and args.until and args.since > args.until:
+            print("codescan: --since must be on or before --until", file=sys.stderr)
+            return 2
+        since = (
+            datetime.combine(date.fromisoformat(args.since), time.min, UTC) if args.since else None
+        )
+        until = (
+            datetime.combine(date.fromisoformat(args.until), time.max, UTC) if args.until else None
+        )
+        organization = "" if args.organization == "-" else args.organization
+        result = collect_azure_devops_tfvc(
+            organization, args.project, since=since, until=until, host=args.host
+        )
+        if not _write_integration_output(args.output, result, integration_seed):
+            return 1
+        print(f"Azure DevOps TFVC integration {result.status}; evidence written to {args.output}")
+        return 0 if result.status in {"completed", "skipped"} else 1
     parser.print_help()
     return 0
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from codescan.discovery import discover_files
 from codescan.models import Evidence, Finding
 
 LICENSE_NAMES = {
@@ -17,12 +18,21 @@ LICENSE_NAMES = {
 }
 
 
-def analyze_license_files(root: Path) -> list[Finding]:
+def analyze_license_files(
+    root: Path, excludes: tuple[str, ...] = (), exclude_paths: tuple[Path, ...] = ()
+) -> list[Finding]:
     detected = sorted(
         (
-            path
-            for path in root.iterdir()
-            if path.is_file() and path.name.casefold() in LICENSE_NAMES
+            entry.path
+            for entry in discover_files(
+                root,
+                excludes=excludes,
+                include_hidden=True,
+                exclude_paths=exclude_paths,
+            )
+            if Path(entry.relative_path).parent == Path(".")
+            and entry.path.is_file()
+            and entry.path.name.casefold() in LICENSE_NAMES
         ),
         key=lambda path: path.name.casefold(),
     )

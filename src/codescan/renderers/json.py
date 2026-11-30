@@ -8,10 +8,19 @@ from dataclasses import asdict
 from datetime import UTC, datetime
 
 from codescan import __version__
+from codescan.analyzers.application_layers import (
+    CLASSIFIER_ID,
+    CLASSIFIER_VERSION,
+    LayerClassification,
+    application_layer_records,
+)
 from codescan.analyzers.dependencies import Dependency
 from codescan.analyzers.inventory import FileInventory
 from codescan.analyzers.osv_scanner import PackageLicense, Vulnerability
-from codescan.models import AnalyzerStatus, Finding, ScanScope
+from codescan.analyzers.package_licenses import DeclaredPackageLicense
+from codescan.languages.registry import METRIC_IDS, PACK_IDS, manifest
+from codescan.languages.runner import LIMITATIONS, SourceAnalysis, summaries
+from codescan.models import AnalyzerStatus, Finding, MetricAssessment, ScanScope
 
 
 def render_results(
@@ -24,12 +33,21 @@ def render_results(
     vulnerabilities: Sequence[Vulnerability] = (),
     package_licenses: Sequence[PackageLicense] = (),
     scope: ScanScope | None = None,
+    started_at: datetime | None = None,
+    finished_at: datetime | None = None,
+    declared_package_licenses: Sequence[DeclaredPackageLicense] = (),
+    application_layers: Sequence[LayerClassification] = (),
+    metric_assessments: Sequence[MetricAssessment] = (),
+    language_analysis: Sequence[SourceAnalysis] = (),
 ) -> str:
+    start_time = (started_at or datetime.now(UTC)).astimezone(UTC)
+    end_time = (finished_at or datetime.now(UTC)).astimezone(UTC)
     payload = {
         "schema_version": "1.0",
         "scan_id": scan_id,
         "codescan_version": __version__,
-        "started_at": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+        "started_at": start_time.isoformat().replace("+00:00", "Z"),
+        "finished_at": end_time.isoformat().replace("+00:00", "Z"),
         "root_label": root_label,
         "scope": asdict(scope or ScanScope()),
         "analyzers": [asdict(item) for item in analyzers]
@@ -38,6 +56,23 @@ def render_results(
         "dependencies": [item.to_dict() for item in dependencies],
         "vulnerabilities": [item.to_dict() for item in vulnerabilities],
         "package_licenses": [item.to_dict() for item in package_licenses],
+        "declared_package_licenses": [item.to_dict() for item in declared_package_licenses],
+        "application_layers": application_layer_records(list(application_layers)),
+        "application_layer_classifier": {
+            "id": CLASSIFIER_ID,
+            "version": CLASSIFIER_VERSION,
+        },
+        "metric_assessment_contract_version": "1.0",
+        "metric_assessments": [asdict(item) for item in metric_assessments],
+        "language_analysis": {
+            "contract_version": "1.0",
+            "metric_profile": "syntax-decisions-v1",
+            "metric_ids": list(METRIC_IDS),
+            "limitations": LIMITATIONS,
+            "packs": [manifest(key) for key in PACK_IDS],
+            "summary": summaries(language_analysis),
+            "files": [asdict(item) for item in language_analysis],
+        },
         "files": [
             {
                 "path": item.path,
@@ -46,6 +81,7 @@ def render_results(
                 "blank_lines": item.blank_lines,
                 "total_lines": item.total_lines,
                 "bytes": item.bytes,
+                "is_binary": item.is_binary,
             }
             for item in items
         ],

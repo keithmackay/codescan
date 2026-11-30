@@ -1,0 +1,8 @@
+<?php
+function review() {
+    eval('1 + 1;');
+    $result = \unserialize('b:0;', ['allowed_classes' => false]);
+    shell_exec('codescan-example');
+    $output = `codescan-example`;
+    return $result;
+}

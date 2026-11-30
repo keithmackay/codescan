@@ -5,31 +5,55 @@ from __future__ import annotations
 import os
 import uuid
 from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TypeVar, cast
 
+from codescan.analyzers.application_layers import LayerClassification, classify_application_layers
 from codescan.analyzers.complexity import analyze_python_complexity
+from codescan.analyzers.data_layer import analyze_data_layer
 from codescan.analyzers.dependencies import (
     Dependency,
     discover_dependencies,
     is_supported_manifest,
 )
 from codescan.analyzers.developer_activity import analyze_developer_activity
+from codescan.analyzers.frontend_accessibility import analyze_frontend_accessibility
 from codescan.analyzers.git_history import analyze_git_history
 from codescan.analyzers.inventory import FileInventory, inventory_file
 from codescan.analyzers.license_files import analyze_license_files
+from codescan.analyzers.observability import analyze_observability_standards
 from codescan.analyzers.osv_scanner import Mode, OsvScanResult, run_osv_scanner
+from codescan.analyzers.package_licenses import (
+    DeclaredPackageLicense,
+    discover_declared_package_licenses,
+)
 from codescan.analyzers.process_artifacts import analyze_process_artifacts
 from codescan.analyzers.repository import analyze_repository
+from codescan.analyzers.security import analyze_python_security
 from codescan.analyzers.tests_docs import analyze_tests_docs
+from codescan.assessments import build_metric_assessments
 from codescan.discovery import IGNORED_DIRECTORIES, discover_files
 from codescan.identity_crypto import encrypt_identity_map
+from codescan.identity_mapping import IdentityMapping
+from codescan.languages.runner import (
+    SourceAnalysis,
+    analyze_language_bundle,
+    analyzer_statuses,
+)
 from codescan.models import AnalyzerState, AnalyzerStatus, Evidence, Finding, ScanScope
 from codescan.renderers.csv import render_inventory_csv
+from codescan.renderers.html import render_html_report
 from codescan.renderers.json import render_results
 from codescan.renderers.markdown import render_report
 
-OUTPUT_FILES = ("report.md", "files.csv", "results.json", "developer-identities.enc.json")
+OUTPUT_FILES = (
+    "report.html",
+    "report.md",
+    "files.csv",
+    "results.json",
+    "developer-identities.enc.json",
+)
 T = TypeVar("T")
 
 
@@ -83,9 +107,17 @@ def _atomic_write_artifacts(artifacts: dict[Path, tuple[str, bool]]) -> None:
 
 
 def collect_inventory(
-    root: Path, excludes: tuple[str, ...] = (), include_hidden: bool = False
+    root: Path,
+    excludes: tuple[str, ...] = (),
+    include_hidden: bool = False,
+    exclude_paths: tuple[Path, ...] = (),
 ) -> tuple[list[FileInventory], list[str]]:
-    files = discover_files(root, excludes=excludes, include_hidden=include_hidden)
+    files = discover_files(
+        root,
+        excludes=excludes,
+        include_hidden=include_hidden,
+        exclude_paths=exclude_paths,
+    )
     inventory: list[FileInventory] = []
     unreadable: list[str] = []
     resolved_root = root.resolve()
@@ -104,23 +136,75 @@ def write_scan(
     include_hidden: bool = False,
     force: bool = False,
     identity_seed: str | None = None,
-    vulnerability_mode: Mode | None = None,
+    vulnerability_mode: Mode | None = "online",
     osv_scanner: str = "osv-scanner",
-    include_package_licenses: bool = False,
+    include_package_licenses: bool = True,
+    git_since: str | None = None,
+    git_until: str | None = None,
+    identity_mapping: IdentityMapping | None = None,
+    identity_mapping_path: Path | None = None,
+    analysis_profile: str = "full",
 ) -> None:
     root = root.resolve(strict=True)
+    started_at = datetime.now(UTC)
     output.mkdir(parents=True, exist_ok=True)
+    output = output.resolve(strict=True)
     existing = [name for name in OUTPUT_FILES if (output / name).exists()]
     if existing and not force:
         raise FileExistsError(
             f"output already contains CodeScan artifacts: {', '.join(existing)} (use --force)"
         )
+    excluded_output_paths: tuple[Path, ...] = ()
+    output_scope_paths: tuple[str, ...] = ()
+    identity_mapping_file_excluded = False
+    try:
+        output.relative_to(root)
+    except ValueError:
+        pass
+    else:
+        excluded_output_paths = (
+            tuple(output / name for name in OUTPUT_FILES) if output == root else (output,)
+        )
+        output_scope_paths = (
+            OUTPUT_FILES if output == root else (output.relative_to(root).as_posix(),)
+        )
+    excluded_scan_paths = list(excluded_output_paths)
+    if identity_mapping_path is not None:
+        resolved_mapping_path = identity_mapping_path.resolve(strict=True)
+        try:
+            resolved_mapping_path.relative_to(root)
+        except ValueError:
+            pass
+        else:
+            excluded_scan_paths.append(resolved_mapping_path)
+            identity_mapping_file_excluded = True
+    analyzer_excluded_paths = tuple(excluded_scan_paths)
     inventory_result, inventory_error, inventory_failure = _run_isolated(
         "inventory",
-        lambda: collect_inventory(root, excludes=excludes, include_hidden=include_hidden),
+        lambda: collect_inventory(
+            root,
+            excludes=excludes,
+            include_hidden=include_hidden,
+            exclude_paths=analyzer_excluded_paths,
+        ),
         cast(tuple[list[FileInventory], list[str]], ([], [])),
     )
     items, unreadable_files = inventory_result
+    language_bundle, language_error, language_failure = _run_isolated(
+        "language_packs",
+        lambda: analyze_language_bundle(root, items),
+        cast(tuple[list[SourceAnalysis], list[Finding]], ([], [])),
+    )
+    language_results, language_findings = language_bundle
+    application_layers, layer_error, layer_failure = _run_isolated(
+        "application_layer_context",
+        lambda: classify_application_layers(items),
+        cast(
+            tuple[list[LayerClassification], AnalyzerState, str],
+            ([], "failed", "Analyzer failed."),
+        ),
+    )
+    layer_classifications, layer_status, layer_message = application_layers
     inventory_findings: list[Finding] = []
     if unreadable_files:
         inventory_findings.append(
@@ -138,42 +222,78 @@ def write_scan(
         )
     root_label = root.name or root.anchor
     repository_findings, repository_error, repository_failure = _run_isolated(
-        "repository_hygiene", lambda: analyze_repository(root), cast(list[Finding], [])
+        "repository_hygiene",
+        lambda: analyze_repository(root, excludes=excludes, exclude_paths=analyzer_excluded_paths),
+        cast(list[Finding], []),
     )
     complexity_result, complexity_error, complexity_failure = _run_isolated(
         "complexity",
-        lambda: analyze_python_complexity(root),
+        lambda: analyze_python_complexity(
+            root,
+            excludes=excludes,
+            exclude_paths=analyzer_excluded_paths,
+            include_hidden=include_hidden,
+        ),
         cast(tuple[list[Finding], AnalyzerState, str], ([], "failed", "Analyzer failed.")),
     )
     complexity_findings, complexity_status, complexity_message = complexity_result
+    security_result, security_error, security_failure = _run_isolated(
+        "source_security",
+        lambda: analyze_python_security(
+            root,
+            excludes=excludes,
+            exclude_paths=analyzer_excluded_paths,
+            include_hidden=include_hidden,
+        ),
+        cast(tuple[list[Finding], AnalyzerState, str], ([], "failed", "Analyzer failed.")),
+    )
+    security_findings, security_status, security_message = security_result
     license_findings, license_error, license_failure = _run_isolated(
-        "project_license_files", lambda: analyze_license_files(root), cast(list[Finding], [])
+        "project_license_files",
+        lambda: analyze_license_files(
+            root, excludes=excludes, exclude_paths=analyzer_excluded_paths
+        ),
+        cast(list[Finding], []),
     )
     tests_docs_result, tests_docs_error, tests_docs_failure = _run_isolated(
         "tests_docs_discovery",
-        lambda: analyze_tests_docs(root),
+        lambda: analyze_tests_docs(root, excludes=excludes, exclude_paths=analyzer_excluded_paths),
         cast(tuple[list[Finding], AnalyzerState], ([], "failed")),
     )
     tests_docs_findings, tests_docs_status = tests_docs_result
     git_result, git_error, git_failure = _run_isolated(
         "git_history",
-        lambda: analyze_git_history(root),
+        lambda: analyze_git_history(root, since=git_since, until=git_until),
         cast(tuple[list[Finding], AnalyzerState], ([], "partial")),
     )
     git_findings, git_status = git_result
     process_findings, process_error, process_failure = _run_isolated(
-        "process_artifacts", lambda: analyze_process_artifacts(root), cast(list[Finding], [])
+        "process_artifacts",
+        lambda: analyze_process_artifacts(
+            root, excludes=excludes, exclude_paths=analyzer_excluded_paths
+        ),
+        cast(list[Finding], []),
     )
     dependency_result, dependency_failure_status, dependency_failure = _run_isolated(
         "dependency_inventory",
         lambda: (
             cast(
                 tuple[list[Dependency], list[str]],
-                discover_dependencies(root, include_errors=True),
+                discover_dependencies(
+                    root,
+                    include_errors=True,
+                    excludes=excludes,
+                    exclude_paths=analyzer_excluded_paths,
+                ),
             ),
             sum(
                 is_supported_manifest(entry.path)
-                for entry in discover_files(root, include_hidden=True)
+                for entry in discover_files(
+                    root,
+                    excludes=excludes,
+                    include_hidden=True,
+                    exclude_paths=analyzer_excluded_paths,
+                )
             ),
         ),
         cast(tuple[tuple[list[Dependency], list[str]], int], (([], []), 0)),
@@ -195,12 +315,77 @@ def write_scan(
                 ],
             )
         )
+    declared_license_result, declared_license_error, declared_license_failure = _run_isolated(
+        "declared_package_licenses",
+        lambda: discover_declared_package_licenses(
+            root,
+            excludes=excludes,
+            exclude_paths=analyzer_excluded_paths,
+        ),
+        cast(tuple[list[DeclaredPackageLicense], list[str]], ([], [])),
+    )
+    declared_package_licenses, declared_license_errors = declared_license_result
+    if declared_license_errors:
+        process_findings.append(
+            Finding(
+                id="PACKAGE-LICENSE-PARSE-001",
+                category="licensing",
+                title="Some package license declarations could not be parsed",
+                summary=f"{len(declared_license_errors)} supported manifest(s) could not be parsed for license declarations.",
+                evidence=[
+                    Evidence(kind="manifest_license_parse_error", path=error.split(":", 1)[0])
+                    for error in declared_license_errors
+                ],
+                limitations=[
+                    "Dependency and license parsing are independent; package inventory may still contain usable records."
+                ],
+            )
+        )
+    observability_result, observability_error, observability_failure = _run_isolated(
+        "observability_standards",
+        lambda: analyze_observability_standards(
+            root,
+            dependencies,
+            excludes=excludes,
+            exclude_paths=analyzer_excluded_paths,
+        ),
+        cast(tuple[list[Finding], AnalyzerState, str], ([], "failed", "Analyzer failed.")),
+    )
+    observability_findings, observability_status, observability_message = observability_result
+    data_layer_result, data_layer_error, data_layer_failure = _run_isolated(
+        "data_layer",
+        lambda: analyze_data_layer(
+            root,
+            dependencies,
+            excludes=excludes,
+            exclude_paths=analyzer_excluded_paths,
+        ),
+        cast(tuple[list[Finding], AnalyzerState, str], ([], "failed", "Analyzer failed.")),
+    )
+    data_layer_findings, data_layer_status, data_layer_message = data_layer_result
+    accessibility_result, accessibility_error, accessibility_failure = _run_isolated(
+        "frontend_accessibility",
+        lambda: analyze_frontend_accessibility(
+            root,
+            dependencies,
+            excludes=excludes,
+            exclude_paths=analyzer_excluded_paths,
+        ),
+        cast(tuple[list[Finding], AnalyzerState, str], ([], "failed", "Analyzer failed.")),
+    )
+    accessibility_findings, accessibility_status, accessibility_message = accessibility_result
     developer_findings: list[Finding] = []
     identity_map: dict[str, dict[str, str | int]] = {}
     if identity_seed is not None:
         developer_result, developer_error, developer_failure = _run_isolated(
             "developer_activity",
-            lambda: analyze_developer_activity(root, identity_seed),
+            lambda: analyze_developer_activity(
+                root,
+                identity_seed,
+                since=git_since,
+                until=git_until,
+                identity_mapping=identity_mapping,
+            ),
             cast(
                 tuple[list[Finding], dict[str, dict[str, str | int]], AnalyzerState],
                 ([], {}, "partial"),
@@ -218,6 +403,7 @@ def write_scan(
                 executable=osv_scanner,
                 mode=vulnerability_mode,
                 include_licenses=include_package_licenses,
+                dependencies=dependencies,
             ),
             OsvScanResult("partial", vulnerability_mode, message="OSV analyzer failed."),
         )
@@ -233,6 +419,7 @@ def write_scan(
         failure
         for failure in (
             inventory_failure,
+            language_failure,
             repository_failure,
             complexity_failure,
             license_failure,
@@ -241,15 +428,26 @@ def write_scan(
             process_failure,
             developer_failure,
             dependency_failure,
+            declared_license_failure,
             vulnerability_failure,
+            security_failure,
+            layer_failure,
+            observability_failure,
+            data_layer_failure,
+            accessibility_failure,
         )
         if failure is not None
     ]
     findings = [
         *analyzer_failures,
         *inventory_findings,
+        *language_findings,
         *repository_findings,
         *complexity_findings,
+        *security_findings,
+        *observability_findings,
+        *data_layer_findings,
+        *accessibility_findings,
         *license_findings,
         *tests_docs_findings,
         *git_findings,
@@ -262,7 +460,7 @@ def write_scan(
         vulnerability_message = vulnerability_result.message
     else:
         freshness_detail = (
-            "cached database age is not exposed by OSV-Scanner."
+            "cached database age is not exposed by OSV-Scanner; advisory freshness is unknown."
             if vulnerability_result.mode == "offline"
             else "advisory modified timestamps are included when supplied."
         )
@@ -299,6 +497,47 @@ def write_scan(
             status=complexity_status,
             message=complexity_message,
         ),
+        layer_error
+        or AnalyzerStatus(
+            name="application_layer_context",
+            status=layer_status,
+            message=layer_message,
+        ),
+        security_error
+        or AnalyzerStatus(
+            name="source_security",
+            status=security_status,
+            message=security_message,
+        ),
+        observability_error
+        or AnalyzerStatus(
+            name="observability_standards",
+            status=observability_status,
+            message=observability_message,
+        ),
+        data_layer_error
+        or AnalyzerStatus(
+            name="data_layer",
+            status=data_layer_status,
+            message=data_layer_message,
+        ),
+        accessibility_error
+        or AnalyzerStatus(
+            name="frontend_accessibility",
+            status=accessibility_status,
+            message=accessibility_message,
+        ),
+        declared_license_error
+        or AnalyzerStatus(
+            name="declared_package_licenses",
+            status="partial" if declared_license_errors else "completed",
+            message=(
+                f"{len(declared_package_licenses)} declaration(s); "
+                f"{len(declared_license_errors)} parse error(s)."
+                if declared_license_errors
+                else f"{len(declared_package_licenses)} declaration(s) from supported manifests."
+            ),
+        ),
         dependency_failure_status
         or AnalyzerStatus(
             name="dependency_inventory",
@@ -314,27 +553,74 @@ def write_scan(
         vulnerability_error
         or AnalyzerStatus(
             name="vulnerability_lookup",
-            status=vulnerability_result.status,
+            status=(
+                "partial"
+                if vulnerability_mode == "offline" and vulnerability_result.status == "completed"
+                else vulnerability_result.status
+            ),
             message=vulnerability_message,
         ),
         AnalyzerStatus(
             name="package_license_lookup",
-            status=vulnerability_result.status if include_package_licenses else "skipped",
+            status=(
+                vulnerability_result.license_status
+                or (
+                    "partial"
+                    if vulnerability_result.license_message
+                    else vulnerability_result.status
+                )
+            )
+            if include_package_licenses
+            else "skipped",
             message=(
-                vulnerability_result.message
+                vulnerability_result.license_message
+                or vulnerability_result.message
                 or f"{len(vulnerability_result.licenses)} record(s) from deps.dev via OSV-Scanner."
                 if include_package_licenses
-                else "Requires --license-scan with online vulnerability mode."
+                else "Package-license lookup was omitted by the selected scan profile or flag."
             ),
         ),
     ]
     scan_scope = ScanScope(
+        analysis_profile=analysis_profile,
         include_hidden=include_hidden,
         exclude_patterns=excludes,
         default_ignored_directories=tuple(sorted(IGNORED_DIRECTORIES)),
         follow_symlinks=False,
+        history_since=git_since,
+        history_until=git_until,
+        excluded_output_paths=output_scope_paths,
+        identity_mapping_file_excluded=identity_mapping_file_excluded,
+    )
+    finished_at = datetime.now(UTC)
+    analyzers.extend(analyzer_statuses(language_results))
+    if language_error is not None:
+        analyzers.append(language_error)
+    metric_assessments = build_metric_assessments(
+        findings,
+        analyzers,
+        [item.advisory_id for item in vulnerability_result.vulnerabilities],
     )
     artifacts: dict[Path, tuple[str, bool]] = {
+        output / "report.html": (
+            render_html_report(
+                root_label,
+                items,
+                findings=findings,
+                dependencies=dependencies,
+                vulnerabilities=vulnerability_result.vulnerabilities,
+                analyzers=analyzers,
+                package_licenses=vulnerability_result.licenses,
+                declared_package_licenses=declared_package_licenses,
+                scope=scan_scope,
+                application_layers=layer_classifications,
+                started_at=started_at,
+                finished_at=finished_at,
+                metric_assessments=metric_assessments,
+                language_analysis=language_results,
+            ),
+            False,
+        ),
         output / "report.md": (
             render_report(
                 root_label,
@@ -344,7 +630,10 @@ def write_scan(
                 vulnerabilities=vulnerability_result.vulnerabilities,
                 analyzers=analyzers,
                 package_licenses=vulnerability_result.licenses,
+                declared_package_licenses=declared_package_licenses,
                 scope=scan_scope,
+                application_layers=layer_classifications,
+                language_analysis=language_results,
             ),
             False,
         ),
@@ -359,7 +648,13 @@ def write_scan(
                 dependencies=dependencies,
                 vulnerabilities=vulnerability_result.vulnerabilities,
                 package_licenses=vulnerability_result.licenses,
+                declared_package_licenses=declared_package_licenses,
                 scope=scan_scope,
+                started_at=started_at,
+                finished_at=finished_at,
+                application_layers=layer_classifications,
+                metric_assessments=metric_assessments,
+                language_analysis=language_results,
             ),
             False,
         ),

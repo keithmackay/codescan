@@ -16,10 +16,24 @@ PROCESS_FILENAMES = {
     "azure-pipelines.yaml",
     "jenkinsfile",
     ".gitlab-ci.yml",
+    "branch-protection.md",
+    "branch_protection.md",
+    "branch-policies.md",
+    "branch_policies.md",
+    "branching.md",
+    "makefile",
+    "tox.ini",
+    "pytest.ini",
+    "pom.xml",
+    "build.gradle",
+    "build.gradle.kts",
+    "gradlew",
+    "build.xml",
 }
 PROCESS_PATH_MARKERS = (
     ".github/workflows/",
     ".github/pull_request_template",
+    ".github/branch-protection",
     ".azure/pipelines/",
     ".circleci/",
     ".buildkite/",
@@ -27,9 +41,13 @@ PROCESS_PATH_MARKERS = (
 )
 
 
-def analyze_process_artifacts(root: Path) -> list[Finding]:
+def analyze_process_artifacts(
+    root: Path, excludes: tuple[str, ...] = (), exclude_paths: tuple[Path, ...] = ()
+) -> list[Finding]:
     evidence: list[Evidence] = []
-    for entry in discover_files(root, include_hidden=True):
+    for entry in discover_files(
+        root, excludes=excludes, include_hidden=True, exclude_paths=exclude_paths
+    ):
         relative = entry.relative_path.lower()
         filename = Path(relative).name
         if filename in PROCESS_FILENAMES or any(

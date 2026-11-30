@@ -1,0 +1,248 @@
+{
+  "schema_version": "1.0",
+  "bundle_id": "diligence",
+  "status": "proposal",
+  "description": "Non-executable proposal for optional repository analyzers. Candidate tools are not approved, pinned, or safe to run through CodeScan yet.",
+  "platforms": [
+    "linux/amd64",
+    "linux/arm64"
+  ],
+  "network_policy": {
+    "scan_default": "disabled",
+    "prepare_default": "registry-only",
+    "notes": "Candidate analyzer databases, rules, licensing, image provenance, and resource requirements need review. This manifest cannot be used to pull or run tools."
+  },
+  "tools": [
+    {
+      "tool_id": "scancode",
+      "status": "candidate",
+      "purpose": "Detect file-level license, copyright, package, and origin clues, including evidence not captured by dependency manifests.",
+      "project_url": "https://github.com/aboutcode-org/scancode-toolkit",
+      "applicability": {
+        "trigger_paths": ["**/*"],
+        "languages": ["all"],
+        "assets": ["source", "vendored-code", "license-notices"]
+      },
+      "version": "not-pinned",
+      "license_review": {
+        "software": "Apache-2.0",
+        "rules": ["ScanCode license rules; exact version and attribution review required"],
+        "data": ["CC-BY-4.0 license reference data; attribution required"],
+        "review_status": "review-required",
+        "notice_url": "https://github.com/aboutcode-org/scancode-toolkit/blob/develop/NOTICE"
+      },
+      "provenance": {
+        "source_repository": "https://github.com/aboutcode-org/scancode-toolkit",
+        "release_url": "https://github.com/aboutcode-org/scancode-toolkit/releases"
+      },
+      "network": {
+        "scan": "disabled",
+        "prepare_hosts": ["registry-1.docker.io", "github.com"],
+        "data_sent": [],
+        "reason": "Local file scanning; image preparation contacts the image registry and source release host."
+      },
+      "resources": {
+        "timeout_seconds": 3600,
+        "memory_mb": 4096,
+        "cpu_count": 2,
+        "pids": 256,
+        "max_output_bytes": 536870912
+      },
+      "output": {
+        "format": "json",
+        "adapter_id": "scancode-json-v1",
+        "source_excerpt_policy": "omit-from-shareable-output",
+        "raw_output_private_only": true
+      },
+      "limitations": [
+        "Candidate only; image digest, invocation, format version, and resource profile are not approved.",
+        "A detected license or copyright statement is review evidence, not a legal conclusion."
+      ]
+    },
+    {
+      "tool_id": "sonarqube-community-build",
+      "status": "candidate",
+      "purpose": "Optional deep analysis for maintainability, reliability, security-rule findings, duplication, and code measures.",
+      "project_url": "https://github.com/SonarSource/sonarqube",
+      "applicability": {
+        "trigger_paths": ["**/*"],
+        "languages": ["C#", "Java", "JavaScript", "TypeScript", "C/C++", "Go", "Python", "PHP", "Ruby", "SQL"],
+        "assets": ["source", "coverage-reports"]
+      },
+      "version": "not-pinned",
+      "license_review": {
+        "software": "LGPL-3.0 server/core; SSALv1 bundled analyzers (current license statement requires detailed review)",
+        "rules": ["Bundled analyzer terms require review; not approved for redistribution"],
+        "data": [],
+        "review_status": "review-required",
+        "notice_url": "https://www.sonarsource.com/license/"
+      },
+      "provenance": {
+        "source_repository": "https://github.com/SonarSource/sonarqube",
+        "release_url": "https://docs.sonarsource.com/sonarqube-community-build/server-installation/from-docker-image/installation-overview"
+      },
+      "network": {
+        "scan": "disabled",
+        "prepare_hosts": ["registry-1.docker.io"],
+        "data_sent": [],
+        "reason": "Separate local server/database bundle; scanner-to-server communication must remain on an isolated local network."
+      },
+      "resources": {
+        "timeout_seconds": 7200,
+        "memory_mb": 8192,
+        "cpu_count": 4,
+        "pids": 512,
+        "max_output_bytes": 536870912
+      },
+      "output": {
+        "format": "json",
+        "adapter_id": "sonarqube-api-json-v1",
+        "source_excerpt_policy": "omit-from-shareable-output",
+        "raw_output_private_only": true
+      },
+      "limitations": [
+        "Heavy service and database; not part of a lightweight default bundle.",
+        "Some language analysis may require compiled artifacts; target build execution is outside the static scan and must not be implicit.",
+        "Coverage reports must already exist; this analyzer does not generate target test coverage."
+      ]
+    },
+    {
+      "tool_id": "checkov",
+      "status": "candidate",
+      "purpose": "Analyze supported infrastructure-as-code and deployment configuration for security and configuration risks.",
+      "project_url": "https://github.com/bridgecrewio/checkov",
+      "applicability": {
+        "trigger_paths": ["**/*.tf", "**/*.tf.json", "**/*.yaml", "**/*.yml", "**/Dockerfile*", "**/Chart.yaml", "**/kustomization.yaml"],
+        "languages": [],
+        "assets": ["terraform", "opentofu", "kubernetes", "helm", "cloudformation", "dockerfile"]
+      },
+      "version": "not-pinned",
+      "license_review": {
+        "software": "Apache-2.0",
+        "rules": ["Checkov policy packs; exact version and provenance review required"],
+        "data": [],
+        "review_status": "review-required",
+        "notice_url": "https://github.com/bridgecrewio/checkov/blob/main/LICENSE"
+      },
+      "provenance": {
+        "source_repository": "https://github.com/bridgecrewio/checkov",
+        "release_url": "https://github.com/bridgecrewio/checkov/releases"
+      },
+      "network": {
+        "scan": "disabled",
+        "prepare_hosts": ["registry-1.docker.io"],
+        "data_sent": [],
+        "reason": "Local static configuration analysis; no remote policy or cloud context is approved in this proposal."
+      },
+      "resources": {
+        "timeout_seconds": 1800,
+        "memory_mb": 4096,
+        "cpu_count": 2,
+        "pids": 256,
+        "max_output_bytes": 268435456
+      },
+      "output": {
+        "format": "json",
+        "adapter_id": "checkov-json-v1",
+        "source_excerpt_policy": "omit-from-shareable-output",
+        "raw_output_private_only": true
+      },
+      "limitations": [
+        "Only formats and policy sets present in the validated adapter contract count toward coverage.",
+        "No finding does not establish cloud configuration or deployment safety."
+      ]
+    },
+    {
+      "tool_id": "trivy",
+      "status": "candidate",
+      "purpose": "Provide optional filesystem, IaC, container-image, vulnerability, license, secret, and misconfiguration evidence.",
+      "project_url": "https://github.com/aquasecurity/trivy",
+      "applicability": {
+        "trigger_paths": ["**/Dockerfile*", "**/*.tf", "**/*.yaml", "**/*.yml", "**/*lock*", "**/package-lock.json"],
+        "languages": [],
+        "assets": ["container-images", "infrastructure-as-code", "dependency-manifests", "filesystem"]
+      },
+      "version": "not-pinned",
+      "license_review": {
+        "software": "Apache-2.0",
+        "rules": ["Built-in checks; exact version and rule provenance review required"],
+        "data": ["Vulnerability and license data sources require separate provenance/freshness review"],
+        "review_status": "review-required",
+        "notice_url": "https://github.com/aquasecurity/trivy/blob/main/LICENSE"
+      },
+      "provenance": {
+        "source_repository": "https://github.com/aquasecurity/trivy",
+        "release_url": "https://github.com/aquasecurity/trivy/releases"
+      },
+      "network": {
+        "scan": "disabled",
+        "prepare_hosts": ["ghcr.io", "registry-1.docker.io"],
+        "data_sent": [],
+        "reason": "Database freshness and any update downloads must be handled in a separately declared prepare step. No host container socket is used for source scans."
+      },
+      "resources": {
+        "timeout_seconds": 3600,
+        "memory_mb": 4096,
+        "cpu_count": 2,
+        "pids": 256,
+        "max_output_bytes": 536870912
+      },
+      "output": {
+        "format": "json",
+        "adapter_id": "trivy-json-v1",
+        "source_excerpt_policy": "omit-from-shareable-output",
+        "raw_output_private_only": true
+      },
+      "limitations": [
+        "Overlaps the default OSV/deps.dev scan; results must remain separately attributed and must not inflate unique vulnerability counts.",
+        "Container-image analysis requires an explicitly supplied image/archive and separate scope; do not mount the host runtime socket."
+      ]
+    },
+    {
+      "tool_id": "semgrep-ce",
+      "status": "candidate",
+      "purpose": "Evaluate syntax-aware source security checks using a license-approved, pinned rule set.",
+      "project_url": "https://github.com/semgrep/semgrep",
+      "applicability": {
+        "trigger_paths": ["**/*"],
+        "languages": ["C#", "Java", "JavaScript", "TypeScript", "C/C++", "Go", "Python", "PHP", "Ruby"],
+        "assets": ["source"]
+      },
+      "version": "not-pinned",
+      "license_review": {
+        "software": "LGPL-2.1 engine",
+        "rules": ["Semgrep-maintained rules use Semgrep Rules License; do not include unless the use is reviewed and permitted", "Consider separately authored CodeScan rules"],
+        "data": [],
+        "review_status": "review-required",
+        "notice_url": "https://semgrep.dev/legal/rules-license/"
+      },
+      "provenance": {
+        "source_repository": "https://github.com/semgrep/semgrep",
+        "release_url": "https://github.com/semgrep/semgrep/releases"
+      },
+      "network": {
+        "scan": "disabled",
+        "prepare_hosts": ["ghcr.io", "registry-1.docker.io"],
+        "data_sent": [],
+        "reason": "Only local pinned rules are considered in this proposal; registry rule pulls and telemetry are not enabled."
+      },
+      "resources": {
+        "timeout_seconds": 1800,
+        "memory_mb": 4096,
+        "cpu_count": 2,
+        "pids": 256,
+        "max_output_bytes": 268435456
+      },
+      "output": {
+        "format": "sarif-2.1.0",
+        "adapter_id": "sarif-2-1-0-v1",
+        "source_excerpt_policy": "omit-from-shareable-output",
+        "raw_output_private_only": true
+      },
+      "limitations": [
+        "Candidate only; no rule pack is selected or licensed for use yet.",
+        "Language and rule coverage must be declared per rule set; a clean result is not comprehensive SAST coverage."
+      ]
+    }
+  ]
+}

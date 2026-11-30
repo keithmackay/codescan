@@ -1,0 +1,78 @@
+{
+  "cases": [
+    {
+      "name": "portable",
+      "kind": "portable",
+      "path": "portable.js",
+      "status": "completed",
+      "functions": [
+        {
+          "line": 1,
+          "end_line": 10,
+          "cyclomatic": 5,
+          "nesting": 3
+        }
+      ],
+      "security": []
+    },
+    {
+      "name": "security-positive",
+      "kind": "positive",
+      "path": "positive.js",
+      "status": "completed",
+      "functions": [],
+      "security": [
+        {
+          "rule_id": "SEC-JS-EVAL-001",
+          "line": 2
+        },
+        {
+          "rule_id": "SEC-JS-FUNCTION-001",
+          "line": 3
+        },
+        {
+          "rule_id": "SEC-JS-SHELL-001",
+          "line": 4
+        }
+      ]
+    },
+    {
+      "name": "literal-comment-safe-api",
+      "kind": "negative",
+      "path": "negative.js",
+      "status": "completed",
+      "functions": [
+        {
+          "line": 2,
+          "end_line": 8,
+          "cyclomatic": 1,
+          "nesting": 0
+        }
+      ],
+      "security": []
+    },
+    {
+      "name": "jsx-syntax",
+      "kind": "ambiguity",
+      "path": "ambiguity.jsx",
+      "status": "completed",
+      "functions": [
+        {
+          "line": 1,
+          "end_line": 1,
+          "cyclomatic": 2,
+          "nesting": 1
+        }
+      ],
+      "security": []
+    },
+    {
+      "name": "malformed",
+      "kind": "malformed",
+      "path": "malformed.js",
+      "status": "partial",
+      "functions": [],
+      "security": []
+    }
+  ]
+}

@@ -1,6 +1,6 @@
 # OSV-Scanner integration
 
-CodeScan integrates OSV-Scanner as an optional executable. This keeps vulnerability matching and ecosystem parsing in the OSV tool while CodeScan combines its findings with the project assessment. CodeScan keeps its lightweight local dependency inventory as separate evidence.
+CodeScan integrates OSV-Scanner as an executable for the standard diligence profile. This keeps vulnerability matching and ecosystem parsing in the OSV tool while CodeScan combines its findings with the project assessment. CodeScan keeps its lightweight local dependency inventory as separate evidence. The minimized profile disables OSV and deps.dev lookups.
 
 ## Install and select the tool
 
@@ -13,27 +13,30 @@ The recommended default source is an official upstream release. The named fork i
 
 ## Scan modes
 
-Vulnerability scanning is disabled unless the user selects a mode:
+The default scan performs online advisory and package-license lookup:
 
 ```shell
-# Uses an already downloaded local advisory database; no network traffic.
-codescan scan ./project --vulnerability-scan offline
-
-# Explicitly queries OSV.dev; CodeScan prints a notice before running.
-codescan scan ./project --vulnerability-scan online
+# Standard profile: online OSV.dev and deps.dev lookups.
+codescan scan ./project
 ```
 
-Offline mode does not download or update database files. It reports an incomplete analyzer status if the local database is unavailable. Online mode sends package names, versions, and ecosystems to OSV.dev. Package license lookup is a separate explicit feature:
+Online mode sends package names, versions, and ecosystems to OSV.dev. Package-license lookup uses OSV-Scanner's deps.dev integration and is enabled by default. `--minimal` disables both lookups and pseudonymous developer tracking. For offline advisory lookup, use `--vulnerability-scan offline --no-license-scan`; this reads an already downloaded local advisory database and makes no network requests. `--vulnerability-scan disabled` suppresses advisory matching, and `--no-license-scan` independently suppresses package-license metadata. Offline mode does not download or update database files and reports incomplete status if the local database is unavailable.
 
 ```shell
-codescan scan ./project --vulnerability-scan online --license-scan
+codescan scan ./project --no-license-scan
 ```
 
 It uses OSV-Scanner's license feature, whose data comes from deps.dev. CodeScan does not set an allowlist or make a legal-risk conclusion; it records returned SPDX identifiers and scanner-reported violations for review. Local detection of root-level LICENSE/COPYING/NOTICE files remains offline and only reports their presence. CodeScan never enables guided remediation. Review [OSV-Scanner's data and privacy documentation](https://google.github.io/osv-scanner/usage/) when upgrading the scanner.
 
+If OSV-Scanner's deps.dev gRPC lookup fails while advisory scanning succeeds, CodeScan tries deps.dev's HTTP batch endpoint as a fallback when `curl` is available. It queries exact resolved package versions and exact declared versions only; unresolved version ranges remain visible as incomplete coverage. The fallback uses deps.dev's v3alpha `versionbatch` API, which permits up to 5,000 requests per batch and paginates large responses; the API is experimental and may change. Reports identify the fallback source and mark coverage partial when any dependencies could not be queried. This repeats package coordinates/version metadata to deps.dev, but still does not send source files. See the [deps.dev API reference](https://docs.deps.dev/api/v3alpha/).
+
 ## Normalized evidence
 
-CodeScan stores scanner output in the existing `results.json` as normalized vulnerability records: advisory ID and aliases, package name, ecosystem, resolved version, fixed versions when the advisory provides them, severity when supplied, relative source path, and source tool. When license lookup is enabled, normalized package/license records are also stored. Markdown links each advisory to OSV.dev. Absolute paths from scanner output are converted to paths relative to the scan root; paths outside the root are reduced to their basename.
+CodeScan stores scanner output in the existing `results.json` as normalized vulnerability records: advisory ID and aliases, package name, ecosystem, resolved version, OSV affected range types/events, fixed versions when the advisory provides them, severity when supplied, advisory modified timestamp when supplied, relative source path, and source tool. Range events are preserved as evidence and are not interpreted by CodeScan. When license lookup is enabled, normalized package/license records are also stored. Markdown links each advisory to OSV.dev. Absolute paths from scanner output are converted to paths relative to the scan root; paths outside the root are reduced to their basename.
+
+CodeScan's `--exclude` patterns are applied to its local file-based analyzers, but are not translated to OSV-Scanner's version-dependent experimental exclusion flags. OSV-Scanner applies its own ignore rules while recursively searching the scan root. Review that scope before running the standard scan, especially because its default mode is online.
+
+Offline vulnerability data is managed by OSV-Scanner in its local cache. Its database age is not present in the JSON output consumed by CodeScan, and upstream cache paths vary by OSV-Scanner version and platform. CodeScan therefore marks otherwise successful offline results `partial` and states that freshness is unknown. CodeScan does not impose a max-age policy or cache online scan responses. See the [OSV-Scanner offline database documentation](https://github.com/google/osv-scanner/blob/main/docs/offline-mode.md) for upstream cache behavior.
 
 Scanner version, mode, result count, and partial/failed state appear in analyzer status. Exit code 1 is treated as a successful scan with findings; other nonzero result codes are partial and any parsed findings remain available. Missing executable and missing offline database are never reported as “no vulnerabilities.”
 

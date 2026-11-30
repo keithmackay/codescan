@@ -8,6 +8,8 @@ from fnmatch import fnmatchcase
 from functools import cache
 from pathlib import Path
 
+from codescan.languages.registry import PACK_IDS, manifest
+
 IGNORED_DIRECTORIES = {
     ".git",
     ".hg",
@@ -50,6 +52,14 @@ LANGUAGE_EXTENSIONS = {
     ".rb": "Ruby",
     ".sql": "SQL",
 }
+# Reviewed pack manifests are the single source of language-pack extension rules.
+LANGUAGE_EXTENSIONS.update(
+    {
+        extension: manifest(key)["name"]
+        for key in PACK_IDS
+        for extension in manifest(key)["extensions"]
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -86,14 +96,30 @@ def _matches_exclude(relative_path: str, pattern: str) -> bool:
     return match(0, 0)
 
 
+def is_excluded_path(relative_path: str, patterns: tuple[str, ...]) -> bool:
+    """Return whether a normalized relative path matches an exclude pattern."""
+    return any(_matches_exclude(relative_path, pattern) for pattern in patterns if pattern)
+
+
 def detect_language(filename: str | Path) -> str:
     return LANGUAGE_EXTENSIONS.get(Path(filename).suffix.lower(), "unknown")
 
 
 def discover_files(
-    root: Path, excludes: tuple[str, ...] = (), include_hidden: bool = False
+    root: Path,
+    excludes: tuple[str, ...] = (),
+    include_hidden: bool = False,
+    exclude_paths: tuple[Path, ...] = (),
 ) -> list[DiscoveredFile]:
     root = root.resolve(strict=True)
+    excluded_relative_paths: set[str] = set()
+    for excluded_path in exclude_paths:
+        try:
+            excluded_relative_paths.add(
+                excluded_path.resolve(strict=False).relative_to(root).as_posix()
+            )
+        except ValueError:
+            continue
     found: list[DiscoveredFile] = []
     normalized_excludes = tuple(pattern for pattern in excludes if pattern)
     for current, directories, filenames in os.walk(root, topdown=True, followlinks=False):
@@ -102,15 +128,25 @@ def discover_files(
         directories[:] = sorted(
             name
             for name in directories
-            if name not in IGNORED_DIRECTORIES
-            and not name.endswith(".egg-info")
-            and (include_hidden or not name.startswith("."))
-            and not (current_path / name).is_symlink()
-            and not any(
-                _matches_exclude(
-                    name if current_relative == "." else f"{current_relative}/{name}", pattern
+            if (
+                name not in IGNORED_DIRECTORIES
+                and not name.endswith(".egg-info")
+                and (include_hidden or not name.startswith("."))
+                and not (current_path / name).is_symlink()
+                and not any(
+                    _matches_exclude(
+                        name if current_relative == "." else f"{current_relative}/{name}",
+                        pattern,
+                    )
+                    for pattern in normalized_excludes
                 )
-                for pattern in normalized_excludes
+                and not any(
+                    excluded == (name if current_relative == "." else f"{current_relative}/{name}")
+                    or excluded.startswith(
+                        (name if current_relative == "." else f"{current_relative}/{name}") + "/"
+                    )
+                    for excluded in excluded_relative_paths
+                )
             )
         )
         for filename in sorted(filenames):
@@ -118,7 +154,12 @@ def discover_files(
             relative = path.relative_to(root).as_posix()
             if not include_hidden and any(part.startswith(".") for part in Path(relative).parts):
                 continue
-            if any(_matches_exclude(relative, pattern) for pattern in normalized_excludes):
+            if is_excluded_path(relative, normalized_excludes):
+                continue
+            if any(
+                relative == excluded or relative.startswith(excluded + "/")
+                for excluded in excluded_relative_paths
+            ):
                 continue
             if path.is_symlink() or not path.is_file():
                 continue

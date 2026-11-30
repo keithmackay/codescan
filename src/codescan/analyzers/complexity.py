@@ -86,10 +86,15 @@ def _function_nodes(tree: ast.AST) -> list[ast.FunctionDef | ast.AsyncFunctionDe
 
 def analyze_python_complexity(
     root: Path,
+    excludes: tuple[str, ...] = (),
+    exclude_paths: tuple[Path, ...] = (),
+    include_hidden: bool = True,
 ) -> tuple[list[Finding], AnalyzerState, str]:
     source_files = [
         entry
-        for entry in discover_files(root, include_hidden=True)
+        for entry in discover_files(
+            root, excludes=excludes, include_hidden=include_hidden, exclude_paths=exclude_paths
+        )
         if entry.path.suffix.lower() == ".py"
     ]
     if not source_files:

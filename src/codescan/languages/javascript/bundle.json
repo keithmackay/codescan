@@ -1,0 +1,69 @@
+{
+  "bundle_version": "1.0",
+  "id": "javascript",
+  "name": "JavaScript",
+  "extensions": [
+    ".js",
+    ".jsx",
+    ".mjs",
+    ".cjs"
+  ],
+  "detection": "filename_extension",
+  "ambiguity": "Extension selects grammar; unsupported or error-recovered syntax is partial, never guessed. See README.md.",
+  "runtime_scope": "Syntax accepted by the pinned grammar; no runtime or compiler compatibility certification.",
+  "parser": {
+    "name": "Tree-sitter JavaScript",
+    "distribution": "tree-sitter-javascript",
+    "version": "0.25.0",
+    "license": "MIT"
+  },
+  "metric_profile": "syntax-decisions-v1",
+  "metrics": [
+    {
+      "id": "complexity.functions.count",
+      "status": "supported",
+      "implementation": "codescan.languages.javascript.complexity"
+    },
+    {
+      "id": "complexity.cyclomatic.syntax",
+      "status": "supported",
+      "implementation": "codescan.languages.javascript.complexity"
+    },
+    {
+      "id": "complexity.function.physical_lines",
+      "status": "supported",
+      "implementation": "codescan.languages.javascript.complexity"
+    },
+    {
+      "id": "complexity.nesting.syntax",
+      "status": "supported",
+      "implementation": "codescan.languages.javascript.complexity"
+    },
+    {
+      "id": "security.code.candidates",
+      "status": "supported",
+      "implementation": "codescan.languages.javascript.security"
+    }
+  ],
+  "unsupported_metrics": [
+    "security.taint_flow",
+    "complexity.control_flow_graph",
+    "coverage.runtime",
+    "observability.runtime"
+  ],
+  "resource_limits": {
+    "max_file_bytes": 2097152,
+    "parser_timeout_seconds": 2
+  },
+  "privacy": {
+    "reads_source": true,
+    "emits_source": false,
+    "executes_target": false,
+    "network": false
+  },
+  "fixtures": "tests/fixtures/languages/javascript/conformance.json",
+  "references": [
+    "https://github.com/tree-sitter/tree-sitter-javascript"
+  ],
+  "provenance": "CodeScan-authored implementations and synthetic fixtures; upstream grammar separately attributed."
+}

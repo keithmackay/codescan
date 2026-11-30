@@ -1,0 +1,126 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:codescan:schema:metric-assessment:1.0",
+  "title": "CodeScan metric assessment v1",
+  "description": "A bounded, evidence-linked assessment of one metric. This schema deliberately has no numeric score field.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "contract_version",
+    "metric_id",
+    "status",
+    "confidence",
+    "coverage",
+    "evidence_refs",
+    "limitations"
+  ],
+  "properties": {
+    "contract_version": {
+      "const": "1.0"
+    },
+    "metric_id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*$"
+    },
+    "status": {
+      "enum": [
+        "positive_evidence",
+        "mixed_evidence",
+        "attention_candidate",
+        "insufficient_evidence",
+        "not_assessed",
+        "not_applicable"
+      ]
+    },
+    "confidence": {
+      "enum": ["high", "medium", "low", "unknown"]
+    },
+    "coverage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status"],
+      "properties": {
+        "status": {
+          "enum": ["complete", "partial", "unknown", "not_applicable"]
+        },
+        "numerator": {
+          "type": ["integer", "null"],
+          "minimum": 0
+        },
+        "denominator": {
+          "type": ["integer", "null"],
+          "minimum": 0
+        },
+        "unit": {
+          "type": ["string", "null"],
+          "minLength": 1
+        },
+        "scope": {
+          "type": ["string", "null"],
+          "minLength": 1
+        },
+        "reason": {
+          "type": ["string", "null"]
+        }
+      }
+    },
+    "evidence_refs": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "uniqueItems": true
+    },
+    "limitations": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "interpretation": {
+      "type": ["string", "null"]
+    },
+    "recommendation": {
+      "type": ["string", "null"],
+      "description": "Optional analyst inference; must not be represented as an analyzer fact."
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "status": { "const": "not_assessed" }
+        },
+        "required": ["status"]
+      },
+      "then": {
+        "properties": {
+          "coverage": {
+            "properties": {
+              "status": { "enum": ["unknown", "not_applicable"] }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "status": { "const": "not_applicable" }
+        },
+        "required": ["status"]
+      },
+      "then": {
+        "properties": {
+          "coverage": {
+            "properties": {
+              "status": { "const": "not_applicable" }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

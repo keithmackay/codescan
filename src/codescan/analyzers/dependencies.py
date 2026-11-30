@@ -54,8 +54,15 @@ def _json_object(path: Path) -> dict[str, Any]:
 def _package_lock(path: Path, relative: str) -> list[Dependency]:
     data = _json_object(path)
     packages = data.get("packages", {})
+    legacy_dependencies = data.get("dependencies")
+    if not isinstance(packages, dict):
+        raise TypeError("package-lock packages must be an object")
+    if legacy_dependencies is not None and not isinstance(legacy_dependencies, dict):
+        raise TypeError("package-lock dependencies must be an object")
+    if "packages" not in data and legacy_dependencies is None:
+        raise TypeError("package-lock has no supported package section")
     found = []
-    for lock_path, entry in packages.items() if isinstance(packages, dict) else []:
+    for lock_path, entry in packages.items():
         if (
             not lock_path
             or not isinstance(entry, dict)
@@ -69,7 +76,7 @@ def _package_lock(path: Path, relative: str) -> list[Dependency]:
         if name:
             found.append(Dependency("npm", name, entry["version"], relative))
     if not found:
-        pending = [data.get("dependencies")]
+        pending = [legacy_dependencies]
         while pending:
             dependencies = pending.pop()
             if not isinstance(dependencies, dict):
@@ -147,11 +154,13 @@ def _toml(path: Path, relative: str) -> list[Dependency]:
 
 def _composer_lock(path: Path, relative: str) -> list[Dependency]:
     data = _json_object(path)
+    if "packages" not in data and "packages-dev" not in data:
+        raise TypeError("composer lock has no package sections")
     found = []
     for section in ("packages", "packages-dev"):
         packages = data.get(section, [])
         if not isinstance(packages, list):
-            continue
+            raise TypeError(f"composer lock {section} must be an array")
         for package in packages:
             if not isinstance(package, dict):
                 continue
@@ -166,7 +175,7 @@ def _nuget_packages_lock(path: Path, relative: str) -> list[Dependency]:
     found: list[Dependency] = []
     frameworks = data.get("dependencies", {})
     if not isinstance(frameworks, dict):
-        return found
+        raise TypeError("NuGet lock dependencies must be an object")
     for packages in frameworks.values():
         if not isinstance(packages, dict):
             continue
@@ -247,17 +256,24 @@ def _canonical_package_name(ecosystem: str, name: str) -> str:
 
 
 def discover_dependencies(
-    root: Path, include_errors: bool = False
+    root: Path,
+    include_errors: bool = False,
+    excludes: tuple[str, ...] = (),
+    exclude_paths: tuple[Path, ...] = (),
 ) -> list[Dependency] | tuple[list[Dependency], list[str]]:
     dependencies: set[Dependency] = set()
     errors: list[str] = []
-    for entry in discover_files(root, include_hidden=True):
+    for entry in discover_files(
+        root, excludes=excludes, include_hidden=True, exclude_paths=exclude_paths
+    ):
         parser_entry = PARSERS.get(Path(entry.relative_path).name.lower())
         if not is_supported_manifest(entry.path):
             continue
         parser: Callable[[Path, str], list[Dependency]]
         if entry.path.suffix.lower() == ".csproj":
-            parser = lambda path, relative: _xml_dependencies(path, relative, "nuget")
+
+            def parser(path: Path, relative: str) -> list[Dependency]:
+                return _xml_dependencies(path, relative, "nuget")
         else:
             assert parser_entry is not None
             _, parser = parser_entry

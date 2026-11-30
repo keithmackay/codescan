@@ -1,0 +1,11 @@
+<?php
+function safeExample($payload, $object) {
+    // eval is a word in this comment, not a construct.
+    $text = 'unserialize example only';
+    $callable = unserialize(...);
+    $object->unserialize($payload);
+    Adapter::shell_exec($payload);
+    Vendor\unserialize($payload);
+    $decoder = 'unserialize';
+    return json_decode($payload, true);
+}

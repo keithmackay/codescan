@@ -22,6 +22,7 @@ ruff check .
 ruff format --check .
 mypy src
 pytest
+python -m codescan languages validate
 ```
 
 Tests should cover public behavior and metric boundaries. Keep ordinary tests offline and use small synthetic fixtures. Write a failing test before implementation, then run the focused test and the full suite before committing.

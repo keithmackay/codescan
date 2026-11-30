@@ -4,10 +4,14 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 import subprocess
+from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Literal
+
+from codescan.analyzers.dependencies import Dependency
 
 Mode = Literal["offline", "online"]
 ScanStatus = Literal["completed", "partial", "skipped"]
@@ -21,6 +25,7 @@ class Vulnerability:
     ecosystem: str
     version: str
     fixed_versions: list[str]
+    affected_ranges: list[str]
     source_path: str | None
     summary: str | None
     severity: str | None
@@ -39,6 +44,8 @@ class OsvScanResult:
     vulnerabilities: list[Vulnerability] = field(default_factory=list)
     message: str | None = None
     licenses: list[PackageLicense] = field(default_factory=list)
+    license_message: str | None = None
+    license_status: ScanStatus | None = None
 
 
 @dataclass(frozen=True)
@@ -50,9 +57,212 @@ class PackageLicense:
     violations: list[str]
     source_path: str | None
     source: str = "deps.dev via OSV-Scanner"
+    confidence: str = "registry metadata"
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
+
+
+_DEPS_DEV_SYSTEMS = {
+    "cargo": "CARGO",
+    "go": "GO",
+    "gomod": "GO",
+    "maven": "MAVEN",
+    "npm": "NPM",
+    "nuget": "NUGET",
+    "pypi": "PYPI",
+    "rubygems": "RUBYGEMS",
+}
+_EXACT_VERSION = re.compile(r"(?:v)?\d+(?:\.\d+){0,3}(?:[-+][0-9A-Za-z.-]+)?\Z")
+
+
+def _deps_dev_http_batch_fallback(
+    dependencies: Sequence[Dependency],
+    *,
+    timeout_seconds: int = 120,
+) -> tuple[list[PackageLicense], ScanStatus, str]:
+    """Use deps.dev's HTTP batch API if OSV-Scanner's gRPC license lookup fails."""
+    curl = shutil.which("curl")
+    if curl is None:
+        return (
+            [],
+            "partial",
+            "deps.dev gRPC license lookup failed and the HTTP fallback requires curl, which was not found.",
+        )
+
+    candidates: dict[tuple[str, str, str], Dependency] = {}
+    unresolved_count = 0
+    for dependency in dependencies:
+        system = _DEPS_DEV_SYSTEMS.get(dependency.ecosystem.casefold())
+        if system is None:
+            unresolved_count += 1
+            continue
+        if dependency.version_kind != "resolved" and not _EXACT_VERSION.fullmatch(
+            dependency.version
+        ):
+            unresolved_count += 1
+            continue
+        key = (system, dependency.name, dependency.version)
+        candidates.setdefault(key, dependency)
+
+    if not candidates:
+        return (
+            [],
+            "partial",
+            "deps.dev gRPC license lookup failed and no exact supported dependency versions were available for HTTP fallback.",
+        )
+
+    request_items = [
+        {"versionKey": {"system": system, "name": name, "version": version}}
+        for system, name, version in candidates
+    ]
+    records: dict[tuple[str, str, str], PackageLicense] = {}
+    api_error: str | None = None
+    request_chunks = [
+        request_items[index : index + 5000] for index in range(0, len(request_items), 5000)
+    ]
+    for request_chunk in request_chunks:
+        page_token: str | None = None
+        seen_tokens: set[str] = set()
+        for _ in range(100):
+            request_body: dict[str, Any] = {"requests": request_chunk}
+            if page_token:
+                request_body["pageToken"] = page_token
+            command = [
+                curl,
+                "--silent",
+                "--show-error",
+                "--fail-with-body",
+                "--retry",
+                "2",
+                "--retry-all-errors",
+                "--max-time",
+                str(timeout_seconds),
+                "-w",
+                "\\n%{http_code}",
+                "-H",
+                "Content-Type: application/json",
+                "--data-binary",
+                "@-",
+                "https://api.deps.dev/v3alpha/versionbatch",
+            ]
+            try:
+                result = subprocess.run(
+                    command,
+                    input=json.dumps(request_body),
+                    capture_output=True,
+                    text=True,
+                    timeout=timeout_seconds * 2,
+                    check=False,
+                )
+            except (OSError, subprocess.TimeoutExpired):
+                api_error = "deps.dev HTTP batch fallback could not complete its request."
+                break
+            raw, _, status_code = result.stdout.rpartition("\n")
+            if result.returncode != 0 or status_code != "200":
+                api_error = (
+                    f"deps.dev HTTP batch fallback returned HTTP {status_code or 'unknown'}."
+                )
+                break
+            try:
+                response = json.loads(raw)
+            except json.JSONDecodeError:
+                api_error = "deps.dev HTTP batch fallback returned unusable JSON."
+                break
+            if not isinstance(response, dict):
+                api_error = "deps.dev HTTP batch fallback returned an unexpected response shape."
+                break
+            for entry in response.get("responses", []):
+                if not isinstance(entry, dict):
+                    continue
+                request_info = entry.get("request")
+                if not isinstance(request_info, dict):
+                    continue
+                request_key = request_info.get("versionKey", {})
+                if not isinstance(request_key, dict):
+                    continue
+                system = request_key.get("system")
+                package_name = request_key.get("name")
+                package_version = request_key.get("version")
+                if not all(
+                    isinstance(value, str) for value in (system, package_name, package_version)
+                ):
+                    continue
+                response_key = (str(system), str(package_name), str(package_version))
+                matched_dependency = candidates.get(response_key)
+                version_info = entry.get("version", {})
+                if (
+                    matched_dependency is None
+                    or not isinstance(version_info, dict)
+                    or not isinstance(version_info.get("versionKey"), dict)
+                ):
+                    continue
+                returned_key = version_info["versionKey"]
+                if (
+                    returned_key.get("system"),
+                    returned_key.get("name"),
+                    returned_key.get("version"),
+                ) != response_key:
+                    # Never attribute a different package/version's license to the
+                    # dependency echoed by the batch request.
+                    continue
+                values = version_info.get("licenses", [])
+                licenses = sorted(
+                    {value for value in values if isinstance(value, str)}
+                    if isinstance(values, list)
+                    else set()
+                )
+                records[response_key] = PackageLicense(
+                    package=matched_dependency.name,
+                    ecosystem=matched_dependency.ecosystem,
+                    version=matched_dependency.version,
+                    licenses=licenses,
+                    violations=[],
+                    source_path=matched_dependency.source_path,
+                    source="deps.dev v3alpha HTTP batch via CodeScan",
+                    confidence=(
+                        "registry metadata" if licenses else "no license identifier returned"
+                    ),
+                )
+            next_token = response.get("nextPageToken")
+            if not isinstance(next_token, str) or not next_token:
+                page_token = None
+                break
+            if next_token in seen_tokens:
+                api_error = "deps.dev HTTP batch fallback repeated a pagination token."
+                break
+            seen_tokens.add(next_token)
+            page_token = next_token
+        else:
+            api_error = "deps.dev HTTP batch fallback exceeded its pagination limit."
+        if api_error:
+            break
+
+    missing_count = len(candidates) - len(records)
+    identifiers_count = sum(bool(record.licenses) for record in records.values())
+    no_identifier_count = len(records) - identifiers_count
+    status: ScanStatus = (
+        "completed"
+        if not api_error and not unresolved_count and not missing_count and not no_identifier_count
+        else "partial"
+    )
+    source_note = (
+        f"Used deps.dev v3alpha HTTP batch fallback after OSV-Scanner's gRPC lookup; "
+        f"{identifiers_count:,}/{len(candidates):,} exact package versions returned license identifiers, "
+        f"{no_identifier_count:,} returned no identifier, {unresolved_count:,} dependency record(s) "
+        "had no exact supported version, and "
+        f"{missing_count:,} exact version response(s) were missing."
+    )
+    if api_error:
+        source_note += f" {api_error}"
+    return (
+        sorted(
+            records.values(),
+            key=lambda item: (item.ecosystem.casefold(), item.package.casefold(), item.version),
+        ),
+        status,
+        source_note,
+    )
 
 
 def _relative_source(source_path: Any, root: Path) -> str | None:
@@ -80,6 +290,35 @@ def _fixed_versions(vulnerability: dict[str, Any]) -> list[str]:
                 if isinstance(event, dict) and isinstance(event.get("fixed"), str):
                     fixed.add(event["fixed"])
     return sorted(fixed)
+
+
+def _affected_ranges(vulnerability: dict[str, Any]) -> list[str]:
+    """Preserve OSV range type and events without interpreting version semantics."""
+    ranges: set[str] = set()
+    for affected in vulnerability.get("affected", []):
+        if not isinstance(affected, dict):
+            continue
+        for version_range in affected.get("ranges", []):
+            if not isinstance(version_range, dict):
+                continue
+            range_type = version_range.get("type")
+            events = version_range.get("events", [])
+            if not isinstance(range_type, str) or not isinstance(events, list):
+                continue
+            event_descriptions: list[str] = []
+            for event in events:
+                if not isinstance(event, dict):
+                    continue
+                parts = [
+                    f"{key}={event[key]}"
+                    for key in ("introduced", "fixed", "last_affected", "limit")
+                    if isinstance(event.get(key), str)
+                ]
+                if parts:
+                    event_descriptions.append(", ".join(parts))
+            if event_descriptions:
+                ranges.add(f"{range_type}: " + "; ".join(event_descriptions))
+    return sorted(ranges)
 
 
 def normalize_osv_results(payload: dict[str, Any], root: Path) -> list[Vulnerability]:
@@ -131,6 +370,7 @@ def normalize_osv_results(payload: dict[str, Any], root: Path) -> list[Vulnerabi
                     ecosystem=ecosystem,
                     version=version,
                     fixed_versions=_fixed_versions(vulnerability),
+                    affected_ranges=_affected_ranges(vulnerability),
                     source_path=source_path,
                     summary=vulnerability.get("summary")
                     if isinstance(vulnerability.get("summary"), str)
@@ -211,6 +451,7 @@ def run_osv_scanner(
     mode: Mode = "offline",
     timeout_seconds: int = 120,
     include_licenses: bool = False,
+    dependencies: Sequence[Dependency] = (),
 ) -> OsvScanResult:
     """Run OSV-Scanner without remediation, returning sanitized result state."""
     if mode not in {"offline", "online"}:
@@ -229,12 +470,22 @@ def run_osv_scanner(
     except (OSError, subprocess.TimeoutExpired):
         return OsvScanResult("partial", mode, message="Could not determine OSV-Scanner version.")
 
-    command = [executable]
-    if mode == "offline":
-        command.append("--offline")
-    if include_licenses:
-        command.append("--licenses")
-    command.extend(["scan", "source", "-r", str(root.resolve()), "--format", "json"])
+    version_match = re.match(r"(\d+)\.", scanner_version or "")
+    major_version = int(version_match.group(1)) if version_match else 1
+    if major_version >= 2:
+        command = [executable, "scan", "source"]
+        if mode == "offline":
+            command.extend(["--offline", "--offline-vulnerabilities"])
+        if include_licenses:
+            command.extend(["--licenses", "--all-packages"])
+        command.extend(["-r", str(root.resolve()), "--format", "json"])
+    else:
+        command = [executable]
+        if mode == "offline":
+            command.append("--offline")
+        if include_licenses:
+            command.append("--licenses")
+        command.extend(["scan", "source", "-r", str(root.resolve()), "--format", "json"])
     try:
         result = subprocess.run(
             command,
@@ -269,6 +520,19 @@ def run_osv_scanner(
             scanner_version,
             message=f"OSV-Scanner returned unusable output (exit {result.returncode}).",
         )
+    license_message = None
+    license_status: ScanStatus | None = None
+    if include_licenses:
+        for line in result.stderr.splitlines():
+            lowered = line.casefold()
+            if ("license" in lowered or "deps.dev" in lowered) and any(
+                marker in lowered
+                for marker in ("error", "failed", "unavailable", "timed out", "timeout")
+            ):
+                licenses, license_status, license_message = _deps_dev_http_batch_fallback(
+                    dependencies
+                )
+                break
     if result.returncode not in {0, 1}:
         return OsvScanResult(
             "partial",
@@ -277,5 +541,15 @@ def run_osv_scanner(
             vulnerabilities,
             f"OSV-Scanner returned exit {result.returncode}; results may be incomplete.",
             licenses,
+            license_message,
+            license_status,
         )
-    return OsvScanResult("completed", mode, scanner_version, vulnerabilities, licenses=licenses)
+    return OsvScanResult(
+        "completed",
+        mode,
+        scanner_version,
+        vulnerabilities,
+        licenses=licenses,
+        license_message=license_message,
+        license_status=license_status,
+    )

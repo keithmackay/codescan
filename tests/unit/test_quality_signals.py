@@ -22,6 +22,37 @@ def test_repository_secret_filename_finding_never_contains_contents(tmp_path):
     assert all("secret-value" not in item.summary for item in findings)
 
 
+def test_repository_does_not_flag_env_example_template(tmp_path):
+    (tmp_path / ".env.example").write_text("API_TOKEN=placeholder\n", encoding="utf-8")
+
+    findings = analyze_repository(tmp_path)
+
+    assert not any(item.id == "REPO-SECRETFILE-001" for item in findings)
+
+
+def test_repository_reports_root_layout_configs_and_generated_directory_hints(tmp_path):
+    (tmp_path / "src").mkdir()
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "node_modules").mkdir()
+    (tmp_path / "pyproject.toml").write_text("[project]\nname='fixture'\n", encoding="utf-8")
+
+    findings = analyze_repository(tmp_path)
+
+    by_id = {finding.id: finding for finding in findings}
+    assert by_id["REPO-ROOT-LAYOUT-001"].evidence[0].path == "src"
+    assert by_id["REPO-CONFIG-001"].evidence[0].path == "pyproject.toml"
+    assert by_id["REPO-GENERATED-DIR-001"].evidence[0].path == "node_modules"
+    assert all(finding.severity is None for finding in findings)
+
+
+def test_repository_layout_absence_is_not_a_negative_finding(tmp_path):
+    findings = analyze_repository(tmp_path)
+
+    assert not any(
+        "layout" in finding.id or "organization" in finding.category for finding in findings
+    )
+
+
 def test_tests_docs_discovery_distinguishes_tests_from_measured_coverage(tmp_path):
     tests = tmp_path / "tests"
     tests.mkdir()

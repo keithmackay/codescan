@@ -15,6 +15,23 @@ def test_reads_pinned_requirements_and_ignores_comments(tmp_path):
     assert dependencies[0].ecosystem == "pypi"
 
 
+def test_requirement_ranges_are_preserved_without_resolution(tmp_path):
+    (tmp_path / "requirements.txt").write_text(
+        "alpha!=1.0\nbeta~=2.4\ngamma<=3.0; python_version < '3.12'\n"
+        "unbounded\nnot-a-requirement @ https://example.invalid/archive.whl\n",
+        encoding="utf-8",
+    )
+
+    dependencies = discover_dependencies(tmp_path)
+
+    assert {(item.name, item.version) for item in dependencies} == {
+        ("alpha", "!=1.0"),
+        ("beta", "~=2.4"),
+        ("gamma", "<=3.0"),
+    }
+    assert all(item.version_kind == "declared" for item in dependencies)
+
+
 def test_reads_package_lock_resolved_versions(tmp_path):
     content = {
         "name": "sample",
@@ -52,6 +69,35 @@ def test_malformed_manifest_is_reported_without_aborting_other_manifests(tmp_pat
     assert [item.name for item in dependencies] == ["idna"]
     assert len(errors) == 1
     assert "package-lock.json" in errors[0]
+
+
+def test_malformed_manifest_shapes_are_partial_not_empty_successes(tmp_path):
+    (tmp_path / "package-lock.json").write_text('{"packages":[]}', encoding="utf-8")
+    (tmp_path / "packages.lock.json").write_text('{"dependencies":[]}', encoding="utf-8")
+    (tmp_path / "composer.lock").write_text('{"packages":"not-an-array"}', encoding="utf-8")
+
+    dependencies, errors = discover_dependencies(tmp_path, include_errors=True)
+
+    assert dependencies == []
+    assert len(errors) == 3
+    assert {error.split(":", 1)[0] for error in errors} == {
+        "package-lock.json",
+        "packages.lock.json",
+        "composer.lock",
+    }
+
+
+def test_duplicate_package_coordinates_merge_all_source_paths(tmp_path):
+    (tmp_path / "requirements.txt").write_text("Requests==2.0.0\n", encoding="utf-8")
+    (tmp_path / "pyproject.toml").write_text(
+        '[project]\ndependencies = ["requests==2.0.0"]\n', encoding="utf-8"
+    )
+
+    dependencies = discover_dependencies(tmp_path)
+
+    assert len(dependencies) == 1
+    assert dependencies[0].source_paths == ("pyproject.toml", "requirements.txt")
+    assert dependencies[0].name == "Requests"
 
 
 def test_dependency_paths_are_relative_and_no_package_manager_is_run(tmp_path):

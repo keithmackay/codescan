@@ -1,0 +1,66 @@
+{
+  "bundle_version": "1.0",
+  "id": "csharp",
+  "name": "C#",
+  "extensions": [
+    ".cs"
+  ],
+  "detection": "filename_extension",
+  "ambiguity": "Extension selects grammar; unsupported or error-recovered syntax is partial, never guessed. See README.md.",
+  "runtime_scope": "Syntax accepted by the pinned grammar; no runtime or compiler compatibility certification.",
+  "parser": {
+    "name": "Tree-sitter C#",
+    "distribution": "tree-sitter-c-sharp",
+    "version": "0.23.1",
+    "license": "MIT"
+  },
+  "metric_profile": "syntax-decisions-v1",
+  "metrics": [
+    {
+      "id": "complexity.functions.count",
+      "status": "supported",
+      "implementation": "codescan.languages.csharp.complexity"
+    },
+    {
+      "id": "complexity.cyclomatic.syntax",
+      "status": "supported",
+      "implementation": "codescan.languages.csharp.complexity"
+    },
+    {
+      "id": "complexity.function.physical_lines",
+      "status": "supported",
+      "implementation": "codescan.languages.csharp.complexity"
+    },
+    {
+      "id": "complexity.nesting.syntax",
+      "status": "supported",
+      "implementation": "codescan.languages.csharp.complexity"
+    },
+    {
+      "id": "security.code.candidates",
+      "status": "supported",
+      "implementation": "codescan.languages.csharp.security"
+    }
+  ],
+  "unsupported_metrics": [
+    "security.taint_flow",
+    "complexity.control_flow_graph",
+    "coverage.runtime",
+    "observability.runtime"
+  ],
+  "resource_limits": {
+    "max_file_bytes": 2097152,
+    "parser_timeout_seconds": 2
+  },
+  "privacy": {
+    "reads_source": true,
+    "emits_source": false,
+    "executes_target": false,
+    "network": false
+  },
+  "fixtures": "tests/fixtures/languages/csharp/conformance.json",
+  "references": [
+    "https://github.com/tree-sitter/tree-sitter-c-sharp"
+  ],
+  "provenance": "CodeScan-authored implementations and synthetic fixtures; upstream grammar separately attributed."
+}
