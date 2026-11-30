@@ -1,3 +1,5 @@
+import json
+import re
 from datetime import UTC, datetime
 from html.parser import HTMLParser
 
@@ -14,6 +16,11 @@ from codescan.models import (
     ScanScope,
 )
 from codescan.renderers.html import render_html_report
+
+
+def _static_html(report):
+    # The full evidence payload deliberately retains entries beyond preview limits.
+    return re.sub(r"<script\b[^>]*>.*?</script>", "", report, flags=re.DOTALL | re.IGNORECASE)
 
 
 def test_html_report_renders_taxonomy_evidence_and_offline_links():
@@ -37,22 +44,29 @@ def test_html_report_renders_taxonomy_evidence_and_offline_links():
     assert report.startswith("<!doctype html>")
     assert '<html lang="en">' in report
     assert "Security &amp; privacy" in report
-    assert "Evidence available · not scored" in report
+    assert "Linked observations" in report
     assert "Source security review candidate" in report
     assert "src/example.py" in report
     assert 'href="files.csv"' in report
     assert 'href="results.json"' in report
-    assert "Investor risk brief" in report
-    assert "Overall risk rating:</strong> Not assigned" in report
-    assert "Evidence to prioritize in diligence" in report
+    assert "What needs attention" in report
+    assert "What to do next" in report
+    assert "Must fix" in report
+    assert "does not assign numeric scores" not in report
+    assert "no combined overall score" in report
+    assert "Diligence context for technical reviewers" in report
+    assert '<details class="technical-evidence"' in report
     assert "Confirm shipped components, license obligations, and exceptions" in report
     assert "inventory alone does not establish infringement or exposure" in report
     assert "Browse all 15 assessment dimensions" in report
     assert 'class="investor-table"' in report
     assert 'data-label="What to confirm"' in report
     assert ".investor-table td::before{content:attr(data-label)" in report
-    assert "<script" not in report
-    assert "https://" not in report
+    assert 'id="codescan-evidence-data"' in report
+    assert 'id="codescan-evidence-controller"' in report
+    assert "<script src=" not in report
+    assert "<script" not in _static_html(report)
+    assert 'href="#evidence-explorer"' in report
 
 
 def test_html_report_escapes_project_controlled_values_and_keeps_evidence_expandable():
@@ -202,24 +216,24 @@ def test_html_report_shows_actionable_assessment_and_coverage_details():
 
 def test_html_report_distinguishes_unassessed_clean_and_partially_skipped_groups():
     cases = (
-        ([], "Not assessed by current analyzers"),
+        ([], "Requires additional assessment"),
         (
             [AnalyzerStatus("source_security", "completed", "0 candidates")],
-            "No linked records · not scored",
+            "No matching observations in this scope",
         ),
         (
             [
                 AnalyzerStatus("source_security", "completed", "0 candidates"),
                 AnalyzerStatus("vulnerability_lookup", "skipped", "OSV-Scanner unavailable."),
             ],
-            "Some checks skipped · not scored",
+            "Some checks skipped · see reasons",
         ),
         (
             [
                 AnalyzerStatus("source_security", "skipped", "Disabled."),
                 AnalyzerStatus("vulnerability_lookup", "skipped", "Disabled."),
             ],
-            "Not assessed this run · not scored",
+            "Check skipped · see reason",
         ),
     )
 
@@ -250,8 +264,9 @@ def test_html_report_normalizes_controls_and_marks_clipped_text():
 
     assert "Before\ufffdafter" in report
     assert "\x85" not in report
-    assert "[truncated; see results.json]" in report
-    assert "TAIL_SENTINEL" not in report
+    assert "[truncated; browse full evidence below]" in report
+    assert "TAIL_SENTINEL" not in _static_html(report)
+    assert "TAIL_SENTINEL" in report  # Full evidence remains available in the browser.
 
 
 def test_html_report_bounds_dependency_rows_and_links_json_overflow():
@@ -263,7 +278,8 @@ def test_html_report_bounds_dependency_rows_and_links_json_overflow():
 
     assert "<td>package-099</td>" in report
     assert "<td>package-100</td>" not in report
-    assert '1 additional record(s) are in <a href="results.json">results.json</a>.' in report
+    assert '1 additional record(s) are in <a href="#evidence-explorer"' in report
+    assert 'data-explorer-section="dependencies"' in report
 
 
 def test_html_report_bounds_finding_advisory_and_license_evidence():
@@ -321,15 +337,67 @@ def test_html_report_bounds_finding_advisory_and_license_evidence():
         package_licenses=package_licenses,
     )
 
+    complete_report = report
+    report = _static_html(report)
+    assert "evidence-100.txt" in complete_report
     assert "evidence-099.txt" in report
     assert "evidence-100.txt" not in report
     assert "1 additional evidence record(s) are available in" in report
     assert "CVE-2026-0099" in report
     assert "CVE-2026-0100" not in report
-    assert "1 additional record(s) are in" in report
+    assert "Showing 100 of 101 matches" in report
     assert "declared-099" in report
     assert "declared-100" not in report
     assert "1 additional manifest license record(s) are in" in report
     assert "registry-099" in report
     assert "registry-100" not in report
     assert "1 additional registry license record(s) are in" in report
+
+
+def test_critical_cve_links_and_all_evidence_are_available_in_report():
+    advisory = Vulnerability(
+        advisory_id="GHSA-abcd-2345-6789",
+        aliases=["CVE-2026-12345", "cve-2026-45678", 'CVE-2026-1234" onclick=evil'],
+        package="affected-package",
+        ecosystem="npm",
+        version="1.0.0",
+        fixed_versions=["1.0.1"],
+        affected_ranges=["introduced=0, fixed=1.0.1"],
+        source_path="package-lock.json",
+        summary="Unsafe dependency behavior & a maintainer-described remedy.",
+        severity="CRITICAL",
+    )
+    report = render_html_report("project", [], vulnerabilities=[advisory])
+    static = _static_html(report)
+    assert 'href="https://nvd.nist.gov/vuln/detail/CVE-2026-12345"' in static
+    assert 'href="https://nvd.nist.gov/vuln/detail/CVE-2026-45678"' in static
+    assert 'target="_blank" rel="noopener noreferrer"' in static
+    assert "Unsafe dependency behavior &amp; a maintainer-described remedy." in static
+    assert 'data-explorer-severity="critical"' in static
+    assert 'href="https://nvd.nist.gov/vuln/detail/CVE-2026-1234&quot;' not in static
+    data = re.search(
+        r'<script[^>]+id="codescan-evidence-data"[^>]*>(.*?)</script>', report, re.DOTALL
+    )
+    assert data
+    payload = json.loads(data.group(1))
+    assert payload["vulnerabilities"][0]["cve_ids"] == ["CVE-2026-12345", "CVE-2026-45678"]
+    assert payload["vulnerabilities"][0]["affected_ranges"] == ["introduced=0, fixed=1.0.1"]
+
+
+def test_critical_matches_are_not_hidden_by_a_large_low_severity_preview():
+    from dataclasses import replace
+
+    low = Vulnerability("CVE-2026-1000", [], "aaa-low", "npm", "1", [], [], None, None, "low")
+    critical = replace(
+        low, advisory_id="CVE-2026-99999", package="zzz-critical", severity="Critical"
+    )
+    report = render_html_report(
+        "project",
+        [],
+        vulnerabilities=[replace(low, package=f"aaa-{i}") for i in range(105)] + [critical],
+    )
+    static = _static_html(report)
+    assert 'href="https://nvd.nist.gov/vuln/detail/CVE-2026-99999"' in static
+    preview = static.split('id="known-vulnerability-results"')[1]
+    assert preview.index("zzz-critical") < preview.index("aaa-0")
+    assert "Browse all 106 advisory matches" in preview

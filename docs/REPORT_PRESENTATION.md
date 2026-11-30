@@ -1,107 +1,120 @@
 # CodeScan report presentation
 
-## Purpose
+## Purpose and priority scale
 
-CodeScan is a free, locally run tool that helps an analyst understand the evidenced quality, complexity, risks, and challenges in a codebase. Its primary handoff report will be an HTML document that is readable offline and makes it easy to move from an at-a-glance assessment to the method and underlying evidence.
+CodeScan's primary reader artifact is a self-contained offline HTML report. A reader should quickly understand the evidenced problems, what to fix first, and what improvement would look like, then open the supporting detail. It supports diligence judgment without inferring production outcomes, financial impact or a blended company/codebase score.
 
-The report is designed first for a private-equity investor who is financially fluent and moderately technical, and needs a concise view of codebase risk rather than a raw analyzer dump. It supports expert review. It does not replace diligence judgment, claim that static evidence proves runtime outcomes, or collapse unrelated dimensions into a single overall risk score. The evidence taxonomy and guarded 0–4 metric rubric are defined in [`REPORT_SCORING.md`](REPORT_SCORING.md). Competitive report patterns and constraints are recorded in [`research/COMPETITIVE_REPORTING_REVIEW.md`](research/COMPETITIVE_REPORTING_REVIEW.md).
+The user-authorized scale is **1 red Must fix; 2 orange Strongly recommend fixing; 3 yellow Fix opportunistically; 4 light green Improve for best practice; 5 dark green Best practice**. Lower numbers mean more urgent action. Each metric has its own criteria and coverage boundary in [the priority rubric](PRIORITY_RUBRIC.md); unknown, context-only and not-applicable evidence remains ungraded. This replaces the earlier proposed 0–4/0–100 display and initial report-wide score-free policy. Legacy evidence assessments remain score-free under their separate v1 contract. See [scoring policy](REPORT_SCORING.md) and [the assessment contracts](METRIC_ASSESSMENT_CONTRACT.md).
 
 ## Reader flow
 
-### 1. Investor risk brief
+### 1. What needs attention
 
-Start with a concise view of the codebase footprint, scope, major evidence-backed exposures, and incomplete checks. Use a short table to connect each risk area to what the scan observed and what a deal team should confirm. Prioritize:
+The opening should fit a compact overview on a desktop screen and reflow into readable mobile rows. Give the project footprint and scan scope briefly, followed by grade counts and a plain-language table of priority 1–3 metrics. Each row answers:
 
-- known security advisories with source severity and affected package context;
-- repository-level secret-file-name candidates, clearly identified as filename heuristics and linked to evidence; never say a secret value was found unless a separate analyzer verified that claim;
-- license, version-age, and dependency-management evidence, without making legal conclusions;
-- maintainability and complexity review candidates;
-- architecture, data-layer, operational, and growth-readiness evidence;
-- contributor concentration, engineering activity, and delivery/test/process evidence; and
-- scope or analyzer gaps that weaken confidence in an otherwise empty result.
+- What is the problem, and how urgent is it?
+- What did CodeScan observe within the assessed scope?
+- What should the team do next?
+- Where can the reader see examples and the improvement target?
 
-Use plain language and clarify whether a signal is an external advisory, an analyzer review candidate, descriptive evidence, or an unassessed area. The summary states that no total risk grade or deal-price recommendation is produced. No dollars, remediation time, loss exposure, or payback may be inferred from code volume or candidate counts. An analyst can add a separate, attributed scenario with assumptions and uncertainty.
+Sort actionable metrics by priority. Use the exact grade number and label alongside color. Explain selected source patterns as review candidates and external advisories as advisory matches; neither establishes exploitability. Keep information gaps visibly separate from observed problems. If a lookup was skipped or unavailable, show that state rather than zero. Partial results retain an incomplete-coverage explanation.
 
-Show vulnerability counts only with their lookup state. When the advisory lookup is skipped or was not recorded, show an unassessed marker such as an em dash, not a zero; for partial/failed lookup, label any counts as incomplete. Apply the same rule to source-analysis candidate counts when the relevant analyzer was skipped. A zero after a completed check means no records matched within that check's scope, not proof of no exposure.
+Grades 4–5, missing evidence/context and the full technical taxonomy start collapsed. Raw findings, analyzer status and method tables also start collapsed so they do not displace the action overview. Do not fill the opening with repeated “Not assessed” or “Evidence available, Not scored” rows.
 
-The technical dimension index stays collapsed until requested. A concise prioritized view comes first; full metric definitions and evidence follow beneath it. For each signal card or row, include:
+### 2. Metric drilldown
 
-- the metric name and the question it addresses;
-- the assessment status and visual indicator;
-- the measured value or evidence count, when available;
-- the reason for the status in plain language directly in the summary, with method detail behind the link;
-- an action-oriented improvement opportunity when evidence supports one; and
-- a link to the metric explanation and evidence.
+Every assessed metric links to an addressable detail section with:
 
-Show both positive evidence and improvement opportunities. Render optional recommendations with an explicit recommendation label, separate from analyzer evidence. The current narrow rule candidates carry review suggestions that emphasize confirmation and context before remediation. Do not describe a missing signal as a defect. Do not use a blended company or codebase score.
+- a plain-language explanation of the observed condition and why it matters;
+- its grade, or the evidence needed to assess it;
+- a concrete next action and conditional improvement target;
+- up to ten relative paths, numeric measurements or package examples;
+- the five metric-specific grade criteria, where the metric supports grading; and
+- evidence references, method, confidence, coverage and limitations behind optional detail.
 
-Detailed metric cards remain under the full assessment taxonomy (for example Reliability & Resilience, Security & Privacy, Maintainability & Changeability, Performance Efficiency, Flexibility/Scalability, Accessibility & Usability, and Delivery Governance & Collaboration). Show a numerical rating only when an approved metric contract defines its interpretation and evidence coverage. The current report uses no overall grade; severity labels are preserved only when supplied by an analyzer. Evidence-state counts are not scores.
+A target states what a better measured position requires; it does not promise an improvement before the work and a rerun verify it. “Best practice” applies only to the metric's stated scope. File/LOC/query/resource counts may remain context without an inherent better/worse grade. No remediation costs, timelines, loss exposure or deal-price implications are inferred.
 
-### 2. Target and scan profile
+Modern source-quality priorities use project-origin files, with generated/vendor exclusions stated. Raw language measurements still include those files and their parser/coverage outcomes. Dependency advisory and license exposure remain in scope for third-party packages.
 
-Provide a raw, descriptive view of what CodeScan observed: languages and LOC, repository shape, dependencies, tests and coverage artifacts, documentation, process files, history scope, analyzers run or skipped, and detected architecture/data-layer/observability signals. Keep description distinct from interpretation.
+Examples may contain paths, line numbers, numeric measurements and package coordinates, never source snippets, matched commands, secret values or raw developer identities. Link to stable finding/analyzer/advisory evidence and include return navigation to the overview. Examples are a bounded review aid; normalized JSON retains the full existing evidence records.
 
-### 3. Risk-area details and evidence
+### 3. Scope, context and technical evidence
 
-Give every reported metric or finding a detail page or clearly navigable section containing:
+Keep the descriptive project view available: languages/LOC, dependencies, test/documentation artifacts, supported coverage reports, repository structure, selected history, analyzer outcomes and application-layer clues. Separate observed facts from inferred recommendations. Per-artifact coverage is not project-wide test coverage without a matching source population.
 
-- what the metric means and why it matters;
-- the exact measurement or detection rule, including threshold and unit where applicable;
-- the status and the evidence that led to it;
-- the applicable file, time, language, and coverage denominators, units, and scope when known;
-- confidence in the evidence interpretation (not product quality), unsupported/unknown behavior, caveats, and analyzer status; and
-- one-click drilldowns to the raw evidence entry and source location when available.
+The complete taxonomy and evidence remain available beneath the primary action flow. Preserve direct internal links to findings, metrics, analyzers and scope. A reader should reach an explanation and complete matching records without searching or parsing JSON manually. Raw JSON is an expert alternative, not the only way to finish an investigation.
 
-Finding details provide a route back to their assessment dimension as well as to the report summary, every dimension has a return link to the dimension cards, and ungrouped evidence has a route back to its section. Metric evidence references to findings and analyzer status resolve to their HTML detail targets; missing analyzer status remains explicit text. An analyst should be able to follow a summary status to its explanation and then to the evidence without searching the JSON manually. Project-description dependency, advisory, and license counts link to their evidence groups; application-layer counts link to per-file classifications in the normalized JSON.
+## Complete evidence without parsing JSON
 
-## Assessment vocabulary
+The user authorized this extension on 2026-11-30. The HTML embeds the complete normalized scan result and adds a bundled JavaScript evidence browser; the existing priority overview and native details remain readable with JavaScript disabled. This supersedes the initial preference for native-only interactions where complete-data browsing needs progressive enhancement. No remote script, font, analytics or automatic advisory fetch is permitted.
 
-Use metric-specific, non-blended statuses. The report includes a collapsed in-page glossary for assessment and coverage labels so readers can interpret the handoff without consulting source documentation. The initial vocabulary is:
+Readers should be able to answer these questions from the report:
 
-| Status | Meaning |
-|---|---|
-| `positive_evidence` | Available evidence supports a stated strength or established practice under this metric's rule. |
-| `mixed_evidence` | Evidence supports both positive and improvement signals, or coverage is uneven. |
-| `attention_candidate` | A specific, traceable condition merits human review or an improvement action. This is not automatically a confirmed defect or risk. |
-| `insufficient_evidence` | Inputs or coverage are inadequate for an assessment. |
-| `not_assessed` | No supported analyzer/rule evaluated this metric. |
-| `not_applicable` | The metric is demonstrably irrelevant to the repository scope, with the reason recorded. |
+- **What matched?** Show the affected package and version, valid CVE IDs with NVD overview links, primary advisory ID and supplied description. Include critical matches first. If the source supplies no CVE, say so and offer its supported advisory page instead of inventing an ID.
+- **Where is it?** Keep source manifest/file and line information beside the evidence. For callable metrics, expose function-level measurements rather than making the reader infer them from file totals.
+- **What should change?** Keep the next action beside the observed condition. Preserve published fixed versions and affected ranges, distinguish them from a compatibility recommendation, and retain a clear action when no fix version is supplied.
+- **What else needs review?** A bounded example list must link to all matching records inside the report. For missing licenses, start with unidentified versions; for complex functions, start with project-origin functions exceeding the relevant threshold.
+- **How complete is this view?** Show matching/total counts, current filters, pagination and a clear empty state. Filters change the view, not the stored evidence. Preserve scan/analyzer status and limitations.
 
-Summary cards distinguish evidence available, no linked records after completed checks, partial or skipped checks, and dimensions with no current analyzer. A zero linked-record count is explicitly not an absence-of-risk conclusion. These states remain separate from numeric scoring.
+Friendly views cover priorities, advisories, package licenses, findings, source files, function measurements, source security signals, inventory, dependencies and analyzer statuses. Search applies to record fields; relevant filters include advisory/finding severity, result status, language, source origin, source-check family, function review threshold, license identification and metric priority. Readers can choose 25, 50 or 100 rows per page. Record details and lazily expanded nested structures must expose complete values and collections, with raw JSON secondary.
 
-Each status needs a metric-specific rule and evidence. A heuristic finding, absent artifact, unsupported language, parse failure, and zero measured value must remain distinct. If the current analyzer only emits descriptive evidence, present it descriptively without assigning a quality status. Metric-level numeric grades and group summaries follow [`REPORT_SCORING.md`](REPORT_SCORING.md); no overall grade is permitted.
+The collapsed “Load a different saved scan” disclosure keeps optional import controls out of the primary record-browsing flow. Its “Load a saved CodeScan results.json” picker reads a local CodeScan result into the evidence browser without upload or new analysis. Reject files above 100 MiB or with an invalid/unsupported result shape without replacing the current data. Identify an imported project's label/scan prominently and explain that the static overview still belongs to the original embedded report. “Restore this report’s evidence” restores the embedded dataset. Following an evidence link from the static overview also restores its original report data before applying filters, so imported records cannot be mistaken for that metric’s evidence. File import does not silently regrade the report or mix separate scans.
 
-Color may reinforce a status but must never be its only signal. Pair color with text, icon/shape, and accessible contrast. Do not use red/green alone to imply severity or quality.
+Use text rendering for data, safely escaped inert JSON for the embedded payload and canonical validated links for CVE/advisory navigation. A malicious value such as `</script>` must remain data. External overview links contact their destination only when opened. Because the HTML contains full normalized evidence, collapsed views are not redaction; see [privacy and sharing](PRIVACY.md).
 
-## Interaction and visual design
+Additional proposals remain for discussion in [the usability backlog](REPORT_USABILITY_BACKLOG.md); they are not implied delivered by this revision.
 
-- Keep the summary compact and scannable; place secondary method and evidence detail behind native expandable sections or links.
-- Use semantic headings, landmarks, lists, tables with headers, keyboard-visible focus, and responsive layouts.
-- Include a table of contents with links to metric details, scan scope, the scoring guide, and a clear route back to the summary.
-- Keep the complete metric taxonomy behind a native disclosure so it does not crowd out the investor summary; retain direct links into its detailed evidence sections.
-- Use native `<details>`/`<summary>` for optional evidence expansion unless usability review supports a stronger accessible pattern.
-- Render finding records as collapsed native disclosures with a compact ID/category/title summary. Keep the full finding text, evidence, limitations, and return links inside the expanded detail so large scans remain scannable while retaining a keyboard-operable path to each item.
-- Avoid dashboards that require hover, dense charts with unexplained scales, or large undifferentiated evidence dumps.
-- Preserve stable metric/finding IDs so the HTML report can be reconciled with `results.json`.
+## Status and coverage vocabulary
 
-## Output and implementation constraints
+Priority is separate from analyzer execution (`completed`, `partial`, `skipped`, `failed`) and from the legacy six evidence states (`positive_evidence`, `mixed_evidence`, `attention_candidate`, `insufficient_evidence`, `not_assessed`, `not_applicable`). Legacy statuses are not mapped mechanically to grade numbers.
 
-- `report.html` becomes the primary reader-facing artifact. Keep `results.json` as the normalized evidence contract, `files.csv` for inventory analysis, and `report.md` as a lightweight text alternative.
-- Render from the same scan result model; do not rescan files or invent a second interpretation in the HTML renderer.
-- Make the HTML self-contained and usable offline. Bundle its CSS; do not load remote scripts, fonts, analytics, or other resources. Prefer no JavaScript; native anchors and disclosure elements provide the initial interactions.
-- Escape all repository-controlled text and attribute values. Render source paths and evidence as text, never as trusted HTML. Do not embed raw source excerpts or secret values.
-- Bound long reader-facing text and evidence tables, clearly indicate clipping, and link to the complete normalized JSON rather than silently dropping details.
-- Keep the standalone public-URL assessment's output/schema separate unless a later design explicitly establishes a shared presentation contract.
+An ungraded product/analysis metric uses a neutral “Needs evidence” state and explains the gap. Context records describe their values without a quality grade. Missing support, parse failures, unavailable inputs and N/A remain distinguishable; they are not red failures or favorable zeros. A completed narrow check with no matching records is a scoped result, not evidence that the entire system is safe.
 
-## Validation criteria
+A completed discovery or registry lookup may establish a visibility gap that its named rubric can prioritize, such as no conventional CI/docs or missing license identifiers. Explain that the next step is to confirm or publish evidence. This does not assert that a runtime capability is absent, that a license is unlawful or that a product defect is confirmed. An unavailable or unrun analyzer remains ungraded.
 
-- Every summary card links to a detail and evidence location; every assessment explains its source, method, scope, and limits.
-- Summary values reconcile with `results.json` and `files.csv`; unsupported/unknown analyzers are visible and never colored as failures.
-- Synthetic examples cover positive evidence, mixed evidence, attention candidates, no evidence, unsupported analyzers, partial coverage, parse failure, and malicious HTML text.
-- Manual review confirms useful scan-to-evidence navigation, readable density, responsive layout, keyboard operation, and screen-reader structure.
-- The HTML has no external network dependencies, never emits secrets or unapproved developer identities, and safely renders hostile project strings.
+## Interaction, accessibility and safety
 
-## Initial manual browser review
+- Use semantic headings, landmarks, headed tables, visible keyboard focus and responsive layouts. Pair color with the exact priority number and reader label; preserve readable contrast. Grade 2 uses bright orange `#fb923c` with dark `#431407` text, following the user's request to distinguish it clearly from red.
+- Keep grade 1–3 actions visible and use native `<details>`/`<summary>` for optional strengths, context, rubric and evidence. Each disclosure has a meaningful summary.
+- Provide a summary link, stable metric/finding IDs and return navigation. Avoid hover-only explanations and unexplained charts.
+- Render from the same scan result as Markdown/CSV/JSON without rescanning or creating a second grading interpretation in the renderer.
+- Bundle CSS and evidence-browser JavaScript; retain native anchors/disclosures for the static overview. The report loads no remote scripts, fonts, analytics or other resources and works offline. Deliberately opened CVE/advisory links are external navigation, separate from loading the report.
+- Escape repository-controlled text and attributes, normalize unsafe display characters and cap static summary text/lists with direct navigation to complete matching records. Existing static limits are 2,000 characters per dynamic text value and 100 rows per evidence table; priority examples are bounded separately at ten. The full evidence browser uses pagination and lazy nested-detail expansion to retain access to complete values safely.
+- Keep the standalone public-URL assessment's output/schema separate. Its future runtime measurements do not silently broaden local repository claims.
+
+## Validation and remaining acceptance
+
+Summary grades, values and evidence must reconcile with normalized JSON; file/LOC context must reconcile with CSV. Regression coverage includes five-grade boundaries, missing/partial/N/A/context states, malformed files, project/generated/vendor origins, hostile text, bounded examples, direct navigation and independent contract compatibility.
+
+Current-artifact browser review must confirm readable density, responsive layout, keyboard use, valid internal links, no external resource dependencies and safe escaped output. Complete-evidence checks must exercise search/filter counts, every page of a collection, full nested values, local-file loading, rejected imports, return to embedded data, malformed/hostile input and valid CVE/advisory links. Verify that loading the report and using the browser cause no background network requests. Automated accessibility checks support review; manual screen-reader validation remains a separate open acceptance gate. Historical checks below do not imply that a changed report has passed current review.
+
+## Priority-report baseline verification — 2026-11-30
+
+The P1–P4 Ainstein baseline is `../codescan-output/ainstein-2026-11-30-priorities-final/report.html`, reopened through the native open command and headed Chromium at `http://127.0.0.1:56499/report.html`. The scan contains 830 files, 143,733 nonblank physical LOC and 619 source-analysis records: all 588 project-origin files complete, while 31 generated records retain one oversized partial result. SQL and Dockerfile each complete 1/1. License identifiers cover 698/701 package versions, with three metadata gaps still explicit.
+
+All sixteen priority records reconcile across HTML, Markdown and JSON: two red, one orange, five yellow, two light green, two dark green and four ungraded, including two descriptive contexts. Fourteen metric rubrics contain seventy criteria. Independent Draft 2020-12 validation passes for every record. The final automated suite passes 795 tests, Ruff lint/format for 256 files, strict mypy for 139 source files and all 23 packs/134 conformance fixtures.
+
+Chromium review at 1365 × 900 and 390 × 844 CSS px found no horizontal overflow. On desktop, all eight problem rows end at 837.86 px. The report has one H1 and main landmark, unique IDs and resolving fragment links. Disclosures begin closed; Space toggles the focused disclosure and keyboard focus has a visible 3 px outline. The console has no errors/warnings and the report makes no external requests.
+
+Axe-core 4.14.1, using WCAG 2.0/2.1/2.2 A/AA and best-practice tags, reports zero violations and zero incomplete checks at both sizes (36 passing rules). Expanding the first metric on mobile also yields zero issues. This is automated/browser evidence for this artifact; manual screen-reader review, broader platform/release checks and full SQL procedural/HANA/Sybase coverage remain open independently.
+
+## Complete-evidence revision verification — 2026-11-30
+
+P5–P7 are delivered, including the final phone-layout polish and repeated verification. JSON retains source advisory fields and adds CVE IDs/overviews/status plus a canonical advisory link; critical-first HTML/Markdown details preserve affected versions, descriptions, fixes and source manifests. The complete evidence browser has friendly tables, search/filters, pagination, full nested records, secondary raw JSON and safe local import/restore controls.
+
+Independent runtime review reconciles 153 complicated project functions, five project source-pattern candidates, three unidentified package licenses and ten critical CVEs. Six malformed/oversized imports preserve the current view; hostile valid input remains inert text and cannot supply arbitrary clickable URLs. Fixture pagination reaches all sixty rows, nested expansion reaches all eighty evidence items, and raw JSON retains the complete imported result. Overview/generic evidence shortcuts restore the original dataset and clear the imported filename. A delayed file read cannot override an explicit restore.
+
+The final Ainstein output is `../codescan-output/ainstein-2026-11-30-evidence-browser/report.html`, reopened at `http://127.0.0.1:58873/report.html` through a successful native open command; the Codex panel request is queued. The scan has 830 files/143,733 nonblank LOC and 284 advisory matches, including ten critical matches with linked CVEs in both HTML and JSON. The approximately 11.7 MB HTML embeds a complete value-equivalent representation of the 21,441,426-byte normalized JSON. Summary limits and pagination remove no evidence. Final checks pass 831 tests, Ruff lint/format (262 files), strict mypy (142 source files), all 23 packs/134 fixtures and full JSON/CVE reconciliation.
+
+The final controller is reviewed at 1365 × 900 and 390 × 844 CSS px. Its critical filter shows ten of 284 advisory matches with ten NVD overview links; axe-core 4.14.1 reports zero violations and zero incomplete checks under WCAG 2.0/2.1/2.2 A/AA and best-practice tags. Neither viewport has document overflow or console errors/warnings. Earlier expanded-record mobile checks also pass with working keyboard focus. All eight top rows end at 837.86 px on desktop. Critical filtering and generic evidence navigation still work when browser networking is disabled; the report makes no automatic external requests. External CVE/advisory pages require deliberate navigation and network access.
+
+The final phone-layout revision puts optional file loading and restore controls under “Load a different saved scan”, leaving record search/filters prominent. The disclosure starts closed. Repeated axe checks at 1365 × 900 and 390 × 844 report zero violations/incomplete checks and no overflow. Opening the disclosure and loading a valid local fixture succeeds, leaves the original overview ratings unchanged and shows the imported-scan banner. Generic evidence navigation restores all 284 original advisories and clears the filename. All 54 focused report/CVE tests, Ruff (262 files) and mypy (142 source files) pass after this last markup change. The report is reopened again with a successful native open command and a queued Codex panel request.
+
+The test environment blocks the `file://` protocol: self-contained data and offline-network behavior are verified, while direct-file transport/browser certification is not claimed. Manual screen-reader, direct-file/platform and broader release gates remain open. The eight proposals in [the usability backlog](REPORT_USABILITY_BACKLOG.md) remain for discussion, not delivered features.
+
+## Historical browser reviews
+
+### Initial manual browser review
 
 On 2026-11-17, the generated CodeScan self-scan report was inspected in Chromium at a 390 CSS-pixel viewport. The document width remained 390 pixels (no horizontal overflow), the report navigation wrapped into readable rows, and the metric detail sections remained readable. The report had 60 native disclosures, all closed on initial load, and 11 finding cards. Internal fragment links resolved to existing elements. Keyboard focus reached the skip link and then the Summary navigation link; a native `<details>` summary showed a visible focus outline and toggled with Space in the initial review. The browser console was clear after adding an inline empty favicon to prevent a missing-icon request.
 

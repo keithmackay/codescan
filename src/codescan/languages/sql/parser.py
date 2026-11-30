@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from functools import cache
 
 from sqlfluff.core import FluffConfig, Lexer, Parser
+from sqlfluff.core.dialects import load_raw_dialect
 from sqlfluff.core.parser.segments.base import BaseSegment
 
 MAX_SOURCE_BYTES = 2 * 1024 * 1024
@@ -63,7 +64,16 @@ ALIASES = {
     "ase": "sybase",
 }
 ROUTINE_TYPES = frozenset({"create_function_statement", "create_procedure_statement"})
-_PROCEDURAL_TYPES = ROUTINE_TYPES | {"create_trigger_statement", "begin_end_block"}
+# Top-level T-SQL IF/BEGIN blocks have a parsed statement AST and are measurable
+# syntactically across all branches. Stored routine/trigger bodies may instead
+# be opaque strings or dialect-specific procedural nodes, so remain partial.
+_PROCEDURAL_TYPES = ROUTINE_TYPES | {
+    "create_trigger_statement",
+    "do_statement",
+    "execute_script_statement",
+    "execute_immediate_statement",
+    "execute_statement",
+}
 
 
 @dataclass(frozen=True)
@@ -105,7 +115,19 @@ def walk(root: BaseSegment) -> list[BaseSegment]:
 def _config(dialect: str) -> FluffConfig:
     # Constructor-only defaults plus explicit overrides: never from_root/from_path,
     # and never invoke a templater, dbt project, config file, or external process.
-    return FluffConfig(overrides={"dialect": dialect, "templater": "raw"}, ignore_local_config=True)
+    config = FluffConfig(
+        overrides={"dialect": dialect, "templater": "raw"}, ignore_local_config=True
+    )
+    if dialect == "tsql":
+        # SQLFluff 4.5.0 incorrectly reserves DEFINITION, although SQL Server's
+        # sys.sql_modules exposes this unquoted column. Correct only our copied
+        # dialect; never modify source text, offsets or SQLFluff's global sets.
+        # https://learn.microsoft.com/en-us/sql/relational-databases/system-catalog-views/sys-sql-modules-transact-sql
+        local_dialect = load_raw_dialect("tsql").copy_as("codescan_tsql")
+        local_dialect.sets("reserved_keywords").discard("DEFINITION")
+        local_dialect.sets("unreserved_keywords").add("DEFINITION")
+        config.get_section("core")["dialect_obj"] = local_dialect.expand()
+    return config
 
 
 def parse(source: bytes, dialect: str | None = None) -> SqlDocument:
@@ -150,7 +172,11 @@ def parse(source: bytes, dialect: str | None = None) -> SqlDocument:
             tree,
             tuple(statements),
             routines,
-            any(node.is_type(*_PROCEDURAL_TYPES) for node in nodes),
+            any(
+                node.is_type(*_PROCEDURAL_TYPES)
+                or (selected != "tsql" and node.is_type("begin_end_block"))
+                for node in nodes
+            ),
         )
     except (UnicodeError, ValueError, RecursionError):
         raise ValueError("SQL source could not be assessed") from None

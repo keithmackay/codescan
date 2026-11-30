@@ -423,7 +423,12 @@ def test_scan_writes_report_csv_and_json(tmp_path, capsys):
     )
     assert all(f"(`{finding['id']}`)" in report for finding in payload["findings"])
     assert "<!doctype html>" in html_report
-    assert "At a glance" in html_report
+    assert "What needs attention" in html_report
+    assert payload["priority_assessment_contract_version"] == "1.0"
+    assert payload["priority_assessments"]
+    assert "## What to fix first" in report
+    for assessment in payload["priority_assessments"]:
+        assert assessment["title"] in report
     assert "Metric explanations and evidence" in html_report
     assert all(finding["id"] in html_report for finding in payload["findings"])
     assert payload["started_at"].endswith("Z")

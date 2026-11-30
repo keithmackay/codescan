@@ -257,6 +257,9 @@ def test_http_license_fallback_requires_an_identifier_for_complete_coverage(
     assert licenses[0].licenses == identifiers
     assert licenses[0].source_path == "package-lock.json"
     assert ("0 returned no identifier" if identifiers else "1 returned no identifier") in message
+    if not identifiers:
+        assert "Confirm the license for 1 package version(s)" in message
+        assert "the registry supplied no identifier" in message
 
 
 @pytest.mark.parametrize(
@@ -296,6 +299,115 @@ def test_http_license_fallback_rejects_missing_or_mismatched_version_identity(
         [Dependency("npm", "example", "1.0.0", "package-lock.json")]
     )
 
+    assert licenses == []
+    assert status == "partial"
+    assert "1 exact version response(s) were missing" in message
+
+
+@pytest.mark.parametrize(
+    "ecosystem,name,version,system,canonical_name,canonical_version",
+    [
+        ("NuGet", "Azure.Data.Tables", "12.9.0", "NUGET", "azure.data.tables", "12.9.0"),
+        ("NuGet", "Example.Package", "01.02.003.0+build", "NUGET", "example.package", "1.2.3"),
+        ("NuGet", "Example.Package", "1", "NUGET", "example.package", "1.0.0"),
+        (
+            "NuGet",
+            "Example.Package",
+            "1.2.3-ALPHA.4+build",
+            "NUGET",
+            "example.package",
+            "1.2.3-alpha.4",
+        ),
+        ("NuGet", "Example.Package", "1.2.3.4", "NUGET", "example.package", "1.2.3.4"),
+        ("PyPI", "Example_Package.Name", "1.2.3", "PYPI", "example-package-name", "1.2.3"),
+    ],
+)
+def test_http_license_fallback_accepts_only_documented_canonical_identities(
+    monkeypatch, ecosystem, name, version, system, canonical_name, canonical_version
+):
+    from codescan.analyzers.dependencies import Dependency
+    from codescan.analyzers.osv_scanner import _deps_dev_http_batch_fallback
+
+    canonical_key = {"system": system, "name": canonical_name, "version": canonical_version}
+    # The API can echo the original spelling while its metadata uses the
+    # ecosystem's normalized identity. Neither spelling identifies a new version.
+    response = {
+        "responses": [
+            {
+                "request": {"versionKey": {"system": system, "name": name, "version": version}},
+                "version": {"versionKey": canonical_key, "licenses": ["MIT"]},
+            }
+        ]
+    }
+
+    def fake_run(command, **kwargs):
+        assert json.loads(kwargs["input"])["requests"] == [{"versionKey": canonical_key}]
+        return subprocess.CompletedProcess(command, 0, json.dumps(response) + "\n200", "")
+
+    monkeypatch.setattr("codescan.analyzers.osv_scanner.shutil.which", lambda _: "curl")
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    licenses, status, message = _deps_dev_http_batch_fallback(
+        [Dependency(ecosystem, name, version, "package-manifest")]
+    )
+
+    assert status == "completed"
+    assert len(licenses) == 1
+    assert (licenses[0].package, licenses[0].version) == (name, version)
+    assert licenses[0].licenses == ["MIT"]
+    assert "0 exact version response(s) were missing" in message
+
+
+@pytest.mark.parametrize(
+    "ecosystem,name,version,returned_key",
+    [
+        (
+            "NuGet",
+            "Example.Package",
+            "1.2.3",
+            {"system": "NUGET", "name": "another.package", "version": "1.2.3"},
+        ),
+        (
+            "NuGet",
+            "Example.Package",
+            "1.2.3",
+            {"system": "NUGET", "name": "example.package", "version": "1.2.4"},
+        ),
+        (
+            "NuGet",
+            "Example.Package",
+            "1.2.3-alpha",
+            {"system": "NUGET", "name": "example.package", "version": "1.2.3-beta"},
+        ),
+        (
+            "npm",
+            "CaseSensitive",
+            "1.2.3",
+            {"system": "NPM", "name": "casesensitive", "version": "1.2.3"},
+        ),
+        ("npm", "example", "1.2.3", {"system": "NPM", "name": "example", "version": "1.2.3.0"}),
+        ("PyPI", "example", "1.2.3", {"system": "PYPI", "name": "example", "version": "1.2.3.0"}),
+    ],
+)
+def test_http_license_normalization_does_not_merge_other_packages_or_versions(
+    monkeypatch, ecosystem, name, version, returned_key
+):
+    from codescan.analyzers.dependencies import Dependency
+    from codescan.analyzers.osv_scanner import _deps_dev_http_batch_fallback
+
+    def fake_run(command, **kwargs):
+        requested = json.loads(kwargs["input"])["requests"][0]
+        response = {
+            "responses": [
+                {"request": requested, "version": {"versionKey": returned_key, "licenses": ["MIT"]}}
+            ]
+        }
+        return subprocess.CompletedProcess(command, 0, json.dumps(response) + "\n200", "")
+
+    monkeypatch.setattr("codescan.analyzers.osv_scanner.shutil.which", lambda _: "curl")
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    licenses, status, message = _deps_dev_http_batch_fallback(
+        [Dependency(ecosystem, name, version, "package-manifest")]
+    )
     assert licenses == []
     assert status == "partial"
     assert "1 exact version response(s) were missing" in message

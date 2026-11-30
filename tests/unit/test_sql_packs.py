@@ -4,9 +4,11 @@ from dataclasses import asdict
 from pathlib import Path
 
 import pytest
+from sqlfluff.core import FluffConfig, Lexer, Parser
+from sqlfluff.core.dialects import load_raw_dialect
 
 from codescan.languages.sql.metrics import PROCEDURAL_REASON, measure
-from codescan.languages.sql.parser import DIALECTS, MAX_SOURCE_BYTES, canonical_dialect, parse
+from codescan.languages.sql.parser import DIALECTS, MAX_SOURCE_BYTES, canonical_dialect, parse, walk
 from codescan.languages.sql.security import find_signals
 
 FIXTURES = Path(__file__).parents[1] / "fixtures" / "languages" / "sql"
@@ -185,3 +187,106 @@ def test_default_and_nullability_clauses_are_normalized_between_dialects(dialect
     source = b"CREATE TABLE records (id INT DEFAULT 1, owner_id INT NOT NULL);"
     values = {value.metric_id: value.value for value in measure(parse(source, dialect), source)}
     assert values["sql.schema.constraints.count"] == 2
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        b"SELECT m.definition FROM sys.sql_modules AS m;",
+        b"SELECT 1 AS definition;",
+        b"GRANT VIEW DEFINITION TO auditor;",
+    ],
+)
+def test_tsql_definition_identifier_and_keyword_contexts_preserve_real_ast(source):
+    document = parse(source, "tsql")
+    assert document.dialect == "tsql"
+    assert all(value.status == "completed" for value in measure(document, source))
+    assert measure(document, source)[0].value == 1
+    assert find_signals(document, source) == []
+
+
+def test_tsql_keyword_correction_is_local_and_does_not_relax_other_reserved_words():
+    upstream = load_raw_dialect("tsql")
+    before = set(upstream.sets("reserved_keywords"))
+    source = b"SELECT definition FROM records;"
+    parse(source, "tsql")
+    assert upstream.sets("reserved_keywords") == before
+    # A fresh upstream parser retains its independent original classification.
+    config = FluffConfig(
+        overrides={"dialect": "tsql", "templater": "raw"}, ignore_local_config=True
+    )
+    tokens, _ = Lexer(config=config).lex(source.decode())
+    tree = Parser(config=config).parse(tokens)
+    assert tree is not None
+    assert any(node.is_type("unparsable") for node in walk(tree))
+    with pytest.raises(ValueError):
+        parse(b"SELECT SELECT FROM records;", "tsql")
+
+
+def test_top_level_tsql_control_blocks_measure_syntax_in_each_branch():
+    source = (
+        b"SET NOCOUNT ON;\n"
+        b"IF EXISTS (SELECT 1 FROM flags)\n"
+        b"BEGIN\n"
+        b" SELECT m.definition FROM modules AS m JOIN objects AS o ON o.id=m.id;\n"
+        b" DELETE FROM scratch;\n"
+        b"END\n"
+        b"ELSE\n"
+        b"BEGIN\n"
+        b" UPDATE scratch SET id=2 WHERE id=1;\n"
+        b"END;"
+    )
+    document = parse(source, "tsql")
+    assert not document.procedural
+    assert {value.metric_id: value.value for value in measure(document, source)} == {
+        "sql.statements.count": 2,
+        "sql.query.joins.count": 1,
+        "sql.query.subqueries.count": 1,
+        "sql.schema.tables.count": 0,
+        "sql.schema.constraints.count": 0,
+        "sql.routines.count": 0,
+    }
+    assert all(value.status == "completed" for value in measure(document, source))
+    assert [asdict(signal) for signal in find_signals(document, source)] == [
+        {"rule_id": "SEC-SQL-WRITE-NO-WHERE-001", "line": 5}
+    ]
+    assert "modules" not in repr(document) + repr(measure(document, source))
+
+
+@pytest.mark.parametrize(
+    "dialect,source",
+    [
+        ("tsql", b"EXEC('DELETE FROM records');"),
+        ("tsql", b"BEGIN EXEC('DELETE FROM records'); END;"),
+        ("tsql", b"EXEC sp_executesql N'DELETE FROM records';"),
+        ("oracle", b"BEGIN EXECUTE IMMEDIATE 'DELETE FROM records'; END;"),
+        ("oracle", b"BEGIN DELETE FROM records; END;"),
+        ("postgres", b"DO $$ BEGIN DELETE FROM records; END $$;"),
+    ],
+)
+def test_opaque_execution_and_other_procedural_blocks_remain_partial(dialect, source):
+    document = parse(source, dialect)
+    assert document.procedural
+    values = {value.metric_id: value for value in measure(document, source)}
+    assert values["sql.statements.count"].value == 1
+    for metric_id in (
+        "sql.query.joins.count",
+        "sql.query.subqueries.count",
+        "sql.schema.tables.count",
+        "sql.schema.constraints.count",
+        "security.code.candidates",
+    ):
+        assert values[metric_id].status == "partial"
+        assert values[metric_id].value is None
+        assert values[metric_id].reason == PROCEDURAL_REASON
+    assert find_signals(document, source) == []
+
+
+def test_tsql_valid_prefix_does_not_hide_malformed_statement_or_leak_source(capsys, caplog):
+    source = b"SELECT m.definition FROM modules AS m;\nSELECT (PRIVATE_SQL_FIXTURE_MARKER;"
+    with pytest.raises(ValueError) as error:
+        parse(source, "tsql")
+    output = capsys.readouterr()
+    assert (
+        "PRIVATE_SQL_FIXTURE_MARKER" not in str(error.value) + output.out + output.err + caplog.text
+    )

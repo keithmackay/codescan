@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from html import escape
 
+from codescan.advisories import vulnerability_sort_key
 from codescan.analyzers.application_layers import (
     LayerClassification,
     application_layer_summary,
@@ -21,6 +22,15 @@ from codescan.analyzers.package_licenses import DeclaredPackageLicense
 from codescan.languages.profiles import summary_value
 from codescan.languages.runner import LIMITATIONS, SourceAnalysis, summaries
 from codescan.models import AnalyzerStatus, Finding, MetricAssessment, MetricCoverage, ScanScope
+from codescan.priorities import PriorityAssessment, build_priority_assessments
+from codescan.renderers.advisory_details import advisory_anchor, render_advisory_preview
+from codescan.renderers.evidence_explorer import EXPLORER_STYLE, render_evidence_explorer
+from codescan.renderers.json import render_results
+from codescan.renderers.priority_dashboard import (
+    PRIORITY_STYLE,
+    priority_legend,
+    render_priority_dashboard,
+)
 
 MAX_HTML_EVIDENCE_PER_FINDING = 100
 MAX_HTML_TEXT_CHARS = 2_000
@@ -249,7 +259,7 @@ def _e(value: object) -> str:
     raw = _clean_html_text(value)
     if len(raw) > MAX_HTML_TEXT_CHARS:
         # Python slices on Unicode code points, so clipping cannot split UTF-8 bytes.
-        raw = raw[:MAX_HTML_TEXT_CHARS] + " … [truncated; see results.json]"
+        raw = raw[:MAX_HTML_TEXT_CHARS] + " … [truncated; browse full evidence below]"
     return escape(raw, quote=True)
 
 
@@ -279,21 +289,6 @@ def _scope_list(values: Sequence[str]) -> str:
     if not values:
         return "None"
     return ", ".join(f"<code>{_e(value)}</code>" for value in values)
-
-
-def _score_legend() -> str:
-    labels = (
-        "0 · 0/100 · Critical",
-        "1 · 25/100 · Material concern",
-        "2 · 50/100 · Mixed",
-        "3 · 75/100 · Generally positive",
-        "4 · 100/100 · Strong evidence",
-    )
-    return (
-        '<div class="score-legend" role="group" aria-label="Ordinal score scale">'
-        + "".join(f"<span>{_e(label)}</span>" for label in labels)
-        + "</div>"
-    )
 
 
 def _assessment_status_guide() -> str:
@@ -389,8 +384,43 @@ def render_html_report(
     finished_at: datetime | None = None,
     metric_assessments: Sequence[MetricAssessment] = (),
     language_analysis: Sequence[SourceAnalysis] = (),
+    priority_assessments: Sequence[PriorityAssessment] | None = None,
+    results_json: str | None = None,
 ) -> str:
     """Render summary, descriptive inventory, grouped evidence, and limitations."""
+    priorities = (
+        list(priority_assessments)
+        if priority_assessments is not None
+        else build_priority_assessments(
+            items=items,
+            findings=findings,
+            analyzers=analyzers,
+            dependencies=dependencies,
+            vulnerabilities=vulnerabilities,
+            package_licenses=package_licenses,
+            declared_package_licenses=declared_package_licenses,
+            language_analysis=language_analysis,
+        )
+    )
+    if results_json is None:
+        results_json = render_results(
+            root_label,
+            items,
+            "standalone-report",
+            findings=findings,
+            analyzers=analyzers,
+            dependencies=dependencies,
+            vulnerabilities=vulnerabilities,
+            package_licenses=package_licenses,
+            declared_package_licenses=declared_package_licenses,
+            scope=scope,
+            started_at=started_at,
+            finished_at=finished_at,
+            application_layers=application_layers or (),
+            metric_assessments=metric_assessments,
+            language_analysis=language_analysis,
+            priority_assessments=priorities,
+        )
     scan_scope = scope or ScanScope()
     language_counts = Counter(item.language for item in items)
     language_locs = {
@@ -518,6 +548,36 @@ def render_html_report(
     elif started_at is not None:
         timestamp = started_at.astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC")
 
+    def resolve_priority_ref(reference: str) -> str | None:
+        if reference.startswith("finding:"):
+            value = reference.removeprefix("finding:")
+            if value in finding_by_id:
+                return "#finding-" + _anchor_id(value)
+        if reference.startswith("analyzer:"):
+            value = reference.removeprefix("analyzer:")
+            if value in analyzer_by_name:
+                return "#analyzer-" + _anchor_id(value)
+        if reference.startswith(("vulnerability:", "advisory:")) and vulnerabilities:
+            value = reference.split(":", 1)[1]
+            matched = next(
+                (
+                    item
+                    for item in vulnerabilities
+                    if item.advisory_id == value or value in item.aliases
+                ),
+                None,
+            )
+            if (
+                matched
+                and matched
+                in sorted(vulnerabilities, key=vulnerability_sort_key)[
+                    :MAX_HTML_EVIDENCE_PER_FINDING
+                ]
+            ):
+                return "#" + advisory_anchor(matched)
+            return "#evidence-explorer"
+        return "#evidence-explorer"
+
     out = [
         "<!doctype html>",
         '<html lang="en">',
@@ -526,22 +586,25 @@ def render_html_report(
         '<meta name="viewport" content="width=device-width, initial-scale=1">',
         '<link rel="icon" href="data:,">',
         f"<title>CodeScan report — {_e(root_label)}</title>",
-        f"<style>{_STYLE}</style>",
+        f"<style>{_STYLE}{PRIORITY_STYLE}{EXPLORER_STYLE}</style>",
         "</head>",
         "<body>",
         '<a class="skip-link" href="#main">Skip to report content</a>',
         '<header id="top">',
         '<p class="eyebrow">CodeScan repository assessment</p>',
         f"<h1>{_e(root_label)}</h1>",
-        f"<p>Generated {timestamp}. This report summarizes repository evidence, scope, and analyzer coverage. It does not establish runtime behavior, financial impact, or investment risk.</p>",
+        f"<p>Code review priorities · {len(items):,} files · {loc_total:,} nonblank lines · {timestamp}</p>",
         "</header>",
         '<main id="main">',
         '<nav class="toolbar" aria-label="Report navigation">',
-        '<a href="#summary">Summary</a><a href="#project-description">Project description</a><a href="#metric-groups">Metric groups</a><a href="#analyzers">Analyzer status</a><a href="#scope">Scan scope</a><a href="#scoring">Scoring guide</a><a href="files.csv">File inventory CSV</a><a href="results.json">Raw results JSON</a>',
+        '<a href="#summary">Priorities</a><a href="#evidence-explorer">Browse all evidence</a><a href="#technical-evidence">Technical evidence</a><a href="#analyzers">Check status</a><a href="#scope">Scan scope</a><a href="#scoring">Rating guide</a><a href="files.csv">File inventory</a><a href="results.json" download>Download JSON</a>',
         "</nav>",
-        '<section class="section" id="summary" aria-labelledby="summary-heading">',
-        '<h2 id="summary-heading">At a glance</h2>',
-        '<p class="section-intro">Investor risk brief: use these codebase signals to direct diligence. They do not establish business impact, runtime exposure, financial materiality, or an investment recommendation.</p>',
+        render_priority_dashboard(priorities, escape=_e, resolve_ref=resolve_priority_ref),
+        render_evidence_explorer(results_json),
+        '<details class="technical-evidence" id="technical-evidence"><summary>Technical evidence and raw measurements</summary>',
+        '<section class="section" id="technical-summary" aria-labelledby="technical-summary-heading">',
+        '<h2 id="technical-summary-heading">Scan facts and diligence context</h2>',
+        '<p class="section-intro">Supporting observations for technical reviewers. The action priorities and improvement targets are above.</p>',
         '<div class="kpis">',
         f'<div class="kpi"><strong>{len(items):,}</strong><span>Files inventoried</span></div>',
         f'<div class="kpi"><strong>{loc_total:,}</strong><span>Nonblank source lines (LOC)</span></div>',
@@ -550,8 +613,8 @@ def render_html_report(
         f'<div class="kpi"><strong>{len(dependencies):,}</strong><span>Dependency records</span></div>',
         f'<div class="kpi"><strong>{len(coverage_gaps):,}</strong><span>Partial, failed, or skipped checks</span></div>',
         "</div>",
-        '<div class="notice" style="margin-top:1rem"><strong>Overall risk rating:</strong> Not assigned. CodeScan does not yet have a validated, comparable investment-risk model across these evidence types. Severity labels are shown only when supplied by an analyzer; counts and review candidates are not investment scores.</div>',
-        "<h3>Evidence to prioritize in diligence</h3>",
+        '<p class="muted">Keep each metric separate: counts describe scan scope; advisory severity comes from its publisher. Metric priorities use their own documented criteria.</p>',
+        "<h3>Diligence context for technical reviewers</h3>",
         '<div class="table-wrap" role="group" aria-label="Investor diligence risk summary" tabindex="0"><table class="investor-table"><thead><tr><th scope="col">Area</th><th scope="col">Evidence and investor relevance</th><th scope="col">What to confirm</th></tr></thead><tbody>',
         f'<tr><th scope="row"><a href="#group-security-privacy">Security</a></th><td data-label="Evidence and investor relevance">{_e(vulnerability_summary)} {sum(f.category == "security" for f in findings):,} source-pattern review candidate(s); source check {_e(source_security_state)}. {secret_file_candidates} Affected deployed components may require exposure analysis and remediation. Source and filename patterns are review leads, not confirmed vulnerabilities or secret disclosures.</td><td data-label="What to confirm">Check analyzer coverage, investigate any filename candidates, then verify deployed versions, reachability, exposure, compensating controls, and remediation ownership.</td></tr>',
         f'<tr><th scope="row"><a href="#group-dependency-sustainability">Dependencies &amp; IP</a></th><td data-label="Evidence and investor relevance">{len(dependencies):,} dependency record(s); {_e(package_license_summary)} Dependency and license obligations may affect distribution rights, supportability, and upgrade work.</td><td data-label="What to confirm">Confirm shipped components, license obligations, and exceptions with engineering and counsel; inventory alone does not establish infringement or exposure.</td></tr>',
@@ -585,7 +648,7 @@ def render_html_report(
         "</section>",
         '<section class="section" id="metric-groups" aria-labelledby="groups-heading">',
         '<h2 id="groups-heading">Technical detail index</h2>',
-        '<p class="section-intro">The investor summary above is followed by the full evidence taxonomy. Expand these dimensions when you need to browse by technical area; no single score combines them.</p>',
+        '<p class="section-intro">Browse the wider evidence taxonomy. Only metrics with defined priority criteria receive a rating in the overview.</p>',
         f"<details><summary>Browse all {len(_GROUPS)} assessment dimensions</summary>",
         '<div class="grid">',
     ]
@@ -597,25 +660,25 @@ def render_html_report(
         ]
         if signal_count and any(state in {"partial", "failed"} for state in analyzer_states):
             state_class = "state--partial"
-            state_text = "Evidence available · coverage partial · not scored"
+            state_text = "Linked observations · incomplete coverage"
         elif signal_count:
             state_class = "state--evidence"
-            state_text = "Evidence available · not scored"
+            state_text = "Linked observations"
         elif any(state in {"partial", "failed"} for state in analyzer_states):
             state_class = "state--partial"
-            state_text = "Coverage partial · not scored"
+            state_text = "Coverage needs completion"
         elif analyzer_states and all(state == "skipped" for state in analyzer_states):
             state_class = "state--unknown"
-            state_text = "Not assessed this run · not scored"
+            state_text = "Check skipped · see reason"
         elif "skipped" in analyzer_states:
             state_class = "state--partial"
-            state_text = "Some checks skipped · not scored"
+            state_text = "Some checks skipped · see reasons"
         elif analyzer_states:
             state_class = "state--unknown"
-            state_text = "No linked records · not scored"
+            state_text = "No matching observations in this scope"
         else:
             state_class = "state--unknown"
-            state_text = "Not assessed by current analyzers"
+            state_text = "Requires additional assessment"
         out.extend(
             [
                 f'<article class="card"><h3><a href="#group-{_attr(group.id)}">{_e(group.title)}</a></h3>',
@@ -677,7 +740,7 @@ def render_html_report(
     if language_analysis:
         out.extend(
             [
-                '<div class="panel"><h3>Language pack metrics</h3>',
+                '<div class="panel"><h3>Language pack metrics</h3><p>Raw counts include generated/vendor files. Project-code priorities exclude recognized generated/vendor artifacts.</p>',
                 f'<p class="muted">{_e(LIMITATIONS)}</p>',
                 '<div class="table-wrap" role="group" aria-label="Language pack metrics table" tabindex="0"><table><thead><tr>',
                 '<th scope="col">Language</th><th scope="col">Status</th><th scope="col">Parsed/total files</th>',
@@ -705,7 +768,7 @@ def render_html_report(
         out.extend(
             [
                 "</tbody></table></div>",
-                '<p class="muted">Counts use in-scope source files; unavailable values are unknown. Per-file values and parser provenance are in <a href="results.json">results.json</a>.</p></div>',
+                '<p class="muted">Counts use in-scope source files; unavailable values are unknown. Per-file values and parser provenance are in <a href="#evidence-explorer" data-explorer-section="source">the full evidence browser</a>.</p></div>',
             ]
         )
         out.extend(
@@ -798,7 +861,7 @@ def render_html_report(
             out.append(f"<li>{path}{detail}</li>")
         if len(coverage_finding.evidence) > MAX_HTML_EVIDENCE_PER_FINDING:
             out.append(
-                f'<li>{len(coverage_finding.evidence) - MAX_HTML_EVIDENCE_PER_FINDING:,} additional record(s) in <a href="results.json">results.json</a>.</li>'
+                f'<li>{len(coverage_finding.evidence) - MAX_HTML_EVIDENCE_PER_FINDING:,} additional record(s) in <a href="#evidence-explorer" data-explorer-section="findings" data-explorer-search="COVERAGE-ARTIFACT-001">the full evidence browser</a>.</li>'
             )
         out.append("</ul>")
         out.append(
@@ -851,7 +914,7 @@ def render_html_report(
             [
                 (
                     '</ul><p class="muted">Classification rules are path and extension heuristics. '
-                    '<a href="results.json">Per-file classifications are in results.json</a>.</p></div>'
+                    '<a href="#evidence-explorer" data-explorer-section="layers">Browse per-file classifications</a>.</p></div>'
                 )
             ]
         )
@@ -871,7 +934,7 @@ def render_html_report(
                 f'<section class="section" id="group-{_attr(group.id)}" aria-labelledby="heading-{_attr(group.id)}">',
                 f'<h3 id="heading-{_attr(group.id)}">{_e(group.title)}</h3>',
                 f"<p>{_e(group.question)}</p>",
-                '<p><span class="state">Not scored</span> <span class="muted">No numeric grade is assigned. Any metric evidence states below remain descriptive and uncalibrated.</span></p>',
+                '<p class="muted">Supporting evidence by technical area. See the priority overview for rated metrics, actions, and improvement targets.</p>',
             ]
         )
         if group_assessments:
@@ -972,26 +1035,7 @@ def render_html_report(
                 ]
             )
         if group.id == "security-privacy" and vulnerabilities:
-            out.append(
-                f'<details id="known-vulnerability-results"><summary>Known vulnerability results ({len(vulnerabilities):,})</summary>'
-                '<div class="table-wrap" role="group" aria-label="Known vulnerability results table" tabindex="0"><table><thead><tr><th scope="col">Advisory</th><th scope="col">Package/version</th><th scope="col">Severity</th><th scope="col">Fixed version(s)</th><th scope="col">Source</th></tr></thead><tbody>'
-            )
-            for vulnerability in vulnerabilities[:MAX_HTML_EVIDENCE_PER_FINDING]:
-                fixed = ", ".join(vulnerability.fixed_versions) or "Not supplied"
-                out.append(
-                    "<tr>"
-                    f"<td>{_e(vulnerability.advisory_id)}</td>"
-                    f"<td>{_e(vulnerability.ecosystem)}:{_e(vulnerability.package)}@{_e(vulnerability.version)}</td>"
-                    f"<td>{_e(vulnerability.severity or 'Not supplied')}</td>"
-                    f"<td>{_e(fixed)}</td>"
-                    f"<td>{_e(vulnerability.source_path or 'Not supplied')}</td>"
-                    "</tr>"
-                )
-            if len(vulnerabilities) > MAX_HTML_EVIDENCE_PER_FINDING:
-                out.append(
-                    f'<tr><td colspan="5">{len(vulnerabilities) - MAX_HTML_EVIDENCE_PER_FINDING:,} additional record(s) are in <a href="results.json">results.json</a>.</td></tr>'
-                )
-            out.append("</tbody></table></div></details>")
+            out.append(render_advisory_preview(vulnerabilities, escape=_e))
         if group.id == "dependency-sustainability":
             if dependencies:
                 out.append(
@@ -1009,7 +1053,7 @@ def render_html_report(
                     )
                 if len(dependencies) > MAX_HTML_EVIDENCE_PER_FINDING:
                     out.append(
-                        f'<tr><td colspan="4">{len(dependencies) - MAX_HTML_EVIDENCE_PER_FINDING:,} additional record(s) are in <a href="results.json">results.json</a>.</td></tr>'
+                        f'<tr><td colspan="4">{len(dependencies) - MAX_HTML_EVIDENCE_PER_FINDING:,} additional record(s) are in <a href="#evidence-explorer" data-explorer-section="dependencies">the full evidence browser</a>.</td></tr>'
                     )
                 out.append("</tbody></table></div></details>")
             if declared_package_licenses or package_licenses:
@@ -1030,11 +1074,11 @@ def render_html_report(
                     )
                 if len(declared_package_licenses) > MAX_HTML_EVIDENCE_PER_FINDING:
                     out.append(
-                        f'<li>{len(declared_package_licenses) - MAX_HTML_EVIDENCE_PER_FINDING:,} additional manifest license record(s) are in <a href="results.json">results.json</a>.</li>'
+                        f'<li>{len(declared_package_licenses) - MAX_HTML_EVIDENCE_PER_FINDING:,} additional manifest license record(s) are in <a href="#evidence-explorer" data-explorer-section="declarations">the full evidence browser</a>.</li>'
                     )
                 if len(package_licenses) > MAX_HTML_EVIDENCE_PER_FINDING:
                     out.append(
-                        f'<li>{len(package_licenses) - MAX_HTML_EVIDENCE_PER_FINDING:,} additional registry license record(s) are in <a href="results.json">results.json</a>.</li>'
+                        f'<li>{len(package_licenses) - MAX_HTML_EVIDENCE_PER_FINDING:,} additional registry license record(s) are in <a href="#evidence-explorer" data-explorer-section="licenses">the full evidence browser</a>.</li>'
                     )
                 out.append(
                     "<li>These records are evidence for review, not a legal conclusion.</li></ul></details>"
@@ -1073,7 +1117,7 @@ def render_html_report(
                     out.append(f"<li>{path}{detail}</li>")
                 if len(finding.evidence) > len(evidence):
                     out.append(
-                        f'<li>{len(finding.evidence) - len(evidence):,} additional evidence record(s) are available in <a href="results.json">results.json</a>.</li>'
+                        f'<li>{len(finding.evidence) - len(evidence):,} additional evidence record(s) are available in <a href="#evidence-explorer" data-explorer-section="findings" data-explorer-search="{_attr(finding.id)}">the full evidence browser</a>.</li>'
                     )
                 out.append("</ul></details>")
             if finding.limitations:
@@ -1117,7 +1161,7 @@ def render_html_report(
                     out.append(f"<li>{path}{detail}</li>")
                 if len(finding.evidence) > MAX_HTML_EVIDENCE_PER_FINDING:
                     out.append(
-                        f'<li>{len(finding.evidence) - MAX_HTML_EVIDENCE_PER_FINDING:,} additional evidence record(s) are available in <a href="results.json">results.json</a>.</li>'
+                        f'<li>{len(finding.evidence) - MAX_HTML_EVIDENCE_PER_FINDING:,} additional evidence record(s) are available in <a href="#evidence-explorer" data-explorer-section="findings" data-explorer-search="{_attr(finding.id)}">the full evidence browser</a>.</li>'
                     )
                 out.append("</ul></details>")
             out.append(
@@ -1163,11 +1207,12 @@ def render_html_report(
             f'<tr><th scope="row">In-root developer mapping path excluded from inventory</th><td>{"Yes (path omitted)" if scan_scope.identity_mapping_file_excluded else "Not applicable (no in-root mapping path)"}</td></tr>',
             "</tbody></table></div>",
             "</section>",
+            "</details>",
             '<section class="section" id="scoring" aria-labelledby="scoring-heading">',
-            '<h2 id="scoring-heading">Scoring guide</h2>',
-            "<p>Metric scores use a 0–4 ordinal scale and may be displayed as 0–100 (score × 25) only when a reviewed metric contract defines thresholds, units, denominator, coverage, and unknown behavior. A group score requires approved component metrics and a documented coverage rule. No overall score is produced.</p>",
-            _score_legend(),
-            '<p class="muted">This scan currently records evidence and review candidates; it does not assign numeric scores. See the project documentation for the full taxonomy and scoring rationale.</p>',
+            '<h2 id="scoring-heading">Rating guide</h2>',
+            "<p>Each rated metric uses a five-point action scale. Open a metric to see its exact criteria and the evidence behind its rating.</p>",
+            priority_legend(),
+            '<p class="muted">More information needed and context are kept separate from the scale. A best-practice rating applies only to that measured check. Improvement targets are conditional on meeting the stated criterion; no overall score or cost estimate is calculated.</p>',
             "</section>",
             '<footer>CodeScan is a decision-support tool. Review evidence, scope, and limitations before drawing conclusions. <a href="#top">Return to top</a></footer>',
             "</main>",

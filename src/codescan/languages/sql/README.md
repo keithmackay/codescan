@@ -10,7 +10,9 @@ Thirteen dialects have a reviewed static AST subset: **T-SQL** (SQL Server/Azure
 
 **SAP HANA and Sybase/SAP ASE remain explicitly unsupported.** No reviewed corresponding grammar is bundled. Selecting either yields unavailable evidence; HANA is never silently treated as generic SQL and Sybase is never silently treated as T-SQL. Their metadata records the remaining roadmap gap.
 
-PostgreSQL PL/pgSQL, Oracle PL/SQL and T-SQL stored routine envelopes have dedicated tests. Routine declarations and outer statements can be counted; **procedural bodies are not assessed**. Files containing routines/triggers/blocks return partial/null query-shape, schema and security metrics. Dynamic SQL and templated SQL are unavailable; Jinja delimiters are rejected without rendering. Do not interpret a body string or a successful routine declaration parse as procedural coverage.
+PostgreSQL PL/pgSQL, Oracle PL/SQL and T-SQL stored routine envelopes have dedicated tests. Routine declarations and outer statements can be counted; **stored routine and trigger bodies are not assessed**. Files containing these declarations or dynamic/procedural execution return partial/null query-shape, schema and security metrics. Fully parsed top-level T-SQL IF/BEGIN blocks count static AST evidence across every branch, without predicting which branch runs; other procedural block profiles remain partial. Dynamic SQL and templated SQL are unavailable; Jinja delimiters are rejected without rendering. Do not interpret a body string or a successful routine declaration parse as procedural coverage.
+
+The local T-SQL dialect corrects SQLFluff 4.5.0's erroneous reservation of `DEFINITION`, allowing ordinary unquoted references to the documented [`sys.sql_modules.definition` column](https://learn.microsoft.com/en-us/sql/relational-databases/system-catalog-views/sys-sql-modules-transact-sql). The correction copies the upstream dialect and changes this single keyword classification; it does not rewrite SQL, discover project configuration or mutate SQLFluff's shared dialect. Malformed or otherwise unsupported syntax still makes the file unavailable.
 
 ## Metrics
 

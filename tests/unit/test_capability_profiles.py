@@ -142,6 +142,26 @@ def test_not_applicable_files_are_not_in_applicable_coverage_numerator():
     assert cyclomatic["value"] == 2
 
 
+@pytest.mark.parametrize("unmeasured_kind", ["not_applicable", "partial"])
+@pytest.mark.parametrize("measured_first", [False, True])
+def test_summary_units_do_not_depend_on_first_file_applicability(unmeasured_kind, measured_first):
+    config = manifest("typescript")
+    unmeasured = (
+        normalize_metrics(config, [], [], [])
+        if unmeasured_kind == "not_applicable"
+        else unavailable_metrics(config, "partial", "Source unavailable.")
+    )
+    measured = normalize_metrics(config, [], [FunctionMetric(1, 9, 3, 2)], [])
+    files = [measured, unmeasured] if measured_first else [unmeasured, measured]
+    rows = {value["metric_id"]: value for value in summarize_metrics(config, files)}
+
+    assert rows["complexity.cyclomatic.syntax"]["unit"] == "decisions"
+    assert rows["complexity.function.physical_lines"]["unit"] == "lines"
+    assert rows["complexity.nesting.syntax"]["unit"] == "levels"
+    assert rows["complexity.functions.count"]["unit"] == "count"
+    assert rows["complexity.function.physical_lines"]["value"] == 9
+
+
 def test_declarative_coverage_is_na_and_never_one_measured_over_zero_applicable():
     config = manifest("sql")
     unavailable = unavailable_metrics(config, "partial", "dialect unavailable")

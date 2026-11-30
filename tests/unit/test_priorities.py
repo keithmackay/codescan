@@ -1,0 +1,570 @@
+"""Boundary and evidence-scope tests for the reviewed priority rules."""
+
+from dataclasses import asdict, replace
+
+import pytest
+
+from codescan.analyzers.dependencies import Dependency
+from codescan.analyzers.osv_scanner import PackageLicense, Vulnerability
+from codescan.languages.base import FunctionMetric, MetricValue, SecuritySignal
+from codescan.languages.runner import SourceAnalysis
+from codescan.models import AnalyzerStatus, Evidence, Finding
+from codescan.priorities import (
+    PRIORITY_LABELS,
+    RUBRICS,
+    PriorityAssessment,
+    PriorityCriterion,
+    build_priority_assessments,
+)
+
+
+def _row(metric_id, **kwargs):
+    return next(row for row in build_priority_assessments(**kwargs) if row.metric_id == metric_id)
+
+
+def _source(*, score=1, lines=10, nesting=0, **kwargs):
+    fields = {
+        "path": "src/main.ts",
+        "language": "typescript",
+        "status": "completed",
+        "parser": "test",
+        "parser_version": "1",
+        "functions": [FunctionMetric(2, lines + 1, score, nesting)],
+        "security": [],
+    }
+    return SourceAnalysis(**(fields | kwargs))
+
+
+def _finding(
+    identifier,
+    paths=("src/main.ts",),
+    *,
+    severity=None,
+    confidence=None,
+    kind="source_security_rule",
+    detail="line 7: confidentialSymbol",
+):
+    return Finding(
+        identifier,
+        "security",
+        "Title",
+        "Summary",
+        severity,
+        confidence,
+        evidence=[Evidence(kind, path, detail) for path in paths],
+    )
+
+
+def _vulnerability(
+    identifier="GHSA-ONE",
+    *,
+    aliases=(),
+    severity="HIGH",
+    package="example",
+    version="1.0",
+    path="package-lock.json",
+):
+    return Vulnerability(
+        identifier, list(aliases), package, "npm", version, ["2.0"], [], path, None, severity
+    )
+
+
+def _complete_dependencies():
+    return [
+        AnalyzerStatus("dependency_inventory", "completed"),
+        AnalyzerStatus("vulnerability_lookup", "completed"),
+        AnalyzerStatus("package_license_lookup", "completed"),
+    ]
+
+
+def test_missing_checks_are_neutral_and_all_risk_metrics_have_five_criteria():
+    rows = build_priority_assessments()
+    assert all(row.level is None for row in rows)
+    assert all(row.target_level is None for row in rows)
+    assert all(row.label == "Needs evidence" for row in rows)
+    assert {row.metric_id for row in rows if row.kind != "context"} == set(RUBRICS)
+    for row in rows:
+        assert [item.level for item in row.criteria] == (
+            [] if row.kind == "context" else [1, 2, 3, 4, 5]
+        )
+
+
+@pytest.mark.parametrize(
+    "severity,level",
+    [("CRITICAL", 1), ("high", 2), ("MODERATE", 3), ("medium", 3), (None, 3), ("LOW", 4)],
+)
+def test_published_advisory_severity_sets_priority_without_claiming_reachability(severity, level):
+    row = _row(
+        "dependencies.known_advisories",
+        vulnerabilities=[_vulnerability(severity=severity)],
+        analyzers=[AnalyzerStatus("vulnerability_lookup", "partial")],
+    )
+    assert row.level == level
+    assert "positive matches still count" in row.coverage
+    assert "reachability is unverified" in row.coverage
+    assert "Published fixed version(s): 2.0" in row.examples[0].detail
+    assert row.target_level == min(level + 1, 5)
+
+
+def test_advisories_deduplicate_aliases_paths_and_package_versions_deterministically():
+    matches = [
+        _vulnerability(
+            "GHSA-ONE", aliases=["CVE-2026-1"], severity="MODERATE", path="a/package-lock.json"
+        ),
+        _vulnerability(
+            "CVE-2026-1", aliases=["GHSA-ONE"], severity="HIGH", path="b/package-lock.json"
+        ),
+        _vulnerability("GHSA-TWO", severity="LOW"),
+        _vulnerability("GHSA-ONE", aliases=["CVE-2026-1"], version="1.1", severity="MODERATE"),
+    ]
+    first = _row("dependencies.known_advisories", vulnerabilities=matches)
+    second = _row("dependencies.known_advisories", vulnerabilities=matches[::-1])
+    assert first == second
+    assert first.level == 2
+    assert "3 distinct package-version/advisory matches" in first.summary
+    assert "0 critical, 1 high, 1 medium or unclassified, 1 low" in first.summary
+
+
+def test_clean_advisory_grade_requires_inventory_and_lookup_completion():
+    assert _row("dependencies.known_advisories", analyzers=_complete_dependencies()).level == 5
+    assert (
+        _row(
+            "dependencies.known_advisories",
+            analyzers=[AnalyzerStatus("vulnerability_lookup", "completed")],
+        ).level
+        is None
+    )
+    assert (
+        _row(
+            "dependencies.known_advisories",
+            analyzers=[
+                AnalyzerStatus("dependency_inventory", "partial"),
+                AnalyzerStatus("vulnerability_lookup", "completed"),
+            ],
+        ).level
+        is None
+    )
+
+
+@pytest.mark.parametrize(
+    "metric,arg,boundaries",
+    [
+        (
+            "maintainability.branching",
+            "score",
+            [(5, 5), (6, 4), (10, 4), (11, 3), (20, 3), (21, 2), (49, 2), (50, 1)],
+        ),
+        (
+            "maintainability.function_length",
+            "lines",
+            [(50, 5), (51, 4), (100, 4), (101, 3), (250, 3), (251, 2), (1000, 2), (1001, 1)],
+        ),
+        (
+            "maintainability.nesting",
+            "nesting",
+            [(3, 5), (4, 4), (5, 3), (6, 3), (7, 2), (9, 2), (10, 1)],
+        ),
+    ],
+)
+def test_shared_non_python_function_thresholds(metric, arg, boundaries):
+    for value, expected in boundaries:
+        row = _row(metric, language_analysis=[_source(**{arg: value})])
+        assert row.level == expected, (arg, value)
+        assert row.examples[0].line == 2
+        assert "1/1 applicable" in row.coverage
+
+
+def test_partial_function_coverage_preserves_hotspots_but_never_becomes_green():
+    unavailable = _source(
+        path="src/partial.java", language="java", status="partial", functions=None, security=None
+    )
+    assert (
+        _row("maintainability.branching", language_analysis=[_source(score=6), unavailable]).level
+        is None
+    )
+    assert (
+        _row("maintainability.branching", language_analysis=[_source(score=21), unavailable]).level
+        == 2
+    )
+
+
+def test_normalized_function_metrics_take_precedence_and_not_applicable_is_excluded():
+    source = _source(
+        score=99, metrics=[MetricValue("complexity.cyclomatic.syntax", "completed", 4, line=20)]
+    )
+    sql = _source(
+        path="schema.sql",
+        language="sql",
+        functions=None,
+        metrics=[
+            MetricValue(
+                "complexity.cyclomatic.syntax",
+                "not_applicable",
+                None,
+                reason="No executable callable",
+            )
+        ],
+    )
+    row = _row("maintainability.branching", language_analysis=[source, sql])
+    assert row.level == 5
+    assert "1 function measurements" in row.coverage
+    assert row.examples[0].line == 20
+
+
+def test_generated_vendor_unknown_origins_do_not_distort_project_function_or_source_priorities():
+    records = [_source()]
+    for origin in ("generated", "vendor", "unknown"):
+        records.append(
+            _source(
+                path=f"{origin}/bundle.js",
+                language="javascript",
+                source_origin=origin,
+                score=9999,
+                lines=9999,
+                nesting=99,
+                status="partial",
+                security=[SecuritySignal("SEC-JS-EVAL-001", 1)],
+            )
+        )
+    findings = [_finding("SEC-JS-EVAL-001", paths=tuple(record.path for record in records[1:]))]
+    assert _row("maintainability.branching", language_analysis=records).level == 5
+    assert _row("security.source_patterns", language_analysis=records, findings=findings).level == 5
+    assert _row("analysis.source_coverage", language_analysis=records).level == 5
+    assert not _row(
+        "security.source_patterns", language_analysis=records, findings=findings
+    ).examples
+
+
+def test_source_api_syntax_presence_is_a_review_prompt_even_with_high_rule_confidence():
+    finding = _finding("SEC-TS-SHELL-001", severity="critical", confidence="high")
+    row = _row(
+        "security.source_patterns",
+        language_analysis=[_source(security=[SecuritySignal(finding.id, 7)])],
+        findings=[finding],
+    )
+    assert row.level == 3
+    assert "not a confirmed vulnerability" in row.summary
+    assert "confidentialSymbol" not in str(asdict(row))
+    assert row.examples[0].line == 7
+    assert (
+        _row(
+            "security.source_patterns",
+            language_analysis=[_source(security=[SecuritySignal(finding.id, 7)])],
+        ).level
+        == 3
+    )
+
+
+@pytest.mark.parametrize(
+    "kind,expected",
+    [("source_security_rule", 3), ("reviewed_security_issue", 2), ("validated_security_issue", 1)],
+)
+def test_stronger_security_grades_require_explicit_reviewed_evidence(kind, expected):
+    finding = _finding("SEC-CONFIRMED-001", severity="critical", confidence="high", kind=kind)
+    assert _row("security.source_patterns", findings=[finding]).level == expected
+
+
+def test_zero_applicable_legacy_security_and_partial_security_do_not_earn_green():
+    assert (
+        _row(
+            "security.source_patterns", analyzers=[AnalyzerStatus("source_security", "completed")]
+        ).level
+        is None
+    )
+    assert (
+        _row(
+            "security.source_patterns", language_analysis=[_source(security=None, status="partial")]
+        ).level
+        is None
+    )
+    assert _row("security.source_patterns", language_analysis=[_source()]).level == 5
+
+
+def test_license_visibility_uses_canonical_names_and_keeps_real_empty_records_visible():
+    deps = [
+        Dependency("NuGet", "My.Package", "1.0", "packages.lock.json"),
+        Dependency("pypi", "Other_Package", "1.0", "requirements.lock"),
+        Dependency("npm", "missing", "1.0", "package-lock.json"),
+    ]
+    licenses = [
+        PackageLicense("my.package", "NuGet", "1.0", ["MIT"], [], None),
+        PackageLicense("other-package", "PyPI", "1.0", ["Apache-2.0"], [], None),
+        PackageLicense("missing", "npm", "1.0", [], [], None),
+    ]
+    row = _row(
+        "dependencies.license_visibility",
+        dependencies=deps,
+        package_licenses=licenses,
+        analyzers=_complete_dependencies(),
+    )
+    assert row.level == 2
+    assert "2 of 3" in row.summary
+    assert len(row.examples) == 1
+    assert "missing 1.0" in row.examples[0].detail
+    assert "does not establish infringement" in row.action
+    complete = licenses[:-1] + [replace(licenses[-1], licenses=["MIT"])]
+    assert (
+        _row(
+            "dependencies.license_visibility",
+            dependencies=deps,
+            package_licenses=complete,
+            analyzers=_complete_dependencies(),
+        ).level
+        == 5
+    )
+    assert (
+        _row(
+            "dependencies.license_visibility",
+            dependencies=deps,
+            package_licenses=complete,
+            analyzers=[AnalyzerStatus("package_license_lookup", "completed")],
+        ).level
+        is None
+    )
+
+
+@pytest.mark.parametrize(
+    "identified,total,expected",
+    [
+        (0, 100, 1),
+        (24, 100, 1),
+        (25, 100, 2),
+        (74, 100, 2),
+        (75, 100, 3),
+        (99, 100, 3),
+        (100, 100, 5),
+    ],
+)
+def test_license_visibility_thresholds(identified, total, expected):
+    deps = [Dependency("npm", f"pkg-{index}", "1", "package-lock.json") for index in range(total)]
+    licenses = [
+        PackageLicense(
+            dep.name,
+            dep.ecosystem,
+            dep.version,
+            ["MIT"] if index < identified else [],
+            [],
+            dep.source_path,
+        )
+        for index, dep in enumerate(deps)
+    ]
+    assert (
+        _row(
+            "dependencies.license_visibility",
+            dependencies=deps,
+            package_licenses=licenses,
+            analyzers=_complete_dependencies(),
+        ).level
+        == expected
+    )
+
+
+@pytest.mark.parametrize(
+    "percentage,level",
+    [(0, 1), (19, 1), (20, 2), (49, 2), (50, 3), (79, 3), (80, 4), (89, 4), (90, 5), (100, 5)],
+)
+def test_coverage_artifact_thresholds_do_not_claim_whole_project_coverage(percentage, level):
+    coverage = _finding(
+        "COVERAGE-ARTIFACT-001",
+        paths=("coverage.xml",),
+        detail=f"{percentage}/100 lines ({percentage}.0%)",
+    )
+    row = _row("testing.coverage_evidence", findings=[coverage])
+    assert row.level == level
+    assert "not combined into a whole-project percentage" in row.summary
+
+
+def test_multiple_coverage_artifacts_use_lowest_not_sum_and_invalid_artifacts_prevent_green():
+    finding = _finding("COVERAGE-ARTIFACT-001", paths=())
+    finding = replace(
+        finding,
+        evidence=[
+            Evidence("coverage", "a.xml", "95/100 lines (95%)"),
+            Evidence("coverage", "b.xml", "1/10 lines (10%)"),
+        ],
+    )
+    assert _row("testing.coverage_evidence", findings=[finding]).level == 1
+    invalid = replace(
+        finding,
+        evidence=[
+            finding.evidence[0],
+            Evidence("coverage", "b.xml", "line percentage unavailable"),
+        ],
+    )
+    assert _row("testing.coverage_evidence", findings=[invalid]).level is None
+
+
+def test_test_file_presence_cannot_earn_best_practice_and_partial_absence_is_unknown():
+    tests = _finding("TESTS-DISCOVERED-001", paths=("tests/test_main.py",))
+    assert _row("testing.coverage_evidence", findings=[tests]).level == 3
+    assert (
+        _row(
+            "testing.coverage_evidence",
+            analyzers=[AnalyzerStatus("tests_docs_discovery", "completed")],
+        ).level
+        == 2
+    )
+    assert (
+        _row(
+            "testing.coverage_evidence",
+            analyzers=[AnalyzerStatus("tests_docs_discovery", "partial")],
+        ).level
+        is None
+    )
+
+
+def test_ci_configuration_needs_run_and_required_check_evidence_for_best_practice():
+    source = _source(
+        path=".github/workflows/ci.yml",
+        language="ci",
+        functions=None,
+        metric_profile="infrastructure-static-v1",
+    )
+    assert _row("delivery.ci_evidence", language_analysis=[source]).level == 4
+    assert (
+        _row("delivery.ci_evidence", language_analysis=[replace(source, status="partial")]).level
+        == 3
+    )
+    assert (
+        _row(
+            "delivery.ci_evidence", analyzers=[AnalyzerStatus("process_artifacts", "completed")]
+        ).level
+        == 2
+    )
+    proof = Finding(
+        "CI-PROOF",
+        "process_evidence",
+        "CI proof",
+        "Verified",
+        evidence=[Evidence("ci_required_checks_verified"), Evidence("ci_successful_test_run")],
+    )
+    assert _row("delivery.ci_evidence", language_analysis=[source], findings=[proof]).level == 5
+
+
+def test_non_ci_process_artifact_does_not_count_as_a_workflow():
+    finding = _finding("PROCESS-ARTIFACTS-001", paths=("Makefile", "pom.xml", "CODEOWNERS"))
+    assert (
+        _row(
+            "delivery.ci_evidence",
+            findings=[finding],
+            analyzers=[AnalyzerStatus("process_artifacts", "completed")],
+        ).level
+        == 2
+    )
+
+
+def test_documentation_grade_is_discoverability_only():
+    finding = _finding("DOCS-DISCOVERED-001", paths=("README.md",))
+    assert _row("documentation.entry_points", findings=[finding]).level == 3
+    finding = replace(
+        finding,
+        evidence=[
+            Evidence("documentation", path)
+            for path in ("README.md", "docs/architecture.md", "CONTRIBUTING.md", "docs/runbook.md")
+        ],
+    )
+    row = _row("documentation.entry_points", findings=[finding])
+    assert row.level == 5
+    assert "content quality and freshness are not graded" in row.coverage
+    assert (
+        _row(
+            "documentation.entry_points",
+            analyzers=[AnalyzerStatus("tests_docs_discovery", "partial")],
+        ).level
+        is None
+    )
+
+
+def test_secret_filename_candidates_do_not_assert_a_leak_or_copy_secret_values():
+    finding = _finding("REPO-SECRETFILE-001", paths=(".env",), detail="DO_NOT_COPY_SECRET_CONTENT")
+    row = _row("security.secret_files", findings=[finding])
+    assert row.level == 3
+    assert "not proof" in row.summary
+    assert "DO_NOT_COPY_SECRET_CONTENT" not in str(asdict(row))
+
+
+def test_data_and_accessibility_absence_are_unknown_rather_than_security_clearance():
+    assert _row("data.type_review").level is None
+    assert _row("frontend.accessibility").level is None
+    data = _finding("DATA-TYPE-REVIEW-001")
+    assert _row("data.type_review", findings=[data]).level == 3
+
+
+def test_infrastructure_results_are_separate_and_partial_checks_never_green():
+    source = _source(
+        path="Dockerfile",
+        language="dockerfile",
+        functions=None,
+        metric_profile="infrastructure-static-v1",
+        security=[SecuritySignal("SEC-DOCKER-ROOT-001", 1)],
+    )
+    assert _row("infrastructure.configuration", language_analysis=[source]).level == 3
+    assert _row("security.source_patterns", language_analysis=[source]).level is None
+    assert (
+        _row(
+            "infrastructure.configuration",
+            language_analysis=[replace(source, security=[], status="partial")],
+        ).level
+        is None
+    )
+
+
+def test_examples_are_bounded_do_not_copy_source_details_and_hide_unsafe_absolute_paths():
+    finding = _finding(
+        "SEC-TS-EVAL-001",
+        paths=tuple(f"src/{index}.ts" for index in range(20)),
+        detail="line 7: SENSITIVE_SOURCE_CONTENT",
+    )
+    row = _row("security.source_patterns", findings=[finding])
+    assert len(row.examples) == 10
+    assert "SENSITIVE_SOURCE_CONTENT" not in str(asdict(row))
+    bad = _finding(
+        "SEC-TS-EVAL-001", paths=("/Users/person/private.ts", "../escape.ts", "C:\\private.ts")
+    )
+    assert all(
+        item.path is None for item in _row("security.source_patterns", findings=[bad]).examples
+    )
+
+
+def test_priorities_sort_worst_first_with_context_after_product_and_are_not_averaged():
+    rows = build_priority_assessments(
+        vulnerabilities=[_vulnerability(severity="CRITICAL")], language_analysis=[_source(score=21)]
+    )
+    assert rows[0].metric_id == "dependencies.known_advisories"
+    assert rows[-1].kind == "context"
+    assert not any("overall" in row.metric_id for row in rows)
+    assert PRIORITY_LABELS == {
+        1: "Must fix",
+        2: "Strongly recommend fixing",
+        3: "Fix opportunistically",
+        4: "Improve for best practice",
+        5: "Best practice",
+    }
+
+
+def test_priority_model_rejects_invalid_levels_missing_criteria_and_invalid_confidence():
+    row = _row("maintainability.branching")
+    with pytest.raises(ValueError):
+        replace(row, level=True)
+    with pytest.raises(ValueError):
+        replace(row, criteria=[PriorityCriterion(1, "Only one")])
+    with pytest.raises(ValueError):
+        replace(row, confidence="not a confidence enum")
+    with pytest.raises(ValueError):
+        replace(row, level=None, target_level=5)
+    with pytest.raises(ValueError):
+        replace(row, kind="context", level=5, target_level=None, criteria=[])
+    assert isinstance(row, PriorityAssessment)
+
+
+def test_function_summaries_explain_the_specific_problem_with_readable_numbers():
+    source = _source(score=49, lines=2508, nesting=6)
+    assert _row("maintainability.function_length", language_analysis=[source]).summary == (
+        "The longest function spans 2,508 lines; 1 of 1 measured functions exceed 50."
+    )
+    assert _row("maintainability.branching", language_analysis=[source]).summary == (
+        "1 of 1 functions exceed the branching review limit of 10; worst decision score 49."
+    )
+    assert _row("maintainability.nesting", language_analysis=[source]).summary == (
+        "1 of 1 functions go more than 3 levels deep; deepest 6 levels."
+    )

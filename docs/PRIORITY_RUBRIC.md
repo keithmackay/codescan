@@ -1,0 +1,195 @@
+# Evidence-based remediation priorities, rubric 1.0
+
+CodeScan turns measured evidence into a five-level order for review and repair. The report starts with the problems that need attention, states what to do, and provides the numeric basis, example locations and all five criteria in the drilldown. The rules are reviewed heuristics. They have **not** been empirically calibrated against incidents, engineering effort, company value or financial outcomes.
+
+| Level | Color | Meaning |
+| --- | --- | --- |
+| 1 | red | Must fix |
+| 2 | orange | Strongly recommend fixing |
+| 3 | yellow | Fix opportunistically |
+| 4 | light-green | Improve for best practice |
+| 5 | dark-green | Best practice |
+
+A lower number means a higher remediation priority. There is **no overall project grade or average**: a small, well-documented project can still have an urgent dependency vulnerability. `null` means **Needs evidence** and appears in gray. Unknown, unsupported and inapplicable checks do not earn green results. Size, LOC, function totals, SQL statement/query shapes and resource totals are descriptive context rather than risk grades.
+
+## Scope and interpretation
+
+- A grade applies to its named metric and measured scope. A dark-green result for selected syntax rules does not certify general security. License visibility measures whether identifiers were supplied; it does not establish legal compliance or infringement.
+- Security API, public-resource, secret-filename and monetary-looking type matches are contextual review candidates. Current static candidates normally receive level 3, even when the rule has high confidence that the syntax is present. Level 2 additionally needs explicit reviewed/confirmed evidence and high confidence; level 1 needs explicit validated/confirmed evidence of critical severity. Published package advisories are handled separately by their supplied severity; affected-code reachability remains unverified.
+- `SourceAnalysis.source_origin=project` means no reviewed generated/vendor path rule matched; it does not verify authorship. Function and source-pattern priorities exclude generated, vendor and unknown-origin records. Raw metrics remain available. All inventoried dependency advisory matches remain relevant regardless of source origin: a generated bundle can still ship a vulnerable dependency.
+- Partial checks retain observed problems. For example, a critical advisory remains red if other lookups failed. Missing checks prevent a clean result and prevent light/dark-green callable ratings; they are not assigned a fabricated zero. Absent source security measurements and a completed legacy analyzer with zero applicable files remain ungraded.
+- Function thresholds use the common `syntax-decisions-v1` profile across supported programming languages. The decision score counts selected syntax decisions, not every control-flow path. Function length is the inclusive span of physical lines, including blank/comment lines in that span. Nesting counts selected control-flow constructs. These are review triggers, not universal limits on correct code. SQL/infrastructure callable metrics are excluded when their capability profile marks them inapplicable.
+- Advisory counts deduplicate aliases (for example CVE and GHSA identifiers) and repeated lockfile paths for the same package version. Different affected package versions remain separate work. Severity is case-insensitive; `MODERATE` means medium; missing/unknown severity remains a review candidate. Example fixed versions are supplied advisory values, not a claim that any listed release is suitable for every application.
+- License visibility deduplicates package versions and normalizes NuGet name case and PyPI names. Empty/unknown/NOASSERTION metadata remains a gap. Missing registry metadata calls for confirming evidence, not a legal conclusion. Project-declared licenses remain separate raw evidence and do not replace resolved transitive package-license records.
+- Supplied line-coverage artifacts are never added together as though they covered the whole project. The lowest readable artifact determines the priority; an unreadable supported artifact prevents a green result. Freshness, representativeness and whole-project scope still need confirmation. Test filenames alone can receive at most level 3; they do not prove tests pass or code is covered. CodeScan does not execute the target tests.
+- CI file presence cannot earn level 5. Parsed configuration can earn level 4, but required-check enforcement and a successful test run need separate verified evidence. Documentation grades measure discoverable entry points only; filenames do not establish accurate instructions.
+- Data-type and accessibility checks currently produce candidates without domain/rendered verification. Their absence stays gray. High confidence in a narrow measurement is not confidence that the whole product is safe.
+
+## Improvement targets
+
+Each graded metric includes the criterion for the next level, and each ungraded metric explains the missing check to complete. These targets are conditional: make the change, repeat the relevant measurement and confirm its scope before claiming improvement. Reaching a threshold does not predict business value or promise an effort saving. For level 5 the target is to maintain the measured practice.
+
+## Criteria by metric
+
+The engine selects the highest applicable concern (the lowest number), subject to the evidence and completeness rules above. Some criteria reserve a level for stronger evidence that current static analyzers do not collect; the engine does not invent that evidence. In particular, documentation filename checks cannot emit level 1, and current data/accessibility candidates cannot establish level 5.
+
+### `dependencies.known_advisories`
+
+| Level | Criterion |
+| --- | --- |
+| 1 | At least one published critical-severity advisory matches an inventoried package version. |
+| 2 | No critical match; at least one published high-severity advisory matches. |
+| 3 | No critical/high match; a medium/moderate or unknown-severity advisory matches. |
+| 4 | Only low-severity advisory matches remain. |
+| 5 | The advisory lookup completed and returned no matches for the inventoried scope. |
+
+### `maintainability.branching`
+
+| Level | Criterion |
+| --- | --- |
+| 1 | The highest measured project-function decision score is at least 50. |
+| 2 | The highest measured decision score is 21–49. |
+| 3 | The highest measured decision score is 11–20. |
+| 4 | All measured decision scores are 10 or lower, with at least one 6–10. |
+| 5 | Every measured decision score is 5 or lower and applicable parsing is complete. |
+
+### `maintainability.function_length`
+
+| Level | Criterion |
+| --- | --- |
+| 1 | At least one project function spans more than 1,000 physical lines. |
+| 2 | The longest project function spans 251–1,000 physical lines. |
+| 3 | The longest project function spans 101–250 physical lines. |
+| 4 | The longest project function spans 51–100 physical lines. |
+| 5 | Every measured project function spans 50 lines or fewer and parsing is complete. |
+
+### `maintainability.nesting`
+
+| Level | Criterion |
+| --- | --- |
+| 1 | Project-function control flow reaches at least 10 nested levels. |
+| 2 | The deepest measured control flow has 7–9 levels. |
+| 3 | The deepest measured control flow has 5–6 levels. |
+| 4 | The deepest measured control flow has 4 levels. |
+| 5 | Every measured project function has at most 3 levels and parsing is complete. |
+
+### `security.source_patterns`
+
+| Level | Criterion |
+| --- | --- |
+| 1 | A critical source issue has explicit validated/confirmed evidence; syntax presence alone cannot trigger this level. |
+| 2 | A high-severity source issue has high-confidence concrete evidence; review reachability before choosing the remedy. |
+| 3 | Selected medium/unknown-severity API or syntax candidates need contextual review. |
+| 4 | Only low-severity source review candidates remain. |
+| 5 | All applicable selected source checks completed with no candidates; this is not comprehensive security clearance. |
+
+### `dependencies.license_visibility`
+
+| Level | Criterion |
+| --- | --- |
+| 1 | Returned records identify licenses for fewer than 25% of inventoried package versions. |
+| 2 | Returned records identify licenses for 25% to less than 75% of versions. |
+| 3 | At least 75%, but fewer than 100%, of versions have usable license identifiers. |
+| 4 | All inventoried versions have identifiers, but lookup freshness/completion still needs confirmation. |
+| 5 | The inventory and license lookup completed with usable identifiers for every inventoried version. |
+
+### `testing.coverage_evidence`
+
+| Level | Criterion |
+| --- | --- |
+| 1 | The lowest valid supplied line-coverage artifact reports less than 20%. |
+| 2 | The lowest artifact reports 20% to less than 50%, or conventional tests and usable coverage evidence are both absent. |
+| 3 | The lowest artifact reports 50% to less than 80%, or tests are visible but usable coverage evidence is missing. |
+| 4 | Every supplied valid artifact reports at least 80%, with a lowest value below 90%. |
+| 5 | Every supplied valid artifact reports at least 90% and all discovered supported artifacts were readable; scope/freshness still need confirmation. |
+
+### `delivery.ci_evidence`
+
+| Level | Criterion |
+| --- | --- |
+| 1 | A critical workflow issue has explicit validated/confirmed evidence; missing configuration alone cannot trigger this level. |
+| 2 | A high-confidence high-severity workflow issue is reported, or no conventional CI configuration is found in the checked scope. |
+| 3 | A selected workflow permission candidate remains, or configuration is present but cannot be fully checked. |
+| 4 | Recognized CI configuration parses with no selected permission candidates; required checks and successful execution are still unverified. |
+| 5 | Evidence verifies both required CI checks and successful test execution, beyond configuration-file presence. |
+
+### `documentation.entry_points`
+
+| Level | Criterion |
+| --- | --- |
+| 1 | A blocking documentation failure is independently confirmed; filename absence alone cannot trigger this level. |
+| 2 | Neither a README nor conventional project documentation is found in the checked scope. |
+| 3 | Only a README or an unstructured documentation set is discoverable. |
+| 4 | A README and additional project documentation are discoverable, but one or more architecture/development/operations entry points are missing. |
+| 5 | README, architecture, development/contribution and operations/runbook entry points are all discoverable; content quality remains a separate review. |
+
+### `security.secret_files`
+
+| Level | Criterion |
+| --- | --- |
+| 1 | A critical credential-exposure finding has explicit validated/confirmed evidence; filenames alone cannot trigger this level. |
+| 2 | A high-confidence high-severity credential-exposure finding is reported. |
+| 3 | One or more filenames suggest local secrets/configuration and need contents/tracking review. |
+| 4 | Only low-severity secret-handling review candidates remain. |
+| 5 | The checked scope contains no selected secret-like filenames; a content secret scan is still a separate control. |
+
+### `infrastructure.configuration`
+
+| Level | Criterion |
+| --- | --- |
+| 1 | A critical infrastructure issue has explicit validated/confirmed evidence; a public literal alone is not enough. |
+| 2 | A selected high-severity, high-confidence infrastructure setting needs prompt review. |
+| 3 | Selected configuration candidates need deployment-context review. |
+| 4 | Only low-severity infrastructure candidates remain. |
+| 5 | Every applicable selected static infrastructure check completed without candidates; deployed state is outside this rating. |
+
+### `data.type_review`
+
+| Level | Criterion |
+| --- | --- |
+| 1 | A critical data-loss/precision issue has explicit validated/confirmed evidence. |
+| 2 | A high-confidence high-severity data-type issue is reported. |
+| 3 | Selected monetary-looking floating-point or other defined type candidates need domain review. |
+| 4 | The flagged fields have low-severity residual review work after domain validation. |
+| 5 | All applicable fields were explicitly checked and domain-validated without unresolved candidates; current naming clues alone do not establish this. |
+
+### `frontend.accessibility`
+
+| Level | Criterion |
+| --- | --- |
+| 1 | A critical rendered accessibility barrier has explicit validated/confirmed evidence. |
+| 2 | A serious rendered barrier is confirmed and requires prompt remediation. |
+| 3 | Static source candidates need rendered-page and assistive-technology review. |
+| 4 | Automated barriers have been resolved and a documented manual review remains. |
+| 5 | Applicable automated and manual checks are verified with no unresolved barriers; static source absence alone does not establish this. |
+
+### `analysis.source_coverage`
+
+| Level | Criterion |
+| --- | --- |
+| 1 | Fewer than 25% of selected project-source files completed their supported checks. |
+| 2 | At least 25%, but fewer than 75%, completed their supported checks. |
+| 3 | At least 75%, but fewer than 95%, completed their supported checks. |
+| 4 | At least 95%, but fewer than 100%, completed their supported checks. |
+| 5 | Every selected project-source file completed its supported checks; this measures analysis coverage, not product quality. |
+
+## Serialized contract and contributor checks
+
+`src/codescan/priorities.py` is the authoritative rule implementation. Every product/analysis metric has a stable `metric_id`, a `rubric_version` of `1.0`, and all five `PriorityCriterion(level, criterion)` records. The public builder returns `PriorityAssessment` records with:
+
+- `metric_id`, `title`, `level` (`1`–`5` or `null`), `summary` and `action`;
+- `next_target`, `target_level` (`1`–`5` or `null`), `evidence_refs`, `coverage` and `confidence` (`high`, `medium`, `low`, `unknown`);
+- `criteria`, `kind` (`product`, `analysis`, `context`) and `rubric_version`;
+- up to ten `examples`, each containing `path`, `line`, `detail` and `ref` (nullable except `detail`). Example details contain bounded numeric/rule/package evidence, not source excerpts, credential values or function identifiers. Engine-produced paths are relative or null.
+
+`kind=analysis` marks check completeness rather than product risk. `kind=context` is always ungraded and has no five-level criteria. Unknown product and analysis metrics retain their criteria so readers can see what would make the metric assessable. Evidence references use `finding:`, `analyzer:` or `advisory:` anchors. The report-level `priority_assessment_contract_version` is `1.0`; the older `metric_assessments` contract remains available for compatibility.
+
+The machine-readable record schema is [`priority-assessment-v1.schema.json`](../schemas/priority-assessment-v1.schema.json). Before submitting a rubric or language-pack change, run:
+
+```sh
+.venv/bin/python -m pytest -q tests/unit/test_priorities.py tests/unit/test_priority_reports.py tests/unit/test_priority_dashboard.py
+.venv/bin/ruff check src/codescan/priorities.py tests/unit/test_priorities.py
+.venv/bin/mypy src/codescan/priorities.py
+```
+
+New measurements must declare capability/applicability and preserve partial/unavailable states. Add meaningful threshold-boundary, missing-input and generated/vendor-scope tests. New risk metrics need all five explicit criteria and a documented rule-version change; raw counts must not be given risk grades without a defensible interpretation. Changes that alter a criterion or threshold require a rubric version change and a compatible schema/report update.

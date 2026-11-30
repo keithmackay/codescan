@@ -1,0 +1,109 @@
+import json
+from html.parser import HTMLParser
+
+import pytest
+
+from codescan.renderers.evidence_explorer import render_evidence_explorer
+
+
+class ExplorerAudit(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.scripts = {}
+        self.current_script = None
+        self.ids = []
+        self.labels = []
+        self.inputs = []
+        self.external_scripts = []
+        self.elements = []
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        self.elements.append(tag)
+        if attrs.get("id"):
+            self.ids.append(attrs["id"])
+        if tag == "script":
+            self.current_script = attrs.get("id")
+            self.scripts[self.current_script] = ""
+            if attrs.get("src"):
+                self.external_scripts.append(attrs["src"])
+        if tag == "label":
+            self.labels.append(attrs.get("for"))
+        if tag in {"input", "select"}:
+            self.inputs.append(attrs.get("id"))
+
+    def handle_endtag(self, tag):
+        if tag == "script":
+            self.current_script = None
+
+    def handle_data(self, data):
+        if self.current_script:
+            self.scripts[self.current_script] += data
+
+
+def audit_report(payload):
+    rendered = render_evidence_explorer(json.dumps(payload, ensure_ascii=False))
+    audit = ExplorerAudit()
+    audit.feed(rendered)
+    return rendered, audit
+
+
+def test_complete_payload_is_lossless_and_cannot_terminate_inert_script():
+    hostile = '</ScRiPt><img src="x" onerror="alert(1)"><script>alert(2)</script>&\u2028\u2029'
+    payload = {
+        "schema_version": "1.0",
+        "root_label": hostile,
+        "findings": [{"id": "HOSTILE", "summary": hostile, "evidence": [hostile] * 150}],
+        "files": [{"path": f"src/{i}.py"} for i in range(501)],
+        "arbitrary_extra": {"__proto__": {"constructor": hostile}},
+        "language_analysis": {"files": [{"functions": [{"line": i} for i in range(200)]}]},
+    }
+    rendered, audit = audit_report(payload)
+
+    assert json.loads(audit.scripts["codescan-evidence-data"]) == payload
+    assert "<" not in audit.scripts["codescan-evidence-data"]
+    assert "&" not in audit.scripts["codescan-evidence-data"]
+    assert "\\u003c" in audit.scripts["codescan-evidence-data"]
+    assert "img" not in audit.elements
+    assert len(audit.scripts) == 2
+    assert hostile not in rendered
+    assert len(audit.ids) == len(set(audit.ids))
+
+
+def test_project_data_is_never_interpolated_into_controller_or_external_resources():
+    _, first = audit_report({"schema_version": "1.0", "root_label": "one"})
+    _, second = audit_report({"schema_version": "1.0", "root_label": "</script>two"})
+    controller = first.scripts["codescan-evidence-controller"]
+
+    assert controller == second.scripts["codescan-evidence-controller"]
+    assert not first.external_scripts
+    assert "textContent" in controller
+    for forbidden in ("innerHTML", "outerHTML", "eval(", "fetch(", "XMLHttpRequest", "WebSocket"):
+        assert forbidden not in controller
+
+
+def test_explorer_has_labeled_controls_and_no_javascript_fallback():
+    rendered, audit = audit_report({"schema_version": "1.0"})
+
+    assert set(audit.inputs) <= set(audit.labels)
+    assert '<details class="evidence-explorer" id="evidence-explorer">' in rendered
+    assert "<noscript>" in rendered
+    assert 'role="status" aria-live="polite"' in rendered
+    assert 'role="alert"' in rendered
+    assert "Show next 25 items" in rendered
+    assert "Open details for the full text" in rendered
+    assert "Maximum file size: 100 MiB" in rendered
+    assert "Restore this report’s evidence" in rendered
+    assert "Read the full JSON text (technical format)" in rendered
+
+
+@pytest.mark.parametrize("payload", ["[]", '"string"', "null", "1"])
+def test_explorer_requires_object_root(payload):
+    with pytest.raises(TypeError, match="JSON object"):
+        render_evidence_explorer(payload)
+
+
+@pytest.mark.parametrize("payload", ['{"value": NaN}', '{"value": Infinity}', "{"])
+def test_explorer_rejects_non_json_input(payload):
+    with pytest.raises(ValueError):
+        render_evidence_explorer(payload)

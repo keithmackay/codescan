@@ -5,8 +5,10 @@ from __future__ import annotations
 import re
 from collections import Counter
 from collections.abc import Sequence
+from hashlib import sha256
 from html import escape
 
+from codescan.advisories import vulnerability_sort_key
 from codescan.analyzers.application_layers import (
     LayerClassification,
     application_layer_summary,
@@ -18,6 +20,12 @@ from codescan.analyzers.package_licenses import DeclaredPackageLicense
 from codescan.languages.profiles import summary_value
 from codescan.languages.runner import LIMITATIONS, SourceAnalysis, summaries
 from codescan.models import AnalyzerStatus, Finding, ScanScope
+from codescan.priorities import (
+    PRIORITY_COLORS,
+    PRIORITY_LABELS,
+    PriorityAssessment,
+    build_priority_assessments,
+)
 
 
 def _table_cell(value: str) -> str:
@@ -42,6 +50,129 @@ def _inline_code(value: str) -> str:
     return f"{delimiter}{normalized}{delimiter}"
 
 
+def _priority_anchor(metric_id: str) -> str:
+    return "priority-" + sha256(metric_id.encode("utf-8")).hexdigest()[:16]
+
+
+def _priority_label(level: int | None) -> str:
+    if level is None:
+        return "Needs evidence"
+    color = PRIORITY_COLORS[level].replace("-", " ").capitalize()
+    return f"{color} — {PRIORITY_LABELS[level]}"
+
+
+def _assessment_label(assessment: PriorityAssessment) -> str:
+    return (
+        "Context — Descriptive"
+        if assessment.kind == "context"
+        else _priority_label(assessment.level)
+    )
+
+
+def _priority_sections(assessments: Sequence[PriorityAssessment]) -> list[str]:
+    lines = [
+        "## What to fix first",
+        "",
+        (
+            "Each metric uses the same five action levels. Lower levels need earlier attention; "
+            "there is no overall project grade. A rating reflects the available evidence and its "
+            "coverage, rather than a guarantee about the whole product."
+        ),
+        "",
+        (
+            "**1 Red:** must fix · **2 Orange:** strongly recommend fixing · "
+            "**3 Yellow:** fix if time / opportunistically · "
+            "**4 Light green:** improve for best practice · **5 Dark green:** best practice."
+        ),
+        "",
+        (
+            "**Needs evidence** means the scan cannot support a rating. Close the stated evidence "
+            "gap before treating the metric as healthy. Next targets describe what a later scan "
+            "would need to observe; improvement is conditional on those changes and adequate coverage."
+        ),
+        "",
+        (
+            "Code-quality and syntax-security priorities use project source only. Raw language "
+            "totals below also include generated and third-party files. A project label means "
+            "no reviewed artifact path rule matched; it does not verify authorship."
+        ),
+        "",
+        "| Metric | Priority | What the evidence means | First action |",
+        "|---|---|---|---|",
+    ]
+    ordered = sorted(
+        assessments, key=lambda item: (item.level is None, item.level or 0, item.metric_id)
+    )
+    for item in ordered:
+        lines.append(
+            f"| [{_table_cell(item.title)}](#{_priority_anchor(item.metric_id)}) | "
+            f"{_table_cell(_assessment_label(item))} | {_table_cell(item.summary)} | "
+            f"{_table_cell(item.action)} |"
+        )
+    if not ordered:
+        lines.append(
+            "| No metric assessments | Needs evidence | No priority evidence was supplied. | Run a scan with the relevant analyzers enabled. |"
+        )
+    lines.extend(["", "## Metric actions and five-level criteria", ""])
+    for item in ordered:
+        lines.extend(
+            [
+                f'<a id="{_priority_anchor(item.metric_id)}"></a>',
+                "",
+                f"### {_prose(item.title)}",
+                "",
+                f"**Priority: {_prose(_assessment_label(item))}.** {_prose(item.summary)}",
+                "",
+                f"**Fix first:** {_prose(item.action)}",
+                "",
+                f"**Coverage:** {_prose(item.coverage)}",
+                "",
+                f"**Confidence:** {_prose(item.confidence)}",
+                "",
+            ]
+        )
+        if item.next_target:
+            target_label = (
+                f"Toward {_priority_label(item.target_level)}"
+                if item.target_level is not None
+                else "Next evidence target"
+            )
+            lines.extend([f"**{_prose(target_label)}:** {_prose(item.next_target)}", ""])
+        lines.extend(
+            [
+                (
+                    f"Assessment type: {_prose(item.kind)}. "
+                    f"Metric: {_inline_code(item.metric_id)}. Rubric: {_prose(item.rubric_version)}."
+                ),
+                "",
+            ]
+        )
+        if item.criteria:
+            lines.extend(["| Level | Criteria for this metric |", "|---|---|"])
+            for criterion in sorted(item.criteria, key=lambda value: value.level):
+                lines.append(
+                    f"| {_table_cell(_priority_label(criterion.level))} | "
+                    f"{_table_cell(criterion.criterion)} |"
+                )
+        else:
+            lines.append("This is descriptive context; a five-level risk rating does not apply.")
+        if item.examples:
+            lines.extend(["", "**Where to start:**", ""])
+            for example in item.examples:
+                location = (example.path or "Package-level evidence") + (
+                    f":{example.line}" if example.line else ""
+                )
+                reference = f" ({_inline_code(example.ref)})" if example.ref else ""
+                lines.append(f"- {_inline_code(location)} — {_prose(example.detail)}{reference}")
+        lines.extend(["", "**Evidence references:** "])
+        lines.append(
+            ", ".join(_inline_code(ref) for ref in item.evidence_refs)
+            or "No direct evidence reference; follow the evidence target above."
+        )
+        lines.extend(["", "Full underlying records: [results.json](results.json).", ""])
+    return lines
+
+
 def render_report(
     root_label: str,
     items: Sequence[FileInventory],
@@ -55,8 +186,20 @@ def render_report(
     scope: ScanScope | None = None,
     application_layers: Sequence[LayerClassification] | None = None,
     language_analysis: Sequence[SourceAnalysis] = (),
+    priority_assessments: Sequence[PriorityAssessment] | None = None,
 ) -> str:
     scan_scope = scope or ScanScope()
+    if priority_assessments is None:
+        priority_assessments = build_priority_assessments(
+            items=items,
+            findings=findings,
+            analyzers=analyzers,
+            dependencies=dependencies,
+            vulnerabilities=vulnerabilities,
+            package_licenses=package_licenses,
+            declared_package_licenses=declared_package_licenses,
+            language_analysis=language_analysis,
+        )
     language_counts = Counter(item.language for item in items)
     loc_total = sum(item.loc for item in items)
     binary_count = sum(item.is_binary for item in items)
@@ -68,51 +211,56 @@ def render_report(
         f"- Nonblank physical lines (LOC): {loc_total}",
         f"- Binary files excluded from line counts: {binary_count}",
         "",
-        "## Scan scope",
-        "",
-        f"- Analysis profile: {scan_scope.analysis_profile}",
-        f"- Include hidden files: {'yes' if scan_scope.include_hidden else 'no'}",
-        f"- Follow symlinks: {'yes' if scan_scope.follow_symlinks else 'no'}",
-        f"- Git history window: since={scan_scope.history_since or 'unbounded'}, until={scan_scope.history_until or 'unbounded'}",
-        f"- Explicit SQL dialect: {scan_scope.sql_dialect or 'unknown/unselected'}; per-path overrides: "
-        + (
-            ", ".join(
-                _inline_code(pattern + "=" + dialect)
-                for pattern, dialect in scan_scope.sql_dialect_overrides
-            )
-            or "none"
-        ),
-        f"- Ambiguous C/C++ .h header selection: {scan_scope.c_header_language or 'unselected'}",
-        "- User exclude patterns: "
-        + (
-            ", ".join(_inline_code(pattern) for pattern in scan_scope.exclude_patterns)
-            if scan_scope.exclude_patterns
-            else "none"
-        ),
-        "- CodeScan output excluded from scan inputs: "
-        + (
-            ", ".join(_inline_code(path) for path in scan_scope.excluded_output_paths)
-            if scan_scope.excluded_output_paths
-            else "no output paths overlap the project root"
-        ),
-        "- In-root developer mapping path excluded from scan inputs: "
-        + (
-            "yes (path omitted)"
-            if scan_scope.identity_mapping_file_excluded
-            else "not applicable (no in-root mapping path)"
-        ),
-        "- Default ignored directories: "
-        + (
-            ", ".join(_inline_code(name) for name in scan_scope.default_ignored_directories)
-            if scan_scope.default_ignored_directories
-            else "none"
-        ),
-        "",
-        "## Language inventory",
-        "",
-        "| Language | Files | LOC |",
-        "|---|---:|---:|",
     ]
+    lines.extend(_priority_sections(priority_assessments))
+    lines.extend(
+        [
+            "## Scan scope",
+            "",
+            f"- Analysis profile: {scan_scope.analysis_profile}",
+            f"- Include hidden files: {'yes' if scan_scope.include_hidden else 'no'}",
+            f"- Follow symlinks: {'yes' if scan_scope.follow_symlinks else 'no'}",
+            f"- Git history window: since={scan_scope.history_since or 'unbounded'}, until={scan_scope.history_until or 'unbounded'}",
+            f"- Explicit SQL dialect: {scan_scope.sql_dialect or 'unknown/unselected'}; per-path overrides: "
+            + (
+                ", ".join(
+                    _inline_code(pattern + "=" + dialect)
+                    for pattern, dialect in scan_scope.sql_dialect_overrides
+                )
+                or "none"
+            ),
+            f"- Ambiguous C/C++ .h header selection: {scan_scope.c_header_language or 'unselected'}",
+            "- User exclude patterns: "
+            + (
+                ", ".join(_inline_code(pattern) for pattern in scan_scope.exclude_patterns)
+                if scan_scope.exclude_patterns
+                else "none"
+            ),
+            "- CodeScan output excluded from scan inputs: "
+            + (
+                ", ".join(_inline_code(path) for path in scan_scope.excluded_output_paths)
+                if scan_scope.excluded_output_paths
+                else "no output paths overlap the project root"
+            ),
+            "- In-root developer mapping path excluded from scan inputs: "
+            + (
+                "yes (path omitted)"
+                if scan_scope.identity_mapping_file_excluded
+                else "not applicable (no in-root mapping path)"
+            ),
+            "- Default ignored directories: "
+            + (
+                ", ".join(_inline_code(name) for name in scan_scope.default_ignored_directories)
+                if scan_scope.default_ignored_directories
+                else "none"
+            ),
+            "",
+            "## Language inventory",
+            "",
+            "| Language | Files | LOC |",
+            "|---|---:|---:|",
+        ]
+    )
     for language, count in sorted(language_counts.items(), key=lambda pair: pair[0].casefold()):
         language_loc = sum(item.loc for item in items if item.language == language)
         lines.append(f"| {_table_cell(language)} | {count} | {language_loc} |")
@@ -125,6 +273,7 @@ def render_report(
                 LIMITATIONS,
                 "",
                 "Parsed/total counts refer to in-scope source files. Unavailable values are unknown.",
+                "These raw totals include generated and third-party files; project-code priorities above exclude those artifacts.",
                 "",
                 "| Language | Status | Parsed/total | Functions | Hotspots | Security candidates |",
                 "|---|---|---:|---:|---:|---:|",
@@ -218,22 +367,27 @@ def render_report(
     if vulnerabilities:
         lines.extend(
             [
-                "| Advisory | Package | Version | Affected range(s) | Severity | Fixed version(s) | Advisory updated | Source |",
-                "|---|---|---|---|---|---|---|---|",
+                "| Advisory | CVE overview | Package | Version | What is wrong | Affected range(s) | Severity | Fixed version(s) | Advisory updated | Source |",
+                "|---|---|---|---|---|---|---|---|---|---|",
             ]
         )
-        for item in vulnerabilities:
+        for item in sorted(vulnerabilities, key=vulnerability_sort_key):
             advisory = (
-                f"[{item.advisory_id}](https://osv.dev/{item.advisory_id})"
-                if re.fullmatch(r"[A-Za-z0-9._-]+", item.advisory_id)
+                f"[{_table_cell(item.advisory_id)}]({item.advisory_url})"
+                if item.advisory_url
                 else _table_cell(item.advisory_id)
+            )
+            cves = (
+                "; ".join(f"[{overview.id}]({overview.url})" for overview in item.cve_overviews)
+                or "No CVE ID supplied; review the advisory."
             )
             fixed = _table_cell(", ".join(item.fixed_versions) or "Not provided")
             affected = _table_cell("; ".join(item.affected_ranges) or "Not provided")
             source = _table_cell(item.source_path or "Not provided")
             lines.append(
-                f"| {advisory} | {_table_cell(item.ecosystem + ':' + item.package)} | "
-                f"{_table_cell(item.version)} | {affected} | {_table_cell(item.severity or 'Not provided')} | "
+                f"| {advisory} | {cves} | {_table_cell(item.ecosystem + ':' + item.package)} | "
+                f"{_table_cell(item.version)} | {_table_cell(item.summary or 'No description supplied; open the advisory overview.')} | "
+                f"{affected} | {_table_cell(item.severity or 'Not provided')} | "
                 f"{fixed} | {_table_cell(item.modified or 'Not provided')} | {source} |"
             )
         lines.append("")

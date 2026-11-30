@@ -217,3 +217,45 @@ def test_ci_script_counts_do_not_execute_yaml_commands(tmp_path):
     assert counts["infrastructure.commands.count"] == 2
     assert not target.exists()
     assert find_document_signals(document, source) == []
+
+
+@pytest.mark.parametrize("line_ending", [b"\n", b"\r\n"])
+def test_dockerfile_terminal_newline_is_optional_and_preserves_metrics_and_rule_lines(line_ending):
+    source = line_ending.join(
+        [
+            b"# syntax=docker/dockerfile:1",
+            b"FROM sample:latest AS build",
+            b"USER root",
+            b'RUN echo "SYNTHETIC_LITERAL_MUST_STAY_PRIVATE"',
+            b"FROM sample:1 AS final",
+            b'COPY --from=build ["/artifact", "/app/artifact"]',
+            b'ENTRYPOINT ["/app/artifact"]',
+        ]
+    )
+    for data in (source, source + line_ending):
+        document = parse_document("dockerfile", data, path="Dockerfile")
+        assert {value.metric_id: value.value for value in measure_document(document, data)} == {
+            "infrastructure.documents.count": 1,
+            "infrastructure.commands.count": 2,
+            "infrastructure.dependencies.count": 2,
+        }
+        assert [(value.rule_id, value.line) for value in find_document_signals(document, data)] == [
+            ("SEC-DOCKERFILE-LATEST-001", 2),
+            ("SEC-DOCKERFILE-ROOT-001", 3),
+        ]
+        result = analyze_source("dockerfile", data, path="Dockerfile")
+        assert result.status == "completed"
+        assert "SYNTHETIC_LITERAL_MUST_STAY_PRIVATE" not in json.dumps(asdict(result))
+
+
+@pytest.mark.parametrize("terminal", [b"", b"\n", b"\r\n"])
+def test_dockerfile_eof_normalization_does_not_hide_malformed_source(terminal, capsys, caplog):
+    source = b"FROM sample:latest\nCOPY [PRIVATE_DOCKER_FIXTURE_MARKER" + terminal
+    result = analyze_source("dockerfile", source, path="Dockerfile")
+    assert result.status == "partial"
+    assert result.security is None
+    assert all(value.value is None for value in result.metrics if value.status != "not_applicable")
+    output = capsys.readouterr()
+    assert "PRIVATE_DOCKER_FIXTURE_MARKER" not in (
+        json.dumps(asdict(result)) + output.out + output.err + caplog.text
+    )

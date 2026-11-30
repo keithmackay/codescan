@@ -42,6 +42,7 @@ from codescan.languages.runner import (
     analyzer_statuses,
 )
 from codescan.models import AnalyzerState, AnalyzerStatus, Evidence, Finding, ScanScope
+from codescan.priorities import build_priority_assessments
 from codescan.renderers.csv import render_inventory_csv
 from codescan.renderers.html import render_html_report
 from codescan.renderers.json import render_results
@@ -613,6 +614,34 @@ def write_scan(
         analyzers,
         [item.advisory_id for item in vulnerability_result.vulnerabilities],
     )
+    priority_assessments = build_priority_assessments(
+        items=items,
+        findings=findings,
+        analyzers=analyzers,
+        dependencies=dependencies,
+        vulnerabilities=vulnerability_result.vulnerabilities,
+        package_licenses=vulnerability_result.licenses,
+        declared_package_licenses=declared_package_licenses,
+        language_analysis=language_results,
+    )
+    serialized_results = render_results(
+        root_label,
+        items,
+        str(uuid.uuid4()),
+        findings=findings,
+        analyzers=analyzers,
+        dependencies=dependencies,
+        vulnerabilities=vulnerability_result.vulnerabilities,
+        package_licenses=vulnerability_result.licenses,
+        declared_package_licenses=declared_package_licenses,
+        scope=scan_scope,
+        started_at=started_at,
+        finished_at=finished_at,
+        application_layers=layer_classifications,
+        metric_assessments=metric_assessments,
+        language_analysis=language_results,
+        priority_assessments=priority_assessments,
+    )
     artifacts: dict[Path, tuple[str, bool]] = {
         output / "report.html": (
             render_html_report(
@@ -630,6 +659,8 @@ def write_scan(
                 finished_at=finished_at,
                 metric_assessments=metric_assessments,
                 language_analysis=language_results,
+                priority_assessments=priority_assessments,
+                results_json=serialized_results,
             ),
             False,
         ),
@@ -646,30 +677,12 @@ def write_scan(
                 scope=scan_scope,
                 application_layers=layer_classifications,
                 language_analysis=language_results,
+                priority_assessments=priority_assessments,
             ),
             False,
         ),
         output / "files.csv": (render_inventory_csv(items), False),
-        output / "results.json": (
-            render_results(
-                root_label,
-                items,
-                str(uuid.uuid4()),
-                findings=findings,
-                analyzers=analyzers,
-                dependencies=dependencies,
-                vulnerabilities=vulnerability_result.vulnerabilities,
-                package_licenses=vulnerability_result.licenses,
-                declared_package_licenses=declared_package_licenses,
-                scope=scan_scope,
-                started_at=started_at,
-                finished_at=finished_at,
-                application_layers=layer_classifications,
-                metric_assessments=metric_assessments,
-                language_analysis=language_results,
-            ),
-            False,
-        ),
+        output / "results.json": (serialized_results, False),
     }
     identity_path = output / "developer-identities.enc.json"
     if identity_seed is not None and identity_map:

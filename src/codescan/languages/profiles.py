@@ -33,6 +33,11 @@ PROFILE_METRICS = {
     "sql-static-v1": (*BASELINE_METRICS, *SQL_METRICS),
     "infrastructure-static-v1": (*BASELINE_METRICS, *INFRASTRUCTURE_METRICS),
 }
+METRIC_UNITS = {
+    "complexity.cyclomatic.syntax": "decisions",
+    "complexity.function.physical_lines": "lines",
+    "complexity.nesting.syntax": "levels",
+}
 
 
 class MetricSummary(TypedDict):
@@ -194,7 +199,9 @@ def summarize_metrics(
                 "status": status,
                 "value": value,
                 "aggregation": aggregate,
-                "unit": records[0].unit if records else "count",
+                # N/A/partial records have no measured unit and may precede valid
+                # callable measurements. Unit must never depend on file order.
+                "unit": METRIC_UNITS.get(metric_id, "count"),
                 "files_measured": len(measured),
                 "files_applicable": len(applicable),
                 "files_total": len(groups),

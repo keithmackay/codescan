@@ -22,6 +22,11 @@ from codescan.languages.profiles import PROFILE_METRICS
 from codescan.languages.registry import PACK_IDS, manifest
 from codescan.languages.runner import LIMITATIONS, SourceAnalysis, summaries
 from codescan.models import AnalyzerStatus, Finding, MetricAssessment, ScanScope
+from codescan.priorities import (
+    PRIORITY_CONTRACT_VERSION,
+    PriorityAssessment,
+    build_priority_assessments,
+)
 
 
 def render_results(
@@ -40,7 +45,19 @@ def render_results(
     application_layers: Sequence[LayerClassification] = (),
     metric_assessments: Sequence[MetricAssessment] = (),
     language_analysis: Sequence[SourceAnalysis] = (),
+    priority_assessments: Sequence[PriorityAssessment] | None = None,
 ) -> str:
+    if priority_assessments is None:
+        priority_assessments = build_priority_assessments(
+            items=items,
+            findings=findings,
+            analyzers=analyzers,
+            dependencies=dependencies,
+            vulnerabilities=vulnerabilities,
+            package_licenses=package_licenses,
+            declared_package_licenses=declared_package_licenses,
+            language_analysis=language_analysis,
+        )
     start_time = (started_at or datetime.now(UTC)).astimezone(UTC)
     end_time = (finished_at or datetime.now(UTC)).astimezone(UTC)
     payload = {
@@ -65,6 +82,8 @@ def render_results(
         },
         "metric_assessment_contract_version": "1.0",
         "metric_assessments": [asdict(item) for item in metric_assessments],
+        "priority_assessment_contract_version": PRIORITY_CONTRACT_VERSION,
+        "priority_assessments": [asdict(item) for item in priority_assessments],
         "language_analysis": {
             "contract_version": "2.0",
             "metric_profile": "per-pack-capabilities-v2",
@@ -73,6 +92,11 @@ def render_results(
                 {metric for metrics in PROFILE_METRICS.values() for metric in metrics}
             ),
             "limitations": LIMITATIONS,
+            "raw_metrics_include_generated_vendor": True,
+            "priority_source_origins": ["project"],
+            "source_origin_project_meaning": (
+                "No generated or third-party path rule matched; authorship is not verified."
+            ),
             "packs": [manifest(key) for key in PACK_IDS],
             "summary": summaries(language_analysis),
             "files": [asdict(item) for item in language_analysis],

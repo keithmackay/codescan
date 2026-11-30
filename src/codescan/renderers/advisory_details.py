@@ -1,0 +1,82 @@
+"""Human-readable advisory evidence with canonical, identifier-derived links."""
+
+from __future__ import annotations
+
+import hashlib
+from collections.abc import Callable, Sequence
+
+from codescan.advisories import advisory_url, vulnerability_sort_key
+from codescan.analyzers.osv_scanner import Vulnerability
+
+
+def advisory_anchor(item: Vulnerability) -> str:
+    identity = "\0".join(
+        (item.ecosystem, item.package, item.version, item.advisory_id, item.source_path or "")
+    )
+    return "advisory-" + hashlib.sha256(identity.encode("utf-8", errors="replace")).hexdigest()[:20]
+
+
+def render_advisory_preview(
+    vulnerabilities: Sequence[Vulnerability], *, escape: Callable[[object], str], limit: int = 100
+) -> str:
+    e = escape
+    ordered = sorted(vulnerabilities, key=vulnerability_sort_key)
+    out = [
+        '<details id="known-vulnerability-results">',
+        f"<summary>Known vulnerability results ({len(ordered):,})</summary>",
+        (
+            "<p>Critical matches appear first. CVE links open an NVD overview in a new tab. "
+            "Review where the package is used before choosing a suitable fixed release.</p>"
+        ),
+        f'<p><a href="#evidence-explorer" data-explorer-section="vulnerabilities">Browse all {len(ordered):,} advisory matches with search and filters</a></p>',
+        '<div class="table-wrap" role="group" aria-label="Known vulnerability results table" tabindex="0">',
+        '<table><thead><tr><th scope="col">Package / installed version</th><th scope="col">Severity</th>',
+        '<th scope="col">CVE overview</th><th scope="col">Published fixed versions</th>',
+        '<th scope="col">Where found / advisory details</th></tr></thead><tbody>',
+    ]
+    for item in ordered[:limit]:
+        cves = (
+            "<br>".join(
+                f'<a href="{e(overview.url)}" target="_blank" rel="noopener noreferrer">{e(overview.id)}</a>'
+                for overview in item.cve_overviews[:100]
+            )
+            or "CVE not supplied; review the advisory."
+        )
+        url = advisory_url(item.advisory_id)
+        primary = (
+            f'<a href="{e(url)}" target="_blank" rel="noopener noreferrer">{e(item.advisory_id)}</a>'
+            if url
+            else e(item.advisory_id)
+        )
+        out.extend(
+            [
+                f'<tr id="{advisory_anchor(item)}">',
+                f'<th scope="row">{e(item.package)}@{e(item.version)}<br><small>{e(item.ecosystem)}</small></th>',
+                f"<td>{e(item.severity or 'Not supplied')}</td><td>{cves}</td>",
+                f"<td>{e(', '.join(item.fixed_versions) or 'No fixed version supplied')}</td>",
+                f'<td><span class="path">{e(item.source_path or "Source manifest not supplied")}</span>',
+                f"<br>{primary}<details><summary>Why flagged and affected versions</summary>",
+                f"<p>{e(item.summary or 'No advisory description was supplied. Open the advisory overview for details.')}</p>",
+                f"<p><strong>Reported aliases:</strong> {e(', '.join(item.aliases) or 'None supplied')}</p>",
+                "<p><strong>Affected-version evidence:</strong></p><ul>",
+            ]
+        )
+        out.extend(f"<li>{e(value)}</li>" for value in item.affected_ranges[:100])
+        if not item.affected_ranges:
+            out.append(
+                "<li>No affected range supplied; the scanner matched the installed version.</li>"
+            )
+        out.extend(
+            [
+                "</ul>",
+                f"<p><strong>Advisory updated:</strong> {e(item.modified or 'Not supplied')}</p>",
+                "</details></td></tr>",
+            ]
+        )
+    if len(ordered) > limit:
+        out.append(
+            f'<tr><td colspan="5">Showing {limit:,} of {len(ordered):,} matches. '
+            '<a href="#evidence-explorer" data-explorer-section="vulnerabilities">Browse every match in this report</a>.</td></tr>'
+        )
+    out.append("</tbody></table></div></details>")
+    return "\n".join(out)

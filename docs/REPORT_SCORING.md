@@ -28,36 +28,41 @@ The report presents product/system characteristics separately from delivery-proc
 | Team continuity and concentration | Is ownership/activity concentrated or dependent on a small number of contributors? | Optional pseudonymous developer activity, account concentration, and history coverage. | Contribution counts are not productivity or performance; partial history and aliases can distort concentration. |
 | Safety and regulatory assurance | Are hazards, safety constraints, and applicable regulatory obligations addressed? | Not generally assessed. Specific artifacts may be described if a supported rule is added. | Applicability is domain-specific; artifact presence cannot establish hazard control or compliance. |
 
-## Metric-level score scale
+## Five-point metric priority scale
 
-Scores are ordinal summaries of a specific, reviewed metric rule. A score is allowed only when the rule documents its construct, formula, direction, applicable population, denominator, thresholds, evidence provenance, language/product coverage, and unknown behavior. A score cannot be inferred from a finding count or whether an analyzer ran.
+The user authorized this scale on 2026-11-30. It replaces the earlier proposed 0–4 grades and 0–100 conversion. Lower numbers mean more urgent action; no percentage or probability is implied.
 
-| Metric score | 0–100 display | Label | Interpretation |
-|---:|---:|---|---|
-| 0 | 0 | Critical concern | Confirmed, high-consequence adverse evidence meets the rule's critical threshold. |
-| 1 | 25 | Material concern | The rule identifies substantial adverse evidence. |
-| 2 | 50 | Mixed | Evidence is mixed, close to a threshold, or materially uneven. |
-| 3 | 75 | Generally positive | Available evidence meets most documented expectations with limited exceptions. |
-| 4 | 100 | Strong evidence | Adequate, representative evidence consistently meets the metric's documented expectations. |
+| Priority | Color | Reader label | Meaning within the metric's documented scope |
+|---:|---|---|---|
+| 1 | Red | Must fix | Evidence meets the metric's urgent-action criterion. Confirm the affected context and address the highest-risk condition first. |
+| 2 | Orange | Strongly recommend fixing | Evidence supports a significant improvement that should be planned soon. |
+| 3 | Yellow | Fix opportunistically | Evidence supports a bounded improvement to address during related work or when capacity permits. |
+| 4 | Light green | Improve for best practice | The measured position is favorable; a specific improvement remains before the metric's best-practice target. |
+| 5 | Dark green | Best practice | Available evidence meets this metric's highest stated criterion for the assessed scope. This does not certify the product or unmeasured behavior. |
 
-The metric 0–100 display is `score × 25`; these points communicate an ordinal category and are not empirically calibrated probabilities. For an averaged group score, use bands `[0,20)` critical, `[20,40)` material concern, `[40,60)` mixed, `[60,80)` generally positive, and `[80,100]` strong evidence. A score of 0 or 4 requires strong rule-specific evidence. Heuristic source candidates, unsupported languages, parse failures, missing artifacts, and unassessed outcomes do not receive numeric scores.
+Each graded metric uses the five explicit criteria in [the priority rubric](PRIORITY_RUBRIC.md). The rubric defines what is measured, which population applies, the thresholds or evidence triggers, coverage requirements, limitations, and how a higher grade could be reached. These are transparent triage rules, not empirically calibrated predictions of incidents, cost or company value.
 
-## Group scores and coverage
+A grade summarizes the observed metric evidence. A source-rule match can justify reviewing a candidate urgently while its exploitability or runtime effect remains unconfirmed. Keep that distinction in the explanation and next action. Do not describe an entire system as secure, reliable, accessible or best practice because one narrow metric receives grade 5.
 
-- Never produce a single overall CodeScan score. A company or system profile may value dimensions differently, and unlike dimensions are not meaningfully interchangeable.
-- A group score may be shown only after its constituent metrics each have approved score contracts and the group has enough independent rated metrics under a documented, group-specific coverage rule.
-- For an approved group, use the arithmetic mean of its included metric scores, with equal weights by default. Any alternative weights must be explicitly selected, documented, and shown. Round the display to an integer on the 0–100 scale; retain underlying metric values in detail.
-- Always show the count of rated metrics, the applicable metric denominator, analyzer/file coverage where relevant, and a visible `provisional` label until the grouping and thresholds are calibrated against representative systems.
-- Correlated measures (for example, complexity and long-method counts) must not be counted as independent evidence without a documented rationale.
-- Show `Not scored` with a reason when a score contract, coverage, applicability, or required evidence is missing. Distinguish this from `Not assessed`, `Insufficient evidence`, and `Not applicable`.
+## Evidence, applicability and improvement targets
 
-## Visual treatment
+- Grade the specific metric supported by evidence, with its method, affected population and coverage visible. Analyzer execution status and the grade remain separate.
+- Unknown, insufficient, unsupported, not-assessed, context-only and not-applicable evidence stays ungraded with a plain-language explanation. An unavailable or unrun analyzer cannot establish a grade. A completed discovery or lookup may grade a measured visibility gap under its named rubric, such as missing conventional CI/docs or returned license identifiers. The action is to confirm or publish the needed evidence; the grade does not establish missing runtime capability, a legal defect or a confirmed product defect.
+- Incomplete coverage does not erase an observed adverse condition. State what was found and what remains unchecked; do not extrapolate clean subset measurements to the whole repository. A separately labeled analysis-completeness metric may prioritize a measured coverage gap; that is follow-up on the scan, not a product-defect grade.
+- Raw size, language, statement, resource and dependency counts can provide useful context without an inherent better/worse direction. Preserve them without manufacturing a quality grade.
+- Modern source-quality priorities use project-origin files. Keep generated and vendor files in raw language measurements with their origin labels and coverage; disclose that exclusion from quality triage. Dependencies remain eligible for advisory/license assessment, including third-party packages.
+- Every graded metric explains why it received its grade, what to do next, and a conditional target for improvement. A target describes evidence needed for a better grade; it promises no grade gain until a rerun or further evidence verifies the change.
+- Drilldowns may show up to ten relative paths, numeric measurements or package examples. Never include matched source, commands, secrets or raw developer identities. Full normalized evidence remains available under its existing privacy contract.
 
-For a scored metric/group, show a 0–4 ordinal label, a 0–100 value, a five-segment scale with the active segment, and rated/applicable coverage. Pair color with text and a numeric label; never rely on red/green or color alone. For unscored groups, show a neutral patterned/gray `Not scored` state rather than a zero-length bar or failure color. Link every summary group to its method and underlying evidence.
+## No aggregate score
 
-The HTML report renders all groups as unscored. It now shows a small set of v1.0 metric evidence states for selected Python complexity/security rules, static HTML accessibility candidates, and OSV advisories. These states are not numeric grades, and other metrics remain descriptive or unassessed.
+CodeScan does not average priorities or produce a blended group, codebase or company score. Different properties have different consequences, dependencies and evidence coverage. Grade counts describe how many metric actions fall in each band; they are not a total risk grade. Keep correlated measures independently named without treating them as independent votes for an overall result.
 
-The score-free evidence-status contract and the initial analyzer-to-metric map are documented in [`METRIC_ASSESSMENT_CONTRACT.md`](METRIC_ASSESSMENT_CONTRACT.md). Its JSON Schema is [`schemas/metric-assessment-v1.schema.json`](../schemas/metric-assessment-v1.schema.json). The records are emitted in `results.json` and shown in their relevant HTML detail groups; metric-specific denominator and validation work remains open.
+## Presentation and contracts
+
+The opening report shows grades 1–3 first, with the metric, evidence-backed reason, next action and a direct drilldown. Grades 4–5, information gaps/context and technical evidence start collapsed. Pair every color with its number and exact reader label; preserve readable contrast and keyboard-accessible navigation. An ungraded metric uses a neutral state and a reason, rather than a zero or an empty red/green bar.
+
+`priority_assessment_contract_version: "1.0"` and `priority_assessments` carry the new independently versioned records. The existing `metric_assessment_contract_version: "1.0"` / `metric_assessments` continue to represent score-free evidence interpretations and retain their schema. Their statuses are not silently converted to priorities. The outer result schema remains 1.0 and language-analysis capabilities remain independently versioned at 2.0. See [the assessment contracts](METRIC_ASSESSMENT_CONTRACT.md), [output fields](OUTPUT_SCHEMA.md), and [presentation contract](REPORT_PRESENTATION.md).
 
 ## Research and competitor practice
 

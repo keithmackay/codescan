@@ -1,0 +1,1196 @@
+"""Versioned, evidence-based remediation priorities for the reader-facing report.
+
+These are ordinal review priorities, not probabilities, investment grades, or proof
+that a candidate is exploitable. Unknown input never earns a green result.
+"""
+
+from __future__ import annotations
+
+import re
+from collections import Counter
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from pathlib import PurePosixPath
+
+from codescan.advisories import cve_ids
+from codescan.analyzers.dependencies import Dependency
+from codescan.analyzers.inventory import FileInventory
+from codescan.analyzers.osv_scanner import PackageLicense, Vulnerability
+from codescan.analyzers.package_licenses import DeclaredPackageLicense
+from codescan.languages.registry import INFRASTRUCTURE_PACK_IDS
+from codescan.languages.runner import SourceAnalysis
+from codescan.models import AnalyzerStatus, Finding
+
+PRIORITY_CONTRACT_VERSION = "1.0"
+PRIORITY_LABELS = {
+    1: "Must fix",
+    2: "Strongly recommend fixing",
+    3: "Fix opportunistically",
+    4: "Improve for best practice",
+    5: "Best practice",
+}
+PRIORITY_COLORS = {1: "red", 2: "orange", 3: "yellow", 4: "light-green", 5: "dark-green"}
+_SEVERITY = {"critical": 1, "high": 2, "medium": 3, "low": 4, "unknown": 3}
+_UNAVAILABLE_LICENSES = {"", "unknown", "noassertion", "none", "not specified"}
+_VALIDATED_KINDS = {"validated_security_issue", "confirmed_security_issue"}
+_REVIEWED_KINDS = _VALIDATED_KINDS | {"reviewed_security_issue"}
+
+
+@dataclass(frozen=True)
+class PriorityCriterion:
+    level: int
+    criterion: str
+
+    def __post_init__(self) -> None:
+        if type(self.level) is not int or self.level not in PRIORITY_LABELS or not self.criterion:
+            raise ValueError("invalid priority criterion")
+
+
+@dataclass(frozen=True)
+class PriorityExample:
+    path: str | None
+    line: int | None
+    detail: str
+    ref: str | None = None
+
+
+@dataclass(frozen=True)
+class PriorityAssessment:
+    metric_id: str
+    title: str
+    level: int | None
+    summary: str
+    action: str
+    next_target: str
+    target_level: int | None
+    evidence_refs: list[str]
+    coverage: str
+    confidence: str
+    criteria: list[PriorityCriterion]
+    kind: str = "product"
+    rubric_version: str = PRIORITY_CONTRACT_VERSION
+    examples: list[PriorityExample] = field(default_factory=list)
+
+    def __post_init__(self) -> None:
+        if self.rubric_version != PRIORITY_CONTRACT_VERSION:
+            raise ValueError("unsupported priority rubric")
+        if self.level is not None and (
+            type(self.level) is not int or self.level not in PRIORITY_LABELS
+        ):
+            raise ValueError("invalid priority level")
+        if self.target_level is not None and (
+            type(self.target_level) is not int
+            or self.target_level not in PRIORITY_LABELS
+            or self.level is None
+            or self.target_level < self.level
+        ):
+            raise ValueError("invalid priority target")
+        if self.kind not in {"product", "analysis", "context"}:
+            raise ValueError("invalid priority kind")
+        if self.confidence not in {"high", "medium", "low", "unknown"}:
+            raise ValueError("invalid priority confidence")
+        if self.kind == "context" and (
+            self.level is not None or self.target_level is not None or self.criteria
+        ):
+            raise ValueError("descriptive context must be ungraded without risk criteria")
+        if self.kind != "context" and sorted(item.level for item in self.criteria) != list(
+            range(1, 6)
+        ):
+            raise ValueError("risk metrics require all five distinct criteria")
+        if len(self.examples) > 10:
+            raise ValueError("priority examples must be bounded")
+
+    @property
+    def label(self) -> str:
+        return PRIORITY_LABELS[self.level] if self.level is not None else "Needs evidence"
+
+
+def _criteria(*descriptions: str) -> list[PriorityCriterion]:
+    return [PriorityCriterion(index, text) for index, text in enumerate(descriptions, 1)]
+
+
+RUBRICS = {
+    "dependencies.known_advisories": _criteria(
+        "At least one published critical-severity advisory matches an inventoried package version.",
+        "No critical match; at least one published high-severity advisory matches.",
+        "No critical/high match; a medium/moderate or unknown-severity advisory matches.",
+        "Only low-severity advisory matches remain.",
+        "The advisory lookup completed and returned no matches for the inventoried scope.",
+    ),
+    "maintainability.branching": _criteria(
+        "The highest measured project-function decision score is at least 50.",
+        "The highest measured decision score is 21–49.",
+        "The highest measured decision score is 11–20.",
+        "All measured decision scores are 10 or lower, with at least one 6–10.",
+        "Every measured decision score is 5 or lower and applicable parsing is complete.",
+    ),
+    "maintainability.function_length": _criteria(
+        "At least one project function spans more than 1,000 physical lines.",
+        "The longest project function spans 251–1,000 physical lines.",
+        "The longest project function spans 101–250 physical lines.",
+        "The longest project function spans 51–100 physical lines.",
+        "Every measured project function spans 50 lines or fewer and parsing is complete.",
+    ),
+    "maintainability.nesting": _criteria(
+        "Project-function control flow reaches at least 10 nested levels.",
+        "The deepest measured control flow has 7–9 levels.",
+        "The deepest measured control flow has 5–6 levels.",
+        "The deepest measured control flow has 4 levels.",
+        "Every measured project function has at most 3 levels and parsing is complete.",
+    ),
+    "security.source_patterns": _criteria(
+        "A critical source issue has explicit validated/confirmed evidence; syntax presence alone cannot trigger this level.",
+        "A high-severity source issue has high-confidence concrete evidence; review reachability before choosing the remedy.",
+        "Selected medium/unknown-severity API or syntax candidates need contextual review.",
+        "Only low-severity source review candidates remain.",
+        "All applicable selected source checks completed with no candidates; this is not comprehensive security clearance.",
+    ),
+    "dependencies.license_visibility": _criteria(
+        "Returned records identify licenses for fewer than 25% of inventoried package versions.",
+        "Returned records identify licenses for 25% to less than 75% of versions.",
+        "At least 75%, but fewer than 100%, of versions have usable license identifiers.",
+        "All inventoried versions have identifiers, but lookup freshness/completion still needs confirmation.",
+        "The inventory and license lookup completed with usable identifiers for every inventoried version.",
+    ),
+    "testing.coverage_evidence": _criteria(
+        "The lowest valid supplied line-coverage artifact reports less than 20%.",
+        "The lowest artifact reports 20% to less than 50%, or conventional tests and usable coverage evidence are both absent.",
+        "The lowest artifact reports 50% to less than 80%, or tests are visible but usable coverage evidence is missing.",
+        "Every supplied valid artifact reports at least 80%, with a lowest value below 90%.",
+        "Every supplied valid artifact reports at least 90% and all discovered supported artifacts were readable; scope/freshness still need confirmation.",
+    ),
+    "delivery.ci_evidence": _criteria(
+        "A critical workflow issue has explicit validated/confirmed evidence; missing configuration alone cannot trigger this level.",
+        "A high-confidence high-severity workflow issue is reported, or no conventional CI configuration is found in the checked scope.",
+        "A selected workflow permission candidate remains, or configuration is present but cannot be fully checked.",
+        "Recognized CI configuration parses with no selected permission candidates; required checks and successful execution are still unverified.",
+        "Evidence verifies both required CI checks and successful test execution, beyond configuration-file presence.",
+    ),
+    "documentation.entry_points": _criteria(
+        "A blocking documentation failure is independently confirmed; filename absence alone cannot trigger this level.",
+        "Neither a README nor conventional project documentation is found in the checked scope.",
+        "Only a README or an unstructured documentation set is discoverable.",
+        "A README and additional project documentation are discoverable, but one or more architecture/development/operations entry points are missing.",
+        "README, architecture, development/contribution and operations/runbook entry points are all discoverable; content quality remains a separate review.",
+    ),
+    "security.secret_files": _criteria(
+        "A critical credential-exposure finding has explicit validated/confirmed evidence; filenames alone cannot trigger this level.",
+        "A high-confidence high-severity credential-exposure finding is reported.",
+        "One or more filenames suggest local secrets/configuration and need contents/tracking review.",
+        "Only low-severity secret-handling review candidates remain.",
+        "The checked scope contains no selected secret-like filenames; a content secret scan is still a separate control.",
+    ),
+    "infrastructure.configuration": _criteria(
+        "A critical infrastructure issue has explicit validated/confirmed evidence; a public literal alone is not enough.",
+        "A selected high-severity, high-confidence infrastructure setting needs prompt review.",
+        "Selected configuration candidates need deployment-context review.",
+        "Only low-severity infrastructure candidates remain.",
+        "Every applicable selected static infrastructure check completed without candidates; deployed state is outside this rating.",
+    ),
+    "data.type_review": _criteria(
+        "A critical data-loss/precision issue has explicit validated/confirmed evidence.",
+        "A high-confidence high-severity data-type issue is reported.",
+        "Selected monetary-looking floating-point or other defined type candidates need domain review.",
+        "The flagged fields have low-severity residual review work after domain validation.",
+        "All applicable fields were explicitly checked and domain-validated without unresolved candidates; current naming clues alone do not establish this.",
+    ),
+    "frontend.accessibility": _criteria(
+        "A critical rendered accessibility barrier has explicit validated/confirmed evidence.",
+        "A serious rendered barrier is confirmed and requires prompt remediation.",
+        "Static source candidates need rendered-page and assistive-technology review.",
+        "Automated barriers have been resolved and a documented manual review remains.",
+        "Applicable automated and manual checks are verified with no unresolved barriers; static source absence alone does not establish this.",
+    ),
+    "analysis.source_coverage": _criteria(
+        "Fewer than 25% of selected project-source files completed their supported checks.",
+        "At least 25%, but fewer than 75%, completed their supported checks.",
+        "At least 75%, but fewer than 95%, completed their supported checks.",
+        "At least 95%, but fewer than 100%, completed their supported checks.",
+        "Every selected project-source file completed its supported checks; this measures analysis coverage, not product quality.",
+    ),
+}
+
+
+def _status(analyzers: Sequence[AnalyzerStatus], name: str) -> str | None:
+    return next((item.status for item in analyzers if item.name == name), None)
+
+
+def _path(path: str | None) -> str | None:
+    if not path:
+        return None
+    normalized = path.replace("\\", "/")
+    if (
+        PurePosixPath(normalized).is_absolute()
+        or ":" in normalized
+        or ".." in PurePosixPath(normalized).parts
+        or any(ord(char) < 32 for char in normalized)
+    ):
+        return None
+    return normalized
+
+
+def _origin(source: SourceAnalysis) -> str:
+    return str(getattr(source, "source_origin", "project"))
+
+
+def _project_sources(sources: Sequence[SourceAnalysis]) -> list[SourceAnalysis]:
+    return [source for source in sources if _origin(source) == "project"]
+
+
+def _references(findings: Sequence[Finding], analyzers: Sequence[str] = ()) -> list[str]:
+    return sorted(
+        {
+            *(f"finding:{finding.id}" for finding in findings),
+            *(f"analyzer:{name}" for name in analyzers),
+        }
+    )
+
+
+def _next(level: int | None, descriptions: Sequence[PriorityCriterion]) -> tuple[int | None, str]:
+    if level is None:
+        return None, "Complete the missing check before assigning a priority."
+    target = min(5, level + 1)
+    text = next(item.criterion for item in descriptions if item.level == target)
+    return target, (
+        "Maintain this result: " if level == 5 else f"To move from {level} to {target}: "
+    ) + text
+
+
+def _assessment(
+    metric_id: str,
+    title: str,
+    level: int | None,
+    summary: str,
+    action: str,
+    refs: list[str],
+    coverage: str,
+    *,
+    confidence: str = "medium",
+    kind: str = "product",
+    examples: Sequence[PriorityExample] = (),
+    target: str | None = None,
+) -> PriorityAssessment:
+    criteria = RUBRICS.get(metric_id, [])
+    target_level, next_target = _next(level, criteria)
+    return PriorityAssessment(
+        metric_id,
+        title,
+        level,
+        summary,
+        action,
+        target or next_target,
+        target_level,
+        refs,
+        coverage,
+        confidence,
+        criteria,
+        kind=kind,
+        examples=list(examples)[:10],
+    )
+
+
+def _severity(value: str | None) -> str:
+    normalized = (value or "unknown").strip().casefold()
+    return (
+        "medium"
+        if normalized == "moderate"
+        else normalized
+        if normalized in _SEVERITY
+        else "unknown"
+    )
+
+
+def _package_key(ecosystem: str, name: str, version: str) -> tuple[str, str, str]:
+    system = ecosystem.casefold()
+    if system == "nuget":
+        name = name.casefold()
+    elif system == "pypi":
+        name = re.sub(r"[-_.]+", "-", name).casefold()
+    return system, name, version
+
+
+def _advisory_groups(vulnerabilities: Sequence[Vulnerability]) -> list[list[Vulnerability]]:
+    # Alias union avoids inflating one package/version issue reported under CVE + GHSA IDs.
+    parent: dict[str, str] = {}
+
+    def find(value: str) -> str:
+        parent.setdefault(value, value)
+        while parent[value] != value:
+            parent[value] = parent[parent[value]]
+            value = parent[value]
+        return value
+
+    for vulnerability in vulnerabilities:
+        identifiers = sorted(
+            {
+                value.upper()
+                for value in [vulnerability.advisory_id, *vulnerability.aliases]
+                if value
+            }
+        )
+        if identifiers:
+            first = find(identifiers[0])
+            for value in identifiers[1:]:
+                parent[find(value)] = first
+    groups: dict[tuple[str, tuple[str, str, str]], list[Vulnerability]] = {}
+    for vulnerability in vulnerabilities:
+        key = (
+            find(vulnerability.advisory_id.upper()),
+            _package_key(vulnerability.ecosystem, vulnerability.package, vulnerability.version),
+        )
+        groups.setdefault(key, []).append(vulnerability)
+    ordered_groups = [
+        sorted(
+            group,
+            key=lambda item: (
+                _SEVERITY[_severity(item.severity)],
+                item.advisory_id,
+                item.source_path or "",
+                item.package,
+                item.version,
+            ),
+        )
+        for group in groups.values()
+    ]
+    return sorted(
+        ordered_groups,
+        key=lambda group: (
+            min(_SEVERITY[_severity(item.severity)] for item in group),
+            group[0].package.casefold(),
+            group[0].version,
+            group[0].advisory_id,
+        ),
+    )
+
+
+def _dependencies(
+    dependencies: Sequence[Dependency],
+    vulnerabilities: Sequence[Vulnerability],
+    analyzers: Sequence[AnalyzerStatus],
+) -> PriorityAssessment:
+    groups = _advisory_groups(vulnerabilities)
+    status = _status(analyzers, "vulnerability_lookup")
+    complete = status == "completed" and _status(analyzers, "dependency_inventory") == "completed"
+    severities = Counter(
+        min((_severity(item.severity) for item in group), key=lambda value: _SEVERITY[value])
+        for group in groups
+    )
+    refs = sorted({f"advisory:{item.advisory_id}" for group in groups for item in group})
+    if status is not None:
+        refs.append("analyzer:vulnerability_lookup")
+    examples = []
+    for group in groups[:10]:
+        item = min(group, key=lambda value: _SEVERITY[_severity(value.severity)])
+        fixes = sorted({version for match in group for version in match.fixed_versions})
+        fix_text = (
+            "Published fixed version(s): " + ", ".join(fixes[:3])
+            if fixes
+            else "No fixed version was supplied; review the maintainer advisory."
+        )
+        identifiers = cve_ids(
+            item.advisory_id,
+            [value for match in group for value in (match.advisory_id, *match.aliases)],
+        )
+        identifier_text = (
+            "CVE: " + ", ".join(identifiers) + ". "
+            if identifiers
+            else "No CVE ID was supplied; review the advisory. "
+        )
+        examples.append(
+            PriorityExample(
+                _path(item.source_path),
+                None,
+                f"{item.package} {item.version}: {_severity(item.severity)} advisory match. "
+                f"{identifier_text}{fix_text}",
+                f"advisory:{item.advisory_id}",
+            )
+        )
+    if groups:
+        level = min(_SEVERITY[value] for value in severities)
+        versions = {
+            _package_key(item.ecosystem, item.package, item.version)
+            for group in groups
+            for item in group
+        }
+        summary = (
+            f"{len(groups)} distinct package-version/advisory matches affect {len(versions)} package versions: "
+            f"{severities['critical']} critical, {severities['high']} high, "
+            f"{severities['medium'] + severities['unknown']} medium or unclassified, {severities['low']} low."
+        )
+        action = "Update the affected packages to suitable supported fixed releases. Start with critical/high matches; check reachability, and remove or isolate a dependency when a fix is unavailable."
+    elif complete:
+        level, summary = (
+            5,
+            "The completed advisory lookup found no known matches in the inventoried dependency scope.",
+        )
+        action = "Keep dependency updates and advisory checks running; a clean lookup does not rule out unknown or unreachable-code questions."
+    else:
+        level, summary = (
+            None,
+            "A complete dependency advisory result is unavailable. No clean security conclusion is assigned.",
+        )
+        action = "Run an online advisory check against supported lockfiles and resolve any inventory or scanner failures."
+    return _assessment(
+        "dependencies.known_advisories",
+        "Known dependency vulnerabilities",
+        level,
+        summary,
+        action,
+        refs,
+        f"{len({_package_key(item.ecosystem, item.name, item.version) for item in dependencies})} inventoried versions; "
+        + (
+            "lookup completed; affected-code reachability is unverified."
+            if complete
+            else "lookup/inventory coverage is incomplete or unavailable; positive matches still count and reachability is unverified."
+        ),
+        confidence="high" if groups or complete else "unknown",
+        examples=examples,
+    )
+
+
+_CALLABLES = (
+    (
+        "maintainability.branching",
+        "Complicated functions",
+        "complexity.cyclomatic.syntax",
+        "cyclomatic",
+        (50, 21, 11, 6),
+        10,
+        "decision score",
+    ),
+    (
+        "maintainability.function_length",
+        "Long functions",
+        "complexity.function.physical_lines",
+        "physical_lines",
+        (1001, 251, 101, 51),
+        50,
+        "physical lines",
+    ),
+    (
+        "maintainability.nesting",
+        "Deeply nested logic",
+        "complexity.nesting.syntax",
+        "nesting",
+        (10, 7, 5, 4),
+        3,
+        "nested levels",
+    ),
+)
+
+
+def _callables(
+    sources: Sequence[SourceAnalysis], findings: Sequence[Finding]
+) -> list[PriorityAssessment]:
+    eligible = [
+        source
+        for source in _project_sources(sources)
+        if source.metric_profile == "syntax-decisions-v1"
+    ]
+    excluded = len(sources) - len(_project_sources(sources))
+    output = []
+    for metric_id, title, raw_id, attribute, thresholds, review_limit, unit in _CALLABLES:
+        level: int | None
+        values: list[tuple[int, str, int | None]] = []
+        applicable = measured = 0
+        for source in eligible:
+            records = [record for record in source.metrics if record.metric_id == raw_id]
+            if records and all(record.status == "not_applicable" for record in records):
+                continue
+            if not records and source.functions == [] and source.status == "completed":
+                continue
+            applicable += 1
+            if records:
+                measured += int(all(record.status == "completed" for record in records))
+                values.extend(
+                    (record.value, source.path, record.line)
+                    for record in records
+                    if record.value is not None
+                )
+            elif source.functions is not None:
+                measured += int(source.status == "completed")
+                values.extend(
+                    (int(getattr(function, attribute)), source.path, function.line)
+                    for function in source.functions
+                )
+        values.sort(key=lambda value: (-value[0], value[1].casefold(), value[2] or 0))
+        complete = applicable > 0 and measured == applicable
+        eligible_paths = {source.path for source in eligible}
+        refs = _references(
+            [
+                finding
+                for finding in findings
+                if finding.id.startswith("COMPLEXITY-")
+                and any(item.path in eligible_paths for item in finding.evidence)
+            ]
+        )
+        refs.extend(sorted({f"analyzer:language.{source.language}" for source in eligible}))
+        examples = [
+            PriorityExample(
+                _path(path), line, f"{value:,} {unit}; review target is {review_limit:,} or fewer."
+            )
+            for value, path, line in values[:10]
+        ]
+        if values:
+            maximum = values[0][0]
+            level = next(
+                (index for index, threshold in enumerate(thresholds, 1) if maximum >= threshold), 5
+            )
+            count = sum(value > review_limit for value, _, _ in values)
+            if metric_id == "maintainability.function_length":
+                summary = (
+                    f"The longest function spans {maximum:,} lines; "
+                    f"{count:,} of {len(values):,} measured functions exceed {review_limit:,}."
+                )
+            elif metric_id == "maintainability.branching":
+                summary = (
+                    f"{count:,} of {len(values):,} functions exceed the branching review limit "
+                    f"of {review_limit:,}; worst decision score {maximum:,}."
+                )
+            else:
+                summary = (
+                    f"{count:,} of {len(values):,} functions go more than {review_limit:,} levels deep; "
+                    f"deepest {maximum:,} levels."
+                )
+            if not complete and level >= 4:
+                level = None
+                summary += " Missing measurements prevent a green rating."
+            action = (
+                "Split the worst functions into smaller, named steps and add focused tests before refactoring. "
+                "Start with the examples below; review generated code separately."
+                if maximum > review_limit
+                else "Keep functions small and easy to follow; complete any missing parsing before treating this as a full-scope result."
+            )
+        else:
+            level = None
+            summary = "No applicable project-function measurement is available for this check."
+            action = "Check language support, parser results and source scope. Files with no executable functions do not need a function-risk grade."
+        output.append(
+            _assessment(
+                metric_id,
+                title,
+                level,
+                summary,
+                action,
+                sorted(set(refs)),
+                f"{measured}/{applicable} applicable project-source files; {len(values)} function measurements. "
+                f"{excluded} generated/vendor/unknown-origin file(s) excluded from project-function priorities.",
+                confidence="medium" if values else "unknown",
+                examples=examples,
+            )
+        )
+    return output
+
+
+def _candidate_level(findings: Sequence[Finding]) -> int:
+    if any(
+        _severity(finding.severity) == "critical"
+        and finding.confidence == "high"
+        and any(evidence.kind in _VALIDATED_KINDS for evidence in finding.evidence)
+        for finding in findings
+    ):
+        return 1
+    if any(
+        _severity(finding.severity) in {"critical", "high"}
+        and finding.confidence == "high"
+        and any(evidence.kind in _REVIEWED_KINDS for evidence in finding.evidence)
+        for finding in findings
+    ):
+        return 2
+    return (
+        4 if findings and all(_severity(finding.severity) == "low" for finding in findings) else 3
+    )
+
+
+def _candidate_examples(
+    findings: Sequence[Finding], allowed_paths: set[str] | None = None
+) -> list[PriorityExample]:
+    examples = []
+    for finding in sorted(findings, key=lambda item: item.id):
+        for evidence in finding.evidence:
+            if allowed_paths is not None and evidence.path not in allowed_paths:
+                continue
+            line = re.search(r"\bline (\d+)\b", evidence.detail or "")
+            examples.append(
+                PriorityExample(
+                    _path(evidence.path),
+                    int(line[1]) if line else None,
+                    f"Review candidate {finding.id}; confirm its context before changing the code.",
+                    f"finding:{finding.id}",
+                )
+            )
+            if len(examples) == 10:
+                return examples
+    return examples
+
+
+def _source_patterns(
+    sources: Sequence[SourceAnalysis],
+    findings: Sequence[Finding],
+    analyzers: Sequence[AnalyzerStatus],
+    *,
+    infrastructure: bool,
+) -> PriorityAssessment:
+    eligible = [
+        source
+        for source in _project_sources(sources)
+        if (source.language in INFRASTRUCTURE_PACK_IDS) == infrastructure
+    ]
+    excluded_paths = {source.path for source in sources if _origin(source) != "project"}
+    infrastructure_paths = {
+        source.path for source in sources if source.language in INFRASTRUCTURE_PACK_IDS
+    }
+    candidates = [
+        finding
+        for finding in findings
+        if finding.category == "security"
+        and finding.id.startswith("SEC-")
+        and not finding.id.endswith("-PARSE-001")
+        and any(
+            evidence.path not in excluded_paths
+            and (evidence.path in infrastructure_paths) == infrastructure
+            for evidence in finding.evidence
+        )
+    ]
+    allowed = {source.path for source in eligible}
+    eligible_records = [source for source in eligible if source.security is not None]
+    complete = bool(eligible) and all(
+        source.status == "completed" and source.security is not None for source in eligible
+    )
+    count = len(
+        {
+            (signal.rule_id, source.path, signal.line)
+            for source in eligible_records
+            for signal in source.security or []
+        }
+    )
+    candidate_evidence = {
+        (finding.id, evidence.path, evidence.detail)
+        for finding in candidates
+        for evidence in finding.evidence
+        if evidence.path not in excluded_paths
+        and (evidence.path in infrastructure_paths) == infrastructure
+    }
+    metric_id = "infrastructure.configuration" if infrastructure else "security.source_patterns"
+    title = "Infrastructure settings to review" if infrastructure else "Risky source patterns"
+    if candidates or count:
+        level = _candidate_level(candidates) if candidates else 3
+        summary = f"{count or len(candidate_evidence)} selected review candidate(s) need contextual checks. A syntax match is not a confirmed vulnerability."
+        action = (
+            "Review the flagged settings against the intended deployment; restrict access or permissions where unnecessary. Do not evaluate templates or computed values just to assign a score."
+            if infrastructure
+            else "Review each flagged call for outside input, reachability and safer alternatives. Keep intentional uses only with safeguards and tests."
+        )
+    elif complete:
+        level, summary = (
+            5,
+            "All applicable selected checks completed without review candidates. This covers the named rules, not every possible security problem.",
+        )
+        action = "Keep the selected checks in CI and review coverage when languages, frameworks or deployment settings change."
+    else:
+        level, summary = (
+            None,
+            "Complete results for the selected checks are unavailable; no green rating is assigned.",
+        )
+        action = "Resolve unsupported or partial inputs, then run these checks again. A rendered/deployed review may still be needed."
+    return _assessment(
+        metric_id,
+        title,
+        level,
+        summary,
+        action,
+        _references(candidates, sorted({f"language.{source.language}" for source in eligible})),
+        f"{len(eligible_records)}/{len(eligible)} selected project files supplied security-pattern measurements; runtime behavior is not tested.",
+        confidence="medium" if candidates or count or complete else "unknown",
+        examples=(
+            _candidate_examples(candidates, allowed if eligible else None)
+            if candidates
+            else [
+                PriorityExample(
+                    _path(source.path),
+                    signal.line,
+                    f"Review candidate {signal.rule_id}; confirm its context before changing the code.",
+                    f"analyzer:language.{source.language}",
+                )
+                for source in sorted(eligible_records, key=lambda item: item.path)
+                for signal in sorted(
+                    source.security or [], key=lambda item: (item.rule_id, item.line)
+                )
+            ][:10]
+        ),
+    )
+
+
+def _licenses(
+    dependencies: Sequence[Dependency],
+    licenses: Sequence[PackageLicense],
+    analyzers: Sequence[AnalyzerStatus],
+) -> PriorityAssessment:
+    versions = {
+        _package_key(item.ecosystem, item.name, item.version): item for item in dependencies
+    }
+    identified = {
+        _package_key(item.ecosystem, item.package, item.version)
+        for item in licenses
+        if any(value.strip().casefold() not in _UNAVAILABLE_LICENSES for value in item.licenses)
+    }
+    missing = sorted(set(versions) - identified)
+    lookup = _status(analyzers, "package_license_lookup")
+    inventory_complete = _status(analyzers, "dependency_inventory") == "completed"
+    complete = lookup == "completed" and inventory_complete
+    examples = [
+        PriorityExample(
+            _path(versions[key].source_path),
+            None,
+            f"{versions[key].name} {versions[key].version}: no usable license identifier was supplied.",
+        )
+        for key in missing[:10]
+    ]
+    if not versions or (not licenses and lookup != "completed"):
+        level = None
+        summary = (
+            "Usable package-license coverage is unavailable for the selected dependency inventory."
+        )
+        action = "Complete the dependency inventory and registry lookup, then confirm any remaining unidentified versions."
+    else:
+        coverage = (len(versions) - len(missing)) / len(versions)
+        level = (
+            1
+            if coverage < 0.25
+            else 2
+            if coverage < 0.75
+            else 3
+            if missing
+            else 5
+            if complete
+            else 4
+        )
+        if level >= 4 and not inventory_complete:
+            level = None
+        summary = f"{len(versions) - len(missing)} of {len(versions)} inventoried package versions have usable license identifiers; {len(missing)} still need confirmation."
+        action = (
+            f"Confirm the licenses for the {len(missing)} unidentified version(s), retain the evidence and review your allowed-license policy. Missing metadata does not establish infringement."
+            if missing
+            else "Keep this license inventory current and have the applicable usage policy reviewed. Complete identifiers do not establish legal compliance."
+        )
+    return _assessment(
+        "dependencies.license_visibility",
+        "Package license visibility",
+        level,
+        summary,
+        action,
+        ["analyzer:package_license_lookup", "analyzer:dependency_inventory"],
+        f"{len(versions) - len(missing)}/{len(versions)} inventoried versions identified; registry metadata is not legal clearance.",
+        confidence="high" if versions and licenses else "unknown",
+        examples=examples,
+    )
+
+
+def _testing(
+    findings: Sequence[Finding], analyzers: Sequence[AnalyzerStatus]
+) -> PriorityAssessment:
+    tests = [finding for finding in findings if finding.id == "TESTS-DISCOVERED-001"]
+    coverage_findings = [finding for finding in findings if finding.id == "COVERAGE-ARTIFACT-001"]
+    level: int | None
+    percentages: list[float] = []
+    artifact_count = invalid = 0
+    examples = []
+    for finding in coverage_findings:
+        for evidence in finding.evidence:
+            artifact_count += 1
+            match = re.search(r"\b(\d+)/(\d+) lines\b", evidence.detail or "")
+            if match and int(match[2]) > 0 and 0 <= int(match[1]) <= int(match[2]):
+                percentage = int(match[1]) / int(match[2]) * 100
+                percentages.append(percentage)
+                examples.append(
+                    PriorityExample(
+                        _path(evidence.path),
+                        None,
+                        f"Supplied artifact reports {percentage:.1f}% line coverage; freshness and whole-project scope are unverified.",
+                        f"finding:{finding.id}",
+                    )
+                )
+            else:
+                invalid += 1
+    checked = _status(analyzers, "tests_docs_discovery") == "completed" or bool(
+        tests or coverage_findings
+    )
+    if percentages:
+        minimum = min(percentages)
+        level = (
+            1
+            if minimum < 20
+            else 2
+            if minimum < 50
+            else 3
+            if minimum < 80
+            else 4
+            if minimum < 90
+            else 5
+        )
+        if invalid and level >= 4:
+            level = None
+        summary = f"The lowest supplied line-coverage result is {minimum:.1f}% across {len(percentages)} readable artifact(s). These are not combined into a whole-project percentage."
+        action = "Add tests around uncovered important behavior, rerun the suites and publish current coverage artifacts with their exact scope."
+    elif checked:
+        level = 3 if tests else 2
+        summary = (
+            f"{sum(len(finding.evidence) for finding in tests)} test-path clues were found, but no usable line-coverage artifact was supplied."
+            if tests
+            else "No conventional tests or usable coverage artifacts were found in the checked scope; tests may be maintained elsewhere."
+        )
+        action = "Confirm the real test suites, run them with coverage and save machine-readable results. Test filenames do not show whether tests pass."
+    else:
+        level, summary = None, "Test discovery and usable coverage results are unavailable."
+        action = "Run test discovery and provide current coverage artifacts before judging the testing gap."
+    return _assessment(
+        "testing.coverage_evidence",
+        "Test coverage evidence",
+        level,
+        summary,
+        action,
+        _references([*tests, *coverage_findings], ["tests_docs_discovery"]),
+        f"{len(percentages)}/{artifact_count} supported coverage artifacts readable; tests are not executed by CodeScan.",
+        confidence="medium" if checked else "unknown",
+        examples=examples,
+    )
+
+
+def _ci(
+    sources: Sequence[SourceAnalysis],
+    findings: Sequence[Finding],
+    analyzers: Sequence[AnalyzerStatus],
+) -> PriorityAssessment:
+    sources = [source for source in sources if source.language == "ci"]
+    artifacts = [finding for finding in findings if finding.id == "PROCESS-ARTIFACTS-001"]
+    evidence = [
+        item
+        for finding in artifacts
+        for item in finding.evidence
+        if any(
+            marker in (item.path or "").casefold()
+            for marker in (
+                ".github/workflows/",
+                ".azure/",
+                "azure-pipelines",
+                ".gitlab-ci",
+                "jenkinsfile",
+                ".circleci/",
+                ".buildkite/",
+            )
+        )
+    ]
+    paths = {source.path for source in sources} | {item.path for item in evidence}
+    candidate_findings = [
+        finding
+        for finding in findings
+        if finding.category == "security" and any(item.path in paths for item in finding.evidence)
+    ]
+    kinds = {
+        item.kind
+        for finding in findings
+        if finding.category == "process_evidence"
+        for item in finding.evidence
+    }
+    verified = {"ci_required_checks_verified", "ci_successful_test_run"} <= kinds
+    parsed = sum(source.status == "completed" for source in sources)
+    checked = _status(analyzers, "process_artifacts") == "completed" or bool(paths)
+    if candidate_findings:
+        level = _candidate_level(candidate_findings)
+        summary = "Selected workflow permission settings need review before relying on the delivery guardrails."
+        action = "Restrict workflow/token permissions to what each job needs and verify how untrusted changes are handled."
+    elif verified and parsed == len(sources) and sources:
+        level, summary = (
+            5,
+            "Recognized workflow configuration and evidence of successful required test checks are both available.",
+        )
+        action = "Keep required checks enforced and retain current run evidence."
+    elif sources and parsed == len(sources):
+        level, summary = (
+            4,
+            f"{parsed} CI configuration file(s) were checked. Passing runs and enforced branch checks are not verified.",
+        )
+        action = "Confirm tests run on every change and passing checks are required before merge."
+    elif paths:
+        level, summary = (
+            3,
+            f"{len(paths)} conventional CI configuration path(s) are visible, but the checks are incomplete.",
+        )
+        action = "Review unsupported workflow files and verify that build/test jobs are enabled and required."
+    elif checked:
+        level, summary = (
+            2,
+            "No conventional CI configuration was found in the checked scope. It may be managed outside this checkout.",
+        )
+        action = "Confirm the actual build/test pipeline, then add or link configuration and required-check evidence."
+    else:
+        level, summary = None, "CI configuration evidence is unavailable."
+        action = (
+            "Include workflow configuration in scope and verify the required build/test checks."
+        )
+    return _assessment(
+        "delivery.ci_evidence",
+        "Build and test automation",
+        level,
+        summary,
+        action,
+        _references([*artifacts, *candidate_findings], ["process_artifacts"]),
+        f"{parsed}/{len(sources)} recognized workflow files checked; configuration does not prove execution.",
+        confidence="medium" if checked else "unknown",
+        examples=_candidate_examples(candidate_findings),
+    )
+
+
+def _documentation(
+    findings: Sequence[Finding], analyzers: Sequence[AnalyzerStatus]
+) -> PriorityAssessment:
+    docs = [finding for finding in findings if finding.id == "DOCS-DISCOVERED-001"]
+    paths = {item.path for finding in docs for item in finding.evidence if item.path}
+    stems = {PurePosixPath(path).stem.casefold() for path in paths}
+    readme = any(stem.startswith("readme") for stem in stems)
+    architecture = any("architect" in stem for stem in stems)
+    development = bool(
+        stems & {"development", "contributing", "developer", "getting-started", "setup"}
+    )
+    operations = any(
+        any(word in stem for word in ("runbook", "operations", "recovery", "deployment"))
+        for stem in stems
+    )
+    checked = _status(analyzers, "tests_docs_discovery") == "completed" or bool(docs)
+    if not checked:
+        level, summary = None, "Documentation discovery was unavailable."
+        action = "Include the README and development/operations documentation in scan scope."
+    else:
+        level = (
+            5
+            if all((readme, architecture, development, operations))
+            else 4
+            if readme and len(paths) > 1
+            else 3
+            if paths
+            else 2
+        )
+        summary = f"{len(paths)} conventional documentation path(s) found. " + (
+            "README, architecture, development and operations entry points are all discoverable."
+            if level == 5
+            else "One or more README, architecture, development or operations entry points still need to be made easy to find."
+        )
+        action = "Provide short, linked instructions for setup, architecture, deployment and recovery. Have a new maintainer follow them; filenames do not establish accuracy."
+    examples = [
+        PriorityExample(
+            _path(path),
+            None,
+            "Documentation entry point; content accuracy and freshness need review.",
+            "finding:DOCS-DISCOVERED-001",
+        )
+        for path in sorted(paths)[:10]
+    ]
+    return _assessment(
+        "documentation.entry_points",
+        "Documentation entry points",
+        level,
+        summary,
+        action,
+        _references(docs, ["tests_docs_discovery"]),
+        "Conventional filenames/paths only; content quality and freshness are not graded.",
+        confidence="medium" if checked else "unknown",
+        examples=examples,
+    )
+
+
+def _secrets(
+    findings: Sequence[Finding], analyzers: Sequence[AnalyzerStatus]
+) -> PriorityAssessment:
+    candidates = [
+        finding
+        for finding in findings
+        if finding.id == "REPO-SECRETFILE-001" or finding.id.startswith("SEC-SECRET-")
+    ]
+    count = len({item.path for finding in candidates for item in finding.evidence if item.path})
+    checked = _status(analyzers, "repository_hygiene") == "completed"
+    if candidates:
+        level = _candidate_level(candidates)
+        summary = f"{count} file path(s) need secret-handling review. A secret-like filename is not proof that a credential was exposed."
+        action = "Check that local secret files stay out of version control and use injected credentials. Rotate credentials if a real exposure is confirmed."
+    elif checked:
+        level, summary = (
+            5,
+            "No selected secret-like filenames were found in the checked scope; file contents were not certified secret-free.",
+        )
+        action = "Keep local configuration out of version control and run a dedicated content secret scanner."
+    else:
+        level, summary = None, "Secret-file discovery is unavailable."
+        action = (
+            "Run repository hygiene checks and a dedicated secret scan before judging exposure."
+        )
+    examples = [
+        PriorityExample(
+            _path(item.path),
+            None,
+            "Filename suggests local secret/configuration handling; contents were not inspected.",
+            f"finding:{finding.id}",
+        )
+        for finding in candidates
+        for item in finding.evidence
+    ][:10]
+    return _assessment(
+        "security.secret_files",
+        "Secret-like files",
+        level,
+        summary,
+        action,
+        _references(candidates, ["repository_hygiene"]),
+        "Filename candidates only; real exposure and tracked status require confirmation.",
+        confidence="medium" if candidates or checked else "unknown",
+        examples=examples,
+    )
+
+
+def _limited_candidates(
+    metric_id: str, title: str, candidates: Sequence[Finding], action: str, unavailable: str
+) -> PriorityAssessment:
+    count = sum(len(finding.evidence) for finding in candidates)
+    return _assessment(
+        metric_id,
+        title,
+        _candidate_level(candidates) if candidates else None,
+        f"{count} source review candidate(s) need confirmation in their real context."
+        if candidates
+        else unavailable,
+        action,
+        _references(candidates),
+        "Selected static patterns only; a clean whole-product result is not established.",
+        confidence="medium" if candidates else "unknown",
+        examples=_candidate_examples(candidates),
+    )
+
+
+def _analysis_coverage(sources: Sequence[SourceAnalysis]) -> PriorityAssessment:
+    project = _project_sources(sources)
+    complete = sum(source.status == "completed" for source in project)
+    total = len(project)
+    if total:
+        ratio = complete / total
+        level = (
+            1
+            if ratio < 0.25
+            else 2
+            if ratio < 0.75
+            else 3
+            if ratio < 0.95
+            else 4
+            if ratio < 1
+            else 5
+        )
+        summary = f"{complete}/{total} selected project-source files completed every supported check; {total - complete} need follow-up."
+    else:
+        level, summary = None, "No selected project-source analysis records are available."
+    return _assessment(
+        "analysis.source_coverage",
+        "Checks still to complete",
+        level,
+        summary,
+        "Review parser/size/dialect gaps and run missing supported checks. Keep generated/vendor code separate from project-function priorities.",
+        sorted({f"analyzer:language.{source.language}" for source in project}),
+        f"{len(sources) - total} generated/vendor/unknown-origin file(s) kept outside this project-source completeness rating.",
+        confidence="high" if total else "unknown",
+        kind="analysis",
+        examples=[
+            PriorityExample(
+                _path(source.path),
+                None,
+                "One or more supported checks could not complete.",
+                f"analyzer:language.{source.language}",
+            )
+            for source in project
+            if source.status != "completed"
+        ][:10],
+    )
+
+
+def build_priority_assessments(
+    *,
+    items: Sequence[FileInventory] = (),
+    findings: Sequence[Finding] = (),
+    analyzers: Sequence[AnalyzerStatus] = (),
+    dependencies: Sequence[Dependency] = (),
+    vulnerabilities: Sequence[Vulnerability] = (),
+    package_licenses: Sequence[PackageLicense] = (),
+    declared_package_licenses: Sequence[DeclaredPackageLicense] = (),
+    language_analysis: Sequence[SourceAnalysis] = (),
+) -> list[PriorityAssessment]:
+    """Build deterministic priorities from measured evidence, without changing raw results."""
+    assessments = [
+        _dependencies(dependencies, vulnerabilities, analyzers),
+        *_callables(language_analysis, findings),
+        _source_patterns(language_analysis, findings, analyzers, infrastructure=False),
+        _licenses(dependencies, package_licenses, analyzers),
+        _testing(findings, analyzers),
+        _ci(language_analysis, findings, analyzers),
+        _documentation(findings, analyzers),
+        _secrets(findings, analyzers),
+        _source_patterns(language_analysis, findings, analyzers, infrastructure=True),
+        _limited_candidates(
+            "data.type_review",
+            "Data types to review",
+            [finding for finding in findings if finding.id == "DATA-TYPE-REVIEW-001"],
+            "Confirm what the flagged fields store. Use suitable precision for monetary values and test rounding/storage behavior.",
+            "No domain-validated field-type assessment is available; selected naming clues cannot establish data correctness.",
+        ),
+        _limited_candidates(
+            "frontend.accessibility",
+            "Accessibility barriers to review",
+            [
+                finding
+                for finding in findings
+                if finding.id
+                in {
+                    "FRONTEND-ACCESSIBILITY-HTML-IMG-ALT-001",
+                    "FRONTEND-ACCESSIBILITY-HTML-FORM-NAME-001",
+                    "FRONTEND-ACCESSIBILITY-HTML-IMAGE-LINK-NAME-001",
+                }
+            ],
+            "Check the affected rendered pages, repair accessible names/alternatives and verify keyboard and assistive-technology behavior.",
+            "Static source checks do not establish accessibility of the rendered application; a page-level audit is still needed.",
+        ),
+        _analysis_coverage(language_analysis),
+        PriorityAssessment(
+            "context.inventory",
+            "Project size and scope",
+            None,
+            f"{len(items)} inventoried files and {sum(item.loc for item in items)} nonblank physical lines describe size, not risk.",
+            "Use size and language mix to understand scope; do not treat LOC or resource counts as a quality grade.",
+            "No five-point risk target applies to a descriptive size count.",
+            None,
+            [],
+            "Inventory scope only.",
+            "high" if items else "unknown",
+            [],
+            kind="context",
+        ),
+    ]
+    if _status(analyzers, "git_history") in {None, "skipped", "failed"}:
+        assessments.append(
+            PriorityAssessment(
+                "context.activity",
+                "Repository history",
+                None,
+                "Repository activity is unavailable for the selected scan root.",
+                "Scan each Git repository separately to obtain scoped history; developer identity tracking requires an encryption seed.",
+                "Provide repository-level history before drawing delivery/activity conclusions.",
+                None,
+                ["analyzer:git_history"] if _status(analyzers, "git_history") is not None else [],
+                "No activity result for this root.",
+                "unknown",
+                [],
+                kind="context",
+            )
+        )
+    return sorted(
+        assessments,
+        key=lambda item: (
+            {"product": 0, "analysis": 1, "context": 2}[item.kind],
+            item.level or 6,
+            item.metric_id,
+        ),
+    )

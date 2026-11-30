@@ -101,7 +101,10 @@ def analyze_python_complexity(
         return (
             [],
             "skipped",
-            "No Python source files detected; other languages are not measured yet.",
+            (
+                "No Python source files detected for the legacy Python complexity check; "
+                "multilingual measurements are reported separately by the language packs."
+            ),
         )
 
     functions_analyzed = 0
@@ -133,13 +136,12 @@ def analyze_python_complexity(
             if metrics.max_nesting > NESTING_LIMIT:
                 reasons.append(f"nesting={metrics.max_nesting} (> {NESTING_LIMIT})")
             if reasons:
-                name = function.name
                 hotspots.append(
                     Evidence(
                         kind="python_function_metrics",
                         path=entry.relative_path,
                         detail=(
-                            f"{name} at line {function.lineno}: "
+                            f"line {function.lineno}: "
                             f"cyclomatic={metrics.cyclomatic}, lines={function_loc}, "
                             f"nesting={metrics.max_nesting}; " + ", ".join(reasons)
                         ),
@@ -158,7 +160,7 @@ def analyze_python_complexity(
                 ),
                 evidence=hotspots,
                 limitations=[
-                    "AST metrics cover Python only; thresholds are review prompts, not quality scores. Function length includes its definition line and blank/comment lines.",
+                    "This legacy AST check covers Python only; multilingual measurements are reported separately by the language packs. Thresholds are review prompts. Function length includes its definition line and blank/comment lines.",
                     "Cyclomatic complexity counts conditional branches, loops, exception handlers, match cases, conditional expressions, and boolean operators using Python's AST.",
                 ],
             )

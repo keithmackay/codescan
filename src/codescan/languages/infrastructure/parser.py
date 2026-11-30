@@ -173,7 +173,13 @@ def parse_document(
             if len(documents) != 1 or documents[0].kind != "mapping":
                 raise ValueError("Terraform JSON requires an object")
             return InfrastructureDocument(pack, path, documents)
-        return InfrastructureDocument(pack, path, tree=parse_source(pack, source, suffix))
+        # The pinned Dockerfile grammar requires a final newline even though a
+        # valid Dockerfile need not have one. Append it for parsing only: existing
+        # byte offsets/lines are unchanged, and metrics still use original bytes.
+        parse_bytes = source
+        if pack == "dockerfile" and source and not source.endswith(b"\n"):
+            parse_bytes += b"\n"
+        return InfrastructureDocument(pack, path, tree=parse_source(pack, parse_bytes, suffix))
     if pack == "helm" and any(marker in content for marker in ("{{", "{%", "{#")):
         raise ValueError("Helm templates are not rendered or assessed as manifests")
     if pack == "ci" and filename.startswith("jenkinsfile"):

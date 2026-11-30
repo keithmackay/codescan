@@ -1,18 +1,47 @@
-# Metric assessment contract v1.0
+# Metric assessment contracts
 
-This document defines how CodeScan may summarize evidence for one metric. The machine-readable JSON Schema is [`schemas/metric-assessment-v1.schema.json`](../schemas/metric-assessment-v1.schema.json). Version 1 is deliberately score-free: descriptive analyzer evidence does not yet have validated thresholds for 0–4 grades.
+CodeScan keeps two independently versioned assessment records. **Priority contract 1.0** supplies the user-authorized five-point action priorities. **Legacy metric assessment contract 1.0** preserves score-free evidence interpretations. Their identical version strings identify different contracts; neither changes the outer result schema 1.0 or language-analysis contract 2.0.
 
-## Required behavior
+## Priority assessment contract 1.0
+
+`results.json` adds `priority_assessment_contract_version: "1.0"` and `priority_assessments`. The individual-record schema is [`schemas/priority-assessment-v1.schema.json`](../schemas/priority-assessment-v1.schema.json); implementation and rubric live in `codescan.priorities` and [`PRIORITY_RUBRIC.md`](PRIORITY_RUBRIC.md).
+
+| Field | Contract |
+|---|---|
+| `metric_id`, `title` | Stable metric identifier and plain-language reader title. |
+| `level` | Integer 1–5, or null when evidence cannot support a grade or the record is context. |
+| `summary` | Evidence-backed explanation of the result, scoped to what was measured. |
+| `action` | Suggested next step, stated separately from the observed fact. |
+| `next_target`, `target_level` | Conditional evidence/measurement target and nullable grade to work toward. A target does not promise a grade improvement before verification. |
+| `evidence_refs` | References to finding, analyzer or advisory evidence in the scan artifact set. |
+| `coverage` | Plain-language account of the measured population and gaps. Do not infer a percentage without a valid denominator. |
+| `confidence` | `high`, `medium`, `low` or `unknown`: confidence in the interpretation, not product quality. |
+| `criteria` | Five `{level, criterion}` entries for product/analysis metrics, including ungraded ones. Context records have an empty list. |
+| `kind` | `product` for observed product/practice evidence, `analysis` for scan-completeness follow-up, or `context` for descriptive evidence without a quality direction. |
+| `rubric_version` | Exact rubric version `1.0`; the record has no additional `contract_version` field. |
+| `examples` | At most ten `{path, line, detail, ref}` records. Path, line and reference may be null; detail contains only an allowed path/measurement/package explanation. |
+
+The scale is **1 red Must fix; 2 orange Strongly recommend fixing; 3 yellow Fix opportunistically; 4 light green Improve for best practice; 5 dark green Best practice**. The null-level reader label is **Needs evidence**. Context remains descriptive and ungraded. Product and analysis metrics retain all five criteria even when no level can be assigned, so contributors/readers can see the evidence needed to assess them.
+
+A priority is assigned by its metric's evidence rule, never by mechanically converting a legacy status or analyzer result. Missing, unsupported, incomplete and not-applicable inputs must stay distinguishable from a completed zero. Observed adverse evidence may justify action even when coverage is incomplete; disclose the unchecked scope instead of implying a complete result. Modern source-function and source-security priorities include only `source_origin: "project"`; generated, vendor and unknown origins remain in raw evidence but are excluded from these quality priorities. Dependencies remain eligible for advisory/license assessment.
+
+Examples contain only relative paths, numeric measurements, package coordinates and existing evidence references. No source excerpts, commands, secrets or raw developer identities may be added. HTML and Markdown consume these same normalized records; no renderer invents a separate grade. There is no blended group, codebase or company score. [Scoring policy](REPORT_SCORING.md) explains interpretation and [presentation policy](REPORT_PRESENTATION.md) defines the action-first reader flow.
+
+## Legacy metric assessment contract 1.0
+
+The existing `metric_assessment_contract_version: "1.0"` and `metric_assessments` remain backward compatible. Their individual-record schema is [`schemas/metric-assessment-v1.schema.json`](../schemas/metric-assessment-v1.schema.json). These records stay score-free; the new priorities are separate records rather than a reinterpretation of the legacy status enum.
+
+### Legacy required behavior
 
 - Emit one assessment per metric and scope, including when evidence is unavailable. Do not omit unavailable metrics in a way that implies a favorable result.
 - Keep the assessment status separate from analyzer execution status and evidence coverage. `partial` analyzer execution is not an assessment status.
 - Link each interpretation to stable evidence references already present in the scan output. Do not add source excerpts, secrets, raw developer identities, or unsupported claims.
 - Report a coverage numerator and denominator only when both are known and measure the same population. Include a unit and scope. Otherwise use `unknown` and explain why.
 - Use `recommendation` only for analyst inference. Clearly label it as a recommendation, not an analyzer fact.
-- Do not infer a score from status, severity, finding counts, tool presence, file counts, or absent findings. A future score contract needs a metric-specific construct, formula, applicable population, thresholds, provenance, validation evidence, and explicit unknown behavior.
+- Do not add scores to legacy records or infer a priority mechanically from their status. Metric priorities require the separate contract and metric-specific rubric above.
 - `not_applicable` is permitted only when scope establishes that the metric does not apply. A scanner's lack of support means `not_assessed`.
 
-## Assessment statuses
+### Legacy assessment statuses
 
 | Status | Meaning | Example |
 |---|---|---|
@@ -23,9 +52,9 @@ This document defines how CodeScan may summarize evidence for one metric. The ma
 | `not_assessed` | No applicable assessment was performed, including unsupported language or unavailable analyzer. | Current source security rules cover selected Python syntax only. |
 | `not_applicable` | The metric is demonstrably outside the declared assessment scope. | A user-interface accessibility metric for a repository confirmed to have no user interface. |
 
-These are evidence interpretations, not the 0–4 score scale in [`REPORT_SCORING.md`](REPORT_SCORING.md). In particular, `positive_evidence` is not a grade of 3 or 4, and no status should be colored or worded as a pass/fail gate.
+These are evidence interpretations, separate from the 1–5 priority scale in [`REPORT_SCORING.md`](REPORT_SCORING.md). In particular, `positive_evidence` is not a numeric grade and no legacy status is a pass/fail gate.
 
-## Contract fields
+### Legacy contract fields
 
 | Field | Requirement |
 |---|---|
@@ -39,9 +68,9 @@ These are evidence interpretations, not the 0–4 score scale in [`REPORT_SCORIN
 | `interpretation` | Optional concise account of what the evidence supports. Avoid causal claims. |
 | `recommendation` | Optional, explicitly inferential next action; never represented as a scan fact. |
 
-## Initial analyzer-to-metric map
+### Initial legacy analyzer-to-metric map
 
-The current report groups are presentation buckets. This table names the smaller evidence concepts that can be tied to today's analyzer outputs. “Descriptive only” means evidence can be shown, but the evidence does not support a positive/mixed/attention judgment consistently across the metric's population. All rows remain unscored.
+The current report groups are presentation buckets. This table names the smaller evidence concepts that can be tied to today's analyzer outputs. “Descriptive only” means evidence can be shown, but the evidence does not support a positive/mixed/attention judgment consistently across the metric's population. These legacy rows remain unscored; the priority rubric defines independent metric IDs and criteria.
 
 | Metric ID | Report group | Current analyzer/evidence | v1 capability | Coverage boundary / next work |
 |---|---|---|---|---|
@@ -76,9 +105,9 @@ The current report groups are presentation buckets. This table names the smaller
 | `product.flexibility_scalability` | Flexibility, scalability & adaptability | No validated measure | Not assessed | Requires architecture, workload, deployment, and change context. |
 | `product.safety_assurance` | Safety & regulatory assurance | No general analyzer | Not assessed | Applicability and evidence are domain-specific; no compliance conclusion. |
 
-### Status assignment guardrails for current data
+### Legacy status assignment guardrails
 
 - A detected finding may become `attention_candidate` only when the rule has explicit scope and the finding evidence resolves in the output. A severity label by itself is insufficient.
 - A result with incomplete analyzer coverage should normally be `insufficient_evidence` or `not_assessed`, even if some in-scope evidence is favorable.
 - A clean result from a narrow rule set must not become `positive_evidence` for a broad concept such as “secure,” “accessible,” or “reliable.” Phrase the claim at the rule's narrow level.
-- The runtime currently emits four narrowly scoped records: Python complexity, selected Python source-security rules, selected static HTML accessibility naming rules, and OSV dependency advisories. Other catalog entries remain descriptive or unassessed and are not synthesized into scores. The records are included in `results.json` and shown in their relevant HTML detail group. Coverage is marked unknown when an analyzer does not expose a matching denominator. The report continues to show `Not scored` for all groups.
+- The runtime currently emits four narrowly scoped records: Python complexity, selected Python source-security rules, selected static HTML accessibility naming rules, and OSV dependency advisories. Other catalog entries remain descriptive or unassessed and are not synthesized into scores. The records are included in `results.json` and shown in their relevant HTML detail group. Coverage is marked unknown when an analyzer does not expose a matching denominator. The primary report now uses separate metric priorities; these four legacy records remain available as evidence interpretations without numeric grades.

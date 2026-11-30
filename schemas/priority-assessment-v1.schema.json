@@ -1,0 +1,84 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:codescan:schema:priority-assessment:1.0",
+  "title": "CodeScan remediation priority v1",
+  "description": "One evidence-linked ordinal remediation priority. Null is ungraded. No overall grade, probability or calibrated financial estimate is implied.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "metric_id", "title", "level", "summary", "action", "next_target",
+    "target_level", "evidence_refs", "coverage", "confidence", "criteria",
+    "kind", "rubric_version"
+  ],
+  "properties": {
+    "rubric_version": {"const": "1.0"},
+    "metric_id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*$"
+    },
+    "title": {"type": "string", "minLength": 1},
+    "level": {"type": ["integer", "null"], "minimum": 1, "maximum": 5},
+    "summary": {"type": "string", "minLength": 1},
+    "action": {"type": "string", "minLength": 1},
+    "next_target": {"type": "string", "minLength": 1},
+    "target_level": {"type": ["integer", "null"], "minimum": 1, "maximum": 5},
+    "evidence_refs": {
+      "type": "array", "uniqueItems": true,
+      "items": {"type": "string", "minLength": 1}
+    },
+    "coverage": {"type": "string", "minLength": 1},
+    "confidence": {"enum": ["high", "medium", "low", "unknown"]},
+    "kind": {"enum": ["product", "analysis", "context"]},
+    "criteria": {
+      "type": "array",
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["level", "criterion"],
+        "properties": {
+          "level": {"type": "integer", "minimum": 1, "maximum": 5},
+          "criterion": {"type": "string", "minLength": 1}
+        }
+      }
+    },
+    "examples": {
+      "type": "array", "maxItems": 10,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["path", "line", "detail", "ref"],
+        "properties": {
+          "path": {"type": ["string", "null"]},
+          "line": {"type": ["integer", "null"], "minimum": 1},
+          "detail": {"type": "string", "minLength": 1},
+          "ref": {"type": ["string", "null"]}
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"kind": {"const": "context"}}},
+      "then": {"properties": {
+        "level": {"type": "null"}, "target_level": {"type": "null"},
+        "criteria": {"maxItems": 0}
+      }},
+      "else": {"properties": {"criteria": {
+        "minItems": 5, "maxItems": 5,
+        "allOf": [
+          {"contains": {"properties": {"level": {"const": 1}}}},
+          {"contains": {"properties": {"level": {"const": 2}}}},
+          {"contains": {"properties": {"level": {"const": 3}}}},
+          {"contains": {"properties": {"level": {"const": 4}}}},
+          {"contains": {"properties": {"level": {"const": 5}}}}
+        ]
+      }}}
+    },
+    {
+      "if": {"properties": {"level": {"type": "null"}}},
+      "then": {"properties": {"target_level": {"type": "null"}}}
+    },
+    {"if": {"properties": {"level": {"const": 2}}}, "then": {"properties": {"target_level": {"enum": [2, 3, 4, 5, null]}}}},
+    {"if": {"properties": {"level": {"const": 3}}}, "then": {"properties": {"target_level": {"enum": [3, 4, 5, null]}}}},
+    {"if": {"properties": {"level": {"const": 4}}}, "then": {"properties": {"target_level": {"enum": [4, 5, null]}}}},
+    {"if": {"properties": {"level": {"const": 5}}}, "then": {"properties": {"target_level": {"enum": [5, null]}}}}
+  ]
+}

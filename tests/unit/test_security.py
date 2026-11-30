@@ -42,7 +42,8 @@ def test_python_security_detects_selected_apis_with_aliases_and_no_source_excerp
     by_id = {finding.id: finding for finding in findings}
     assert status == "completed"
     assert "8 syntax-only security rules" in message
-    assert "Other source languages are unsupported" in message
+    assert "legacy Python check" in message
+    assert "reported separately by the language packs" in message
     assert set(by_id) == {
         "SEC-PY-DYNAMIC-EXEC-001",
         "SEC-PY-PICKLE-LOAD-001",
@@ -126,4 +127,6 @@ def test_python_security_skips_when_no_python_source_exists(tmp_path):
 
     assert findings == []
     assert status == "skipped"
-    assert "unsupported for other languages" in message
+    assert "legacy Python security check" in message
+    assert "reported separately by the language packs" in message
+    assert "unsupported for other languages" not in message

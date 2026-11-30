@@ -1,0 +1,111 @@
+"""Artifact origin rules stay conservative and do not hide unavailable metrics."""
+
+import pytest
+
+from codescan.analyzers.inventory import FileInventory
+from codescan.languages.runner import MAX_SOURCE_BYTES, analyze_languages, analyze_source
+from codescan.languages.source_origin import classify_source_origin
+
+
+@pytest.mark.parametrize(
+    "path,expected",
+    [
+        ("finance/distreference/assets/index-D6kqnVAK.js", "generated"),
+        ("frontend/dist/assets/index-A1b2C3d4.js", "generated"),
+        ("frontend/build/static/js/main.12345678.js", "generated"),
+        ("frontend/.next/server/app/page.js", "generated"),
+        ("public/jquery.min.js", "generated"),
+        ("src/Api.g.cs", "generated"),
+        ("src/model_pb2.py", "generated"),
+        ("frontend/node_modules/module/index.js", "vendor"),
+        ("Api/wwwroot/lib/jquery/jquery.js", "vendor"),
+        ("public/lib/charts.js", "vendor"),
+        ("third_party/parser/main.c", "vendor"),
+        (r"App\wwwroot\lib\jquery\jquery.min.js", "vendor"),
+    ],
+)
+def test_explicit_generated_and_vendor_paths_have_explainable_labels(path, expected):
+    origin, reason = classify_source_origin(path)
+    assert origin == expected
+    assert reason
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "src/assets/chart.js",
+        "assets/index.js",
+        "src/build/index.js",
+        "src/dist/index.js",
+        "src/distreference/index.js",
+        "lib/helpers.js",
+        "src/vendor.js",
+        "src/min.js",
+        "src/distillery/index.js",
+        "build/task.js",
+        "src/assets/index-A1b2C3d4.js",
+        "",
+    ],
+)
+def test_ambiguous_application_paths_remain_project_code(path):
+    assert classify_source_origin(path) == ("project", None)
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/outside/main.js",
+        "../main.js",
+        r"C:\outside\main.js",
+        ".",
+        "a/" * 130 + "main.js",
+        "a" * 4097,
+    ],
+)
+def test_invalid_or_unbounded_paths_do_not_claim_project_authorship(path):
+    origin, reason = classify_source_origin(path)
+    assert origin == "unknown"
+    assert reason
+
+
+def test_generated_analysis_keeps_raw_measurements():
+    result = analyze_source("javascript", b"function f() { return 1; }", path="dist/app.js")
+    assert result.source_origin == "generated"
+    assert result.source_origin_reason
+    assert result.status == "completed"
+    assert result.functions is not None and len(result.functions) == 1
+
+
+def test_generated_oversize_is_explicit_unavailable_and_not_a_syntax_error(monkeypatch):
+    monkeypatch.setattr(
+        "codescan.languages.runner.parse_source",
+        lambda *_: pytest.fail("Oversized generated source must not reach the parser"),
+    )
+    result = analyze_source(
+        "javascript", b" " * (MAX_SOURCE_BYTES + 1), path="finance/distreference/assets/app.js"
+    )
+    assert result.source_origin == "generated"
+    assert result.status == "partial"
+    assert result.parsed is False
+    assert result.functions is None and result.security is None
+    assert "2 MiB" in result.reason
+    assert "parsing was not attempted" in result.reason
+    assert "artifact rule" in result.reason
+    assert all(value.value is None for value in result.metrics)
+
+
+def test_unreadable_source_preserves_origin_metadata(tmp_path):
+    result = analyze_languages(tmp_path, [FileInventory("dist/app.js", "JavaScript", 1, 0, 1, 10)])[
+        0
+    ]
+    assert result.source_origin == "generated"
+    assert result.source_origin_reason
+    assert result.status == "partial"
+    assert result.functions is None and result.security is None
+
+
+def test_malformed_generated_source_preserves_origin_metadata():
+    result = analyze_source("javascript", b"function broken(", path="dist/app.js")
+    assert result.status == "partial"
+    assert result.source_origin == "generated"
+    assert result.source_origin_reason

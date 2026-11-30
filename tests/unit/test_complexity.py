@@ -18,7 +18,8 @@ def test_python_ast_complexity_reports_evidence_for_complex_function(tmp_path):
     assert status == "completed"
     assert "1 Python function" in message
     assert finding.evidence[0].path == "module.py"
-    assert "decide" in finding.evidence[0].detail
+    assert "decide" not in str(findings)
+    assert "line 1" in finding.evidence[0].detail
     assert "cyclomatic=5" in finding.evidence[0].detail
     assert "nesting=3" in finding.evidence[0].detail
     assert "lines=56" in finding.evidence[0].detail
@@ -48,8 +49,12 @@ def test_python_complexity_partial_when_source_cannot_parse(tmp_path):
 
 
 def test_python_complexity_skips_when_no_python_source_exists(tmp_path):
+    (tmp_path / "main.js").write_text("function f() { return 1; }", encoding="utf-8")
     findings, status, message = analyze_python_complexity(tmp_path)
 
     assert findings == []
     assert status == "skipped"
     assert "No Python source" in message
+    assert "legacy Python complexity check" in message
+    assert "reported separately by the language packs" in message
+    assert "not measured yet" not in message

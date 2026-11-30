@@ -1,0 +1,348 @@
+"""Self-contained browser for the complete normalized scan evidence.
+
+The payload is inert JSON, escaped for an HTML script-data context. The controller
+uses DOM text nodes and canonical advisory routes, never project-controlled HTML.
+"""
+
+from __future__ import annotations
+
+import json
+
+MAX_IMPORTED_JSON_BYTES = 100 * 1024 * 1024
+
+EXPLORER_STYLE = """
+.evidence-explorer{margin:1rem 0;padding:.85rem 1rem;border:1px solid var(--line,#cbd5e1);border-radius:10px;background:#fff;overflow-wrap:anywhere}
+.evidence-explorer>summary{font-size:1.05rem}.evx-content h2{font-size:1.45rem;margin:1rem 0 .4rem}
+.evx-intro,.evx-context{margin:.5rem 0;color:#34485b}.evx-context{padding:.7rem;border-left:4px solid #075985;background:#eff6ff}
+.evx-context.is-imported{border-color:#9a3412;background:#fff7ed;color:#7c2d12}
+.evx-load{display:flex;align-items:end;flex-wrap:wrap;gap:.65rem;margin:.8rem 0}
+.evx-import{margin:.6rem 0!important;padding-top:.5rem!important}.evx-import>summary{font-size:.9rem;color:#075985}
+.evx-load label{max-width:100%}.evx-load input{max-width:100%;font-size:.9rem}
+.evx-controls{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,195px),1fr));gap:.7rem;margin:.8rem 0}
+.evx-controls label,.evx-load label{display:flex;flex-direction:column;gap:.2rem;font-size:.85rem;font-weight:650;color:#253f53}
+.evx-controls input,.evx-controls select{width:100%;min-width:0;padding:.45rem;border:1px solid #94a3b8;border-radius:5px;background:#fff;color:#10283f;font:inherit}
+.evx-controls [hidden]{display:none!important}.evidence-explorer button{font:inherit;font-size:.85rem;cursor:pointer;border:1px solid #94a3b8;border-radius:5px;padding:.4rem .65rem;background:#f1f5f9;color:#10283f}
+.evidence-explorer button:hover{background:#e2e8f0}.evidence-explorer button:disabled{cursor:default;color:#64748b;background:#f8fafc}
+.evidence-explorer button:focus-visible,.evidence-explorer input:focus-visible,.evidence-explorer select:focus-visible,.evx-record:focus-visible{outline:3px solid #f1a82b;outline-offset:3px}
+.evx-status{font-size:.9rem;margin:.6rem 0;color:#253f53}.evx-error{color:#991b1b;font-weight:650}
+.evx-table-wrap{overflow:auto;border:1px solid #cbd5e1;border-radius:7px}.evx-table{min-width:0;width:100%;table-layout:fixed;font-size:.84rem}
+.evx-table th,.evx-table td{padding:.5rem;overflow-wrap:anywhere;vertical-align:top}.evx-table th:first-child{width:92px}.evx-table th{font-size:.78rem}
+.evx-table td p{margin:.2rem 0}.evx-mobile-label{display:none}.evx-value-muted{color:#526579}
+.evx-severity{display:inline-block;padding:.15rem .4rem;border-radius:4px;font-size:.78rem;font-weight:750;background:#e9edf1;color:#34485b}
+.evx-severity-critical{background:#b91c1c;color:#fff}.evx-severity-high{background:#fb923c;color:#431407}.evx-severity-medium{background:#facc15;color:#422006}.evx-severity-low{background:#bbf7d0;color:#14532d}
+.evx-pagination{display:flex;align-items:center;flex-wrap:wrap;gap:.7rem;margin:.65rem 0}
+.evx-record{border:1px solid #94a3b8;border-radius:8px;padding:.85rem;margin:1rem 0;background:#f8fafc}
+.evx-record h3{margin:.2rem 0 .6rem;font-size:1.2rem}.evx-record h4{margin:.65rem 0 .25rem}.evx-record-toolbar{display:flex;justify-content:space-between;gap:.6rem;align-items:start}
+.evx-structured{margin:.4rem 0}.evx-structured>dt{font-weight:700;margin:.5rem 0 .15rem;font-size:.9rem}.evx-structured>dd{margin:0 0 .5rem;padding:0 0 0 .6rem;border-left:2px solid #dbe4ec;font-size:.9rem;overflow-wrap:anywhere}
+.evx-structured details{margin:.35rem 0!important;padding-top:.35rem!important}.evx-structured summary{font-size:.9rem}
+.evx-structured-list{padding-left:1.5rem;margin:.5rem 0}.evx-structured-list>li{padding:.3rem 0;border-bottom:1px solid #dbe4ec}.evx-structured-list>li:last-child{border:0}
+.evx-raw pre,.evx-long-text{max-height:28rem;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font:.8rem/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;background:#f1f5f9;padding:.75rem;border-radius:5px}
+.evx-related{background:#eff6ff;padding:.6rem;border-radius:5px}.evx-small{font-size:.82rem;color:#526579}.evx-busy{font-size:.9rem}
+@media(max-width:700px){.evx-table,.evx-table tbody,.evx-table tr,.evx-table td{display:block;width:100%}.evx-table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap}.evx-table tr{padding:.45rem;border-bottom:1px solid #94a3b8}.evx-table td{display:grid;grid-template-columns:30% minmax(0,1fr);gap:.45rem;padding:.3rem 0;border:0}.evx-table td:first-child{display:block}.evx-mobile-label{display:block;font-weight:700;color:#34485b;font-size:.78rem}.evx-record{padding:.6rem}.evx-load{align-items:start;flex-direction:column}}
+"""
+
+_MARKUP = """
+<details class="evidence-explorer" id="evidence-explorer">
+<summary>Browse complete evidence and load a saved report</summary>
+<div class="evx-content">
+<h2 id="evx-heading">Complete evidence browser</h2>
+<p class="evx-intro">Search every record, open readable details, and follow the evidence behind a metric. The full scan data is included in this report and works offline.</p>
+<p id="evx-context" class="evx-context"></p>
+<details class="evx-import"><summary>Load a different saved scan</summary>
+<div class="evx-load">
+<label for="evx-file">Load a saved CodeScan results.json<input id="evx-file" type="file" accept=".json,application/json" aria-describedby="evx-file-help"></label>
+<button type="button" id="evx-reset">Restore this report’s evidence</button>
+</div>
+<p id="evx-file-help" class="evx-small">Files stay in your browser; nothing is uploaded. Maximum file size: 100 MiB. Loading another scan changes only this browser, not the overview above.</p>
+</details>
+<p id="evx-error" class="evx-error" role="alert" hidden></p>
+<noscript><p>Enable JavaScript to search and expand the complete evidence. The priority overview, static findings and linked CVE overviews remain readable without it. <a href="results.json">Download the normalized JSON</a>.</p></noscript>
+<div id="evx-app" hidden>
+<div class="evx-controls">
+<label for="evx-section">Evidence section<select id="evx-section"></select></label>
+<label for="evx-search">Search all fields<input id="evx-search" type="search" placeholder="Package, CVE, path, rule, or other text"></label>
+<label for="evx-severity" id="evx-severity-label">Advisory / finding severity<select id="evx-severity"><option value="">All severities</option><option value="critical">Critical</option><option value="high">High</option><option value="medium">Medium / moderate</option><option value="low">Low</option><option value="unknown">Unclassified</option></select></label>
+<label for="evx-status" id="evx-status-label">Result status<select id="evx-status"><option value="">All results</option><option value="completed">Completed</option><option value="partial">Partial</option><option value="failed">Failed</option><option value="skipped">Skipped</option><option value="unsupported">Unsupported</option><option value="not_applicable">Not applicable</option></select></label>
+<label for="evx-language" id="evx-language-label">Language<select id="evx-language"><option value="">All languages</option></select></label>
+<label for="evx-origin" id="evx-origin-label">Source origin<select id="evx-origin"><option value="">All origins</option><option value="project">Project source</option><option value="generated">Generated artifacts</option><option value="vendor">Third-party / vendor</option><option value="unknown">Unknown origin</option></select></label>
+<label for="evx-family" id="evx-family-label">Source check family<select id="evx-family"><option value="">Application and infrastructure</option><option value="source">Application / SQL code</option><option value="infrastructure">Infrastructure configuration</option></select></label>
+<label for="evx-metric" id="evx-metric-label">Function review<select id="evx-metric"><option value="">All measured functions</option><option value="maintainability.branching">Decision score above 10</option><option value="maintainability.function_length">Length above 50 lines</option><option value="maintainability.nesting">Nesting above 3 levels</option></select></label>
+<label for="evx-license" id="evx-license-label">License identifiers<select id="evx-license"><option value="">All package versions</option><option value="unknown">Missing identifiers</option><option value="identified">Identifiers supplied</option></select></label>
+<label for="evx-level" id="evx-level-label">Metric priority<select id="evx-level"><option value="">All priorities</option><option value="1">1 · Must fix</option><option value="2">2 · Strongly recommend fixing</option><option value="3">3 · Fix opportunistically</option><option value="4">4 · Improve for best practice</option><option value="5">5 · Best practice</option><option value="unknown">Needs evidence / context</option></select></label>
+<label for="evx-size">Rows per page<select id="evx-size"><option>25</option><option>50</option><option>100</option></select></label>
+</div>
+<div class="evx-pagination"><button type="button" id="evx-clear">Clear filters</button><button type="button" id="evx-prev">Previous page</button><span id="evx-page"></span><button type="button" id="evx-next">Next page</button></div>
+<p id="evx-count" class="evx-status" role="status" aria-live="polite"></p>
+<div class="evx-table-wrap" role="group" aria-label="Complete evidence records" tabindex="0"><table class="evx-table"><caption id="evx-caption">Evidence records</caption><thead id="evx-head"></thead><tbody id="evx-body"></tbody></table></div>
+<section id="evx-record" class="evx-record" aria-labelledby="evx-record-title" tabindex="-1" hidden></section>
+<details id="evx-raw" class="evx-raw"><summary>Read the full JSON text (technical format)</summary><pre id="evx-raw-text" tabindex="0" aria-label="Complete normalized JSON"></pre></details>
+</div></div></details>
+"""
+
+_CONTROLLER = r"""
+(() => {
+  'use strict';
+  const byId = id => document.getElementById(id);
+  const container = byId('evidence-explorer');
+  const payload = byId('codescan-evidence-data');
+  if (!container || !payload) return;
+  const controls = Object.fromEntries(['section','search','severity','status','language','origin','family','metric','license','level','size'].map(name => [name, byId('evx-' + name)]));
+  const labelNodes = Object.fromEntries(['severity','status','language','origin','family','metric','license','level'].map(name => [name, byId('evx-' + name + '-label')]));
+  const severityRank = {critical:0, high:1, medium:2, low:3, unknown:4};
+  const cvePattern = /^CVE-[0-9]{4}-[0-9]{4,}$/i;
+  const ghsaPattern = /^GHSA-[23456789cfghjmpqrvwx]{4}-[23456789cfghjmpqrvwx]{4}-[23456789cfghjmpqrvwx]{4}$/i;
+  const advisoryPattern = /^[A-Za-z][A-Za-z0-9_.-]{1,199}$/;
+  const unavailableLicenses = new Set(['', 'unknown', 'noassertion', 'none', 'not specified', 'unlicensed']);
+  const priorityNames = {1:'Must fix',2:'Strongly recommend fixing',3:'Fix opportunistically',4:'Improve for best practice',5:'Best practice'};
+  let original, originalText = payload.textContent, data, dataText, imported = false, page = 0, cached = new Map(), searchCache = new Map(), timer, importRequest = 0;
+  const labels = {cve_ids:'CVE identifiers',cve_overviews:'CVE overview links',cve_status:'CVE availability',advisory_id:'Advisory identifier',advisory_url:'Advisory overview URL',loc:'Nonblank lines of code',bytes:'File size in bytes',cyclomatic:'Decision score',physical_lines:'Function length in lines',decision_score:'Decision score',nested_levels:'Nested control-flow levels',source_origin:'Source origin',source_origin_reason:'Why this origin was assigned',evidence_refs:'Evidence references',fixed_versions:'Published fixed versions',affected_ranges:'Affected version ranges',source_path:'Source manifest',source_paths:'Source manifests',line:'Start line',end_line:'End line',metric_id:'Metric identifier',rule_id:'Rule identifier',next_target:'Next improvement target',target_level:'Target priority level',criteria:'Five-level criteria',rubric_version:'Rubric version',id:'Identifier'};
+  const humanize = key => Object.hasOwn(labels,key) ? labels[key] : String(key).replace(/_/g,' ').replace(/\b\w/g, letter => letter.toUpperCase());
+  const arr = value => Array.isArray(value) ? value : [];
+  const obj = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+  const scalar = value => { if (value === null || value === undefined) return 'Not supplied'; if (typeof value === 'boolean') return value ? 'Yes' : 'No'; if (typeof value === 'object') { try { return JSON.stringify(value); } catch (_) { return '[Nested data — open details]'; } } return String(value); };
+  const text = (tag, value, className) => { const node = document.createElement(tag); node.textContent = scalar(value); if (className) node.className = className; return node; };
+  const button = (label, action) => { const node = text('button', label); node.type = 'button'; node.addEventListener('click', action); return node; };
+  const severity = value => { const normalized = scalar(value || '').trim().toLowerCase(); return normalized === 'moderate' ? 'medium' : Object.hasOwn(severityRank, normalized) ? normalized : 'unknown'; };
+  const origin = record => ['project','generated','vendor'].includes(record.source_origin) ? record.source_origin : 'unknown';
+  const licenseKnown = record => arr(record.licenses).some(value => typeof value === 'string' && !unavailableLicenses.has(value.trim().toLowerCase()));
+  const cves = record => [...new Set([record.advisory_id, ...arr(record.aliases), ...arr(record.cve_ids)].filter(value => typeof value === 'string' && cvePattern.test(value)).map(value => value.toUpperCase()))].sort();
+  const canonicalUrl = id => { if (typeof id !== 'string') return null; if (cvePattern.test(id)) return 'https://nvd.nist.gov/vuln/detail/' + id.toUpperCase(); if (/^(CVE|GHSA)-/i.test(id)) return ghsaPattern.test(id) ? 'https://github.com/advisories/' + id.toUpperCase().slice(0,4) + id.toLowerCase().slice(4) : null; return advisoryPattern.test(id) ? 'https://osv.dev/vulnerability/' + encodeURIComponent(id) : null; };
+  const overviewLink = id => { const href = canonicalUrl(id); if (!href) return text('span', id); const link = text('a', id); link.href = href; link.target = '_blank'; link.rel = 'noopener noreferrer'; link.setAttribute('aria-label', id + ' overview (opens a new tab)'); return link; };
+  const sourceFiles = () => arr(data.language_analysis && data.language_analysis.files);
+  const friendlyTime = value => { if (typeof value !== 'string') return scalar(value); const date=new Date(value); return Number.isNaN(date.getTime()) ? value : new Intl.DateTimeFormat('en-US',{year:'numeric',month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false,timeZone:'UTC'}).format(date) + ' UTC'; };
+  const metricSettings = {
+    'maintainability.branching': ['decision_score',10],
+    'maintainability.function_length': ['physical_lines',50],
+    'maintainability.nesting': ['nested_levels',3]
+  };
+  const sectionAliases = {language_analysis:'source',package_licenses:'licenses',priority_assessments:'priorities',files:'inventory',analyzer_statuses:'analyzers',security_patterns:'security'};
+  const sections = [
+    ['vulnerabilities','Known dependency advisories'],['priorities','Metric ratings and actions'],['functions','Functions to review'],['security','Source security review candidates'],['findings','Findings and review evidence'],['licenses','Package license identifiers'],['declarations','Project license declarations'],['source','Source checks by file'],['inventory','Complete file inventory'],['dependencies','Dependency versions'],['analyzers','Analyzer results'],['layers','Application-layer clues'],['other','Scan metadata and other evidence']
+  ];
+  const sectionTitle = key => (sections.find(item => item[0] === key) || [key,key])[1];
+  const error = message => { const node = byId('evx-error'); node.textContent = message || ''; node.hidden = !message; };
+  const validate = value => {
+    if (!obj(value) || value.schema_version !== '1.0') throw new Error('Choose a CodeScan results.json with supported schema_version 1.0.');
+    for (const name of ['files','findings','analyzers']) if (!Array.isArray(value[name]) || !value[name].every(obj)) throw new Error('The saved scan must contain valid ' + name + ' records.');
+    for (const name of ['vulnerabilities','dependencies','package_licenses','declared_package_licenses','priority_assessments','application_layers']) if (value[name] !== undefined && (!Array.isArray(value[name]) || !value[name].every(obj))) throw new Error('The saved scan has invalid ' + name + ' records.');
+    if (value.language_analysis !== undefined && (!obj(value.language_analysis) || !Array.isArray(value.language_analysis.files) || !value.language_analysis.files.every(obj))) throw new Error('The saved scan has invalid source-analysis records.');
+    const stringFields = (records,fields) => records.every(record => fields.every(field => record[field] === undefined || record[field] === null || typeof record[field] === 'string'));
+    for (const [name,fields] of [['files',['path','language']],['findings',['id','title','summary','category','severity']],['analyzers',['name','status','message']],['vulnerabilities',['advisory_id','package','version','ecosystem','severity']],['dependencies',['name','version','ecosystem','source_path']],['package_licenses',['package','version','ecosystem','source_path']]]) if (!stringFields(arr(value[name]),fields)) throw new Error('The saved scan has invalid text fields in ' + name + '.');
+    if (!stringFields(arr(value.language_analysis && value.language_analysis.files),['path','language','status','source_origin'])) throw new Error('The saved scan has invalid source-analysis text fields.');
+    for (const source of arr(value.language_analysis && value.language_analysis.files)) {
+      for (const key of ['functions','security']) if (source[key] !== undefined && source[key] !== null && (!Array.isArray(source[key]) || !source[key].every(obj))) throw new Error('The saved scan has invalid nested source records.');
+      for (const fn of arr(source.functions)) for (const key of ['line','end_line','cyclomatic','nesting']) if (fn[key] !== undefined && (typeof fn[key] !== 'number' || !Number.isInteger(fn[key]) || fn[key] < 0)) throw new Error('The saved scan has invalid function measurements.');
+      if (!stringFields(arr(source.security),['rule_id'])) throw new Error('The saved scan has invalid security-rule identifiers.');
+    }
+    if (!arr(value.priority_assessments).every(record => record.level === undefined || record.level === null || (Number.isInteger(record.level) && record.level >= 1 && record.level <= 5))) throw new Error('The saved scan has invalid metric priority levels.');
+    return value;
+  };
+  const dataset = key => {
+    if (cached.has(key)) return cached.get(key);
+    let records;
+    switch (key) {
+      case 'vulnerabilities': records = [...arr(data.vulnerabilities)].sort((a,b) => severityRank[severity(a.severity)] - severityRank[severity(b.severity)] || scalar(a.package).localeCompare(scalar(b.package)) || scalar(a.advisory_id).localeCompare(scalar(b.advisory_id))); break;
+      case 'priorities': records = [...arr(data.priority_assessments)].sort((a,b) => (a.level || 6) - (b.level || 6) || scalar(a.title).localeCompare(scalar(b.title))); break;
+      case 'source': records = sourceFiles(); break;
+      case 'inventory': records = arr(data.files); break;
+      case 'licenses': {
+        const packageKey = (system,name,version) => { system=scalar(system || '').toLowerCase(); name=scalar(name || ''); if (system === 'nuget') name=name.toLowerCase(); if (system === 'pypi') name=name.toLowerCase().replace(/[-_.]+/g,'-'); return JSON.stringify([system,name,version]); };
+        records = [...arr(data.package_licenses)]; const returned = new Set(records.map(record => packageKey(record.ecosystem,record.package,record.version)));
+        for (const dependency of arr(data.dependencies)) { const key=packageKey(dependency.ecosystem,dependency.name,dependency.version); if (!returned.has(key)) { records.push({package:dependency.name,version:dependency.version,ecosystem:dependency.ecosystem,source_path:dependency.source_path,source_paths:dependency.source_paths,licenses:[],evidence_origin:'Inventory visibility gap: no registry license response was supplied for this package version.',version_kind:dependency.version_kind}); returned.add(key); } }
+        break;
+      }
+      case 'declarations': records = arr(data.declared_package_licenses); break;
+      case 'layers': records = arr(data.application_layers); break;
+      case 'functions': records = sourceFiles().flatMap(source => arr(source.functions).filter(obj).map(fn => ({path:source.path,language:source.language,source_origin:origin(source),status:source.status,line:fn.line,end_line:fn.end_line,physical_lines:Number.isFinite(fn.end_line) && Number.isFinite(fn.line) ? fn.end_line-fn.line+1 : null,decision_score:fn.cyclomatic,nested_levels:fn.nesting}))); break;
+      case 'security': {
+        const findings = new Map(arr(data.findings).map(finding => [finding.id,finding]));
+        records = sourceFiles().flatMap(source => arr(source.security).filter(obj).map(signal => { const finding = findings.get(signal.rule_id); return {path:source.path,line:signal.line,language:source.language,source_origin:origin(source),infrastructure:source.metric_profile === 'infrastructure-static-v1',rule_id:signal.rule_id,title:finding && finding.title,summary:finding && finding.summary,severity:finding && finding.severity,confidence:finding && finding.confidence,limitations:finding && finding.limitations}; }));
+        break;
+      }
+      case 'other': {
+        const covered = new Set(['vulnerabilities','priority_assessments','findings','package_licenses','declared_package_licenses','files','dependencies','analyzers','application_layers']);
+        records = Object.entries(data).filter(([key]) => !covered.has(key)).map(([key,value]) => ({field:key,value:key === 'language_analysis' && obj(value) ? Object.fromEntries(Object.entries(value).filter(([child]) => child !== 'files')) : value}));
+        break;
+      }
+      default: records = arr(data[key]);
+    }
+    cached.set(key, records); return records;
+  };
+  const setOptions = (node, options, emptyLabel) => { const saved = node.value; node.replaceChildren(); const empty = text('option', emptyLabel); empty.value = ''; node.append(empty); for (const value of options) { const option = text('option', value); option.value = value; node.append(option); } if (options.includes(saved)) node.value = saved; };
+  const refreshContext = () => {
+    const node = byId('evx-context');
+    const name = scalar(data.root_label);
+    const stamp = data.finished_at ? ' · completed ' + friendlyTime(data.finished_at) : '';
+    node.classList.toggle('is-imported', imported);
+    node.textContent = imported ? 'Loaded saved scan: ' + name + stamp + '. The overview and metric ratings above still belong to the embedded report (' + scalar(original.root_label) + (original.finished_at ? ' · ' + friendlyTime(original.finished_at) : '') + '). Opening an overview evidence link restores that report’s evidence.' : 'Showing this report’s complete evidence: ' + name + stamp + '.';
+    byId('evx-reset').disabled = !imported;
+  };
+  const clearFilters = () => { for (const key of ['search','severity','status','language','origin','family','metric','license','level']) controls[key].value = ''; page = 0; };
+  const closeRecord = () => { byId('evx-record').replaceChildren(); byId('evx-record').hidden = true; };
+  const renderStructured = (value, title) => {
+    if (value === null || typeof value !== 'object') {
+      if (typeof value === 'string' && value.length > 700) { const details = document.createElement('details'); details.append(text('summary', 'Read complete text (' + value.length.toLocaleString() + ' characters)')); details.addEventListener('toggle', () => { if (details.open && details.children.length === 1) details.append(text('pre', value, 'evx-long-text')); }); return details; }
+      return text('span', scalar(value));
+    }
+    if (Array.isArray(value)) {
+      if (!value.length) return text('span','No records supplied','evx-value-muted');
+      const wrapper = document.createElement('div'), list = document.createElement('ol'); list.className = 'evx-structured-list'; wrapper.append(list);
+      let shown = 0;
+      const more = button('Show next 25 items', () => append());
+      const progress = text('p','', 'evx-small');
+      const append = () => { const end = Math.min(shown + 25, value.length); for (; shown < end; shown++) { const item = document.createElement('li'); const entry = value[shown]; if (entry && typeof entry === 'object') { const detail = document.createElement('details'); const description = obj(entry) ? entry.title || entry.path || entry.metric_id || entry.rule_id || entry.id || 'Item ' + (shown+1) : 'Item ' + (shown+1); detail.append(text('summary', description)); detail.addEventListener('toggle', () => { if (detail.open && detail.children.length === 1) detail.append(renderStructured(entry, description)); }); item.append(detail); } else item.append(renderStructured(entry, title)); list.append(item); } progress.textContent = 'Showing ' + shown.toLocaleString() + ' of ' + value.length.toLocaleString() + ' items.'; more.hidden = shown >= value.length; };
+      wrapper.append(progress,more); append(); return wrapper;
+    }
+    const list = document.createElement('dl'); list.className = 'evx-structured';
+    for (const [key, child] of Object.entries(value)) {
+      const term = text('dt',humanize(key)), definition = document.createElement('dd');
+      if (child && typeof child === 'object') {
+        const detail = document.createElement('details'); const size = Array.isArray(child) ? child.length + ' items' : Object.keys(child).length + ' fields'; detail.append(text('summary','Open ' + humanize(key).toLowerCase() + ' (' + size + ')'));
+        detail.addEventListener('toggle', () => { if (detail.open && detail.children.length === 1) detail.append(renderStructured(child, key)); }); definition.append(detail);
+      } else if ((key === 'advisory_id' || key === 'id') && typeof child === 'string' && (cvePattern.test(child) || ghsaPattern.test(child))) definition.append(overviewLink(child));
+      else definition.append(renderStructured(child,key));
+      list.append(term,definition);
+    }
+    return list;
+  };
+  const recordTitle = (record,key) => key === 'vulnerabilities' ? scalar(record.package) + ' ' + scalar(record.version) + ' — ' + scalar(record.advisory_id) : record.title || record.path || record.name || record.package || record.field || record.metric_id || record.id || 'Evidence record';
+  const openRecord = (record,key,sourceButton) => {
+    const host = byId('evx-record'); host.replaceChildren(); host.hidden = false;
+    const toolbar = document.createElement('div'); toolbar.className = 'evx-record-toolbar'; const heading = text('h3',recordTitle(record,key)); heading.id = 'evx-record-title'; toolbar.append(heading,button('Close details', () => { closeRecord(); if (sourceButton && sourceButton.isConnected) sourceButton.focus(); })); host.append(toolbar);
+    if (key === 'vulnerabilities') {
+      host.append(text('h4','What to fix'));
+      host.append(text('p',arr(record.fixed_versions).length ? 'Published fixed version(s): ' + record.fixed_versions.join(', ') + '. Choose a compatible supported release and verify the affected code path.' : 'No fixed version was supplied. Review the maintainer advisory; remove, replace or isolate the dependency when a suitable fix is unavailable.'));
+      const refs = document.createElement('p'); refs.append(text('strong','CVE overviews: ')); const ids = cves(record);
+      if (ids.length) ids.forEach((id,index) => { if (index) refs.append(document.createTextNode(' · ')); refs.append(overviewLink(id)); }); else refs.append(document.createTextNode('No CVE identifier was supplied for this advisory. '));
+      if (record.advisory_id && !ids.includes(record.advisory_id)) { refs.append(document.createTextNode(' · Advisory overview: ')); refs.append(overviewLink(record.advisory_id)); }
+      host.append(refs,text('p','An advisory match identifies an affected package version. Confirm deployment and reachability before deciding the remedy.','evx-small'));
+    }
+    if (key === 'functions') host.append(text('p','Review this function at the path and lines below. Add tests around its behavior before splitting the code into smaller steps. Generated/vendor functions are shown only when included by the origin filter.','evx-related'));
+    if (key === 'licenses' && !licenseKnown(record)) host.append(text('p','Confirm the license for this exact package version and retain the evidence. Missing registry metadata does not establish infringement.','evx-related'));
+    if (key === 'security') host.append(text('p','Review this selected API or syntax use in context. Check outside input, reachability, safeguards and safer alternatives; the match alone is not a confirmed vulnerability.','evx-related'));
+    host.append(renderStructured(record,recordTitle(record,key)));
+    host.focus({preventScroll:true}); host.scrollIntoView({block:'start',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'});
+  };
+  const join = value => { const result = Array.isArray(value) ? value.map(scalar).join(', ') : scalar(value); return result || 'Not supplied'; };
+  const columns = key => {
+    switch (key) {
+      case 'vulnerabilities': return [['Package / version',r => scalar(r.package) + ' @ ' + scalar(r.version)],['Severity',r => ({severity:severity(r.severity)})],['CVE / advisory',r => ({advisory:r})],['Published fixed versions',r => join(r.fixed_versions)],['Source manifest',r => join(r.source_paths && r.source_paths.length ? r.source_paths : r.source_path)]];
+      case 'priorities': return [['Metric',r => r.title],['Priority',r => r.level ? r.level + ' · ' + priorityNames[r.level] : 'Needs evidence / context'],['What was found',r => r.summary],['Recommended action',r => r.action]];
+      case 'functions': return [['Location',r => scalar(r.path) + ':' + scalar(r.line)],['Language / origin',r => scalar(r.language) + ' · ' + origin(r)],['Length (lines)',r => r.physical_lines],['Decision score',r => r.decision_score],['Nested levels',r => r.nested_levels]];
+      case 'security': return [['Location',r => scalar(r.path) + ':' + scalar(r.line)],['Review candidate',r => r.title || r.rule_id],['Language / origin',r => scalar(r.language) + ' · ' + origin(r)],['Why review',r => r.summary]];
+      case 'licenses': return [['Package / version',r => scalar(r.package) + ' @ ' + scalar(r.version)],['Ecosystem',r => r.ecosystem],['License identifiers',r => licenseKnown(r) ? join(r.licenses) : 'Missing — confirm this version'],['Source manifest',r => join(r.source_paths && r.source_paths.length ? r.source_paths : r.source_path)]];
+      case 'declarations': return [['Package / version',r => scalar(r.package) + ' @ ' + scalar(r.version)],['Declared license',r => r.license],['Source manifest',r => r.source_path]];
+      case 'source': return [['File',r => r.path],['Language',r => r.language],['Result',r => r.status],['Origin',r => origin(r)],['Reason / coverage',r => r.reason || 'Open details for supported metrics and rules.']];
+      case 'inventory': return [['File',r => r.path],['Language',r => r.language],['Nonblank lines',r => r.loc],['Bytes',r => r.bytes],['Binary file',r => scalar(r.is_binary)]];
+      case 'dependencies': return [['Package / version',r => scalar(r.name) + ' @ ' + scalar(r.version)],['Ecosystem',r => r.ecosystem],['Version evidence',r => r.version_kind],['Source manifest',r => join(r.source_paths && r.source_paths.length ? r.source_paths : r.source_path)]];
+      case 'analyzers': return [['Check',r => r.name],['Result',r => r.status],['Explanation',r => r.message]];
+      case 'findings': return [['Finding',r => r.title],['Identifier',r => r.id],['Area',r => r.category],['What was found',r => r.summary],['Evidence records',r => arr(r.evidence).length]];
+      case 'layers': return [['File',r => r.path],['Suggested layer',r => r.layer],['Confidence',r => r.confidence],['Basis',r => r.basis]];
+      default: return [['Field',r => humanize(r.field)],['Contents',r => Array.isArray(r.value) ? r.value.length + ' records — open details' : obj(r.value) ? Object.keys(r.value).length + ' fields — open details' : scalar(r.value)]];
+    }
+  };
+  const cellContent = (cell,value) => {
+    if (obj(value) && value.severity) { cell.append(text('span',value.severity === 'unknown' ? 'Unclassified' : humanize(value.severity),'evx-severity evx-severity-' + value.severity)); return; }
+    if (obj(value) && value.advisory) { const record = value.advisory, ids = cves(record); if (!ids.length) cell.append(text('p','No CVE supplied','evx-value-muted')); for (const id of ids) { const line = document.createElement('p'); line.append(overviewLink(id)); cell.append(line); } if (record.advisory_id && !ids.includes(record.advisory_id)) { const line = document.createElement('p'); line.append(overviewLink(record.advisory_id)); cell.append(line); } return; }
+    const content = scalar(value); if (content.length <= 240) cell.append(document.createTextNode(content)); else { cell.append(document.createTextNode(content.slice(0,237) + '…')); cell.append(text('span',' Open details for the full text.','evx-small')); }
+  };
+  const filteredRecords = () => {
+    const key = controls.section.value, records = dataset(key), query = controls.search.value.trim().toLocaleLowerCase();
+    if (!searchCache.has(key)) searchCache.set(key,new WeakMap()); const index = searchCache.get(key);
+    let selected = records.filter(record => {
+      if (!labelNodes.severity.hidden && controls.severity.value && severity(record.severity) !== controls.severity.value) return false;
+      if (!labelNodes.status.hidden && controls.status.value && record.status !== controls.status.value) return false;
+      if (!labelNodes.language.hidden && controls.language.value && record.language !== controls.language.value) return false;
+      if (!labelNodes.origin.hidden && controls.origin.value && origin(record) !== controls.origin.value) return false;
+      if (!labelNodes.family.hidden && controls.family.value && Boolean(record.infrastructure) !== (controls.family.value === 'infrastructure')) return false;
+      if (!labelNodes.license.hidden && controls.license.value && licenseKnown(record) !== (controls.license.value === 'identified')) return false;
+      if (!labelNodes.level.hidden && controls.level.value && String(record.level || 'unknown') !== controls.level.value) return false;
+      if (!labelNodes.metric.hidden && controls.metric.value) { const settings = metricSettings[controls.metric.value]; if (settings && !(Number(record[settings[0]]) > settings[1])) return false; }
+      if (query) { let haystack = index.get(record); if (haystack === undefined) { try { haystack = JSON.stringify(record).toLocaleLowerCase(); } catch (_) { haystack = Object.values(record).filter(value => typeof value === 'string').join(' ').toLocaleLowerCase(); } index.set(record,haystack); } if (!haystack.includes(query)) return false; }
+      return true;
+    });
+    if (key === 'functions') { const settings = metricSettings[controls.metric.value] || ['physical_lines',0]; selected = [...selected].sort((a,b) => (Number(b[settings[0]]) || 0) - (Number(a[settings[0]]) || 0) || scalar(a.path).localeCompare(scalar(b.path)) || (Number(a.line)||0)-(Number(b.line)||0)); }
+    return selected;
+  };
+  const render = () => {
+    const key = controls.section.value, definitions = columns(key), all = dataset(key), records = filteredRecords(), size = Number(controls.size.value) || 25, pages = Math.max(1,Math.ceil(records.length/size));
+    page = Math.max(0,Math.min(page,pages-1)); const start = page*size, end = Math.min(start+size,records.length);
+    const head = byId('evx-head'), body = byId('evx-body'); head.replaceChildren(); body.replaceChildren(); const heading = document.createElement('tr');
+    for (const title of ['Details',...definitions.map(item => item[0])]) { const cell = text('th',title); cell.scope = 'col'; heading.append(cell); } head.append(heading);
+    records.slice(start,end).forEach((record,index) => { const row = document.createElement('tr'), control = document.createElement('td'); const open = button('Open details',() => openRecord(record,key,open)); open.setAttribute('aria-label','Open details: ' + recordTitle(record,key)); control.append(open); row.append(control); for (const [name,read] of definitions) { const cell = document.createElement('td'), mobile = text('span',name,'evx-mobile-label'), value = document.createElement('span'); mobile.setAttribute('aria-hidden','true'); cellContent(value,read(record)); cell.append(mobile,value); row.append(cell); } body.append(row); });
+    if (!records.length) { const row = document.createElement('tr'), cell = text('td',all.length ? 'No records match these filters. Clear filters or choose another evidence section.' : 'No records were supplied for this section. Check analyzer coverage before interpreting this as a clean result.'); cell.colSpan = definitions.length + 1; row.append(cell); body.append(row); }
+    byId('evx-caption').textContent = sectionTitle(key);
+    byId('evx-count').textContent = records.length ? 'Showing ' + (start+1).toLocaleString() + '–' + end.toLocaleString() + ' of ' + records.length.toLocaleString() + ' matching records (' + all.length.toLocaleString() + ' total in this section).' : '0 matching records (' + all.length.toLocaleString() + ' total in this section).';
+    byId('evx-page').textContent = 'Page ' + (page+1) + ' of ' + pages.toLocaleString(); byId('evx-prev').disabled = page === 0; byId('evx-next').disabled = page >= pages-1;
+  };
+  const changeSection = () => {
+    const key = controls.section.value;
+    const visible = {severity:['vulnerabilities','findings','security'].includes(key),status:['source','analyzers'].includes(key),language:['source','inventory','functions','security'].includes(key),origin:['source','functions','security'].includes(key),family:key === 'security',metric:key === 'functions',license:key === 'licenses',level:key === 'priorities'};
+    for (const [name,node] of Object.entries(labelNodes)) node.hidden = !visible[name];
+    setOptions(controls.language,[...new Set(dataset(key).map(record => record.language).filter(value => typeof value === 'string'))].sort(),'All languages');
+    page = 0; closeRecord(); render();
+  };
+  const activate = (value,raw,isImport) => { importRequest++; if (!isImport) byId('evx-file').value=''; data = value; dataText = raw; imported = isImport; page = 0; cached = new Map(); searchCache = new Map(); clearFilters(); closeRecord(); byId('evx-raw').open = false; byId('evx-raw-text').textContent = ''; refreshContext(); changeSection(); };
+  try { original = validate(JSON.parse(originalText)); data = original; dataText = originalText; }
+  catch (_) { error('The embedded evidence could not be read. The static report remains available; load a valid CodeScan results.json to browse its records.'); return; }
+  for (const [key,label] of sections) { const option = text('option',label); option.value = key; controls.section.append(option); }
+  controls.section.value = 'vulnerabilities';
+  controls.section.addEventListener('change',() => { clearFilters(); if (['functions','security'].includes(controls.section.value)) controls.origin.value='project'; if (controls.section.value === 'security') controls.family.value='source'; changeSection(); });
+  controls.search.addEventListener('input',() => { clearTimeout(timer); timer = setTimeout(() => { page=0; closeRecord(); render(); },150); });
+  for (const key of ['severity','status','language','origin','family','metric','license','level','size']) controls[key].addEventListener('change',() => { page=0; closeRecord(); render(); });
+  byId('evx-prev').addEventListener('click',() => { page--; closeRecord(); render(); });
+  byId('evx-next').addEventListener('click',() => { page++; closeRecord(); render(); });
+  byId('evx-clear').addEventListener('click',() => { clearFilters(); closeRecord(); render(); });
+  byId('evx-reset').addEventListener('click',() => { activate(original,originalText,false); error(''); byId('evx-file').value=''; });
+  byId('evx-raw').addEventListener('toggle',() => { if (byId('evx-raw').open && !byId('evx-raw-text').textContent) byId('evx-raw-text').textContent = dataText; });
+  byId('evx-file').addEventListener('change',async event => {
+    const request = ++importRequest;
+    const file = event.target.files && event.target.files[0]; if (!file) return; error('');
+    if (file.size > 104857600) { error('This file exceeds the 100 MiB browser limit. Choose a smaller CodeScan results.json.'); return; }
+    byId('evx-count').textContent = 'Reading the local file…';
+    try { const raw = await file.text(); if (request !== importRequest) return; const value = validate(JSON.parse(raw)); activate(value,raw,true); }
+    catch (_) { if (request !== importRequest) return; error('The file could not be read as a supported CodeScan results.json. Check that it is valid JSON with schema_version 1.0 and valid scan record arrays. Your current evidence is unchanged.'); render(); }
+  });
+  document.addEventListener('click',event => {
+    const trigger = event.target instanceof Element && event.target.closest('[data-explorer-section],a[href="#evidence-explorer"]'); if (!trigger) return;
+    const requested = trigger.dataset.explorerSection || 'vulnerabilities', key = sectionAliases[requested] || requested;
+    if (!sections.some(item => item[0] === key)) return; event.preventDefault();
+    if (imported) activate(original,originalText,false); else { importRequest++; byId('evx-file').value=''; } clearFilters(); controls.section.value = key;
+    if (['security','functions'].includes(key)) controls.origin.value='project';
+    if (key === 'security') controls.family.value=trigger.dataset.explorerInfrastructure === 'true' ? 'infrastructure' : 'source';
+    if (trigger.dataset.explorerMetric) { controls.section.value='functions'; controls.metric.value=trigger.dataset.explorerMetric; controls.origin.value='project'; }
+    if (trigger.dataset.explorerOrigin) controls.origin.value=trigger.dataset.explorerOrigin;
+    if (trigger.dataset.explorerSeverity) controls.severity.value=severity(trigger.dataset.explorerSeverity);
+    if (trigger.dataset.explorerStatus) controls.status.value=trigger.dataset.explorerStatus;
+    if (trigger.dataset.explorerLicense) controls.license.value=['unknown','missing'].includes(trigger.dataset.explorerLicense) ? 'unknown' : trigger.dataset.explorerLicense;
+    if (trigger.dataset.explorerLevel) controls.level.value=trigger.dataset.explorerLevel;
+    if (trigger.dataset.explorerSearch) controls.search.value=trigger.dataset.explorerSearch;
+    error(''); changeSection(); container.open=true; container.scrollIntoView({block:'start',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'}); controls.section.focus({preventScroll:true});
+  });
+  byId('evx-app').hidden=false; activate(original,originalText,false);
+})();
+"""
+
+
+def render_evidence_explorer(results_json: str) -> str:
+    """Embed all normalized evidence without interpolating data into executable code."""
+    value = json.loads(results_json, parse_constant=_invalid_constant)
+    if not isinstance(value, dict):
+        raise TypeError("evidence explorer requires a JSON object")
+    # HTML's script parser recognizes closing tags before JSON decoding. Escaping
+    # delimiters here prevents a repository string from terminating the inert tag.
+    payload = json.dumps(value, ensure_ascii=True, separators=(",", ":"), allow_nan=False)
+    payload = payload.replace("&", "\\u0026").replace("<", "\\u003c").replace(">", "\\u003e")
+    return (
+        _MARKUP
+        + '<script type="application/json" id="codescan-evidence-data">'
+        + payload
+        + "</script>\n"
+        + '<script id="codescan-evidence-controller">'
+        + _CONTROLLER
+        + "</script>\n"
+    )
+
+
+def _invalid_constant(value: str) -> None:
+    raise ValueError(f"invalid JSON constant: {value}")

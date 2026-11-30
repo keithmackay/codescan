@@ -29,6 +29,7 @@ from codescan.languages.registry import (
     language_for_suffix,
     manifest,
 )
+from codescan.languages.source_origin import SourceOrigin, classify_source_origin
 from codescan.languages.treesitter import parse_source
 from codescan.models import AnalyzerState, AnalyzerStatus, Evidence, Finding
 
@@ -58,6 +59,8 @@ class SourceAnalysis:
     metric_profile: str = "syntax-decisions-v1"
     dialect: str | None = None
     parsed: bool = False
+    source_origin: SourceOrigin = "project"
+    source_origin_reason: str | None = None
 
 
 class PackSummary(TypedDict):
@@ -87,6 +90,25 @@ def analyze_source(
     parser_name = config["parser"]["name"]
     parser_version = "unavailable"
     profile = config["metric_profile"]
+    source_origin, source_origin_reason = classify_source_origin(path)
+
+    def unavailable(reason: str) -> SourceAnalysis:
+        return SourceAnalysis(
+            path,
+            language_id,
+            "partial",
+            parser_name,
+            parser_version,
+            None,
+            None,
+            reason,
+            unavailable_metrics(config, "partial", reason),
+            profile,
+            dialect,
+            source_origin=source_origin,
+            source_origin_reason=source_origin_reason,
+        )
+
     try:
         parser_version = (
             sys.version.split()[0]
@@ -112,10 +134,20 @@ def analyze_source(
                 unavailable_metrics(config, "unsupported", reason),
                 profile,
                 dialect,
+                source_origin=source_origin,
+                source_origin_reason=source_origin_reason,
             )
         try:
             if len(source) > MAX_SOURCE_BYTES:
-                raise ValueError("source exceeds file-size limit")
+                artifact_note = (
+                    " This file matches a generated or third-party artifact rule."
+                    if source_origin in {"generated", "vendor"}
+                    else ""
+                )
+                return unavailable(
+                    f"Source exceeds the {MAX_SOURCE_BYTES // (1024 * 1024)} MiB analysis limit; "
+                    f"parsing was not attempted.{artifact_note}"
+                )
             source.decode("utf-8-sig")  # Never silently replace invalid bytes in syntax metrics.
             if b"\x00" in source:
                 raise ValueError("binary source is unsupported")
@@ -143,13 +175,15 @@ def analyze_source(
                 (
                     "SQL dialect has not been selected; use --sql-dialect or --sql-dialect-for."
                     if profile == "sql-static-v1" and dialect is None
-                    else "Source is malformed, unsupported, binary, oversized, or exceeded parser limits."
+                    else "Source is malformed, unsupported, binary, or exceeded parser limits."
                 ),
                 unavailable_metrics(
                     config, "partial", "Source syntax or required dialect/context is unavailable."
                 ),
                 profile,
                 dialect,
+                source_origin=source_origin,
+                source_origin_reason=source_origin_reason,
             )
         functions: list[FunctionMetric] | None = None
         signals: list[SecuritySignal] | None = None
@@ -202,6 +236,8 @@ def analyze_source(
             profile,
             getattr(tree, "dialect", dialect),
             True,
+            source_origin,
+            source_origin_reason,
         )
     except Exception as exc:  # noqa: BLE001 - isolate reviewed pack failures without leaking source
         return SourceAnalysis(
@@ -218,6 +254,8 @@ def analyze_source(
             ),
             profile,
             dialect,
+            source_origin=source_origin,
+            source_origin_reason=source_origin_reason,
         )
 
 
@@ -302,6 +340,7 @@ def analyze_languages(
             if language_id is None:
                 continue
             config = manifest(language_id)
+            source_origin, source_origin_reason = classify_source_origin(item.path)
             results.append(
                 SourceAnalysis(
                     item.path,
@@ -315,6 +354,8 @@ def analyze_languages(
                     unavailable_metrics(config, "partial", "Source could not be read."),
                     config["metric_profile"],
                     selected_dialect if language_id == "sql" else None,
+                    source_origin=source_origin,
+                    source_origin_reason=source_origin_reason,
                 )
             )
             continue

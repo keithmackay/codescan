@@ -6,7 +6,7 @@ from codescan.languages.base import MetricValue
 from codescan.languages.sql.parser import require_document, walk
 
 PROCEDURAL_REASON = (
-    "Routine or procedural-block bodies are outside the SQL static profile; "
+    "Stored routine, trigger or dynamic/procedural bodies are outside the SQL static profile; "
     "their query, schema and security evidence is unavailable."
 )
 

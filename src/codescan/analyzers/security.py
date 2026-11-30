@@ -241,7 +241,10 @@ def analyze_python_security(
         return (
             [],
             "skipped",
-            "No Python source files detected; source security coverage is unsupported for other languages.",
+            (
+                "No Python source files detected for the legacy Python security check; "
+                "multilingual security measurements are reported separately by the language packs."
+            ),
         )
 
     evidence_by_rule: dict[str, list[Evidence]] = defaultdict(list)
@@ -316,7 +319,7 @@ def analyze_python_security(
             evidence=evidence_by_rule[rule],
             limitations=[
                 rule_data["limit"],
-                "Syntax-only Python coverage; other languages and unrecognized aliases are not analyzed.",
+                "This legacy syntax check covers Python only; multilingual security measurements are reported separately by the language packs. Unrecognized aliases are not analyzed by this check.",
                 "A pattern match is a review prompt, not proof of vulnerability or exploitability.",
                 f"Rule reference: {rule_data['source']}",
             ],
@@ -341,5 +344,8 @@ def analyze_python_security(
     return (
         findings,
         status,
-        f"Checked {len(source_files) - len(parse_errors)} Python file(s) for {len(_RULES)} syntax-only security rules; {len(parse_errors)} could not be parsed. Other source languages are unsupported.",
+        (
+            f"Checked {len(source_files) - len(parse_errors)} Python file(s) for {len(_RULES)} syntax-only security rules; {len(parse_errors)} could not be parsed. "
+            "This is the legacy Python check; multilingual security measurements are reported separately by the language packs."
+        ),
     )

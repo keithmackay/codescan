@@ -11,6 +11,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
+from codescan.advisories import AdvisoryOverview, advisory_url, cve_ids, cve_overviews
 from codescan.analyzers.dependencies import Dependency
 
 Mode = Literal["offline", "online"]
@@ -32,8 +33,25 @@ class Vulnerability:
     modified: str | None = None
     source: str = "OSV.dev via OSV-Scanner"
 
+    @property
+    def cve_ids(self) -> list[str]:
+        return cve_ids(self.advisory_id, self.aliases)
+
+    @property
+    def cve_overviews(self) -> list[AdvisoryOverview]:
+        return cve_overviews(self.advisory_id, self.aliases)
+
+    @property
+    def advisory_url(self) -> str | None:
+        return advisory_url(self.advisory_id)
+
     def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        return asdict(self) | {
+            "cve_ids": self.cve_ids,
+            "cve_overviews": [asdict(item) for item in self.cve_overviews],
+            "cve_status": "available" if self.cve_ids else "not_supplied",
+            "advisory_url": self.advisory_url,
+        }
 
 
 @dataclass(frozen=True)
@@ -74,6 +92,32 @@ _DEPS_DEV_SYSTEMS = {
     "rubygems": "RUBYGEMS",
 }
 _EXACT_VERSION = re.compile(r"(?:v)?\d+(?:\.\d+){0,3}(?:[-+][0-9A-Za-z.-]+)?\Z")
+_NUGET_VERSION = re.compile(
+    r"(?P<release>[0-9]+(?:\.[0-9]+){0,3})"
+    r"(?P<prerelease>-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?"
+    r"(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?\Z"
+)
+
+
+def _deps_dev_identity(system: str, name: str, version: str) -> tuple[str, str, str]:
+    """Apply only documented ecosystem aliases before verifying exact identity.
+
+    deps.dev lowercases NuGet names and PEP 503-normalizes PyPI names. NuGet
+    versions omit build metadata/zero revisions and compare prereleases without
+    case. Other ecosystem names and versions must still match verbatim.
+    """
+    if system == "PYPI":
+        name = re.sub(r"[-_.]+", "-", name).lower()
+    elif system == "NUGET":
+        name = name.lower()
+        parsed = _NUGET_VERSION.fullmatch(version)
+        if parsed is not None:
+            release = [part.lstrip("0") or "0" for part in parsed["release"].split(".")]
+            release.extend(["0"] * (3 - len(release)))
+            if len(release) == 4 and release[-1] == "0":
+                release.pop()
+            version = ".".join(release) + (parsed["prerelease"] or "").lower()
+    return system, name, version
 
 
 def _deps_dev_http_batch_fallback(
@@ -102,7 +146,7 @@ def _deps_dev_http_batch_fallback(
         ):
             unresolved_count += 1
             continue
-        key = (system, dependency.name, dependency.version)
+        key = _deps_dev_identity(system, dependency.name, dependency.version)
         candidates.setdefault(key, dependency)
 
     if not candidates:
@@ -188,7 +232,9 @@ def _deps_dev_http_batch_fallback(
                     isinstance(value, str) for value in (system, package_name, package_version)
                 ):
                     continue
-                response_key = (str(system), str(package_name), str(package_version))
+                response_key = _deps_dev_identity(
+                    str(system), str(package_name), str(package_version)
+                )
                 matched_dependency = candidates.get(response_key)
                 version_info = entry.get("version", {})
                 if (
@@ -198,11 +244,12 @@ def _deps_dev_http_batch_fallback(
                 ):
                     continue
                 returned_key = version_info["versionKey"]
-                if (
-                    returned_key.get("system"),
-                    returned_key.get("name"),
-                    returned_key.get("version"),
-                ) != response_key:
+                returned_values = tuple(
+                    returned_key.get(field) for field in ("system", "name", "version")
+                )
+                if not all(isinstance(value, str) for value in returned_values) or (
+                    _deps_dev_identity(*(str(value) for value in returned_values)) != response_key
+                ):
                     # Never attribute a different package/version's license to the
                     # dependency echoed by the batch request.
                     continue
@@ -255,6 +302,12 @@ def _deps_dev_http_batch_fallback(
     )
     if api_error:
         source_note += f" {api_error}"
+    if no_identifier_count:
+        source_note += (
+            f" Confirm the license for {no_identifier_count:,} package version(s) listed with "
+            "empty license identifiers; the registry supplied no identifier, so their "
+            "license remains unknown."
+        )
     return (
         sorted(
             records.values(),
