@@ -5,9 +5,10 @@ from __future__ import annotations
 import os
 import uuid
 from collections.abc import Callable
+from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TypeVar, cast
+from typing import Any, TypeVar, cast
 
 from codescan.analyzers.application_layers import LayerClassification, classify_application_layers
 from codescan.analyzers.complexity import analyze_python_complexity
@@ -47,6 +48,9 @@ from codescan.renderers.csv import render_inventory_csv
 from codescan.renderers.html import render_html_report
 from codescan.renderers.json import render_results
 from codescan.renderers.markdown import render_report
+from codescan.report_context import build_report_context
+from codescan.repository_activity import ActivityMode, collect_repository_activity
+from codescan.subprojects import SubprojectDiscovery, discover_subprojects
 
 OUTPUT_FILES = (
     "report.html",
@@ -148,8 +152,54 @@ def write_scan(
     sql_dialect: str | None = None,
     sql_dialect_overrides: tuple[tuple[str, str], ...] = (),
     c_header_language: str | None = None,
+    report_layout: str = "overall",
+    activity_view: str = "separate",
+    subproject_discovery: SubprojectDiscovery | None = None,
+    _report_label: str | None = None,
+    _collection_dispatch: bool = True,
+    _collection_exclude_paths: tuple[Path, ...] = (),
+    _subproject_reports: tuple[dict[str, Any], ...] = (),
 ) -> None:
     root = root.resolve(strict=True)
+    if report_layout not in {"overall", "subprojects", "both"}:
+        raise ValueError("report_layout must be overall, subprojects, or both")
+    if activity_view not in {"separate", "aggregate"}:
+        raise ValueError("activity_view must be separate or aggregate")
+    if report_layout != "overall" and _collection_dispatch:
+        from codescan.scan_collection import write_scan_collection
+
+        discovery = subproject_discovery or discover_subprojects(
+            root,
+            excludes=excludes,
+            include_hidden=include_hidden,
+            exclude_paths=(output.resolve(), *_collection_exclude_paths),
+        )
+        write_scan_collection(
+            root,
+            output,
+            discovery=discovery,
+            report_layout=report_layout,
+            activity_view=activity_view,
+            scan=write_scan,
+            scan_kwargs={
+                "excludes": excludes,
+                "include_hidden": include_hidden,
+                "force": force,
+                "identity_seed": identity_seed,
+                "vulnerability_mode": vulnerability_mode,
+                "osv_scanner": osv_scanner,
+                "include_package_licenses": include_package_licenses,
+                "git_since": git_since,
+                "git_until": git_until,
+                "identity_mapping": identity_mapping,
+                "identity_mapping_path": identity_mapping_path,
+                "analysis_profile": analysis_profile,
+                "sql_dialect": sql_dialect,
+                "sql_dialect_overrides": sql_dialect_overrides,
+                "c_header_language": c_header_language,
+            },
+        )
+        return
     started_at = datetime.now(UTC)
     output.mkdir(parents=True, exist_ok=True)
     output = output.resolve(strict=True)
@@ -172,7 +222,7 @@ def write_scan(
         output_scope_paths = (
             OUTPUT_FILES if output == root else (output.relative_to(root).as_posix(),)
         )
-    excluded_scan_paths = list(excluded_output_paths)
+    excluded_scan_paths = [*excluded_output_paths, *_collection_exclude_paths]
     if identity_mapping_path is not None:
         resolved_mapping_path = identity_mapping_path.resolve(strict=True)
         try:
@@ -183,6 +233,25 @@ def write_scan(
             excluded_scan_paths.append(resolved_mapping_path)
             identity_mapping_file_excluded = True
     analyzer_excluded_paths = tuple(excluded_scan_paths)
+    discovered_projects = subproject_discovery or discover_subprojects(
+        root,
+        excludes=excludes,
+        include_hidden=include_hidden,
+        exclude_paths=analyzer_excluded_paths,
+    )
+    repo_paths = [
+        project.path for project in discovered_projects.projects if project.is_git_repository
+    ]
+    if discovered_projects.root_is_git:
+        repo_paths.insert(0, ".")
+    nested_activity = collect_repository_activity(
+        root,
+        repo_paths,
+        since=git_since,
+        until=git_until,
+        mode=cast(ActivityMode, activity_view),
+    )
+    repository_activity = asdict(nested_activity)
     inventory_result, inventory_error, inventory_failure = _run_isolated(
         "inventory",
         lambda: collect_inventory(
@@ -230,7 +299,7 @@ def write_scan(
                 limitations=["File totals and LOC exclude the unreadable paths listed above."],
             )
         )
-    root_label = root.name or root.anchor
+    root_label = _report_label or root.name or root.anchor
     repository_findings, repository_error, repository_failure = _run_isolated(
         "repository_hygiene",
         lambda: analyze_repository(root, excludes=excludes, exclude_paths=analyzer_excluded_paths),
@@ -273,7 +342,11 @@ def write_scan(
     tests_docs_findings, tests_docs_status = tests_docs_result
     git_result, git_error, git_failure = _run_isolated(
         "git_history",
-        lambda: analyze_git_history(root, since=git_since, until=git_until),
+        lambda: (
+            analyze_git_history(root, since=git_since, until=git_until)
+            if discovered_projects.root_is_git
+            else ([], "skipped")
+        ),
         cast(tuple[list[Finding], AnalyzerState], ([], "partial")),
     )
     git_findings, git_status = git_result
@@ -386,7 +459,7 @@ def write_scan(
     accessibility_findings, accessibility_status, accessibility_message = accessibility_result
     developer_findings: list[Finding] = []
     identity_map: dict[str, dict[str, str | int]] = {}
-    if identity_seed is not None:
+    if identity_seed is not None and discovered_projects.root_is_git:
         developer_result, developer_error, developer_failure = _run_isolated(
             "developer_activity",
             lambda: analyze_developer_activity(
@@ -486,14 +559,27 @@ def write_scan(
         repository_error or AnalyzerStatus(name="repository_hygiene", status="completed"),
         license_error or AnalyzerStatus(name="project_license_files", status="completed"),
         tests_docs_error or AnalyzerStatus(name="tests_docs_discovery", status=tests_docs_status),
-        git_error or AnalyzerStatus(name="git_history", status=git_status),
+        git_error
+        or AnalyzerStatus(
+            name="git_history",
+            status=git_status,
+            message=(
+                "The scan root is a collection; child repository activity is reported in repository_activity."
+                if not discovered_projects.root_is_git and nested_activity.repositories
+                else None
+            ),
+        ),
         process_error or AnalyzerStatus(name="process_artifacts", status="completed"),
         (
             AnalyzerStatus(
                 name="developer_activity",
                 status=developer_status,
                 message=(
-                    None
+                    (
+                        None
+                        if discovered_projects.root_is_git
+                        else "This scope has no Git root; parent repository identities were not inherited. Use repository-level reports for identity tracking."
+                    )
                     if identity_seed is not None
                     else "Requires --encrypt-developer-identities."
                 ),
@@ -591,6 +677,21 @@ def write_scan(
             ),
         ),
     ]
+    analyzers.extend(
+        [
+            AnalyzerStatus(
+                "subproject_discovery",
+                discovered_projects.status,
+                f"{len(discovered_projects.projects)} nested project boundary/boundaries; "
+                + "; ".join(discovered_projects.limitations),
+            ),
+            AnalyzerStatus(
+                "repository_activity",
+                nested_activity.status,
+                f"{len(nested_activity.repositories)} repository record(s); presentation={activity_view}.",
+            ),
+        ]
+    )
     scan_scope = ScanScope(
         analysis_profile=analysis_profile,
         include_hidden=include_hidden,
@@ -604,6 +705,9 @@ def write_scan(
         sql_dialect=sql_dialect,
         sql_dialect_overrides=sql_dialect_overrides,
         c_header_language=c_header_language,
+        report_layout=report_layout,
+        activity_view=activity_view,
+        subproject_boundaries=tuple(project.path for project in discovered_projects.projects),
     )
     finished_at = datetime.now(UTC)
     analyzers.extend(analyzer_statuses(language_results))
@@ -624,6 +728,17 @@ def write_scan(
         declared_package_licenses=declared_package_licenses,
         language_analysis=language_results,
     )
+    project_structure = build_report_context(
+        items,
+        language_results,
+        findings,
+        analyzers,
+        discovery=discovered_projects,
+        root_label=root_label,
+        repository_activity=repository_activity,
+    )
+    project_structure["report_layout"] = report_layout
+    project_structure["subproject_reports"] = list(_subproject_reports)
     serialized_results = render_results(
         root_label,
         items,
@@ -641,6 +756,8 @@ def write_scan(
         metric_assessments=metric_assessments,
         language_analysis=language_results,
         priority_assessments=priority_assessments,
+        project_structure=project_structure,
+        repository_activity=repository_activity,
     )
     artifacts: dict[Path, tuple[str, bool]] = {
         output / "report.html": (
@@ -661,6 +778,8 @@ def write_scan(
                 language_analysis=language_results,
                 priority_assessments=priority_assessments,
                 results_json=serialized_results,
+                project_structure=project_structure,
+                repository_activity=repository_activity,
             ),
             False,
         ),
@@ -678,6 +797,8 @@ def write_scan(
                 application_layers=layer_classifications,
                 language_analysis=language_results,
                 priority_assessments=priority_assessments,
+                project_structure=project_structure,
+                repository_activity=repository_activity,
             ),
             False,
         ),

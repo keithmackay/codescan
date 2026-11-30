@@ -1169,7 +1169,10 @@ def build_priority_assessments(
             kind="context",
         ),
     ]
-    if _status(analyzers, "git_history") in {None, "skipped", "failed"}:
+    if (
+        _status(analyzers, "git_history") in {None, "skipped", "failed"}
+        and _status(analyzers, "repository_activity") != "completed"
+    ):
         assessments.append(
             PriorityAssessment(
                 "context.activity",

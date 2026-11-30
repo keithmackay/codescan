@@ -107,3 +107,65 @@ def test_explorer_requires_object_root(payload):
 def test_explorer_rejects_non_json_input(payload):
     with pytest.raises(ValueError):
         render_evidence_explorer(payload)
+
+
+def test_nested_project_controls_and_complete_datasets_are_present_and_lossless():
+    payload = {
+        "schema_version": "1.0",
+        "project_structure": {
+            "projects": [{"id": "app", "path": "app", "name": "<script>App</script>"}],
+            "language_metrics": [{"language": "python", "project_functions": 2}],
+        },
+        "repository_activity": {"repositories": [{"path": "app", "commits": 5}]},
+    }
+    _, audit = audit_report(payload)
+    assert json.loads(audit.scripts["codescan-evidence-data"]) == payload
+    assert "evx-project" in audit.inputs
+    assert "evx-project" in audit.labels
+    controller = audit.scripts["codescan-evidence-controller"]
+    assert "['projects','Project / application composition']" in controller
+    assert "['language_metrics','Overall metrics by language']" in controller
+    assert "['repositories','Repository activity']" in controller
+    assert "explorerProject" in controller
+    assert "explorerLanguage" in controller
+    assert "source_paths:paths,provenance_basis:" in controller
+    assert "provenanceCache=null" in controller
+    assert "innerHTML" not in controller
+
+
+def test_project_scope_matching_is_deepest_exact_and_multi_path_without_dom():
+    import shutil
+    import subprocess
+
+    from codescan.renderers.evidence_explorer import _PROJECT_FILTERS
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node is optional; browser runtime checks cover project filters.")
+    value = {
+        "project_structure": {
+            "projects": [
+                {"id": "root", "path": "."},
+                {"id": "app", "path": "app"},
+                {"id": "app2", "path": "app2"},
+                {"id": "child", "path": "app/plugins/child"},
+            ]
+        }
+    }
+    code = (
+        "const data=JSON.parse(" + json.dumps(json.dumps(value)) + ");\n"
+        'const arr=value=>Array.isArray(value)?value:[];const obj=value=>value!==null&&typeof value==="object"&&!Array.isArray(value);\n'
+        + _PROJECT_FILTERS
+        + """\nconsole.log(JSON.stringify({
+        paths:['app/main.py','app2/main.py','app/plugins/child/main.py','app/plugins/childish/main.py','app-other/main.py','../app/main.py','/app/main.py','/','C:\\\\app\\\\main.py',''].map(value=>projectForPath(value)),
+        multi:recordMatchesProject({source_path:'app/a.lock',source_paths:['app/a.lock','app2/b.lock']},'dependencies','app2'),
+        nested:recordMatchesProject({evidence:[{path:'app/plugins/child/main.py'}]},'findings','child'),
+        notParent:recordMatchesProject({path:'app/plugins/child/main.py'},'source','app'),
+        projectRow:recordMatchesProject({id:'app2',path:'app2'},'projects','app2')
+        }));"""
+    )
+    result = subprocess.run([node, "-e", code], capture_output=True, text=True, check=True)
+    actual = json.loads(result.stdout)
+    assert actual["paths"] == ["app", "app2", "child", "app", "root", None, None, None, None, None]
+    assert actual["multi"] and actual["nested"] and actual["projectRow"]
+    assert not actual["notParent"]

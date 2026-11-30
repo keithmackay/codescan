@@ -6,6 +6,7 @@ import json
 from collections.abc import Sequence
 from dataclasses import asdict
 from datetime import UTC, datetime
+from typing import Any
 
 from codescan import __version__
 from codescan.analyzers.application_layers import (
@@ -27,6 +28,7 @@ from codescan.priorities import (
     PriorityAssessment,
     build_priority_assessments,
 )
+from codescan.subprojects import build_project_composition
 
 
 def render_results(
@@ -46,6 +48,8 @@ def render_results(
     metric_assessments: Sequence[MetricAssessment] = (),
     language_analysis: Sequence[SourceAnalysis] = (),
     priority_assessments: Sequence[PriorityAssessment] | None = None,
+    project_structure: dict[str, Any] | None = None,
+    repository_activity: dict[str, Any] | None = None,
 ) -> str:
     if priority_assessments is None:
         priority_assessments = build_priority_assessments(
@@ -58,6 +62,10 @@ def render_results(
             declared_package_licenses=declared_package_licenses,
             language_analysis=language_analysis,
         )
+    if project_structure is None:
+        project_structure = build_project_composition(
+            items, language_analysis=language_analysis, root_label=root_label
+        )
     start_time = (started_at or datetime.now(UTC)).astimezone(UTC)
     end_time = (finished_at or datetime.now(UTC)).astimezone(UTC)
     payload = {
@@ -67,6 +75,9 @@ def render_results(
         "started_at": start_time.isoformat().replace("+00:00", "Z"),
         "finished_at": end_time.isoformat().replace("+00:00", "Z"),
         "root_label": root_label,
+        "project_structure_contract_version": "1.0",
+        "project_structure": project_structure,
+        "repository_activity": repository_activity,
         "scope": asdict(scope or ScanScope()),
         "analyzers": [asdict(item) for item in analyzers]
         or [{"name": "inventory", "status": "completed"}],

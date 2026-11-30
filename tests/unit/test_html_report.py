@@ -49,7 +49,14 @@ def test_html_report_renders_taxonomy_evidence_and_offline_links():
     assert "src/example.py" in report
     assert 'href="files.csv"' in report
     assert 'href="results.json"' in report
-    assert "What needs attention" in report
+    assert "1. Composition" in report
+    assert "2. Analysis" in report
+    assert "3. What is missing" in report
+    assert (
+        report.index("1. Composition")
+        < report.index("2. Analysis")
+        < report.index("3. What is missing")
+    )
     assert "What to do next" in report
     assert "Must fix" in report
     assert "does not assign numeric scores" not in report

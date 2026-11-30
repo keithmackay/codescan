@@ -423,7 +423,12 @@ def test_scan_writes_report_csv_and_json(tmp_path, capsys):
     )
     assert all(f"(`{finding['id']}`)" in report for finding in payload["findings"])
     assert "<!doctype html>" in html_report
-    assert "What needs attention" in html_report
+    assert "2. Analysis" in html_report
+    assert (
+        html_report.index("1. Composition")
+        < html_report.index("2. Analysis")
+        < html_report.index("3. What is missing")
+    )
     assert payload["priority_assessment_contract_version"] == "1.0"
     assert payload["priority_assessments"]
     assert "## What to fix first" in report

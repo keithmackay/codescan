@@ -146,9 +146,9 @@ def discover_files(
                 )
                 and not any(
                     excluded == (name if current_relative == "." else f"{current_relative}/{name}")
-                    or excluded.startswith(
-                        (name if current_relative == "." else f"{current_relative}/{name}") + "/"
-                    )
+                    or (
+                        name if current_relative == "." else f"{current_relative}/{name}"
+                    ).startswith(excluded + "/")
                     for excluded in excluded_relative_paths
                 )
             )

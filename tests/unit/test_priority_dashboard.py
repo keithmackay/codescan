@@ -51,14 +51,13 @@ def test_dashboard_prioritizes_problems_and_keeps_unknowns_separate():
     audit = _DashboardAudit()
     audit.feed(report)
 
-    assert audit.metric_ids == [priority_anchor(f"metric-{i}") for i in range(1, 6)] + [
-        priority_anchor("unknown")
-    ]
+    assert audit.metric_ids == [priority_anchor(f"metric-{i}") for i in range(1, 6)]
     assert not audit.open_metrics
     assert len(audit.ids) == len(set(audit.ids))
     assert set(audit.fragments) <= set(audit.ids)
     assert "Good practices and smaller improvements (2)" in report
-    assert "Checks needing more information and context (1)" in report
+    assert "3. What is missing" in report
+    assert "Metric unknown" in report.split('id="what-is-missing"', 1)[1]
     assert "Needs evidence" in report
     assert "Next target: level 2" in report
     assert "Why this priority" in report

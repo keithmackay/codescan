@@ -123,6 +123,9 @@ class ScanScope:
     sql_dialect: str | None = None
     sql_dialect_overrides: tuple[tuple[str, str], ...] = ()
     c_header_language: str | None = None
+    report_layout: str = "overall"
+    activity_view: str = "separate"
+    subproject_boundaries: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

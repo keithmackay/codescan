@@ -31,7 +31,16 @@ from codescan.integrations.privacy import protect_integration_identities
 from codescan.integrations.youtrack import collect_youtrack
 from codescan.languages.registry import PACK_IDS, manifest
 from codescan.languages.validation import validate_packs
+from codescan.project_preferences import (
+    ActivityView,
+    ProjectPreferences,
+    ProjectPreferencesError,
+    ReportLayout,
+    load_project_preferences,
+    save_project_preferences,
+)
 from codescan.scan import write_scan
+from codescan.subprojects import SubprojectDiscovery, discover_subprojects
 from codescan.tool_catalog import ToolCatalogError, create_tool_list, render_tool_list_text
 from codescan.tool_recommendations import RecommendationError, create_recommendation_plan
 
@@ -53,6 +62,21 @@ def build_parser() -> argparse.ArgumentParser:
     scan = commands.add_parser("scan", help="scan a local project folder")
     scan.add_argument("path", metavar="PATH", type=Path, help="project folder to scan")
     scan.add_argument("--output", type=Path, help="directory for generated report artifacts")
+    scan.add_argument(
+        "--report-layout",
+        choices=("overall", "subprojects", "both"),
+        help="nested projects: overall report, separate subproject reports, or both (asks when needed)",
+    )
+    scan.add_argument(
+        "--activity-view",
+        choices=("separate", "aggregate"),
+        help="show repository activity separately or aggregate it with repository drilldowns",
+    )
+    scan.add_argument(
+        "--save-project-preferences",
+        action="store_true",
+        help="remember report/activity choices locally for this scan root; interactive choices are remembered automatically",
+    )
     scan.add_argument(
         "--exclude",
         action="append",
@@ -369,6 +393,116 @@ def _write_integration_output(output: Path, result: IntegrationResult, seed: str
     return True
 
 
+def _prompt_reporting_choice(
+    question: str, choices: tuple[tuple[str, str], ...], default: str
+) -> str:
+    print(question, file=sys.stderr)
+    for index, (_, label) in enumerate(choices, 1):
+        print(f"  {index}. {label}", file=sys.stderr)
+    default_number = next(index for index, (key, _) in enumerate(choices, 1) if key == default)
+    while True:
+        print(f"Choose 1–{len(choices)} [{default_number}]: ", end="", file=sys.stderr, flush=True)
+        try:
+            answer = input().strip().lower()
+        except (EOFError, KeyboardInterrupt) as exc:
+            raise ProjectPreferencesError(
+                "report selection was cancelled; use --report-layout and --activity-view for unattended scans"
+            ) from exc
+        if not answer:
+            return default
+        for index, (key, _) in enumerate(choices, 1):
+            if answer in {key, str(index)}:
+                return key
+        print("Choose one of the listed numbers or option names.", file=sys.stderr)
+
+
+def _resolve_project_reporting(
+    root: Path,
+    output: Path,
+    *,
+    excludes: tuple[str, ...],
+    include_hidden: bool,
+    report_layout: ReportLayout | None,
+    activity_view: ActivityView | None,
+    save_preferences: bool,
+) -> tuple[ProjectPreferences, SubprojectDiscovery]:
+    discovery = discover_subprojects(
+        root,
+        excludes=excludes,
+        include_hidden=include_hidden,
+        exclude_paths=(output.resolve(),),
+    )
+    try:
+        saved = load_project_preferences(root)
+    except ProjectPreferencesError as exc:
+        print(f"codescan: ignoring saved reporting preferences: {exc}", file=sys.stderr)
+        saved = None
+    selected_layout = report_layout or (saved.report_layout if saved else None)
+    selected_activity = activity_view or (saved.activity_view if saved else None)
+    prompted = False
+    if discovery.status == "partial":
+        print(
+            "codescan: nested-project discovery is partial; known boundaries and limitations will be reported",
+            file=sys.stderr,
+        )
+    if discovery.projects:
+        print(f"Detected {len(discovery.projects)} nested project(s):", file=sys.stderr)
+        for project in discovery.projects[:20]:
+            print(f"  {json.dumps(project.path, ensure_ascii=True)}", file=sys.stderr)
+        if len(discovery.projects) > 20:
+            print(f"  … and {len(discovery.projects) - 20} more", file=sys.stderr)
+        if selected_layout is None:
+            if not sys.stdin.isatty():
+                raise ProjectPreferencesError(
+                    "nested projects require a report choice: use --report-layout overall|subprojects|both "
+                    "and --activity-view separate|aggregate (or make the choice in an interactive terminal)"
+                )
+            selected_layout = cast(
+                ReportLayout,
+                _prompt_reporting_choice(
+                    "How should reports be written?",
+                    (
+                        ("overall", "One overall report with per-project breakdowns"),
+                        ("subprojects", "A separate report for each subproject"),
+                        ("both", "Both overall and separate reports"),
+                    ),
+                    "overall",
+                ),
+            )
+            prompted = True
+        if selected_activity is None and selected_layout != "subprojects":
+            if not sys.stdin.isatty():
+                raise ProjectPreferencesError(
+                    "choose repository activity presentation with --activity-view separate|aggregate"
+                )
+            selected_activity = cast(
+                ActivityView,
+                _prompt_reporting_choice(
+                    "How should repository activity appear in the overall report?",
+                    (
+                        ("separate", "Separate activity for each repository"),
+                        ("aggregate", "Aggregate activity with per-repository drilldowns"),
+                    ),
+                    "separate",
+                ),
+            )
+            prompted = True
+    preferences = ProjectPreferences(selected_layout or "overall", selected_activity or "separate")
+    if prompted or save_preferences:
+        try:
+            save_project_preferences(root, preferences)
+        except ProjectPreferencesError:
+            if save_preferences:
+                raise
+            print(
+                "codescan: preferences could not be saved; using the selected choices for this scan",
+                file=sys.stderr,
+            )
+        else:
+            print("Saved reporting preferences locally for this project.", file=sys.stderr)
+    return preferences, discovery
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     try:
@@ -499,6 +633,19 @@ def main(argv: Sequence[str] | None = None) -> int:
                 file=sys.stderr,
             )
             return 2
+        try:
+            reporting, subproject_discovery = _resolve_project_reporting(
+                args.path,
+                output,
+                excludes=tuple(args.exclude),
+                include_hidden=args.include_hidden,
+                report_layout=args.report_layout,
+                activity_view=args.activity_view,
+                save_preferences=args.save_project_preferences,
+            )
+        except (ProjectPreferencesError, OSError) as exc:
+            print(f"codescan: {exc}", file=sys.stderr)
+            return 2
         identity_seed = None
         identity_mapping = None
         if args.developer_mapping:
@@ -566,6 +713,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                 sql_dialect=args.sql_dialect,
                 sql_dialect_overrides=tuple(dialect_overrides),
                 c_header_language=args.c_header_language,
+                report_layout=reporting.report_layout,
+                activity_view=reporting.activity_view,
+                subproject_discovery=subproject_discovery,
             )
         except FileExistsError as exc:
             print(f"codescan: {exc}", file=sys.stderr)

@@ -85,3 +85,14 @@ def test_inventory_handles_unicode_names_empty_files_and_invalid_utf8(tmp_path):
         0,
     )
     assert (invalid_item.loc, invalid_item.blank_lines, invalid_item.total_lines) == (1, 1, 2)
+
+
+def test_excluding_nested_output_keeps_its_ancestor_source_files(tmp_path):
+    app = tmp_path / "app"
+    (app / "reports").mkdir(parents=True)
+    (app / "nested").mkdir()
+    (app / "main.py").write_text("value = 1\n")
+    (app / "nested" / "more.py").write_text("value = 2\n")
+    (app / "reports" / "report.html").write_text("private output")
+    found = discover_files(tmp_path, exclude_paths=(app / "reports",))
+    assert {entry.relative_path for entry in found} == {"app/main.py", "app/nested/more.py"}

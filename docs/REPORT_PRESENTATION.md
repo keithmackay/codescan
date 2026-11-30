@@ -8,41 +8,37 @@ The user-authorized scale is **1 red Must fix; 2 orange Strongly recommend fixin
 
 ## Reader flow
 
-### 1. What needs attention
+### 1. Composition
 
-The opening should fit a compact overview on a desktop screen and reflow into readable mobile rows. Give the project footprint and scan scope briefly, followed by grade counts and a plain-language table of priority 1–3 metrics. Each row answers:
+Lead with system size and composition: files, nonblank physical LOC, languages and their shares of system LOC. Show the same facts for each detected application/project, with a compact summary followed by details for its language mix. Keep shared/root files separate and assign every file to its deepest scope exactly once. Language percentages within a project and contributions to total system LOC use explicit denominators; independent rounding can make displayed percentages differ slightly from 100%.
 
-- What is the problem, and how urgent is it?
-- What did CodeScan observe within the assessed scope?
-- What should the team do next?
-- Where can the reader see examples and the improvement target?
+Detected Git and package-manifest boundaries describe repository/package scopes, not verified deployed services. Show the detection basis and partial-discovery limits. Offer links to child reports when the selected layout produces them. Repository activity is descriptive context: follow the selected separate or aggregate presentation, and keep each repository's coverage and selected UTC window available. An aggregate is a count of repository-commit records, not globally unique commits or a combined team-size metric.
 
-Sort actionable metrics by priority. Use the exact grade number and label alongside color. Explain selected source patterns as review candidates and external advisories as advisory matches; neither establishes exploitability. Keep information gaps visibly separate from observed problems. If a lookup was skipped or unavailable, show that state rather than zero. Partial results retain an incomplete-coverage explanation.
+For nested inputs, the CLI asks for overall, separate subproject or both reports before an interactive scan and retains preferences outside the target. Unattended scans use explicit or saved choices. [Nested-project reporting](NESTED_PROJECTS.md) defines detection, outputs, local preferences and activity limits.
 
-Grades 4–5, missing evidence/context and the full technical taxonomy start collapsed. Raw findings, analyzer status and method tables also start collapsed so they do not displace the action overview. Do not fill the opening with repeated “Not assessed” or “Evidence available, Not scored” rows.
+### 2. Analysis
 
-### 2. Metric drilldown
+After composition, show independent grade counts and plain-language priority 1–3 metric rows. Each row answers what is wrong, what the scan observed, the next useful action and where to inspect complete evidence. Sort actionable metrics by priority; use each exact number/label with color. External advisories are matches, and static source patterns are review candidates; neither establishes runtime exploitability.
 
-Every assessed metric links to an addressable detail section with:
+Show source metrics by language and within each project rather than copying the system's worst result to every scope. Imperative profiles can grade branching, function length, nesting, selected source patterns and analysis completeness. SQL and infrastructure preserve their own measurement profiles and callable N/A states. Raw measurements retain generated/vendor evidence; project-code priorities use explicit project-origin source only. Dependencies, licenses, tests, documentation and repository evidence stay at their supported scopes rather than being allocated by a language or ecosystem guess. There is no combined language, project or system quality score.
 
-- a plain-language explanation of the observed condition and why it matters;
-- its grade, or the evidence needed to assess it;
-- a concrete next action and conditional improvement target;
-- up to ten relative paths, numeric measurements or package examples;
-- the five metric-specific grade criteria, where the metric supports grading; and
-- evidence references, method, confidence, coverage and limitations behind optional detail.
+Grades 4–5 and supporting technical records can start collapsed. Optional details should not crowd out composition or the priority overview. Do not fill primary rows with repeated “Not assessed” or “Evidence available, Not scored” labels.
 
-A target states what a better measured position requires; it does not promise an improvement before the work and a rerun verify it. “Best practice” applies only to the metric's stated scope. File/LOC/query/resource counts may remain context without an inherent better/worse grade. No remediation costs, timelines, loss exposure or deal-price implications are inferred.
+#### Metric drilldown
 
-Modern source-quality priorities use project-origin files, with generated/vendor exclusions stated. Raw language measurements still include those files and their parser/coverage outcomes. Dependency advisory and license exposure remain in scope for third-party packages.
+Every assessed metric links to an addressable explanation containing its observed condition, grade or evidence gap, concrete action, conditional improvement target, up to ten relative paths/measurements/package examples, five metric criteria and supporting coverage/confidence/method limits. A bounded list links directly to all matching records in the evidence browser, filtered to the same project, language and metric where applicable.
 
-Examples may contain paths, line numbers, numeric measurements and package coordinates, never source snippets, matched commands, secret values or raw developer identities. Link to stable finding/analyzer/advisory evidence and include return navigation to the overview. Examples are a bounded review aid; normalized JSON retains the full existing evidence records.
+A better target is conditional on the work, a rerun and adequate scope coverage; it does not promise improvement in advance. “Best practice” applies only to the named check. LOC/query/resource counts can remain descriptive without an inherent better/worse grade. Do not infer remediation costs, timelines, loss exposure, delivery performance or deal-price effects.
 
-### 3. Scope, context and technical evidence
+Examples contain paths, line numbers, numeric values and package coordinates, never source snippets, matched commands, secret values or raw developer identities. Finding/analyzer/advisory references remain stable and have return navigation.
 
-Keep the descriptive project view available: languages/LOC, dependencies, test/documentation artifacts, supported coverage reports, repository structure, selected history, analyzer outcomes and application-layer clues. Separate observed facts from inferred recommendations. Per-artifact coverage is not project-wide test coverage without a matching source population.
+### 3. What is missing
 
-The complete taxonomy and evidence remain available beneath the primary action flow. Preserve direct internal links to findings, metrics, analyzers and scope. A reader should reach an explanation and complete matching records without searching or parsing JSON manually. Raw JSON is an expert alternative, not the only way to finish an investigation.
+Give incomplete and unassessed evidence its own section with a next step. Distinguish unavailable analyzers, parser failures, unsupported capabilities, unknown license identifiers, absent usable coverage results, unverified passing CI enforcement and repository-history gaps. Keep generated/vendor parser gaps separate from project-source incompleteness. Omitted optional identity tracking is a selected scope choice, not a failed product metric. Zero applicable files and callable N/A are not defects.
+
+Supported checks with incomplete results keep their reasons and source paths. Missing history at a non-Git root should not conceal completed child-repository evidence. A shallow, capped, failed or unreviewed repository remains visible, including in aggregate mode. Complete the relevant evidence before interpreting an empty result as a clean area.
+
+Keep the full technical taxonomy, descriptive dependency/test/documentation/application-layer context, analyzer outcomes, scope and normalized evidence below the three-part reader flow. Per-artifact coverage is not whole-project test coverage without a matching population. Readers should reach complete records from the report without searching or parsing JSON manually.
 
 ## Complete evidence without parsing JSON
 
@@ -56,7 +52,7 @@ Readers should be able to answer these questions from the report:
 - **What else needs review?** A bounded example list must link to all matching records inside the report. For missing licenses, start with unidentified versions; for complex functions, start with project-origin functions exceeding the relevant threshold.
 - **How complete is this view?** Show matching/total counts, current filters, pagination and a clear empty state. Filters change the view, not the stored evidence. Preserve scan/analyzer status and limitations.
 
-Friendly views cover priorities, advisories, package licenses, findings, source files, function measurements, source security signals, inventory, dependencies and analyzer statuses. Search applies to record fields; relevant filters include advisory/finding severity, result status, language, source origin, source-check family, function review threshold, license identification and metric priority. Readers can choose 25, 50 or 100 rows per page. Record details and lazily expanded nested structures must expose complete values and collections, with raw JSON secondary.
+Friendly views cover priorities, advisories, package licenses, findings, source files, function measurements, source security signals, inventory, dependencies and analyzer statuses. Search applies to record fields; project and language filters preserve the chosen scope. Other relevant filters include advisory/finding severity, result status, language, source origin, source-check family, function review threshold, license identification and metric priority. Readers can choose 25, 50 or 100 rows per page. Record details and lazily expanded nested structures must expose complete values and collections, with raw JSON secondary.
 
 The collapsed “Load a different saved scan” disclosure keeps optional import controls out of the primary record-browsing flow. Its “Load a saved CodeScan results.json” picker reads a local CodeScan result into the evidence browser without upload or new analysis. Reject files above 100 MiB or with an invalid/unsupported result shape without replacing the current data. Identify an imported project's label/scan prominently and explain that the static overview still belongs to the original embedded report. “Restore this report’s evidence” restores the embedded dataset. Following an evidence link from the static overview also restores its original report data before applying filters, so imported records cannot be mistaken for that metric’s evidence. File import does not silently regrade the report or mix separate scans.
 
@@ -87,6 +83,18 @@ A completed discovery or registry lookup may establish a visibility gap that its
 Summary grades, values and evidence must reconcile with normalized JSON; file/LOC context must reconcile with CSV. Regression coverage includes five-grade boundaries, missing/partial/N/A/context states, malformed files, project/generated/vendor origins, hostile text, bounded examples, direct navigation and independent contract compatibility.
 
 Current-artifact browser review must confirm readable density, responsive layout, keyboard use, valid internal links, no external resource dependencies and safe escaped output. Complete-evidence checks must exercise search/filter counts, every page of a collection, full nested values, local-file loading, rejected imports, return to embedded data, malformed/hostile input and valid CVE/advisory links. Verify that loading the report and using the browser cause no background network requests. Automated accessibility checks support review; manual screen-reader validation remains a separate open acceptance gate. Historical checks below do not imply that a changed report has passed current review.
+
+## Nested-project revision verification — 2026-11-30
+
+P8–P10 are delivered. The final Ainstein artifact is `../codescan-output/ainstein-2026-11-30-nested/report.html`, reopened at `http://127.0.0.1:53721/report.html` through a successful native open command; the Codex panel request is queued. The report follows “Composition → Analysis → What is missing,” with language/project composition before priorities and independent language metrics and repository drilldowns.
+
+Its 830 files and 143,733 nonblank physical LOC reconcile across eight nonoverlapping scopes: seven child repositories plus three shared/root files totaling 8,599 LOC. Six inventory language categories and seven analyzed capability profiles have distinct purposes; raw “Other” inventory is explicitly labeled. System/project/language file and LOC sums reconcile, and the complete embedded data equals the 21,940,449-byte normalized JSON. HTML is approximately 12.1 MB. All seven child histories complete, with 1,390 observed repository-commit records and 7,859 numstat file-change entries. Aggregate author counts remain null.
+
+The selected overall/aggregate preferences are saved outside the checkout with mode 0600. The stored JSON contains schema and enum values only, with no absolute target path or encryption seed. A final unattended CLI rerun omitting layout/activity flags reuses those saved values successfully. Real both/subproject-only fixture scans produce complete child bundles and exact nonoverlapping inventories; a regression prevents a manifest-only child scope from inheriting the parent's entire Git history.
+
+Final full checks pass 952 tests, all 23 packs/134 conformance fixtures, Ruff lint/format for 277 files and strict mypy for 148 source files. All 42 focused checks pass after final safe child-report links and failure-display polish. Browser checks at 1365 × 900 and 390 × 844 CSS px report zero axe-core 4.14.1 WCAG A/AA/best-practice violations or incomplete checks, no body overflow, one H1/main, unique IDs and resolving internal links. Expanding all seven repository rows on mobile also passes; Space toggles the disclosure and shows a 3 px focus outline. The console is clear and the report makes no external requests beyond its local HTML load.
+
+Independent scope-filter checks reconcile frontend TypeScript branching to 21 rows, finance/frontend/shared inventories to 200/178/3 rows, and project/language/repository views to 8/7/7 rows. Critical advisory filters return shared/root 2, SportsCube 1, ui-framework 7 and finance 0 with the expected CVE links; finance repository activity shows 118 commits. Formal manual screen-reader, direct-file/platform, release and remaining SQL procedural/HANA/Sybase acceptance stay open. Earlier artifact reviews below are historical baselines, not alternate current totals.
 
 ## Priority-report baseline verification — 2026-11-30
 

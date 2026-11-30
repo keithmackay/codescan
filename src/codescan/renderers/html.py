@@ -9,6 +9,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from html import escape
+from typing import Any
 
 from codescan.advisories import vulnerability_sort_key
 from codescan.analyzers.application_layers import (
@@ -31,6 +32,15 @@ from codescan.renderers.priority_dashboard import (
     priority_legend,
     render_priority_dashboard,
 )
+from codescan.renderers.system_sections import (
+    SYSTEM_STYLE,
+    render_language_scorecards,
+    render_missing_evidence,
+    render_repository_activity,
+    render_system_overview,
+)
+from codescan.report_context import build_report_context
+from codescan.subprojects import SubprojectDiscovery
 
 MAX_HTML_EVIDENCE_PER_FINDING = 100
 MAX_HTML_TEXT_CHARS = 2_000
@@ -386,6 +396,8 @@ def render_html_report(
     language_analysis: Sequence[SourceAnalysis] = (),
     priority_assessments: Sequence[PriorityAssessment] | None = None,
     results_json: str | None = None,
+    project_structure: dict[str, Any] | None = None,
+    repository_activity: dict[str, Any] | None = None,
 ) -> str:
     """Render summary, descriptive inventory, grouped evidence, and limitations."""
     priorities = (
@@ -402,6 +414,16 @@ def render_html_report(
             language_analysis=language_analysis,
         )
     )
+    if project_structure is None:
+        project_structure = build_report_context(
+            items,
+            language_analysis,
+            findings,
+            analyzers,
+            discovery=SubprojectDiscovery([], "completed", [], False, 0),
+            root_label=root_label,
+            repository_activity=repository_activity,
+        )
     if results_json is None:
         results_json = render_results(
             root_label,
@@ -420,6 +442,8 @@ def render_html_report(
             metric_assessments=metric_assessments,
             language_analysis=language_analysis,
             priority_assessments=priorities,
+            project_structure=project_structure,
+            repository_activity=repository_activity,
         )
     scan_scope = scope or ScanScope()
     language_counts = Counter(item.language for item in items)
@@ -586,7 +610,7 @@ def render_html_report(
         '<meta name="viewport" content="width=device-width, initial-scale=1">',
         '<link rel="icon" href="data:,">',
         f"<title>CodeScan report — {_e(root_label)}</title>",
-        f"<style>{_STYLE}{PRIORITY_STYLE}{EXPLORER_STYLE}</style>",
+        f"<style>{_STYLE}{PRIORITY_STYLE}{EXPLORER_STYLE}{SYSTEM_STYLE}</style>",
         "</head>",
         "<body>",
         '<a class="skip-link" href="#main">Skip to report content</a>',
@@ -597,9 +621,22 @@ def render_html_report(
         "</header>",
         '<main id="main">',
         '<nav class="toolbar" aria-label="Report navigation">',
-        '<a href="#summary">Priorities</a><a href="#evidence-explorer">Browse all evidence</a><a href="#technical-evidence">Technical evidence</a><a href="#analyzers">Check status</a><a href="#scope">Scan scope</a><a href="#scoring">Rating guide</a><a href="files.csv">File inventory</a><a href="results.json" download>Download JSON</a>',
+        '<a href="#what-it-is">Composition</a><a href="#summary">Analysis</a><a href="#what-is-missing">What is missing</a><a href="#evidence-explorer">Browse all evidence</a><a href="#technical-evidence">Technical evidence</a><a href="#analyzers">Check status</a><a href="#scope">Scan scope</a><a href="#scoring">Rating guide</a><a href="files.csv">File inventory</a><a href="results.json" download>Download JSON</a>',
         "</nav>",
-        render_priority_dashboard(priorities, escape=_e, resolve_ref=resolve_priority_ref),
+        render_system_overview(project_structure, repository_activity, escape=_e),
+        render_repository_activity(repository_activity, escape=_e),
+        render_priority_dashboard(
+            priorities, escape=_e, resolve_ref=resolve_priority_ref, include_ungraded=False
+        ),
+        render_language_scorecards(project_structure, escape=_e),
+        render_missing_evidence(
+            priorities,
+            analyzers,
+            language_analysis,
+            repository_activity,
+            escape=_e,
+            collection_reports=project_structure.get("subproject_reports", ()),
+        ),
         render_evidence_explorer(results_json),
         '<details class="technical-evidence" id="technical-evidence"><summary>Technical evidence and raw measurements</summary>',
         '<section class="section" id="technical-summary" aria-labelledby="technical-summary-heading">',

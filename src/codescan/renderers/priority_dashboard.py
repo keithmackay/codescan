@@ -146,6 +146,7 @@ def render_priority_dashboard(
     *,
     escape: Callable[[object], str],
     resolve_ref: Callable[[str], str | None],
+    include_ungraded: bool = True,
 ) -> str:
     """Render the same versioned assessments used by JSON and Markdown."""
     e = escape
@@ -156,7 +157,7 @@ def render_priority_dashboard(
     counts = Counter(item.level for item in ordered if item.level is not None)
     out = [
         '<section class="priorities" id="summary" aria-labelledby="priority-heading">',
-        '<h2 id="priority-heading">What needs attention</h2>',
+        '<h2 id="priority-heading">2. Analysis</h2>',
         '<p class="priority-intro">Start at the top. Open any metric for the evidence, what to fix, and the next improvement target.</p>',
         '<div class="priority-legend" role="group" aria-label="Metric counts by priority">',
     ]
@@ -255,7 +256,7 @@ def render_priority_dashboard(
         )
         out.extend(metric(item) for item in positive)
         out.append("</details>")
-    if ungraded:
+    if ungraded and include_ungraded:
         out.append(
             f'<details class="priority-secondary"><summary>Checks needing more information and context ({len(ungraded)})</summary>'
         )

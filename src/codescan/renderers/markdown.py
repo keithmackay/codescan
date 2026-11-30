@@ -7,6 +7,7 @@ from collections import Counter
 from collections.abc import Sequence
 from hashlib import sha256
 from html import escape
+from typing import Any
 
 from codescan.advisories import vulnerability_sort_key
 from codescan.analyzers.application_layers import (
@@ -26,6 +27,7 @@ from codescan.priorities import (
     PriorityAssessment,
     build_priority_assessments,
 )
+from codescan.subprojects import build_project_composition
 
 
 def _table_cell(value: str) -> str:
@@ -173,6 +175,161 @@ def _priority_sections(assessments: Sequence[PriorityAssessment]) -> list[str]:
     return lines
 
 
+def _composition_sections(structure: dict[str, Any]) -> list[str]:
+    lines = [
+        "## 1. Composition",
+        "",
+        _prose(str(structure.get("basis", "Nonblank physical line counts in the selected scope."))),
+        "",
+        "### Overall language composition",
+        "",
+        "| Language | Files | Nonblank lines | % of system lines |",
+        "|---|---:|---:|---:|",
+    ]
+    for row in structure.get("languages", []):
+        lines.append(
+            f"| {_table_cell(str(row['language']))} | {row['files']} | {row['loc']} | {row['percentage_of_system']:.2f}% |"
+        )
+    lines.extend(
+        [
+            "",
+            "### Composition by subproject",
+            "",
+            _prose(str(structure.get("boundaries", ""))),
+            "",
+            "| Subproject / application scope | Language | Files | Nonblank lines | % of application lines | % of system lines |",
+            "|---|---|---:|---:|---:|---:|",
+        ]
+    )
+    for project in structure.get("projects", []):
+        for language in project.get("languages", []):
+            lines.append(
+                f"| {_table_cell(str(project['name']))} ({_inline_code(str(project['path']))}) | {_table_cell(str(language['language']))} | {language['files']} | {language['loc']} | {language['percentage']:.2f}% | {language['percentage_of_system']:.2f}% |"
+            )
+    return lines + [""]
+
+
+def _metric_text(row: dict[str, Any], key: str) -> str:
+    return "—" if row.get(key) is None else str(row[key])
+
+
+def _language_metric_sections(structure: dict[str, Any]) -> list[str]:
+    lines = [
+        "",
+        "### Metrics by language",
+        "",
+        "Raw profile measurements include all origins. Project-quality measurements below exclude recognized generated/vendor/unknown source origins; SQL and infrastructure callable metrics can be not applicable.",
+        "",
+        "| Scope | Language | Project files completed / selected | Project functions | Max decision score | Max function lines | Max nesting | Source candidates |",
+        "|---|---|---:|---:|---:|---:|---:|---:|",
+    ]
+    metric_scopes = [
+        ("Overall", structure.get("language_metrics", [])),
+        *[
+            (project["name"], project.get("language_metrics", []))
+            for project in structure.get("projects", [])
+        ],
+    ]
+    for title, rows in metric_scopes:
+        for row in rows:
+            lines.append(
+                f"| {_table_cell(str(title))} | {_table_cell(str(row['name']))} | {row['project_files_completed']}/{row['project_files_total']} | {_metric_text(row, 'project_functions')} | {_metric_text(row, 'branching_max')} | {_metric_text(row, 'function_length_max')} | {_metric_text(row, 'nesting_max')} | {_metric_text(row, 'project_security_candidates')} |"
+            )
+    for title, rows in metric_scopes:
+        assessed = [
+            (row, assessment) for row in rows for assessment in row.get("priority_assessments", [])
+        ]
+        if not assessed:
+            continue
+        lines.extend(
+            [
+                "",
+                f"#### {_prose(str(title))}: language-specific priorities",
+                "",
+                "| Language | Metric | Priority | Evidence / action |",
+                "|---|---|---|---|",
+            ]
+        )
+        for language, assessment in assessed:
+            lines.append(
+                f"| {_table_cell(str(language['name']))} | {_table_cell(str(assessment['title']))} | {_table_cell(_priority_label(assessment.get('level')))} | {_table_cell(str(assessment['summary']))} {_table_cell(str(assessment['action']))} |"
+            )
+    return lines + [""]
+
+
+def _missing_sections(
+    assessments: Sequence[PriorityAssessment],
+    analyzers: Sequence[AnalyzerStatus],
+    activity: dict[str, Any] | None,
+) -> list[str]:
+    lines = [
+        "## 3. What is missing",
+        "",
+        "These are coverage and information gaps. They are separate from observed problems and do not create a clean result.",
+        "",
+    ]
+    missing = [item for item in assessments if item.level is None and item.kind != "context"]
+    for item in missing:
+        lines.append(f"- **{_prose(item.title)}:** {_prose(item.summary)} {_prose(item.action)}")
+    gaps = [item for item in analyzers if item.status in {"partial", "failed"}]
+    for analyzer in gaps:
+        lines.append(
+            f"- **{_prose(analyzer.name)} ({analyzer.status}):** {_prose(analyzer.message or 'Review the check scope and complete the missing evidence.')} "
+        )
+    if activity:
+        for repository in activity.get("repositories", []):
+            if repository.get("status") != "completed":
+                lines.append(
+                    f"- **Repository {_inline_code(str(repository.get('path', '.')))}:** {_prose(str(repository.get('reason') or 'History coverage is incomplete or unavailable.'))}"
+                )
+        for limitation in activity.get("limitations", []):
+            lines.append(f"- {_prose(str(limitation))}")
+    if not missing and not gaps and not activity:
+        lines.append(
+            "No additional ungraded product check or incomplete analyzer result was supplied. Scope and unsupported capabilities remain in the technical details."
+        )
+    return lines + [""]
+
+
+def _activity_sections(activity: dict[str, Any] | None) -> list[str]:
+    if not activity:
+        return []
+    lines = [
+        "",
+        "### Repository activity",
+        "",
+        f"Display preference: {_prose(str(activity.get('display_mode', 'separate')))}. UTC window: {_prose(str(activity.get('since') or 'unbounded'))} to {_prose(str(activity.get('until') or 'unbounded'))}.",
+        "",
+    ]
+    aggregate = activity.get("aggregate")
+    if activity.get("display_mode") == "aggregate" and aggregate:
+        count = aggregate.get("commit_records")
+        lines.extend(
+            [
+                f"- Combined observed repository-commit records: {count if count is not None else 'unknown'}",
+                f"- Repositories measured: {aggregate.get('repositories_measured', 0)}/{aggregate.get('repositories_total', 0)}",
+                _prose(str(aggregate.get("basis", ""))),
+                "",
+            ]
+        )
+    lines.extend(
+        [
+            "| Repository | Result | Observed commits | Author accounts | Latest commit | Coverage |",
+            "|---|---|---:|---:|---|---|",
+        ]
+    )
+    for repository in activity.get("repositories", []):
+        count = repository.get("commits")
+        authors = repository.get("author_accounts")
+        reason = repository.get("reason") or (
+            "Shallow history." if repository.get("shallow") else "Selected history window."
+        )
+        lines.append(
+            f"| {_inline_code(str(repository.get('path', '.')))} | {_table_cell(str(repository.get('status', 'unknown')))} | {count if count is not None else 'unknown'} | {authors if authors is not None else 'unknown'} | {_table_cell(str(repository.get('last_commit_at') or 'Not supplied'))} | {_table_cell(str(reason))} |"
+        )
+    return lines + [""]
+
+
 def render_report(
     root_label: str,
     items: Sequence[FileInventory],
@@ -187,7 +344,13 @@ def render_report(
     application_layers: Sequence[LayerClassification] | None = None,
     language_analysis: Sequence[SourceAnalysis] = (),
     priority_assessments: Sequence[PriorityAssessment] | None = None,
+    project_structure: dict[str, Any] | None = None,
+    repository_activity: dict[str, Any] | None = None,
 ) -> str:
+    if project_structure is None:
+        project_structure = build_project_composition(
+            items, language_analysis=language_analysis, root_label=root_label
+        )
     scan_scope = scope or ScanScope()
     if priority_assessments is None:
         priority_assessments = build_priority_assessments(
@@ -212,7 +375,16 @@ def render_report(
         f"- Binary files excluded from line counts: {binary_count}",
         "",
     ]
-    lines.extend(_priority_sections(priority_assessments))
+    lines.extend(_composition_sections(project_structure))
+    lines.extend(["## 2. Analysis", ""])
+    priority_lines = _priority_sections(priority_assessments)
+    divider = priority_lines.index("## Metric actions and five-level criteria")
+    lines.extend(priority_lines[:divider])
+    lines.extend(_language_metric_sections(project_structure))
+    lines.extend(_activity_sections(repository_activity))
+    lines.extend(_missing_sections(priority_assessments, analyzers, repository_activity))
+    lines.extend(["## Supporting metric definitions and evidence", ""])
+    lines.extend(priority_lines[divider:])
     lines.extend(
         [
             "## Scan scope",
