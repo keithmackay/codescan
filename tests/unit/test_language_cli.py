@@ -1,6 +1,7 @@
 import json
 
 from codescan.cli import main
+from codescan.languages.profiles import PROFILE_METRICS
 from codescan.languages.registry import PACK_IDS
 
 
@@ -8,11 +9,14 @@ def test_language_list_and_offline_contributor_gate(capsys):
     assert main(["languages", "list", "--format", "json"]) == 0
     catalog = json.loads(capsys.readouterr().out)
     assert {pack["id"] for pack in catalog["packs"]} == set(PACK_IDS)
-    assert all(len(pack["metrics"]) == 5 for pack in catalog["packs"])
+    assert all(
+        {metric["id"] for metric in pack["metrics"]} == set(PROFILE_METRICS[pack["metric_profile"]])
+        for pack in catalog["packs"]
+    )
     assert main(["languages", "validate", "--format", "json"]) == 0
     report = json.loads(capsys.readouterr().out)
     assert report["passed"] is True
-    assert len(report["packs"]) == 6
+    assert len(report["packs"]) == len(PACK_IDS)
     assert all(pack["passed"] and pack["cases_checked"] >= 5 for pack in report["packs"])
 
 

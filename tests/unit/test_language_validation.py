@@ -68,9 +68,9 @@ def test_modified_golden_value_fails(fixture_root):
 @pytest.mark.parametrize(
     ("change", "message"),
     [
-        (lambda config: config.update(bundle_version="2.0"), "version or language ID"),
+        (lambda config: config.update(bundle_version="999.0"), "version or language ID"),
         (lambda config: config.update(extensions=[".cs"]), "another language pack"),
-        (lambda config: config.update(extensions=[".go"]), "inventory-only language"),
+        (lambda config: config.update(extensions=[".go"]), "another language pack"),
         (lambda config: config.update(extensions=[".JAVA"]), "lowercase filename suffixes"),
         (lambda config: config["metrics"][0].update(id="invented.metric"), "Metric ID"),
         (

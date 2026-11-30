@@ -1,0 +1,6 @@
+include:
+  - local: helper.yml
+build:
+  script:
+    - echo one
+    - echo two

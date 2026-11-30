@@ -1,0 +1,8 @@
+apiVersion: v2
+name: sample
+version: 1.0.0
+dependencies:
+  - name: helper
+    version: 1.0.0
+    repository: https://example.invalid/charts
+# SYNTHETIC_LITERAL_MUST_STAY_PRIVATE http://ignored.invalid

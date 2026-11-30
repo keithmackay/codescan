@@ -1,0 +1,200 @@
+{
+  "bundle_version": "2.0",
+  "id": "sql",
+  "name": "SQL",
+  "extensions": [
+    ".sql",
+    ".tsql",
+    ".pgsql",
+    ".psql",
+    ".pls",
+    ".plsql",
+    ".pks",
+    ".pkb"
+  ],
+  "detection": "filename_extension",
+  "ambiguity": "SQL file extensions do not establish dialect. Explicit selection is required; no generic or nearest-dialect fallback is used.",
+  "runtime_scope": "Static SQLFluff4.5.0 accepted AST subset for thirteen explicitly selected dialects; no database validity or runtime guarantees.",
+  "parser": {
+    "name": "SQLFluff raw Lexer/Parser",
+    "distribution": "sqlfluff",
+    "version": "4.5.0",
+    "license": "MIT"
+  },
+  "metric_profile": "sql-static-v1",
+  "metrics": [
+    {
+      "id": "complexity.functions.count",
+      "status": "not_applicable",
+      "reason": "Declarative SQL uses query/schema metrics; procedural callable complexity is not assessed by this profile."
+    },
+    {
+      "id": "complexity.cyclomatic.syntax",
+      "status": "not_applicable",
+      "reason": "Declarative SQL uses query/schema metrics; procedural callable complexity is not assessed by this profile."
+    },
+    {
+      "id": "complexity.function.physical_lines",
+      "status": "not_applicable",
+      "reason": "Declarative SQL uses query/schema metrics; procedural callable complexity is not assessed by this profile."
+    },
+    {
+      "id": "complexity.nesting.syntax",
+      "status": "not_applicable",
+      "reason": "Declarative SQL uses query/schema metrics; procedural callable complexity is not assessed by this profile."
+    },
+    {
+      "id": "security.code.candidates",
+      "status": "supported",
+      "implementation": "codescan.languages.sql.security"
+    },
+    {
+      "id": "sql.statements.count",
+      "status": "supported",
+      "implementation": "codescan.languages.sql.metrics"
+    },
+    {
+      "id": "sql.query.joins.count",
+      "status": "supported",
+      "implementation": "codescan.languages.sql.metrics"
+    },
+    {
+      "id": "sql.query.subqueries.count",
+      "status": "supported",
+      "implementation": "codescan.languages.sql.metrics"
+    },
+    {
+      "id": "sql.schema.tables.count",
+      "status": "supported",
+      "implementation": "codescan.languages.sql.metrics"
+    },
+    {
+      "id": "sql.schema.constraints.count",
+      "status": "supported",
+      "implementation": "codescan.languages.sql.metrics"
+    },
+    {
+      "id": "sql.routines.count",
+      "status": "supported",
+      "implementation": "codescan.languages.sql.metrics"
+    }
+  ],
+  "unsupported_metrics": [
+    "security.taint_flow",
+    "complexity.control_flow_graph",
+    "sql.routine.control_flow",
+    "sql.execution.performance",
+    "sql.tenancy.enforcement",
+    "sql.dynamic_queries",
+    "sql.template.rendering"
+  ],
+  "resource_limits": {
+    "max_file_bytes": 2097152,
+    "parser_timeout_seconds": null
+  },
+  "privacy": {
+    "reads_source": true,
+    "emits_source": false,
+    "executes_target": false,
+    "network": false
+  },
+  "fixtures": "tests/fixtures/languages/sql/conformance.json",
+  "references": [
+    "https://docs.sqlfluff.com/en/stable/reference/dialects/",
+    "https://docs.sqlfluff.com/en/stable/reference/api.html",
+    "https://www.postgresql.org/docs/current/plpgsql.html",
+    "https://learn.microsoft.com/en-us/sql/t-sql/language-reference",
+    "https://docs.oracle.com/en/database/oracle/oracle-database/26/lnpls/overview.html"
+  ],
+  "provenance": "CodeScan-authored static AST rules and synthetic fixtures; SQLFluff MIT parser separately attributed.",
+  "dialects": {
+    "tsql": {
+      "name": "SQL Server / Azure SQL T-SQL",
+      "status": "supported",
+      "scope": "SQLFluff-accepted static statement AST; not database validation.",
+      "procedural_scope": "Declaration envelopes only; routine bodies make shape/security coverage partial."
+    },
+    "postgres": {
+      "name": "PostgreSQL / PL/pgSQL envelopes",
+      "status": "supported",
+      "scope": "SQLFluff-accepted static statement AST; not database validation.",
+      "procedural_scope": "Declaration envelopes only; routine bodies make shape/security coverage partial."
+    },
+    "mysql": {
+      "name": "MySQL",
+      "status": "supported",
+      "scope": "SQLFluff-accepted static statement AST; not database validation.",
+      "procedural_scope": "Declaration envelopes only; routine bodies make shape/security coverage partial."
+    },
+    "mariadb": {
+      "name": "MariaDB",
+      "status": "supported",
+      "scope": "SQLFluff-accepted static statement AST; not database validation.",
+      "procedural_scope": "Declaration envelopes only; routine bodies make shape/security coverage partial."
+    },
+    "oracle": {
+      "name": "Oracle SQL / PL/SQL envelopes",
+      "status": "supported",
+      "scope": "SQLFluff-accepted static statement AST; not database validation.",
+      "procedural_scope": "Declaration envelopes only; routine bodies make shape/security coverage partial."
+    },
+    "sqlite": {
+      "name": "SQLite",
+      "status": "supported",
+      "scope": "SQLFluff-accepted static statement AST; not database validation.",
+      "procedural_scope": "Declaration envelopes only; routine bodies make shape/security coverage partial."
+    },
+    "snowflake": {
+      "name": "Snowflake",
+      "status": "supported",
+      "scope": "SQLFluff-accepted static statement AST; not database validation.",
+      "procedural_scope": "Declaration envelopes only; routine bodies make shape/security coverage partial."
+    },
+    "bigquery": {
+      "name": "Google BigQuery",
+      "status": "supported",
+      "scope": "SQLFluff-accepted static statement AST; not database validation.",
+      "procedural_scope": "Declaration envelopes only; routine bodies make shape/security coverage partial."
+    },
+    "databricks": {
+      "name": "Databricks SQL",
+      "status": "supported",
+      "scope": "SQLFluff-accepted static statement AST; not database validation.",
+      "procedural_scope": "Declaration envelopes only; routine bodies make shape/security coverage partial."
+    },
+    "sparksql": {
+      "name": "Apache Spark SQL",
+      "status": "supported",
+      "scope": "SQLFluff-accepted static statement AST; not database validation.",
+      "procedural_scope": "Declaration envelopes only; routine bodies make shape/security coverage partial."
+    },
+    "redshift": {
+      "name": "Amazon Redshift",
+      "status": "supported",
+      "scope": "SQLFluff-accepted static statement AST; not database validation.",
+      "procedural_scope": "Declaration envelopes only; routine bodies make shape/security coverage partial."
+    },
+    "db2": {
+      "name": "IBM Db2",
+      "status": "supported",
+      "scope": "SQLFluff-accepted static statement AST; not database validation.",
+      "procedural_scope": "Declaration envelopes only; routine bodies make shape/security coverage partial."
+    },
+    "teradata": {
+      "name": "Teradata",
+      "status": "supported",
+      "scope": "SQLFluff-accepted static statement AST; not database validation.",
+      "procedural_scope": "Declaration envelopes only; routine bodies make shape/security coverage partial."
+    },
+    "hana": {
+      "name": "SAP HANA",
+      "status": "unsupported",
+      "reason": "No reviewed SAP HANA grammar is bundled; a generic dialect is not substituted."
+    },
+    "sybase": {
+      "name": "Sybase / SAP ASE",
+      "status": "unsupported",
+      "reason": "No reviewed Sybase/ASE grammar is bundled; T-SQL is not substituted."
+    }
+  }
+}

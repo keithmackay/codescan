@@ -1,0 +1,9 @@
+# C language pack
+
+The `.c` suffix selects the pinned MIT `tree-sitter-c` 0.24.2 grammar. Header `.h` ambiguity belongs to core detection and is not silently resolved by this pack. Parsing never invokes a compiler, preprocessor, build system or compilation database. Grammar acceptance does not certify a C edition, extensions, types or build configuration.
+
+`complexity.py` measures defined function bodies under `syntax-decisions-v1`: baseline 1 plus if, loops, conditional expressions, nondefault switch labels and short-circuit AND/OR. Else-if stays at the initial nesting level, and default labels add no decision. Physical length is the inclusive definition span. Function declarations, macro text and module-level initializers are not callable bodies. Preprocessor branches are not evaluated; only explicit parsed syntax contributes. AST metrics are not CFG, memory-safety or correctness proofs.
+
+`security.py` reports concrete `gets`, `strcpy`/`strcat` and non-null-probe `system` call shapes with `SEC-C-*` IDs. Runtime binding, buffer sizes, string lengths, input trust, macro expansion, reachability and exploitability remain unresolved. Correctly bounded string-copy uses can be legitimate. Literal `system(0)` and `system(NULL)` probes are excluded; computed null arguments remain unknown. API names in comments/strings do not match. Output contains only rule IDs and line locations, never source/argument values.
+
+Fixtures are CodeScan-authored and synthetic. File-size/deadline/privacy limits follow the shared language contract. References: [grammar/license](https://github.com/tree-sitter/tree-sitter-c), [CERT STR31-C](https://cmu-sei.github.io/secure-coding-standards/sei-cert-c-coding-standard/rules/characters-and-strings-str/str31-c/), [CERT ENV33-C](https://cmu-sei.github.io/secure-coding-standards/sei-cert-c-coding-standard/rules/environment-env/env33-c/).

@@ -1,0 +1,8 @@
+on: push
+permissions: read-all
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: echo SYNTHETIC_LITERAL_MUST_STAY_PRIVATE

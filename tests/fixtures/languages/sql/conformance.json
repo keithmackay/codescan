@@ -1,0 +1,2194 @@
+{
+  "cases": [
+    {
+      "name": "positive-rules",
+      "kind": "positive",
+      "path": "positive.sql",
+      "dialect": "postgres",
+      "status": "completed",
+      "functions": [],
+      "security": [
+        {
+          "rule_id": "SEC-SQL-WRITE-NO-WHERE-001",
+          "line": 1
+        },
+        {
+          "rule_id": "SEC-SQL-WRITE-NO-WHERE-001",
+          "line": 2
+        },
+        {
+          "rule_id": "SEC-SQL-GRANT-PUBLIC-001",
+          "line": 3
+        }
+      ],
+      "metrics": [
+        {
+          "metric_id": "complexity.functions.count",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative SQL uses query/schema metrics; procedural callable complexity is not assessed by this profile.",
+          "line": null
+        },
+        {
+          "metric_id": "complexity.cyclomatic.syntax",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative SQL uses query/schema metrics; procedural callable complexity is not assessed by this profile.",
+          "line": null
+        },
+        {
+          "metric_id": "complexity.function.physical_lines",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative SQL uses query/schema metrics; procedural callable complexity is not assessed by this profile.",
+          "line": null
+        },
+        {
+          "metric_id": "complexity.nesting.syntax",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative SQL uses query/schema metrics; procedural callable complexity is not assessed by this profile.",
+          "line": null
+        },
+        {
+          "metric_id": "security.code.candidates",
+          "status": "completed",
+          "value": 3,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "sql.statements.count",
+          "status": "completed",
+          "value": 3,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "sql.query.joins.count",
+          "status": "completed",
+          "value": 0,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "sql.query.subqueries.count",
+          "status": "completed",
+          "value": 0,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "sql.schema.tables.count",
+          "status": "completed",
+          "value": 0,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "sql.schema.constraints.count",
+          "status": "completed",
+          "value": 0,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "sql.routines.count",
+          "status": "completed",
+          "value": 0,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        }
+      ]
+    },
+    {
+      "name": "negative-comments-literals-scoped-writes",
+      "kind": "negative",
+      "path": "negative.sql",
+      "dialect": "postgres",
+      "status": "completed",
+      "functions": [],
+      "security": [],
+      "metrics": [
+        {
+          "metric_id": "complexity.functions.count",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative SQL uses query/schema metrics; procedural callable complexity is not assessed by this profile.",
+          "line": null
+        },
+        {
+          "metric_id": "complexity.cyclomatic.syntax",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative SQL uses query/schema metrics; procedural callable complexity is not assessed by this profile.",
+          "line": null
+        },
+        {
+          "metric_id": "complexity.function.physical_lines",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative SQL uses query/schema metrics; procedural callable complexity is not assessed by this profile.",
+          "line": null
+        },
+        {
+          "metric_id": "complexity.nesting.syntax",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative SQL uses query/schema metrics; procedural callable complexity is not assessed by this profile.",
+          "line": null
+        },
+        {
+          "metric_id": "security.code.candidates",
+          "status": "completed",
+          "value": 0,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "sql.statements.count",
+          "status": "completed",
+          "value": 4,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "sql.query.joins.count",
+          "status": "completed",
+          "value": 0,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "sql.query.subqueries.count",
+          "status": "completed",
+          "value": 0,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "sql.schema.tables.count",
+          "status": "completed",
+          "value": 0,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "sql.schema.constraints.count",
+          "status": "completed",
+          "value": 0,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "sql.routines.count",
+          "status": "completed",
+          "value": 0,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        }
+      ]
+    },
+    {
+      "name": "malformed",
+      "kind": "malformed",
+      "path": "malformed.sql",
+      "dialect": "postgres",
+      "status": "partial",
+      "functions": [],
+      "security": [],
+      "metrics": [
+        {
+          "metric_id": "complexity.functions.count",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative SQL uses query/schema metrics; procedural callable complexity is not assessed by this profile.",
+          "line": null
+        },
+        {
+          "metric_id": "complexity.cyclomatic.syntax",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative SQL uses query/schema metrics; procedural callable complexity is not assessed by this profile.",
+          "line": null
+        },
+        {
+          "metric_id": "complexity.function.physical_lines",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative SQL uses query/schema metrics; procedural callable complexity is not assessed by this profile.",
+          "line": null
+        },
+        {
+          "metric_id": "complexity.nesting.syntax",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative SQL uses query/schema metrics; procedural callable complexity is not assessed by this profile.",
+          "line": null
+        },
+        {
+          "metric_id": "security.code.candidates",
+          "status": "partial",
+          "value": null,
+          "unit": "count",
+          "reason": "Source syntax or required dialect/context is unavailable.",
+          "line": null
+        },
+        {
+          "metric_id": "sql.statements.count",
+          "status": "partial",
+          "value": null,
+          "unit": "count",
+          "reason": "Source syntax or required dialect/context is unavailable.",
+          "line": null
+        },
+        {
+          "metric_id": "sql.query.joins.count",
+          "status": "partial",
+          "value": null,
+          "unit": "count",
+          "reason": "Source syntax or required dialect/context is unavailable.",
+          "line": null
+        },
+        {
+          "metric_id": "sql.query.subqueries.count",
+          "status": "partial",
+          "value": null,
+          "unit": "count",
+          "reason": "Source syntax or required dialect/context is unavailable.",
+          "line": null
+        },
+        {
+          "metric_id": "sql.schema.tables.count",
+          "status": "partial",
+          "value": null,
+          "unit": "count",
+          "reason": "Source syntax or required dialect/context is unavailable.",
+          "line": null
+        },
+        {
+          "metric_id": "sql.schema.constraints.count",
+          "status": "partial",
+          "value": null,
+          "unit": "count",
+          "reason": "Source syntax or required dialect/context is unavailable.",
+          "line": null
+        },
+        {
+          "metric_id": "sql.routines.count",
+          "status": "partial",
+          "value": null,
+          "unit": "count",
+          "reason": "Source syntax or required dialect/context is unavailable.",
+          "line": null
+        }
+      ]
+    },
+    {
+      "name": "unknown-dialect",
+      "kind": "ambiguity",
+      "path": "ambiguity.sql",
+      "status": "partial",
+      "functions": [],
+      "security": [],
+      "metrics": [
+        {
+          "metric_id": "complexity.functions.count",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative SQL uses query/schema metrics; procedural callable complexity is not assessed by this profile.",
+          "line": null
+        },
+        {
+          "metric_id": "complexity.cyclomatic.syntax",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative SQL uses query/schema metrics; procedural callable complexity is not assessed by this profile.",
+          "line": null
+        },
+        {
+          "metric_id": "complexity.function.physical_lines",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative SQL uses query/schema metrics; procedural callable complexity is not assessed by this profile.",
+          "line": null
+        },
+        {
+          "metric_id": "complexity.nesting.syntax",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative SQL uses query/schema metrics; procedural callable complexity is not assessed by this profile.",
+          "line": null
+        },
+        {
+          "metric_id": "security.code.candidates",
+          "status": "partial",
+          "value": null,
+          "unit": "count",
+          "reason": "Source syntax or required dialect/context is unavailable.",
+          "line": null
+        },
+        {
+          "metric_id": "sql.statements.count",
+          "status": "partial",
+          "value": null,
+          "unit": "count",
+          "reason": "Source syntax or required dialect/context is unavailable.",
+          "line": null
+        },
+        {
+          "metric_id": "sql.query.joins.count",
+          "status": "partial",
+          "value": null,
+          "unit": "count",
+          "reason": "Source syntax or required dialect/context is unavailable.",
+          "line": null
+        },
+        {
+          "metric_id": "sql.query.subqueries.count",
+          "status": "partial",
+          "value": null,
+          "unit": "count",
+          "reason": "Source syntax or required dialect/context is unavailable.",
+          "line": null
+        },
+        {
+          "metric_id": "sql.schema.tables.count",
+          "status": "partial",
+          "value": null,
+          "unit": "count",
+          "reason": "Source syntax or required dialect/context is unavailable.",
+          "line": null
+        },
+        {
+          "metric_id": "sql.schema.constraints.count",
+          "status": "partial",
+          "value": null,
+          "unit": "count",
+          "reason": "Source syntax or required dialect/context is unavailable.",
+          "line": null
+        },
+        {
+          "metric_id": "sql.routines.count",
+          "status": "partial",
+          "value": null,
+          "unit": "count",
+          "reason": "Source syntax or required dialect/context is unavailable.",
+          "line": null
+        }
+      ]
+    },
+    {
+      "name": "portable-tsql",
+      "kind": "portable",
+      "path": "portable.sql",
+      "dialect": "tsql",
+      "status": "completed",
+      "functions": [],
+      "security": [],
+      "metrics": [
+        {
+          "metric_id": "complexity.functions.count",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative SQL uses query/schema metrics; procedural callable complexity is not assessed by this profile.",
+          "line": null
+        },
+        {
+          "metric_id": "complexity.cyclomatic.syntax",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative SQL uses query/schema metrics; procedural callable complexity is not assessed by this profile.",
+          "line": null
+        },
+        {
+          "metric_id": "complexity.function.physical_lines",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative SQL uses query/schema metrics; procedural callable complexity is not assessed by this profile.",
+          "line": null
+        },
+        {
+          "metric_id": "complexity.nesting.syntax",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative SQL uses query/schema metrics; procedural callable complexity is not assessed by this profile.",
+          "line": null
+        },
+        {
+          "metric_id": "security.code.candidates",
+          "status": "completed",
+          "value": 0,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "sql.statements.count",
+          "status": "completed",
+          "value": 2,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "sql.query.joins.count",
+          "status": "completed",
+          "value": 1,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "sql.query.subqueries.count",
+          "status": "completed",
+          "value": 1,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "sql.schema.tables.count",
+          "status": "completed",
+          "value": 1,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "sql.schema.constraints.count",
+          "status": "completed",
+          "value": 2,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "sql.routines.count",
+          "status": "completed",
+          "value": 0,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        }
+      ]
+    },
+    {
+      "name": "portable-postgres",
+      "kind": "portable",
+      "path": "portable.sql",
+      "dialect": "postgres",
+      "status": "completed",
+      "functions": [],
+      "security": [],
+      "metrics": [
+        {
+          "metric_id": "complexity.functions.count",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative SQL uses query/schema metrics; procedural callable complexity is not assessed by this profile.",
+          "line": null
+        },
+        {
+          "metric_id": "complexity.cyclomatic.syntax",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative SQL uses query/schema metrics; procedural callable complexity is not assessed by this profile.",
+          "line": null
+        },
+        {
+          "metric_id": "complexity.function.physical_lines",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative SQL uses query/schema metrics; procedural callable complexity is not assessed by this profile.",
+          "line": null
+        },
+        {
+          "metric_id": "complexity.nesting.syntax",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative SQL uses query/schema metrics; procedural callable complexity is not assessed by this profile.",
+          "line": null
+        },
+        {
+          "metric_id": "security.code.candidates",
+          "status": "completed",
+          "value": 0,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "sql.statements.count",
+          "status": "completed",
+          "value": 2,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "sql.query.joins.count",
+          "status": "completed",
+          "value": 1,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "sql.query.subqueries.count",
+          "status": "completed",
+          "value": 1,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "sql.schema.tables.count",
+          "status": "completed",
+          "value": 1,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "sql.schema.constraints.count",
+          "status": "completed",
+          "value": 2,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "sql.routines.count",
+          "status": "completed",
+          "value": 0,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        }
+      ]
+    },
+    {
+      "name": "portable-mysql",
+      "kind": "portable",
+      "path": "portable.sql",
+      "dialect": "mysql",
+      "status": "completed",
+      "functions": [],
+      "security": [],
+      "metrics": [
+        {
+          "metric_id": "complexity.functions.count",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative SQL uses query/schema metrics; procedural callable complexity is not assessed by this profile.",
+          "line": null
+        },
+        {
+          "metric_id": "complexity.cyclomatic.syntax",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative SQL uses query/schema metrics; procedural callable complexity is not assessed by this profile.",
+          "line": null
+        },
+        {
+          "metric_id": "complexity.function.physical_lines",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative SQL uses query/schema metrics; procedural callable complexity is not assessed by this profile.",
+          "line": null
+        },
+        {
+          "metric_id": "complexity.nesting.syntax",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative SQL uses query/schema metrics; procedural callable complexity is not assessed by this profile.",
+          "line": null
+        },
+        {
+          "metric_id": "security.code.candidates",
+          "status": "completed",
+          "value": 0,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "sql.statements.count",
+          "status": "completed",
+          "value": 2,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "sql.query.joins.count",
+          "status": "completed",
+          "value": 1,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "sql.query.subqueries.count",
+          "status": "completed",
+          "value": 1,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "sql.schema.tables.count",
+          "status": "completed",
+          "value": 1,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "sql.schema.constraints.count",
+          "status": "completed",
+          "value": 2,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "sql.routines.count",
+          "status": "completed",
+          "value": 0,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        }
+      ]
+    },
+    {
+      "name": "portable-mariadb",
+      "kind": "portable",
+      "path": "portable.sql",
+      "dialect": "mariadb",
+      "status": "completed",
+      "functions": [],
+      "security": [],
+      "metrics": [
+        {
+          "metric_id": "complexity.functions.count",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative SQL uses query/schema metrics; procedural callable complexity is not assessed by this profile.",
+          "line": null
+        },
+        {
+          "metric_id": "complexity.cyclomatic.syntax",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative SQL uses query/schema metrics; procedural callable complexity is not assessed by this profile.",
+          "line": null
+        },
+        {
+          "metric_id": "complexity.function.physical_lines",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative SQL uses query/schema metrics; procedural callable complexity is not assessed by this profile.",
+          "line": null
+        },
+        {
+          "metric_id": "complexity.nesting.syntax",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative SQL uses query/schema metrics; procedural callable complexity is not assessed by this profile.",
+          "line": null
+        },
+        {
+          "metric_id": "security.code.candidates",
+          "status": "completed",
+          "value": 0,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "sql.statements.count",
+          "status": "completed",
+          "value": 2,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "sql.query.joins.count",
+          "status": "completed",
+          "value": 1,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "sql.query.subqueries.count",
+          "status": "completed",
+          "value": 1,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "sql.schema.tables.count",
+          "status": "completed",
+          "value": 1,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "sql.schema.constraints.count",
+          "status": "completed",
+          "value": 2,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "sql.routines.count",
+          "status": "completed",
+          "value": 0,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        }
+      ]
+    },
+    {
+      "name": "portable-oracle",
+      "kind": "portable",
+      "path": "portable.sql",
+      "dialect": "oracle",
+      "status": "completed",
+      "functions": [],
+      "security": [],
+      "metrics": [
+        {
+          "metric_id": "complexity.functions.count",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative SQL uses query/schema metrics; procedural callable complexity is not assessed by this profile.",
+          "line": null
+        },
+        {
+          "metric_id": "complexity.cyclomatic.syntax",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative SQL uses query/schema metrics; procedural callable complexity is not assessed by this profile.",
+          "line": null
+        },
+        {
+          "metric_id": "complexity.function.physical_lines",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative SQL uses query/schema metrics; procedural callable complexity is not assessed by this profile.",
+          "line": null
+        },
+        {
+          "metric_id": "complexity.nesting.syntax",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative SQL uses query/schema metrics; procedural callable complexity is not assessed by this profile.",
+          "line": null
+        },
+        {
+          "metric_id": "security.code.candidates",
+          "status": "completed",
+          "value": 0,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "sql.statements.count",
+          "status": "completed",
+          "value": 2,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "sql.query.joins.count",
+          "status": "completed",
+          "value": 1,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "sql.query.subqueries.count",
+          "status": "completed",
+          "value": 1,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "sql.schema.tables.count",
+          "status": "completed",
+          "value": 1,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "sql.schema.constraints.count",
+          "status": "completed",
+          "value": 2,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "sql.routines.count",
+          "status": "completed",
+          "value": 0,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        }
+      ]
+    },
+    {
+      "name": "portable-sqlite",
+      "kind": "portable",
+      "path": "portable.sql",
+      "dialect": "sqlite",
+      "status": "completed",
+      "functions": [],
+      "security": [],
+      "metrics": [
+        {
+          "metric_id": "complexity.functions.count",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative SQL uses query/schema metrics; procedural callable complexity is not assessed by this profile.",
+          "line": null
+        },
+        {
+          "metric_id": "complexity.cyclomatic.syntax",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative SQL uses query/schema metrics; procedural callable complexity is not assessed by this profile.",
+          "line": null
+        },
+        {
+          "metric_id": "complexity.function.physical_lines",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative SQL uses query/schema metrics; procedural callable complexity is not assessed by this profile.",
+          "line": null
+        },
+        {
+          "metric_id": "complexity.nesting.syntax",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative SQL uses query/schema metrics; procedural callable complexity is not assessed by this profile.",
+          "line": null
+        },
+        {
+          "metric_id": "security.code.candidates",
+          "status": "completed",
+          "value": 0,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "sql.statements.count",
+          "status": "completed",
+          "value": 2,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "sql.query.joins.count",
+          "status": "completed",
+          "value": 1,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "sql.query.subqueries.count",
+          "status": "completed",
+          "value": 1,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "sql.schema.tables.count",
+          "status": "completed",
+          "value": 1,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "sql.schema.constraints.count",
+          "status": "completed",
+          "value": 2,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "sql.routines.count",
+          "status": "completed",
+          "value": 0,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        }
+      ]
+    },
+    {
+      "name": "portable-snowflake",
+      "kind": "portable",
+      "path": "portable.sql",
+      "dialect": "snowflake",
+      "status": "completed",
+      "functions": [],
+      "security": [],
+      "metrics": [
+        {
+          "metric_id": "complexity.functions.count",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative SQL uses query/schema metrics; procedural callable complexity is not assessed by this profile.",
+          "line": null
+        },
+        {
+          "metric_id": "complexity.cyclomatic.syntax",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative SQL uses query/schema metrics; procedural callable complexity is not assessed by this profile.",
+          "line": null
+        },
+        {
+          "metric_id": "complexity.function.physical_lines",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative SQL uses query/schema metrics; procedural callable complexity is not assessed by this profile.",
+          "line": null
+        },
+        {
+          "metric_id": "complexity.nesting.syntax",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative SQL uses query/schema metrics; procedural callable complexity is not assessed by this profile.",
+          "line": null
+        },
+        {
+          "metric_id": "security.code.candidates",
+          "status": "completed",
+          "value": 0,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "sql.statements.count",
+          "status": "completed",
+          "value": 2,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "sql.query.joins.count",
+          "status": "completed",
+          "value": 1,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "sql.query.subqueries.count",
+          "status": "completed",
+          "value": 1,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "sql.schema.tables.count",
+          "status": "completed",
+          "value": 1,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "sql.schema.constraints.count",
+          "status": "completed",
+          "value": 2,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "sql.routines.count",
+          "status": "completed",
+          "value": 0,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        }
+      ]
+    },
+    {
+      "name": "portable-bigquery",
+      "kind": "portable",
+      "path": "portable.sql",
+      "dialect": "bigquery",
+      "status": "completed",
+      "functions": [],
+      "security": [],
+      "metrics": [
+        {
+          "metric_id": "complexity.functions.count",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative SQL uses query/schema metrics; procedural callable complexity is not assessed by this profile.",
+          "line": null
+        },
+        {
+          "metric_id": "complexity.cyclomatic.syntax",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative SQL uses query/schema metrics; procedural callable complexity is not assessed by this profile.",
+          "line": null
+        },
+        {
+          "metric_id": "complexity.function.physical_lines",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative SQL uses query/schema metrics; procedural callable complexity is not assessed by this profile.",
+          "line": null
+        },
+        {
+          "metric_id": "complexity.nesting.syntax",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative SQL uses query/schema metrics; procedural callable complexity is not assessed by this profile.",
+          "line": null
+        },
+        {
+          "metric_id": "security.code.candidates",
+          "status": "completed",
+          "value": 0,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "sql.statements.count",
+          "status": "completed",
+          "value": 2,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "sql.query.joins.count",
+          "status": "completed",
+          "value": 1,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "sql.query.subqueries.count",
+          "status": "completed",
+          "value": 1,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "sql.schema.tables.count",
+          "status": "completed",
+          "value": 1,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "sql.schema.constraints.count",
+          "status": "completed",
+          "value": 2,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "sql.routines.count",
+          "status": "completed",
+          "value": 0,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        }
+      ]
+    },
+    {
+      "name": "portable-databricks",
+      "kind": "portable",
+      "path": "portable.sql",
+      "dialect": "databricks",
+      "status": "completed",
+      "functions": [],
+      "security": [],
+      "metrics": [
+        {
+          "metric_id": "complexity.functions.count",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative SQL uses query/schema metrics; procedural callable complexity is not assessed by this profile.",
+          "line": null
+        },
+        {
+          "metric_id": "complexity.cyclomatic.syntax",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative SQL uses query/schema metrics; procedural callable complexity is not assessed by this profile.",
+          "line": null
+        },
+        {
+          "metric_id": "complexity.function.physical_lines",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative SQL uses query/schema metrics; procedural callable complexity is not assessed by this profile.",
+          "line": null
+        },
+        {
+          "metric_id": "complexity.nesting.syntax",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative SQL uses query/schema metrics; procedural callable complexity is not assessed by this profile.",
+          "line": null
+        },
+        {
+          "metric_id": "security.code.candidates",
+          "status": "completed",
+          "value": 0,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "sql.statements.count",
+          "status": "completed",
+          "value": 2,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "sql.query.joins.count",
+          "status": "completed",
+          "value": 1,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "sql.query.subqueries.count",
+          "status": "completed",
+          "value": 1,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "sql.schema.tables.count",
+          "status": "completed",
+          "value": 1,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "sql.schema.constraints.count",
+          "status": "completed",
+          "value": 2,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "sql.routines.count",
+          "status": "completed",
+          "value": 0,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        }
+      ]
+    },
+    {
+      "name": "portable-sparksql",
+      "kind": "portable",
+      "path": "portable.sql",
+      "dialect": "sparksql",
+      "status": "completed",
+      "functions": [],
+      "security": [],
+      "metrics": [
+        {
+          "metric_id": "complexity.functions.count",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative SQL uses query/schema metrics; procedural callable complexity is not assessed by this profile.",
+          "line": null
+        },
+        {
+          "metric_id": "complexity.cyclomatic.syntax",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative SQL uses query/schema metrics; procedural callable complexity is not assessed by this profile.",
+          "line": null
+        },
+        {
+          "metric_id": "complexity.function.physical_lines",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative SQL uses query/schema metrics; procedural callable complexity is not assessed by this profile.",
+          "line": null
+        },
+        {
+          "metric_id": "complexity.nesting.syntax",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative SQL uses query/schema metrics; procedural callable complexity is not assessed by this profile.",
+          "line": null
+        },
+        {
+          "metric_id": "security.code.candidates",
+          "status": "completed",
+          "value": 0,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "sql.statements.count",
+          "status": "completed",
+          "value": 2,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "sql.query.joins.count",
+          "status": "completed",
+          "value": 1,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "sql.query.subqueries.count",
+          "status": "completed",
+          "value": 1,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "sql.schema.tables.count",
+          "status": "completed",
+          "value": 1,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "sql.schema.constraints.count",
+          "status": "completed",
+          "value": 2,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "sql.routines.count",
+          "status": "completed",
+          "value": 0,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        }
+      ]
+    },
+    {
+      "name": "portable-redshift",
+      "kind": "portable",
+      "path": "portable.sql",
+      "dialect": "redshift",
+      "status": "completed",
+      "functions": [],
+      "security": [],
+      "metrics": [
+        {
+          "metric_id": "complexity.functions.count",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative SQL uses query/schema metrics; procedural callable complexity is not assessed by this profile.",
+          "line": null
+        },
+        {
+          "metric_id": "complexity.cyclomatic.syntax",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative SQL uses query/schema metrics; procedural callable complexity is not assessed by this profile.",
+          "line": null
+        },
+        {
+          "metric_id": "complexity.function.physical_lines",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative SQL uses query/schema metrics; procedural callable complexity is not assessed by this profile.",
+          "line": null
+        },
+        {
+          "metric_id": "complexity.nesting.syntax",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative SQL uses query/schema metrics; procedural callable complexity is not assessed by this profile.",
+          "line": null
+        },
+        {
+          "metric_id": "security.code.candidates",
+          "status": "completed",
+          "value": 0,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "sql.statements.count",
+          "status": "completed",
+          "value": 2,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "sql.query.joins.count",
+          "status": "completed",
+          "value": 1,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "sql.query.subqueries.count",
+          "status": "completed",
+          "value": 1,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "sql.schema.tables.count",
+          "status": "completed",
+          "value": 1,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "sql.schema.constraints.count",
+          "status": "completed",
+          "value": 2,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "sql.routines.count",
+          "status": "completed",
+          "value": 0,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        }
+      ]
+    },
+    {
+      "name": "portable-db2",
+      "kind": "portable",
+      "path": "portable.sql",
+      "dialect": "db2",
+      "status": "completed",
+      "functions": [],
+      "security": [],
+      "metrics": [
+        {
+          "metric_id": "complexity.functions.count",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative SQL uses query/schema metrics; procedural callable complexity is not assessed by this profile.",
+          "line": null
+        },
+        {
+          "metric_id": "complexity.cyclomatic.syntax",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative SQL uses query/schema metrics; procedural callable complexity is not assessed by this profile.",
+          "line": null
+        },
+        {
+          "metric_id": "complexity.function.physical_lines",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative SQL uses query/schema metrics; procedural callable complexity is not assessed by this profile.",
+          "line": null
+        },
+        {
+          "metric_id": "complexity.nesting.syntax",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative SQL uses query/schema metrics; procedural callable complexity is not assessed by this profile.",
+          "line": null
+        },
+        {
+          "metric_id": "security.code.candidates",
+          "status": "completed",
+          "value": 0,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "sql.statements.count",
+          "status": "completed",
+          "value": 2,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "sql.query.joins.count",
+          "status": "completed",
+          "value": 1,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "sql.query.subqueries.count",
+          "status": "completed",
+          "value": 1,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "sql.schema.tables.count",
+          "status": "completed",
+          "value": 1,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "sql.schema.constraints.count",
+          "status": "completed",
+          "value": 2,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "sql.routines.count",
+          "status": "completed",
+          "value": 0,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        }
+      ]
+    },
+    {
+      "name": "portable-teradata",
+      "kind": "portable",
+      "path": "portable.sql",
+      "dialect": "teradata",
+      "status": "completed",
+      "functions": [],
+      "security": [],
+      "metrics": [
+        {
+          "metric_id": "complexity.functions.count",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative SQL uses query/schema metrics; procedural callable complexity is not assessed by this profile.",
+          "line": null
+        },
+        {
+          "metric_id": "complexity.cyclomatic.syntax",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative SQL uses query/schema metrics; procedural callable complexity is not assessed by this profile.",
+          "line": null
+        },
+        {
+          "metric_id": "complexity.function.physical_lines",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative SQL uses query/schema metrics; procedural callable complexity is not assessed by this profile.",
+          "line": null
+        },
+        {
+          "metric_id": "complexity.nesting.syntax",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative SQL uses query/schema metrics; procedural callable complexity is not assessed by this profile.",
+          "line": null
+        },
+        {
+          "metric_id": "security.code.candidates",
+          "status": "completed",
+          "value": 0,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "sql.statements.count",
+          "status": "completed",
+          "value": 2,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "sql.query.joins.count",
+          "status": "completed",
+          "value": 1,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "sql.query.subqueries.count",
+          "status": "completed",
+          "value": 1,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "sql.schema.tables.count",
+          "status": "completed",
+          "value": 1,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "sql.schema.constraints.count",
+          "status": "completed",
+          "value": 2,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "sql.routines.count",
+          "status": "completed",
+          "value": 0,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        }
+      ]
+    },
+    {
+      "name": "unsupported-hana",
+      "kind": "ambiguity",
+      "path": "ambiguity.sql",
+      "dialect": "hana",
+      "status": "partial",
+      "functions": [],
+      "security": [],
+      "metrics": [
+        {
+          "metric_id": "complexity.functions.count",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative SQL uses query/schema metrics; procedural callable complexity is not assessed by this profile.",
+          "line": null
+        },
+        {
+          "metric_id": "complexity.cyclomatic.syntax",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative SQL uses query/schema metrics; procedural callable complexity is not assessed by this profile.",
+          "line": null
+        },
+        {
+          "metric_id": "complexity.function.physical_lines",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative SQL uses query/schema metrics; procedural callable complexity is not assessed by this profile.",
+          "line": null
+        },
+        {
+          "metric_id": "complexity.nesting.syntax",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative SQL uses query/schema metrics; procedural callable complexity is not assessed by this profile.",
+          "line": null
+        },
+        {
+          "metric_id": "security.code.candidates",
+          "status": "unsupported",
+          "value": null,
+          "unit": "count",
+          "reason": "No reviewed SAP HANA grammar is bundled; a generic dialect is not substituted.",
+          "line": null
+        },
+        {
+          "metric_id": "sql.statements.count",
+          "status": "unsupported",
+          "value": null,
+          "unit": "count",
+          "reason": "No reviewed SAP HANA grammar is bundled; a generic dialect is not substituted.",
+          "line": null
+        },
+        {
+          "metric_id": "sql.query.joins.count",
+          "status": "unsupported",
+          "value": null,
+          "unit": "count",
+          "reason": "No reviewed SAP HANA grammar is bundled; a generic dialect is not substituted.",
+          "line": null
+        },
+        {
+          "metric_id": "sql.query.subqueries.count",
+          "status": "unsupported",
+          "value": null,
+          "unit": "count",
+          "reason": "No reviewed SAP HANA grammar is bundled; a generic dialect is not substituted.",
+          "line": null
+        },
+        {
+          "metric_id": "sql.schema.tables.count",
+          "status": "unsupported",
+          "value": null,
+          "unit": "count",
+          "reason": "No reviewed SAP HANA grammar is bundled; a generic dialect is not substituted.",
+          "line": null
+        },
+        {
+          "metric_id": "sql.schema.constraints.count",
+          "status": "unsupported",
+          "value": null,
+          "unit": "count",
+          "reason": "No reviewed SAP HANA grammar is bundled; a generic dialect is not substituted.",
+          "line": null
+        },
+        {
+          "metric_id": "sql.routines.count",
+          "status": "unsupported",
+          "value": null,
+          "unit": "count",
+          "reason": "No reviewed SAP HANA grammar is bundled; a generic dialect is not substituted.",
+          "line": null
+        }
+      ]
+    },
+    {
+      "name": "unsupported-sybase",
+      "kind": "ambiguity",
+      "path": "ambiguity.sql",
+      "dialect": "sybase",
+      "status": "partial",
+      "functions": [],
+      "security": [],
+      "metrics": [
+        {
+          "metric_id": "complexity.functions.count",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative SQL uses query/schema metrics; procedural callable complexity is not assessed by this profile.",
+          "line": null
+        },
+        {
+          "metric_id": "complexity.cyclomatic.syntax",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative SQL uses query/schema metrics; procedural callable complexity is not assessed by this profile.",
+          "line": null
+        },
+        {
+          "metric_id": "complexity.function.physical_lines",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative SQL uses query/schema metrics; procedural callable complexity is not assessed by this profile.",
+          "line": null
+        },
+        {
+          "metric_id": "complexity.nesting.syntax",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative SQL uses query/schema metrics; procedural callable complexity is not assessed by this profile.",
+          "line": null
+        },
+        {
+          "metric_id": "security.code.candidates",
+          "status": "unsupported",
+          "value": null,
+          "unit": "count",
+          "reason": "No reviewed Sybase/ASE grammar is bundled; T-SQL is not substituted.",
+          "line": null
+        },
+        {
+          "metric_id": "sql.statements.count",
+          "status": "unsupported",
+          "value": null,
+          "unit": "count",
+          "reason": "No reviewed Sybase/ASE grammar is bundled; T-SQL is not substituted.",
+          "line": null
+        },
+        {
+          "metric_id": "sql.query.joins.count",
+          "status": "unsupported",
+          "value": null,
+          "unit": "count",
+          "reason": "No reviewed Sybase/ASE grammar is bundled; T-SQL is not substituted.",
+          "line": null
+        },
+        {
+          "metric_id": "sql.query.subqueries.count",
+          "status": "unsupported",
+          "value": null,
+          "unit": "count",
+          "reason": "No reviewed Sybase/ASE grammar is bundled; T-SQL is not substituted.",
+          "line": null
+        },
+        {
+          "metric_id": "sql.schema.tables.count",
+          "status": "unsupported",
+          "value": null,
+          "unit": "count",
+          "reason": "No reviewed Sybase/ASE grammar is bundled; T-SQL is not substituted.",
+          "line": null
+        },
+        {
+          "metric_id": "sql.schema.constraints.count",
+          "status": "unsupported",
+          "value": null,
+          "unit": "count",
+          "reason": "No reviewed Sybase/ASE grammar is bundled; T-SQL is not substituted.",
+          "line": null
+        },
+        {
+          "metric_id": "sql.routines.count",
+          "status": "unsupported",
+          "value": null,
+          "unit": "count",
+          "reason": "No reviewed Sybase/ASE grammar is bundled; T-SQL is not substituted.",
+          "line": null
+        }
+      ]
+    },
+    {
+      "name": "procedural-envelope-postgres",
+      "kind": "ambiguity",
+      "path": "postgres_routine.sql",
+      "dialect": "postgres",
+      "status": "partial",
+      "functions": [],
+      "security": [],
+      "metrics": [
+        {
+          "metric_id": "complexity.functions.count",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative SQL uses query/schema metrics; procedural callable complexity is not assessed by this profile.",
+          "line": null
+        },
+        {
+          "metric_id": "complexity.cyclomatic.syntax",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative SQL uses query/schema metrics; procedural callable complexity is not assessed by this profile.",
+          "line": null
+        },
+        {
+          "metric_id": "complexity.function.physical_lines",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative SQL uses query/schema metrics; procedural callable complexity is not assessed by this profile.",
+          "line": null
+        },
+        {
+          "metric_id": "complexity.nesting.syntax",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative SQL uses query/schema metrics; procedural callable complexity is not assessed by this profile.",
+          "line": null
+        },
+        {
+          "metric_id": "security.code.candidates",
+          "status": "partial",
+          "value": null,
+          "unit": "count",
+          "reason": "Routine or procedural-block bodies are outside the SQL static profile; their query, schema and security evidence is unavailable.",
+          "line": null
+        },
+        {
+          "metric_id": "sql.statements.count",
+          "status": "completed",
+          "value": 1,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "sql.query.joins.count",
+          "status": "partial",
+          "value": null,
+          "unit": "count",
+          "reason": "Routine or procedural-block bodies are outside the SQL static profile; their query, schema and security evidence is unavailable.",
+          "line": null
+        },
+        {
+          "metric_id": "sql.query.subqueries.count",
+          "status": "partial",
+          "value": null,
+          "unit": "count",
+          "reason": "Routine or procedural-block bodies are outside the SQL static profile; their query, schema and security evidence is unavailable.",
+          "line": null
+        },
+        {
+          "metric_id": "sql.schema.tables.count",
+          "status": "partial",
+          "value": null,
+          "unit": "count",
+          "reason": "Routine or procedural-block bodies are outside the SQL static profile; their query, schema and security evidence is unavailable.",
+          "line": null
+        },
+        {
+          "metric_id": "sql.schema.constraints.count",
+          "status": "partial",
+          "value": null,
+          "unit": "count",
+          "reason": "Routine or procedural-block bodies are outside the SQL static profile; their query, schema and security evidence is unavailable.",
+          "line": null
+        },
+        {
+          "metric_id": "sql.routines.count",
+          "status": "completed",
+          "value": 1,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        }
+      ]
+    },
+    {
+      "name": "procedural-envelope-oracle",
+      "kind": "ambiguity",
+      "path": "oracle_routine.sql",
+      "dialect": "oracle",
+      "status": "partial",
+      "functions": [],
+      "security": [],
+      "metrics": [
+        {
+          "metric_id": "complexity.functions.count",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative SQL uses query/schema metrics; procedural callable complexity is not assessed by this profile.",
+          "line": null
+        },
+        {
+          "metric_id": "complexity.cyclomatic.syntax",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative SQL uses query/schema metrics; procedural callable complexity is not assessed by this profile.",
+          "line": null
+        },
+        {
+          "metric_id": "complexity.function.physical_lines",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative SQL uses query/schema metrics; procedural callable complexity is not assessed by this profile.",
+          "line": null
+        },
+        {
+          "metric_id": "complexity.nesting.syntax",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative SQL uses query/schema metrics; procedural callable complexity is not assessed by this profile.",
+          "line": null
+        },
+        {
+          "metric_id": "security.code.candidates",
+          "status": "partial",
+          "value": null,
+          "unit": "count",
+          "reason": "Routine or procedural-block bodies are outside the SQL static profile; their query, schema and security evidence is unavailable.",
+          "line": null
+        },
+        {
+          "metric_id": "sql.statements.count",
+          "status": "completed",
+          "value": 1,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "sql.query.joins.count",
+          "status": "partial",
+          "value": null,
+          "unit": "count",
+          "reason": "Routine or procedural-block bodies are outside the SQL static profile; their query, schema and security evidence is unavailable.",
+          "line": null
+        },
+        {
+          "metric_id": "sql.query.subqueries.count",
+          "status": "partial",
+          "value": null,
+          "unit": "count",
+          "reason": "Routine or procedural-block bodies are outside the SQL static profile; their query, schema and security evidence is unavailable.",
+          "line": null
+        },
+        {
+          "metric_id": "sql.schema.tables.count",
+          "status": "partial",
+          "value": null,
+          "unit": "count",
+          "reason": "Routine or procedural-block bodies are outside the SQL static profile; their query, schema and security evidence is unavailable.",
+          "line": null
+        },
+        {
+          "metric_id": "sql.schema.constraints.count",
+          "status": "partial",
+          "value": null,
+          "unit": "count",
+          "reason": "Routine or procedural-block bodies are outside the SQL static profile; their query, schema and security evidence is unavailable.",
+          "line": null
+        },
+        {
+          "metric_id": "sql.routines.count",
+          "status": "completed",
+          "value": 1,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        }
+      ]
+    },
+    {
+      "name": "procedural-envelope-tsql",
+      "kind": "ambiguity",
+      "path": "tsql_routine.sql",
+      "dialect": "tsql",
+      "status": "partial",
+      "functions": [],
+      "security": [],
+      "metrics": [
+        {
+          "metric_id": "complexity.functions.count",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative SQL uses query/schema metrics; procedural callable complexity is not assessed by this profile.",
+          "line": null
+        },
+        {
+          "metric_id": "complexity.cyclomatic.syntax",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative SQL uses query/schema metrics; procedural callable complexity is not assessed by this profile.",
+          "line": null
+        },
+        {
+          "metric_id": "complexity.function.physical_lines",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative SQL uses query/schema metrics; procedural callable complexity is not assessed by this profile.",
+          "line": null
+        },
+        {
+          "metric_id": "complexity.nesting.syntax",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative SQL uses query/schema metrics; procedural callable complexity is not assessed by this profile.",
+          "line": null
+        },
+        {
+          "metric_id": "security.code.candidates",
+          "status": "partial",
+          "value": null,
+          "unit": "count",
+          "reason": "Routine or procedural-block bodies are outside the SQL static profile; their query, schema and security evidence is unavailable.",
+          "line": null
+        },
+        {
+          "metric_id": "sql.statements.count",
+          "status": "completed",
+          "value": 1,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "sql.query.joins.count",
+          "status": "partial",
+          "value": null,
+          "unit": "count",
+          "reason": "Routine or procedural-block bodies are outside the SQL static profile; their query, schema and security evidence is unavailable.",
+          "line": null
+        },
+        {
+          "metric_id": "sql.query.subqueries.count",
+          "status": "partial",
+          "value": null,
+          "unit": "count",
+          "reason": "Routine or procedural-block bodies are outside the SQL static profile; their query, schema and security evidence is unavailable.",
+          "line": null
+        },
+        {
+          "metric_id": "sql.schema.tables.count",
+          "status": "partial",
+          "value": null,
+          "unit": "count",
+          "reason": "Routine or procedural-block bodies are outside the SQL static profile; their query, schema and security evidence is unavailable.",
+          "line": null
+        },
+        {
+          "metric_id": "sql.schema.constraints.count",
+          "status": "partial",
+          "value": null,
+          "unit": "count",
+          "reason": "Routine or procedural-block bodies are outside the SQL static profile; their query, schema and security evidence is unavailable.",
+          "line": null
+        },
+        {
+          "metric_id": "sql.routines.count",
+          "status": "completed",
+          "value": 1,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        }
+      ]
+    }
+  ]
+}

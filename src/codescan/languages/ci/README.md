@@ -1,0 +1,13 @@
+# CI configuration pack
+
+Uses PyYAML 6.0.4 (MIT) inert nodes for recognized GitHub Actions, GitLab CI and Azure Pipelines YAML paths. Jenkinsfile is recognized as a CI artifact but its Groovy source is explicitly partial/unsupported. Root YAML schema validation, activation and provider semantics are not certified. No jobs, actions, includes, reusable workflows, scripts, Jenkins plugins, downloads or target code execute. Duplicate keys, aliases/cycles, merge instructions, unsafe tags and excessive depth/size are unsupported.
+
+Metrics: documents = nonempty mapping documents; commands = scalar `run`, `script`, `bash`, `pwsh` and `powershell` declarations, or individual script sequence items; dependencies = `uses`/`template` scalar references and include entries. Multiline scripts count once, not once per shell operation. Local references are included; uniqueness, versions, external resolution, successful execution and effective conditional activation remain unknown. Infrastructure resource count and callable complexity are N/A.
+
+`SEC-CI-GITHUB-WRITEALL-001` reviews explicit GitHub workflow/job `permissions: write-all`. It does not infer effective token permissions, trigger exposure, malicious actions or a vulnerability. Elevated permissions may be legitimate. GitLab/Azure/Jenkins permission rules remain outside this selected rule's scope. Values, script contents and action references are never emitted.
+
+References: [GitHub workflow syntax](https://docs.github.com/en/actions/reference/workflow-syntax-for-github-actions), [token permissions](https://docs.github.com/en/actions/tutorials/authenticate-with-github_token), [GitLab YAML](https://docs.gitlab.com/ci/yaml/), [Azure Pipelines YAML](https://learn.microsoft.com/en-us/azure/devops/pipelines/yaml-schema/).
+
+All fixtures are CodeScan-authored synthetic examples. Output contains numeric counts, stable rule IDs and line locations, never configuration values, commands, addresses, source excerpts or object names. Source paths can still be sensitive. No target tools, project configuration, constructors, external resources or templates execute. Counts are declarations/references in the supplied files, not deployed resources, operational effectiveness, dependency resolution, successful builds or security certification.
+
+The `infrastructure-static-v1` capability profile marks all four callable complexity metrics **not applicable**. Parser failures/templates/unsupported source are partial with null supported measurements. Completed zero means a supported syntax pattern was measured and absent; unsupported/N/A values remain null. Resource, command and dependency counts must be interpreted by their pack's declared scope, not added into a universal quality score.

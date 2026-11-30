@@ -1,0 +1,10 @@
+apiVersion: v2
+name: sample
+version: 1.0.0
+dependencies:
+  - name: one
+    version: 1.0.0
+    repository: https://example.invalid/one
+  - name: two
+    version: 1.0.0
+    repository: https://example.invalid/two

@@ -1,0 +1,931 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://codescan.local/schemas/language-bundle-v2.schema.json",
+  "title": "CodeScan capability-profile pack v2",
+  "description": "Versioned syntax, SQL and infrastructure capability metadata. Semantic checks, installed pins, detection conflicts, dialect fixtures and exact numeric applicability are enforced by codescan languages validate; contributor implementation code is imported, not sandboxed.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "bundle_version",
+    "id",
+    "name",
+    "extensions",
+    "detection",
+    "ambiguity",
+    "runtime_scope",
+    "parser",
+    "metric_profile",
+    "metrics",
+    "unsupported_metrics",
+    "resource_limits",
+    "privacy",
+    "fixtures",
+    "references",
+    "provenance"
+  ],
+  "properties": {
+    "bundle_version": {
+      "const": "2.0"
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*$"
+    },
+    "name": {
+      "$ref": "#/$defs/documentedString"
+    },
+    "extensions": {
+      "type": "array",
+      "minItems": 0,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^\\.[a-z][a-z0-9]*$"
+      }
+    },
+    "detection": {
+      "enum": [
+        "filename_extension",
+        "path_context",
+        "structured_content"
+      ]
+    },
+    "ambiguity": {
+      "$ref": "#/$defs/documentedString"
+    },
+    "runtime_scope": {
+      "$ref": "#/$defs/documentedString"
+    },
+    "parser": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "distribution",
+        "version",
+        "license"
+      ],
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/documentedString"
+        },
+        "distribution": {
+          "$ref": "#/$defs/documentedString"
+        },
+        "version": {
+          "$ref": "#/$defs/documentedString"
+        },
+        "license": {
+          "enum": [
+            "MIT",
+            "Apache-2.0",
+            "PSF-2.0"
+          ]
+        }
+      }
+    },
+    "metric_profile": {
+      "enum": [
+        "syntax-decisions-v1",
+        "sql-static-v1",
+        "infrastructure-static-v1"
+      ]
+    },
+    "metrics": {
+      "type": "array",
+      "minItems": 5,
+      "uniqueItems": true,
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "status",
+              "implementation"
+            ],
+            "properties": {
+              "id": {
+                "enum": [
+                  "complexity.cyclomatic.syntax",
+                  "complexity.function.physical_lines",
+                  "complexity.functions.count",
+                  "complexity.nesting.syntax",
+                  "infrastructure.commands.count",
+                  "infrastructure.dependencies.count",
+                  "infrastructure.documents.count",
+                  "infrastructure.resources.count",
+                  "security.code.candidates",
+                  "sql.query.joins.count",
+                  "sql.query.subqueries.count",
+                  "sql.routines.count",
+                  "sql.schema.constraints.count",
+                  "sql.schema.tables.count",
+                  "sql.statements.count"
+                ]
+              },
+              "status": {
+                "const": "supported"
+              },
+              "implementation": {
+                "type": "string",
+                "pattern": "^codescan\\.languages\\.[a-z][a-z0-9_]*\\.(complexity|security|metrics)$"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "status",
+              "reason"
+            ],
+            "properties": {
+              "id": {
+                "enum": [
+                  "complexity.cyclomatic.syntax",
+                  "complexity.function.physical_lines",
+                  "complexity.functions.count",
+                  "complexity.nesting.syntax",
+                  "infrastructure.commands.count",
+                  "infrastructure.dependencies.count",
+                  "infrastructure.documents.count",
+                  "infrastructure.resources.count",
+                  "security.code.candidates",
+                  "sql.query.joins.count",
+                  "sql.query.subqueries.count",
+                  "sql.routines.count",
+                  "sql.schema.constraints.count",
+                  "sql.schema.tables.count",
+                  "sql.statements.count"
+                ]
+              },
+              "status": {
+                "enum": [
+                  "unsupported",
+                  "not_applicable"
+                ]
+              },
+              "reason": {
+                "$ref": "#/$defs/documentedString"
+              }
+            }
+          }
+        ]
+      }
+    },
+    "unsupported_metrics": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$"
+      }
+    },
+    "resource_limits": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "max_file_bytes",
+        "parser_timeout_seconds"
+      ],
+      "properties": {
+        "max_file_bytes": {
+          "const": 2097152
+        },
+        "parser_timeout_seconds": {
+          "enum": [
+            2,
+            null
+          ]
+        }
+      }
+    },
+    "privacy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "reads_source",
+        "emits_source",
+        "executes_target",
+        "network"
+      ],
+      "properties": {
+        "reads_source": {
+          "const": true
+        },
+        "emits_source": {
+          "const": false
+        },
+        "executes_target": {
+          "const": false
+        },
+        "network": {
+          "const": false
+        }
+      }
+    },
+    "fixtures": {
+      "type": "string",
+      "pattern": "^tests/fixtures/languages/[a-z][a-z0-9_]*/conformance\\.json$"
+    },
+    "references": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "string",
+        "pattern": "^https://.+$"
+      }
+    },
+    "provenance": {
+      "$ref": "#/$defs/documentedString"
+    },
+    "filenames": {
+      "type": "array",
+      "uniqueItems": true,
+      "maxItems": 100,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 240,
+        "pattern": "^(?!/)(?!.*(?:^|/)\\.\\.(?:/|$))[^\\\\:\\x00-\\x1f\\x7f]+$"
+      }
+    },
+    "path_patterns": {
+      "type": "array",
+      "uniqueItems": true,
+      "maxItems": 100,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 240,
+        "pattern": "^(?!/)(?!.*(?:^|/)\\.\\.(?:/|$))[^\\\\:\\x00-\\x1f\\x7f]+$"
+      }
+    },
+    "dialects": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": {
+        "pattern": "^[a-z][a-z0-9_]*$"
+      },
+      "additionalProperties": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "status",
+              "scope",
+              "procedural_scope"
+            ],
+            "properties": {
+              "name": {
+                "$ref": "#/$defs/documentedString"
+              },
+              "status": {
+                "const": "supported"
+              },
+              "scope": {
+                "$ref": "#/$defs/documentedString"
+              },
+              "procedural_scope": {
+                "$ref": "#/$defs/documentedString"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "status",
+              "reason"
+            ],
+            "properties": {
+              "name": {
+                "$ref": "#/$defs/documentedString"
+              },
+              "status": {
+                "const": "unsupported"
+              },
+              "reason": {
+                "$ref": "#/$defs/documentedString"
+              }
+            }
+          }
+        ]
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "metric_profile": {
+            "const": "syntax-decisions-v1"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "metrics": {
+            "minItems": 5,
+            "maxItems": 5,
+            "items": {
+              "properties": {
+                "id": {
+                  "enum": [
+                    "complexity.functions.count",
+                    "complexity.cyclomatic.syntax",
+                    "complexity.function.physical_lines",
+                    "complexity.nesting.syntax",
+                    "security.code.candidates"
+                  ]
+                }
+              }
+            },
+            "allOf": [
+              {
+                "contains": {
+                  "required": [
+                    "id"
+                  ],
+                  "properties": {
+                    "id": {
+                      "const": "complexity.functions.count"
+                    }
+                  }
+                }
+              },
+              {
+                "contains": {
+                  "required": [
+                    "id"
+                  ],
+                  "properties": {
+                    "id": {
+                      "const": "complexity.cyclomatic.syntax"
+                    }
+                  }
+                }
+              },
+              {
+                "contains": {
+                  "required": [
+                    "id"
+                  ],
+                  "properties": {
+                    "id": {
+                      "const": "complexity.function.physical_lines"
+                    }
+                  }
+                }
+              },
+              {
+                "contains": {
+                  "required": [
+                    "id"
+                  ],
+                  "properties": {
+                    "id": {
+                      "const": "complexity.nesting.syntax"
+                    }
+                  }
+                }
+              },
+              {
+                "contains": {
+                  "required": [
+                    "id"
+                  ],
+                  "properties": {
+                    "id": {
+                      "const": "security.code.candidates"
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          "unsupported_metrics": {
+            "items": {
+              "not": {
+                "enum": [
+                  "complexity.functions.count",
+                  "complexity.cyclomatic.syntax",
+                  "complexity.function.physical_lines",
+                  "complexity.nesting.syntax",
+                  "security.code.candidates"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "metric_profile": {
+            "const": "sql-static-v1"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "metrics": {
+            "minItems": 11,
+            "maxItems": 11,
+            "items": {
+              "properties": {
+                "id": {
+                  "enum": [
+                    "complexity.functions.count",
+                    "complexity.cyclomatic.syntax",
+                    "complexity.function.physical_lines",
+                    "complexity.nesting.syntax",
+                    "security.code.candidates",
+                    "sql.statements.count",
+                    "sql.query.joins.count",
+                    "sql.query.subqueries.count",
+                    "sql.schema.tables.count",
+                    "sql.schema.constraints.count",
+                    "sql.routines.count"
+                  ]
+                }
+              }
+            },
+            "allOf": [
+              {
+                "contains": {
+                  "required": [
+                    "id"
+                  ],
+                  "properties": {
+                    "id": {
+                      "const": "complexity.functions.count"
+                    }
+                  }
+                }
+              },
+              {
+                "contains": {
+                  "required": [
+                    "id"
+                  ],
+                  "properties": {
+                    "id": {
+                      "const": "complexity.cyclomatic.syntax"
+                    }
+                  }
+                }
+              },
+              {
+                "contains": {
+                  "required": [
+                    "id"
+                  ],
+                  "properties": {
+                    "id": {
+                      "const": "complexity.function.physical_lines"
+                    }
+                  }
+                }
+              },
+              {
+                "contains": {
+                  "required": [
+                    "id"
+                  ],
+                  "properties": {
+                    "id": {
+                      "const": "complexity.nesting.syntax"
+                    }
+                  }
+                }
+              },
+              {
+                "contains": {
+                  "required": [
+                    "id"
+                  ],
+                  "properties": {
+                    "id": {
+                      "const": "security.code.candidates"
+                    }
+                  }
+                }
+              },
+              {
+                "contains": {
+                  "required": [
+                    "id"
+                  ],
+                  "properties": {
+                    "id": {
+                      "const": "sql.statements.count"
+                    }
+                  }
+                }
+              },
+              {
+                "contains": {
+                  "required": [
+                    "id"
+                  ],
+                  "properties": {
+                    "id": {
+                      "const": "sql.query.joins.count"
+                    }
+                  }
+                }
+              },
+              {
+                "contains": {
+                  "required": [
+                    "id"
+                  ],
+                  "properties": {
+                    "id": {
+                      "const": "sql.query.subqueries.count"
+                    }
+                  }
+                }
+              },
+              {
+                "contains": {
+                  "required": [
+                    "id"
+                  ],
+                  "properties": {
+                    "id": {
+                      "const": "sql.schema.tables.count"
+                    }
+                  }
+                }
+              },
+              {
+                "contains": {
+                  "required": [
+                    "id"
+                  ],
+                  "properties": {
+                    "id": {
+                      "const": "sql.schema.constraints.count"
+                    }
+                  }
+                }
+              },
+              {
+                "contains": {
+                  "required": [
+                    "id"
+                  ],
+                  "properties": {
+                    "id": {
+                      "const": "sql.routines.count"
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          "unsupported_metrics": {
+            "items": {
+              "not": {
+                "enum": [
+                  "complexity.functions.count",
+                  "complexity.cyclomatic.syntax",
+                  "complexity.function.physical_lines",
+                  "complexity.nesting.syntax",
+                  "security.code.candidates",
+                  "sql.statements.count",
+                  "sql.query.joins.count",
+                  "sql.query.subqueries.count",
+                  "sql.schema.tables.count",
+                  "sql.schema.constraints.count",
+                  "sql.routines.count"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "metric_profile": {
+            "const": "infrastructure-static-v1"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "metrics": {
+            "minItems": 9,
+            "maxItems": 9,
+            "items": {
+              "properties": {
+                "id": {
+                  "enum": [
+                    "complexity.functions.count",
+                    "complexity.cyclomatic.syntax",
+                    "complexity.function.physical_lines",
+                    "complexity.nesting.syntax",
+                    "security.code.candidates",
+                    "infrastructure.documents.count",
+                    "infrastructure.resources.count",
+                    "infrastructure.commands.count",
+                    "infrastructure.dependencies.count"
+                  ]
+                }
+              }
+            },
+            "allOf": [
+              {
+                "contains": {
+                  "required": [
+                    "id"
+                  ],
+                  "properties": {
+                    "id": {
+                      "const": "complexity.functions.count"
+                    }
+                  }
+                }
+              },
+              {
+                "contains": {
+                  "required": [
+                    "id"
+                  ],
+                  "properties": {
+                    "id": {
+                      "const": "complexity.cyclomatic.syntax"
+                    }
+                  }
+                }
+              },
+              {
+                "contains": {
+                  "required": [
+                    "id"
+                  ],
+                  "properties": {
+                    "id": {
+                      "const": "complexity.function.physical_lines"
+                    }
+                  }
+                }
+              },
+              {
+                "contains": {
+                  "required": [
+                    "id"
+                  ],
+                  "properties": {
+                    "id": {
+                      "const": "complexity.nesting.syntax"
+                    }
+                  }
+                }
+              },
+              {
+                "contains": {
+                  "required": [
+                    "id"
+                  ],
+                  "properties": {
+                    "id": {
+                      "const": "security.code.candidates"
+                    }
+                  }
+                }
+              },
+              {
+                "contains": {
+                  "required": [
+                    "id"
+                  ],
+                  "properties": {
+                    "id": {
+                      "const": "infrastructure.documents.count"
+                    }
+                  }
+                }
+              },
+              {
+                "contains": {
+                  "required": [
+                    "id"
+                  ],
+                  "properties": {
+                    "id": {
+                      "const": "infrastructure.resources.count"
+                    }
+                  }
+                }
+              },
+              {
+                "contains": {
+                  "required": [
+                    "id"
+                  ],
+                  "properties": {
+                    "id": {
+                      "const": "infrastructure.commands.count"
+                    }
+                  }
+                }
+              },
+              {
+                "contains": {
+                  "required": [
+                    "id"
+                  ],
+                  "properties": {
+                    "id": {
+                      "const": "infrastructure.dependencies.count"
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          "unsupported_metrics": {
+            "items": {
+              "not": {
+                "enum": [
+                  "complexity.functions.count",
+                  "complexity.cyclomatic.syntax",
+                  "complexity.function.physical_lines",
+                  "complexity.nesting.syntax",
+                  "security.code.candidates",
+                  "infrastructure.documents.count",
+                  "infrastructure.resources.count",
+                  "infrastructure.commands.count",
+                  "infrastructure.dependencies.count"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "metric_profile": {
+            "enum": [
+              "sql-static-v1",
+              "infrastructure-static-v1"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "metrics": {
+            "items": {
+              "if": {
+                "properties": {
+                  "id": {
+                    "enum": [
+                      "complexity.functions.count",
+                      "complexity.cyclomatic.syntax",
+                      "complexity.function.physical_lines",
+                      "complexity.nesting.syntax"
+                    ]
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "status": {
+                    "const": "not_applicable"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "detection": {
+            "const": "filename_extension"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "extensions": {
+            "minItems": 1
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "detection": {
+            "const": "path_context"
+          }
+        }
+      },
+      "then": {
+        "anyOf": [
+          {
+            "required": [
+              "filenames"
+            ],
+            "properties": {
+              "filenames": {
+                "minItems": 1
+              }
+            }
+          },
+          {
+            "required": [
+              "path_patterns"
+            ],
+            "properties": {
+              "path_patterns": {
+                "minItems": 1
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "metric_profile": {
+            "const": "sql-static-v1"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "dialects"
+        ]
+      },
+      "else": {
+        "not": {
+          "required": [
+            "dialects"
+          ]
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "parser": {
+            "properties": {
+              "distribution": {
+                "pattern": "^tree-sitter-"
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "resource_limits": {
+            "properties": {
+              "parser_timeout_seconds": {
+                "const": 2
+              }
+            }
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "resource_limits": {
+            "properties": {
+              "parser_timeout_seconds": {
+                "const": null
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "documentedString": {
+      "type": "string",
+      "pattern": "\\S",
+      "minLength": 1
+    }
+  }
+}

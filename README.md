@@ -14,17 +14,16 @@ python -m pip install .
 
 For development, install `python -m pip install -e ".[dev]"`.
 
-Parser-backed language packs cover **Python, JavaScript, Java, C#, TypeScript and PHP**, including JSX/TSX. They share callable syntax metrics and explicit per-language coverage; security rules remain narrow, language-specific review candidates. C/C++, Go, Ruby and SQL have inventory detection but no equivalent language pack yet. See the [language contract](docs/LANGUAGE_BUNDLE_SPEC.md), [metric definitions](docs/METRIC_STANDARDS.md#language-pack-syntax-profile-v1), and [contributor checklist](CONTRIBUTING.md).
-
-Contributors can run the offline gate before submitting changes:
+Parser-backed callable packs cover Python, JavaScript, Java, C#, TypeScript, PHP, Go, Ruby, C++, C, Kotlin, Bash/POSIX shell, PowerShell, Rust and Scala. The SQL family adds thirteen explicitly selected static dialects, and seven infrastructure packs cover Terraform/HCL, Kubernetes, Helm, Dockerfile, CloudFormation, Bicep and CI. Metrics declare supported, unsupported and not-applicable capabilities; unavailable evidence is never a clean zero. See the [coverage roadmap](docs/ENTERPRISE_PACK_ROADMAP.md), [capability profiles](docs/CAPABILITY_PROFILES.md) and [contributor checklist](CONTRIBUTING.md).
 
 ```shell
-codescan languages list
-codescan languages validate
-codescan languages validate typescript --format json
+codescan packs list
+codescan packs validate
+codescan packs validate sql --format json
+codescan scan PATH --minimal --sql-dialect postgres --sql-dialect-for 'legacy/**=tsql'
 ```
 
-The [project review and discussion backlog](docs/PROJECT_REVIEW_2026-11-29.md) records remaining updates, including public contribution licensing, platform/release gates, resource budgets and further language-specific coverage.
+`languages list|validate` remains supported. SQL is never assigned a dialect from `.sql` alone. HANA/Sybase and full procedural-body analysis remain explicit gaps; Helm/templates and project commands never execute. Hidden workflow files require `--include-hidden`. The [review backlog](docs/PROJECT_REVIEW_2026-11-29.md) retains licensing, platform/release and resource-isolation decisions.
 
 ## Usage
 

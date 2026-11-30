@@ -1,0 +1,9 @@
+# Rust language pack
+
+Uses the pinned MIT `tree-sitter-rust` 0.24.2 grammar for `.rs`. Cargo, rustc, build.rs, procedural macros, tests and target code never execute. Syntax acceptance does not certify a Rust edition, feature gates, type/borrow checking, safety or ABI compatibility.
+
+`complexity.py` measures function/impl-method definitions and closures independently. Baseline 1 adds if/if-let, for/while/loop, nondefault match arms and short-circuit AND/OR. Pattern alternatives do not add decisions. Unguarded wildcard match arms add none; guarded wildcard arms add one, while guard expressions are excluded. Nested callable/type/module bodies do not inflate parents. Else-if retains initial nesting. Match expressions contribute one control nesting level. Macro token trees, implicit error propagation (`?`), async scheduling, generator/compiler flow and pattern combinators are outside the syntax profile. Physical length is the inclusive callable node span.
+
+`security.py` intentionally emits **low-severity review boundaries**, not vulnerabilities: `SEC-RUST-UNSAFE-001` for explicit unsafe blocks/unsafe functions, and `SEC-RUST-FFI-001` for foreign external declaration blocks. Unsafe code is often correct and necessary; it creates/discharges proof obligations. FFI declarations do not establish invocation. Safety invariants/comments, expanded macros, transitive dependencies, linked library behavior and exploitability are not assessed. Some newer unsafe syntactic positions (attributes, traits/impls/statics) are outside the current rule. Output contains only rule IDs and line locations.
+
+Fixtures are authored for CodeScan. References: [grammar/license](https://github.com/tree-sitter/tree-sitter-rust), [unsafe keyword](https://doc.rust-lang.org/reference/unsafe-keyword.html), [external blocks](https://doc.rust-lang.org/reference/items/external-blocks.html).

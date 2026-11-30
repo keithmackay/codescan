@@ -1,0 +1,97 @@
+{
+  "bundle_version": "2.0",
+  "id": "ci",
+  "name": "CI configuration",
+  "extensions": [
+    ".yaml",
+    ".yml"
+  ],
+  "detection": "path_context",
+  "ambiguity": "Known filenames/paths or recognized root schema select this pack. Generic YAML/JSON is not silently classified; templates and unknown context remain partial.",
+  "runtime_scope": "Static authored configuration only; no deployment, schema conformance, runtime effectiveness or compiler certification.",
+  "parser": {
+    "name": "PyYAML inert node composer",
+    "distribution": "PyYAML",
+    "version": "6.0.4",
+    "license": "MIT"
+  },
+  "metric_profile": "infrastructure-static-v1",
+  "metrics": [
+    {
+      "id": "complexity.functions.count",
+      "status": "not_applicable",
+      "reason": "Declarative infrastructure uses resource/configuration metrics, not callable complexity."
+    },
+    {
+      "id": "complexity.cyclomatic.syntax",
+      "status": "not_applicable",
+      "reason": "Declarative infrastructure uses resource/configuration metrics, not callable complexity."
+    },
+    {
+      "id": "complexity.function.physical_lines",
+      "status": "not_applicable",
+      "reason": "Declarative infrastructure uses resource/configuration metrics, not callable complexity."
+    },
+    {
+      "id": "complexity.nesting.syntax",
+      "status": "not_applicable",
+      "reason": "Declarative infrastructure uses resource/configuration metrics, not callable complexity."
+    },
+    {
+      "id": "security.code.candidates",
+      "status": "supported",
+      "implementation": "codescan.languages.ci.security"
+    },
+    {
+      "id": "infrastructure.documents.count",
+      "status": "supported",
+      "implementation": "codescan.languages.ci.metrics"
+    },
+    {
+      "id": "infrastructure.resources.count",
+      "status": "not_applicable",
+      "reason": "This metadata/automation profile does not measure deployed infrastructure resources."
+    },
+    {
+      "id": "infrastructure.commands.count",
+      "status": "supported",
+      "implementation": "codescan.languages.ci.metrics"
+    },
+    {
+      "id": "infrastructure.dependencies.count",
+      "status": "supported",
+      "implementation": "codescan.languages.ci.metrics"
+    }
+  ],
+  "unsupported_metrics": [
+    "security.taint_flow",
+    "coverage.runtime",
+    "observability.runtime"
+  ],
+  "resource_limits": {
+    "max_file_bytes": 2097152,
+    "parser_timeout_seconds": null
+  },
+  "privacy": {
+    "reads_source": true,
+    "emits_source": false,
+    "executes_target": false,
+    "network": false
+  },
+  "fixtures": "tests/fixtures/languages/ci/conformance.json",
+  "references": [
+    "https://docs.github.com/en/actions/reference/workflow-syntax-for-github-actions"
+  ],
+  "provenance": "CodeScan-authored rules and synthetic fixtures; parser dependencies are separately attributed.",
+  "filenames": [
+    ".gitlab-ci.yml",
+    ".gitlab-ci.yaml",
+    "azure-pipelines.yml",
+    "azure-pipelines.yaml",
+    "Jenkinsfile"
+  ],
+  "path_patterns": [
+    "**/.github/workflows/*.yaml",
+    "**/.github/workflows/*.yml"
+  ]
+}

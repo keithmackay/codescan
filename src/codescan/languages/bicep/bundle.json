@@ -1,0 +1,88 @@
+{
+  "bundle_version": "2.0",
+  "id": "bicep",
+  "name": "Bicep",
+  "extensions": [
+    ".bicep"
+  ],
+  "detection": "path_context",
+  "ambiguity": "Known filenames/paths or recognized root schema select this pack. Generic YAML/JSON is not silently classified; templates and unknown context remain partial.",
+  "runtime_scope": "Static authored configuration only; no deployment, schema conformance, runtime effectiveness or compiler certification.",
+  "parser": {
+    "name": "Tree-sitter Bicep",
+    "distribution": "tree-sitter-bicep",
+    "version": "1.1.0",
+    "license": "MIT"
+  },
+  "metric_profile": "infrastructure-static-v1",
+  "metrics": [
+    {
+      "id": "complexity.functions.count",
+      "status": "not_applicable",
+      "reason": "Declarative infrastructure uses resource/configuration metrics, not callable complexity."
+    },
+    {
+      "id": "complexity.cyclomatic.syntax",
+      "status": "not_applicable",
+      "reason": "Declarative infrastructure uses resource/configuration metrics, not callable complexity."
+    },
+    {
+      "id": "complexity.function.physical_lines",
+      "status": "not_applicable",
+      "reason": "Declarative infrastructure uses resource/configuration metrics, not callable complexity."
+    },
+    {
+      "id": "complexity.nesting.syntax",
+      "status": "not_applicable",
+      "reason": "Declarative infrastructure uses resource/configuration metrics, not callable complexity."
+    },
+    {
+      "id": "security.code.candidates",
+      "status": "supported",
+      "implementation": "codescan.languages.bicep.security"
+    },
+    {
+      "id": "infrastructure.documents.count",
+      "status": "supported",
+      "implementation": "codescan.languages.bicep.metrics"
+    },
+    {
+      "id": "infrastructure.resources.count",
+      "status": "supported",
+      "implementation": "codescan.languages.bicep.metrics"
+    },
+    {
+      "id": "infrastructure.commands.count",
+      "status": "not_applicable",
+      "reason": "This declarative profile does not measure executable shell commands."
+    },
+    {
+      "id": "infrastructure.dependencies.count",
+      "status": "supported",
+      "implementation": "codescan.languages.bicep.metrics"
+    }
+  ],
+  "unsupported_metrics": [
+    "security.taint_flow",
+    "coverage.runtime",
+    "observability.runtime"
+  ],
+  "resource_limits": {
+    "max_file_bytes": 2097152,
+    "parser_timeout_seconds": 2
+  },
+  "privacy": {
+    "reads_source": true,
+    "emits_source": false,
+    "executes_target": false,
+    "network": false
+  },
+  "fixtures": "tests/fixtures/languages/bicep/conformance.json",
+  "references": [
+    "https://learn.microsoft.com/en-us/azure/azure-resource-manager/bicep/overview"
+  ],
+  "provenance": "CodeScan-authored rules and synthetic fixtures; parser dependencies are separately attributed.",
+  "path_patterns": [
+    "**/*.bicep"
+  ]
+}

@@ -18,7 +18,8 @@ from codescan.analyzers.dependencies import Dependency
 from codescan.analyzers.inventory import FileInventory
 from codescan.analyzers.osv_scanner import PackageLicense, Vulnerability
 from codescan.analyzers.package_licenses import DeclaredPackageLicense
-from codescan.languages.registry import METRIC_IDS, PACK_IDS, manifest
+from codescan.languages.profiles import PROFILE_METRICS
+from codescan.languages.registry import PACK_IDS, manifest
 from codescan.languages.runner import LIMITATIONS, SourceAnalysis, summaries
 from codescan.models import AnalyzerStatus, Finding, MetricAssessment, ScanScope
 
@@ -65,9 +66,12 @@ def render_results(
         "metric_assessment_contract_version": "1.0",
         "metric_assessments": [asdict(item) for item in metric_assessments],
         "language_analysis": {
-            "contract_version": "1.0",
-            "metric_profile": "syntax-decisions-v1",
-            "metric_ids": list(METRIC_IDS),
+            "contract_version": "2.0",
+            "metric_profile": "per-pack-capabilities-v2",
+            "metric_profiles": PROFILE_METRICS,
+            "metric_ids": sorted(
+                {metric for metrics in PROFILE_METRICS.values() for metric in metrics}
+            ),
             "limitations": LIMITATIONS,
             "packs": [manifest(key) for key in PACK_IDS],
             "summary": summaries(language_analysis),

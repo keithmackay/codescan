@@ -18,6 +18,18 @@ GRAMMARS = {
     "java": ("tree_sitter_java", "language"),
     "csharp": ("tree_sitter_c_sharp", "language"),
     "php": ("tree_sitter_php", "language_php"),
+    "go": ("tree_sitter_go", "language"),
+    "ruby": ("tree_sitter_ruby", "language"),
+    "cpp": ("tree_sitter_cpp", "language"),
+    "c": ("tree_sitter_c", "language"),
+    "kotlin": ("tree_sitter_kotlin", "language"),
+    "bash": ("tree_sitter_bash", "language"),
+    "powershell": ("tree_sitter_powershell", "language"),
+    "rust": ("tree_sitter_rust", "language"),
+    "scala": ("tree_sitter_scala", "language"),
+    "terraform": ("tree_sitter_hcl", "language"),
+    "dockerfile": ("tree_sitter_dockerfile", "language"),
+    "bicep": ("tree_sitter_bicep", "language"),
 }
 
 
@@ -82,6 +94,13 @@ def measure(
         "annotation_type_declaration",
         "struct_declaration",
         "class_body",
+        "class_specifier",
+        "struct_specifier",
+        "union_specifier",
+        "impl_item",
+        "trait_item",
+        "struct_item",
+        "enum_item",
     }
     for function in walk(root):
         if function.type not in function_types:

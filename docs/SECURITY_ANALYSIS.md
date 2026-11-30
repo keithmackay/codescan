@@ -31,3 +31,7 @@ This comparison is a starting point, not an endorsement or final compatibility c
 - Preserve scanner name/version, rule ID/title/source, severity as supplied, relative evidence locations, and result status. Do not claim comprehensive language coverage when parser/framework support is narrower.
 - Map findings to the shared metric standards without replacing upstream semantics. Document rule licenses and update provenance.
 - Add synthetic positive, negative, unknown, parse-failure, and partial-coverage fixtures. Do not use private customer code or credentials in test fixtures.
+
+## Capability-profile expansion (2026-11-30)
+
+Current static coverage extends to the nine additional imperative languages, thirteen selected SQL dialects and seven infrastructure packs listed in [ENTERPRISE_PACK_ROADMAP.md](ENTERPRISE_PACK_ROADMAP.md). Rules remain narrow, attributed candidates with pack-specific references and false-positive/unknown limits. Counts across different rule sets are not comparable risk scores. Missing SQL dialects, procedural bodies, Helm/Jenkins templates, dynamic binding/configuration and unsupported providers retain explicit unknown/unsupported states. Rust unsafe/FFI and process APIs are context for review, not confirmed flaws. Terraform/Bicep public-CIDR rules inspect recognized direct literal forms; computed expressions are not evaluated. YAML/JSON composition never invokes constructors and CloudFormation intrinsic tags remain inert.

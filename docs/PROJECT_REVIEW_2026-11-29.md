@@ -35,3 +35,7 @@ These are discussion items, not completed plan tasks. Wider language/framework, 
 ## Verification evidence
 
 On 2026-11-29, the local macOS/Python 3.15 checks passed: **366 pytest tests**, Ruff lint, Ruff format (157 files), strict mypy (71 source files), and all six packs / **30 conformance fixtures**. The wheel builds with all six manifests. A clean virtual environment installed the wheel and ran the installed CLI, explicit-checkout conformance gate and an offline six-language scan from outside the repository. `git diff --check` passed. Linux/Windows CI and release/accessibility acceptance remain open. Codex account usage remained above the requested pause threshold throughout (last check: 97% remaining).
+
+## Roadmap follow-through — 2026-11-30
+
+The capability-profile/failure-state proposal is now partly delivered through contract 2.0: declarations distinguish supported/unsupported/N/A and runtime metrics distinguish unavailable/partial/completed values. SQL/infrastructure metrics have separate profiles and denominator/aggregation rules. All ten recommended language families and seven static infrastructure packs are registered; thirteen SQL dialects are tested. Full metric-family crash isolation, worker resource limits and broader semantic analysis remain open. HANA/Sybase and full SQL procedural-body analysis are explicit gaps. See [current coverage](ENTERPRISE_PACK_ROADMAP.md) and the phase ledger for verification evidence and remaining work.

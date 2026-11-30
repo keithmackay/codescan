@@ -8,7 +8,7 @@ from fnmatch import fnmatchcase
 from functools import cache
 from pathlib import Path
 
-from codescan.languages.registry import PACK_IDS, manifest
+from codescan.languages.registry import PACK_IDS, language_for_suffix, manifest
 
 IGNORED_DIRECTORIES = {
     ".git",
@@ -57,6 +57,7 @@ LANGUAGE_EXTENSIONS.update(
     {
         extension: manifest(key)["name"]
         for key in PACK_IDS
+        if manifest(key)["detection"] == "filename_extension"
         for extension in manifest(key)["extensions"]
     }
 )
@@ -102,6 +103,9 @@ def is_excluded_path(relative_path: str, patterns: tuple[str, ...]) -> bool:
 
 
 def detect_language(filename: str | Path) -> str:
+    selected = language_for_suffix(Path(filename).suffix)
+    if selected is not None:
+        return str(manifest(selected)["name"])
     return LANGUAGE_EXTENSIONS.get(Path(filename).suffix.lower(), "unknown")
 
 

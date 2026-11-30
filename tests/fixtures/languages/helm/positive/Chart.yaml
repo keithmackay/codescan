@@ -1,0 +1,7 @@
+apiVersion: v2
+name: sample
+version: 1.0.0
+dependencies:
+  - name: helper
+    version: 1.0.0
+    repository: http://example.invalid/charts

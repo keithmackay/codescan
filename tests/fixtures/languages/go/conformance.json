@@ -1,0 +1,74 @@
+{
+  "cases": [
+    {
+      "name": "shared decision profile",
+      "kind": "portable",
+      "path": "portable.go",
+      "status": "completed",
+      "functions": [
+        {
+          "line": 2,
+          "end_line": 11,
+          "cyclomatic": 5,
+          "nesting": 3
+        }
+      ],
+      "security": []
+    },
+    {
+      "name": "narrow syntax review candidates",
+      "kind": "positive",
+      "path": "positive.go",
+      "status": "completed",
+      "functions": [
+        {
+          "line": 3,
+          "end_line": 6,
+          "cyclomatic": 1,
+          "nesting": 0
+        }
+      ],
+      "security": [
+        {
+          "rule_id": "SEC-GO-HASH-WEAK-001",
+          "line": 4
+        },
+        {
+          "rule_id": "SEC-GO-SHELL-001",
+          "line": 5
+        }
+      ]
+    },
+    {
+      "name": "literals comments and nonmatches",
+      "kind": "negative",
+      "path": "negative.go",
+      "status": "completed",
+      "functions": [
+        {
+          "line": 3,
+          "end_line": 8,
+          "cyclomatic": 1,
+          "nesting": 0
+        }
+      ],
+      "security": []
+    },
+    {
+      "name": "declaration without executable callable",
+      "kind": "ambiguity",
+      "path": "ambiguity.go",
+      "status": "completed",
+      "functions": [],
+      "security": []
+    },
+    {
+      "name": "malformed syntax unavailable",
+      "kind": "malformed",
+      "path": "malformed.go",
+      "status": "partial",
+      "functions": [],
+      "security": []
+    }
+  ]
+}

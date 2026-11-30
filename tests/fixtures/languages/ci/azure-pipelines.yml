@@ -1,0 +1,3 @@
+steps:
+  - template: helper.yml
+  - bash: echo SYNTHETIC_LITERAL_MUST_STAY_PRIVATE

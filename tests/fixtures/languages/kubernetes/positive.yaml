@@ -1,0 +1,8 @@
+apiVersion: v1
+kind: Pod
+spec:
+  containers:
+    - name: sample
+      image: sample:1
+      securityContext:
+        privileged: true

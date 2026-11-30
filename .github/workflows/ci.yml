@@ -22,4 +22,4 @@ jobs:
       - run: ruff format --check .
       - run: mypy src
       - run: pytest
-      - run: codescan languages validate --format json
+      - run: codescan packs validate --format json

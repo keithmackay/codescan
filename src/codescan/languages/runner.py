@@ -8,19 +8,34 @@ import stat
 import sys
 from collections import defaultdict
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from importlib import import_module, metadata
 from pathlib import Path
-from typing import cast
+from typing import TypedDict, cast
 
 from codescan.analyzers.inventory import FileInventory
-from codescan.languages.base import FunctionMetric, SecurityRule, SecuritySignal
-from codescan.languages.registry import PACK_IDS, language_for_suffix, manifest
+from codescan.discovery import is_excluded_path
+from codescan.languages.base import FunctionMetric, MetricValue, SecurityRule, SecuritySignal
+from codescan.languages.profiles import (
+    MetricSummary,
+    normalize_metrics,
+    summarize_metrics,
+    supported,
+    unavailable_metrics,
+)
+from codescan.languages.registry import (
+    INFRASTRUCTURE_PACK_IDS,
+    PACK_IDS,
+    language_for_suffix,
+    manifest,
+)
 from codescan.languages.treesitter import parse_source
 from codescan.models import AnalyzerState, AnalyzerStatus, Evidence, Finding
 
 MAX_SOURCE_BYTES = 2 * 1024 * 1024
 LIMITATIONS = (
+    "Capability profiles declare metric applicability independently. SQL and infrastructure "
+    "use statement/schema/resource metrics; callable metrics can be not applicable. "
     "Syntax-decision profile v1 counts branches, loops, handlers, conditional expressions, "
     "nondefault cases and short-circuit AND/OR; it is not a control-flow-graph metric. "
     "Nested callables are measured separately; comprehensions, guards, pattern alternatives, "
@@ -39,6 +54,25 @@ class SourceAnalysis:
     functions: list[FunctionMetric] | None
     security: list[SecuritySignal] | None
     reason: str | None = None
+    metrics: list[MetricValue] = field(default_factory=list)
+    metric_profile: str = "syntax-decisions-v1"
+    dialect: str | None = None
+    parsed: bool = False
+
+
+class PackSummary(TypedDict):
+    language: str
+    name: str
+    status: AnalyzerState
+    files_total: int
+    files_analyzed: int
+    files_completed: int
+    metric_profile: str
+    capabilities: dict[str, str]
+    metrics: list[MetricSummary]
+    functions: int | None
+    hotspots: int | None
+    security_candidates: int | None
 
 
 def rules(language_id: str) -> tuple[SecurityRule, ...]:
@@ -47,28 +81,56 @@ def rules(language_id: str) -> tuple[SecurityRule, ...]:
 
 
 def analyze_source(
-    language_id: str, source: bytes, suffix: str = "", path: str = ""
+    language_id: str, source: bytes, suffix: str = "", path: str = "", *, dialect: str | None = None
 ) -> SourceAnalysis:
     config = manifest(language_id)
     parser_name = config["parser"]["name"]
     parser_version = "unavailable"
+    profile = config["metric_profile"]
     try:
         parser_version = (
             sys.version.split()[0]
             if language_id == "python"
             else metadata.version(config["parser"]["distribution"])
         )
+        dialect_info = config.get("dialects", {}).get(dialect)
+        if (
+            profile == "sql-static-v1"
+            and isinstance(dialect_info, dict)
+            and dialect_info.get("status") == "unsupported"
+        ):
+            reason = str(dialect_info["reason"])
+            return SourceAnalysis(
+                path,
+                language_id,
+                "partial",
+                parser_name,
+                parser_version,
+                None,
+                None,
+                reason,
+                unavailable_metrics(config, "unsupported", reason),
+                profile,
+                dialect,
+            )
         try:
             if len(source) > MAX_SOURCE_BYTES:
                 raise ValueError("source exceeds file-size limit")
             source.decode("utf-8-sig")  # Never silently replace invalid bytes in syntax metrics.
             if b"\x00" in source:
                 raise ValueError("binary source is unsupported")
-            tree = (
-                ast.parse(source.decode("utf-8-sig"))
-                if language_id == "python"
-                else parse_source(language_id, source, suffix)
-            )
+            if profile == "sql-static-v1":
+                parser_module = import_module(f"codescan.languages.{language_id}.parser")
+                tree = parser_module.parse(source, dialect=dialect)
+            elif profile == "infrastructure-static-v1":
+                parser_module = import_module(f"codescan.languages.{language_id}.parser")
+                tree = parser_module.parse(source, suffix=suffix, path=path)
+            else:
+                tree = (
+                    ast.parse(source.decode("utf-8-sig"))
+                    if language_id == "python"
+                    else parse_source(language_id, source, suffix)
+                )
         except (SyntaxError, ValueError, UnicodeError, RecursionError):
             return SourceAnalysis(
                 path,
@@ -78,20 +140,68 @@ def analyze_source(
                 parser_version,
                 None,
                 None,
-                "Source is malformed, unsupported, binary, oversized, or exceeded parser limits.",
+                (
+                    "SQL dialect has not been selected; use --sql-dialect or --sql-dialect-for."
+                    if profile == "sql-static-v1" and dialect is None
+                    else "Source is malformed, unsupported, binary, oversized, or exceeded parser limits."
+                ),
+                unavailable_metrics(
+                    config, "partial", "Source syntax or required dialect/context is unavailable."
+                ),
+                profile,
+                dialect,
             )
-        complexity = import_module(f"codescan.languages.{language_id}.complexity")
-        security = import_module(f"codescan.languages.{language_id}.security")
-        functions = cast(list[FunctionMetric], complexity.measure_functions(tree, source))
-        signals = cast(list[SecuritySignal], security.find_signals(tree, source))
+        functions: list[FunctionMetric] | None = None
+        signals: list[SecuritySignal] | None = None
+        measured: list[MetricValue] = []
+        if profile == "syntax-decisions-v1" and any(
+            supported(config, key)
+            for key in (
+                "complexity.functions.count",
+                "complexity.cyclomatic.syntax",
+                "complexity.function.physical_lines",
+                "complexity.nesting.syntax",
+            )
+        ):
+            complexity = import_module(f"codescan.languages.{language_id}.complexity")
+            functions = cast(list[FunctionMetric], complexity.measure_functions(tree, source))
+        if profile != "syntax-decisions-v1":
+            measurements = import_module(f"codescan.languages.{language_id}.metrics")
+            measured = cast(list[MetricValue], measurements.measure(tree, source))
+        if supported(config, "security.code.candidates"):
+            security = import_module(f"codescan.languages.{language_id}.security")
+            signals = cast(list[SecuritySignal], security.find_signals(tree, source))
+            signals = sorted(signals, key=lambda item: (item.line, item.rule_id))
+        values = normalize_metrics(config, measured, functions, signals)
+        if not all(
+            supported(config, metric_id)
+            for metric_id in (
+                "complexity.functions.count",
+                "complexity.cyclomatic.syntax",
+                "complexity.function.physical_lines",
+                "complexity.nesting.syntax",
+            )
+        ):
+            functions = None  # Legacy callable records cannot encode per-field unavailability.
+        partial = any(value.status in {"partial", "failed"} for value in values)
+        security_value = next(
+            (value for value in values if value.metric_id == "security.code.candidates"), None
+        )
+        if security_value is not None and security_value.value is None:
+            signals = None
         return SourceAnalysis(
             path,
             language_id,
-            "completed",
+            "partial" if partial else "completed",
             parser_name,
             parser_version,
             functions,
-            sorted(signals, key=lambda item: (item.line, item.rule_id)),
+            signals,
+            "One or more declared metrics has incomplete coverage." if partial else None,
+            values,
+            profile,
+            getattr(tree, "dialect", dialect),
+            True,
         )
     except Exception as exc:  # noqa: BLE001 - isolate reviewed pack failures without leaking source
         return SourceAnalysis(
@@ -103,6 +213,11 @@ def analyze_source(
             None,
             None,
             f"Language pack failed ({type(exc).__name__}).",
+            unavailable_metrics(
+                config, "failed", "Language pack implementation or dependency failed."
+            ),
+            profile,
+            dialect,
         )
 
 
@@ -127,16 +242,65 @@ def _read_source(root: Path, relative_path: str) -> bytes:
         return stream.read(MAX_SOURCE_BYTES + 1)
 
 
-def analyze_languages(root: Path, items: Sequence[FileInventory]) -> list[SourceAnalysis]:
+def analyze_languages(
+    root: Path,
+    items: Sequence[FileInventory],
+    *,
+    sql_dialect: str | None = None,
+    sql_dialect_overrides: tuple[tuple[str, str], ...] = (),
+    c_header_language: str | None = None,
+) -> list[SourceAnalysis]:
     results = []
+    chart_roots = [Path(item.path).parent for item in items if Path(item.path).name == "Chart.yaml"]
     for item in items:
-        suffix = Path(item.path).suffix.lower()
+        suffix = Path(item.path).suffix
         language_id = language_for_suffix(suffix)
-        if language_id is None:
+        if suffix.lower() == ".h" and c_header_language in {"c", "cpp"}:
+            language_id = c_header_language
+        helm_context = False
+        for chart_root in chart_roots:
+            try:
+                within_chart = Path(item.path).relative_to(chart_root)
+            except ValueError:
+                continue
+            if (
+                within_chart.name in {"Chart.yaml", "Chart.lock"}
+                or within_chart.name.startswith("values")
+                and within_chart.suffix.lower() in {".yaml", ".yml", ".json"}
+                or within_chart.parts[0] == "templates"
+            ):
+                helm_context = True
+                break
+        artifact_candidate = any(key in PACK_IDS for key in INFRASTRUCTURE_PACK_IDS) and (
+            helm_context
+            or suffix.lower()
+            in {
+                ".yaml",
+                ".yml",
+                ".json",
+                ".tf",
+                ".bicep",
+                ".tpl",
+                ".hcl",
+                ".template",
+                ".dockerfile",
+            }
+            or Path(item.path).name.lower().startswith("dockerfile")
+            or Path(item.path).name.startswith("Jenkinsfile")
+            or Path(item.path).name == "Chart.lock"
+        )
+        if language_id is None and not artifact_candidate:
             continue
+        selected_dialect = sql_dialect
+        if language_id == "sql":
+            for pattern, override in sql_dialect_overrides:
+                if is_excluded_path(item.path, (pattern,)):
+                    selected_dialect = override
         try:
             source = _read_source(root, item.path)
         except OSError:
+            if language_id is None:
+                continue
             config = manifest(language_id)
             results.append(
                 SourceAnalysis(
@@ -148,26 +312,68 @@ def analyze_languages(root: Path, items: Sequence[FileInventory]) -> list[Source
                     None,
                     None,
                     "Source could not be read.",
+                    unavailable_metrics(config, "partial", "Source could not be read."),
+                    config["metric_profile"],
+                    selected_dialect if language_id == "sql" else None,
                 )
             )
             continue
-        results.append(analyze_source(language_id, source, suffix, item.path))
+        if artifact_candidate:
+            detector = import_module("codescan.languages.infrastructure.detection")
+            detected = cast(str | None, detector.detect_pack(item.path, source))
+            if detected in PACK_IDS:
+                language_id = detected
+            if helm_context and "helm" in PACK_IDS:
+                language_id = "helm"
+        if language_id is None:
+            continue
+        results.append(
+            analyze_source(
+                language_id,
+                source,
+                suffix.lower(),
+                item.path,
+                dialect=selected_dialect if language_id == "sql" else None,
+            )
+        )
     return results
 
 
 def analyze_language_bundle(
-    root: Path, items: Sequence[FileInventory]
+    root: Path,
+    items: Sequence[FileInventory],
+    *,
+    sql_dialect: str | None = None,
+    sql_dialect_overrides: tuple[tuple[str, str], ...] = (),
+    c_header_language: str | None = None,
 ) -> tuple[list[SourceAnalysis], list[Finding]]:
-    results = analyze_languages(root, items)
+    results = analyze_languages(
+        root,
+        items,
+        sql_dialect=sql_dialect,
+        sql_dialect_overrides=sql_dialect_overrides,
+        c_header_language=c_header_language,
+    )
     return results, pack_findings(results)
 
 
-def summaries(results: Sequence[SourceAnalysis]) -> list[dict[str, object]]:
-    rows: list[dict[str, object]] = []
+def summaries(results: Sequence[SourceAnalysis]) -> list[PackSummary]:
+    rows: list[PackSummary] = []
     for language_id in PACK_IDS:
         files = [item for item in results if item.language == language_id]
+        config = manifest(language_id)
         complete = [item for item in files if item.status == "completed"]
-        values = [value for item in complete for value in (item.functions or [])]
+        parsed = [item for item in files if item.parsed or item.status == "completed"]
+        function_files = [item for item in files if item.functions is not None]
+        values = [value for item in function_files for value in (item.functions or [])]
+        metric_rows = summarize_metrics(
+            config,
+            [
+                item.metrics or normalize_metrics(config, [], item.functions, item.security)
+                for item in files
+            ],
+        )
+        counts = {metric["metric_id"]: metric["value"] for metric in metric_rows}
         status: AnalyzerState = (
             "skipped"
             if not files
@@ -183,16 +389,18 @@ def summaries(results: Sequence[SourceAnalysis]) -> list[dict[str, object]]:
                 "name": manifest(language_id)["name"],
                 "status": status,
                 "files_total": len(files),
-                "files_analyzed": len(complete),
-                "functions": len(values) if complete else None,
+                "files_analyzed": len(parsed),
+                "files_completed": len(complete),
+                "metric_profile": config["metric_profile"],
+                "capabilities": {item["id"]: item["status"] for item in config["metrics"]},
+                "metrics": metric_rows,
+                "functions": counts.get("complexity.functions.count"),
                 "hotspots": sum(
                     v.cyclomatic > 10 or v.physical_lines > 50 or v.nesting > 4 for v in values
                 )
-                if complete
+                if function_files
                 else None,
-                "security_candidates": sum(len(item.security or []) for item in complete)
-                if complete
-                else None,
+                "security_candidates": counts.get("security.code.candidates"),
             }
         )
     return rows
@@ -202,9 +410,9 @@ def analyzer_statuses(results: Sequence[SourceAnalysis]) -> list[AnalyzerStatus]
     return [
         AnalyzerStatus(
             f"language.{row['language']}",
-            cast(AnalyzerState, row["status"]),
+            row["status"],
             f"Parsed {row['files_analyzed']}/{row['files_total']} file(s); "
-            "shared syntax profile v1; selected security rules only.",
+            f"{row['metric_profile']}; per-metric applicability and coverage are reported separately.",
         )
         for row in summaries(results)
     ]
@@ -221,7 +429,7 @@ def pack_findings(results: Sequence[SourceAnalysis]) -> list[Finding]:
                     f"LANG-{language_id.upper()}-INCOMPLETE-001",
                     "code_quality",
                     f"{manifest(language_id)['name']} pack coverage is incomplete",
-                    f"{len(skipped)}/{len(files)} source file(s) could not be measured.",
+                    f"Some source metrics were unavailable for {len(skipped)}/{len(files)} file(s).",
                     evidence=[
                         Evidence("unparsed_source_file", item.path, item.reason) for item in skipped
                     ],
@@ -229,7 +437,9 @@ def pack_findings(results: Sequence[SourceAnalysis]) -> list[Finding]:
                 )
             )
         # Preserve legacy Python finding IDs; structured shared metrics still include Python.
-        if language_id == "python" or not any(item.status == "completed" for item in files):
+        if language_id == "python" or not any(
+            item.functions is not None or item.security is not None for item in files
+        ):
             continue
         hotspots = [
             Evidence(

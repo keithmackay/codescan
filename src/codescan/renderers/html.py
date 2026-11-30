@@ -18,6 +18,7 @@ from codescan.analyzers.dependencies import Dependency
 from codescan.analyzers.inventory import FileInventory
 from codescan.analyzers.osv_scanner import PackageLicense, Vulnerability
 from codescan.analyzers.package_licenses import DeclaredPackageLicense
+from codescan.languages.profiles import summary_value
 from codescan.languages.runner import LIMITATIONS, SourceAnalysis, summaries
 from codescan.models import AnalyzerStatus, Finding, MetricAssessment, MetricCoverage, ScanScope
 
@@ -689,9 +690,9 @@ def render_html_report(
                 row["name"],
                 row["status"],
                 f"{row['files_analyzed']}/{row['files_total']}",
-                row["functions"],
-                row["hotspots"],
-                row["security_candidates"],
+                summary_value(row, "functions"),
+                summary_value(row, "hotspots"),
+                summary_value(row, "security_candidates"),
             ]
             out.append(
                 "<tr>"
@@ -707,6 +708,33 @@ def render_html_report(
                 '<p class="muted">Counts use in-scope source files; unavailable values are unknown. Per-file values and parser provenance are in <a href="results.json">results.json</a>.</p></div>',
             ]
         )
+        out.extend(
+            [
+                '<div class="panel"><h3>Capability profile measurements</h3>',
+                "<p>Counts sum measured values; callable metrics use maxima. Partial values cover measured subsets only.</p>",
+                '<div class="table-wrap" role="group" aria-label="Capability profile metrics table" tabindex="0"><table>',
+                '<thead><tr><th scope="col">Pack</th><th scope="col">Profile</th><th scope="col">Metric</th>',
+                '<th scope="col">State</th><th scope="col">Value</th><th scope="col">Aggregation</th>',
+                '<th scope="col">Measured/applicable files</th></tr></thead><tbody>',
+            ]
+        )
+        for row in summaries(language_analysis):
+            if not row["files_total"]:
+                continue
+            for metric in row["metrics"]:
+                cells = [
+                    row["name"],
+                    row["metric_profile"],
+                    metric["metric_id"],
+                    metric["status"],
+                    metric["value"] if metric["value"] is not None else "unavailable",
+                    metric["aggregation"],
+                    f"{metric['files_measured']}/{metric['files_applicable']}",
+                ]
+                out.append(
+                    "<tr>" + "".join(f"<td>{_e(str(cell))}</td>" for cell in cells) + "</tr>"
+                )
+        out.extend(["</tbody></table></div></div>"])
     ecosystems = Counter(dependency.ecosystem for dependency in dependencies)
     out.extend(['<div class="panel"><h3>Dependency inventory</h3>'])
     if ecosystems:

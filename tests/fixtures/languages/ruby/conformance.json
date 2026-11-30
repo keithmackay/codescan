@@ -1,0 +1,70 @@
+{
+  "cases": [
+    {
+      "name": "portable",
+      "kind": "portable",
+      "path": "portable.rb",
+      "status": "completed",
+      "functions": [
+        {
+          "line": 1,
+          "end_line": 10,
+          "cyclomatic": 5,
+          "nesting": 3
+        }
+      ],
+      "security": []
+    },
+    {
+      "name": "positive",
+      "kind": "positive",
+      "path": "positive.rb",
+      "status": "completed",
+      "functions": [
+        {
+          "line": 1,
+          "end_line": 3,
+          "cyclomatic": 1,
+          "nesting": 0
+        }
+      ],
+      "security": [
+        {
+          "rule_id": "SEC-RUBY-EVAL-001",
+          "line": 2
+        }
+      ]
+    },
+    {
+      "name": "negative",
+      "kind": "negative",
+      "path": "negative.rb",
+      "status": "completed",
+      "functions": [
+        {
+          "line": 1,
+          "end_line": 6,
+          "cyclomatic": 1,
+          "nesting": 0
+        }
+      ],
+      "security": []
+    },
+    {
+      "name": "ambiguity",
+      "kind": "ambiguity",
+      "path": "ambiguity.rb",
+      "status": "completed",
+      "functions": [],
+      "security": []
+    },
+    {
+      "name": "malformed",
+      "kind": "malformed",
+      "path": "malformed.rb",
+      "status": "partial",
+      "functions": [],
+      "security": []
+    }
+  ]
+}

@@ -1,0 +1,12 @@
+# Bash / POSIX shell pack
+
+`.sh` and `.bash` select the pinned MIT `tree-sitter-bash` 0.25.1 grammar. This is a Bash grammar that accepts the authored POSIX-compatible examples; it does not certify portability to every POSIX shell or parse zsh/fish as equivalent dialects. Named function bodies alone receive callable metrics; top-level script control flow is excluded. Syntax decisions include if/elif, loops (including until/C-style for), arithmetic ternaries, nondefault case arms and &&/|| lists/test operators. Case alternatives grouped into one arm count once, wildcard defaults count zero. Here-documents, expansions and sourced files are parsed as supported syntax, never expanded or executed; dynamic function/command definitions remain unresolved.
+
+`SEC-BASH-EVAL-001` reports a direct command named eval. Quoted/string/comment examples, dynamic command names and wrappers do not match. Functions/aliases may shadow the builtin; expansion behavior, argument trust and command injection are not established. Root/user/effective environment is never inferred.
+
+References: [Bash grammar/license](https://github.com/tree-sitter/tree-sitter-bash), [Bash control constructs](https://www.gnu.org/software/bash/manual/html_node/Conditional-Constructs.html), [Bourne shell builtins and eval](https://www.gnu.org/software/bash/manual/html_node/Bourne-Shell-Builtins.html).
+
+
+All fixtures are authored synthetically for CodeScan and are parsed, never run. Shared baseline: 1 plus supported if/loop/handler/conditional/case and logical AND/OR syntax, inclusive callable span, maximum control nesting. The portable fixture independently asserts complexity **5**, nesting **3**. Nested callable/type scopes do not inflate enclosing callables; guard expressions and implicit iteration are excluded. Comments/literals cannot themselves trigger a security rule. Security candidate counts describe selected syntax only, without taint, exploitability, runtime behavior or comparative risk claims. Output contains numeric spans/counts and rule IDs/lines, never source/identifier/argument text.
+
+UTF-8 inputs are capped at 2 MiB and parsed with the shared cooperative two-second Tree-sitter deadline. Error-recovered, unsupported or malformed syntax is unavailable, not zero. Grammar acceptance does not certify an interpreter/compiler version. No project code, build, dependency manager, interpreter or configuration is executed. See the [pack contract](../../../../docs/LANGUAGE_BUNDLE_SPEC.md) and [metric standards](../../../../docs/METRIC_STANDARDS.md).

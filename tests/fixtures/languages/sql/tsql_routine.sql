@@ -1,0 +1,4 @@
+CREATE PROCEDURE get_record AS
+BEGIN
+    SELECT 1;
+END;

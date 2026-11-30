@@ -1,0 +1,67 @@
+{
+  "bundle_version": "2.0",
+  "id": "kotlin",
+  "name": "Kotlin",
+  "extensions": [
+    ".kt",
+    ".kts"
+  ],
+  "detection": "filename_extension",
+  "ambiguity": "Extensions select the pinned grammar, not a runtime certification. Script/declaration/data-file contexts and dialect limits are documented in README.md.",
+  "runtime_scope": "Syntax accepted by the pinned grammar and authored fixtures; unsupported/error-recovered syntax is unavailable. No interpreter, compiler or target code is executed.",
+  "parser": {
+    "name": "Tree-sitter Kotlin",
+    "distribution": "tree-sitter-kotlin",
+    "version": "1.1.0",
+    "license": "MIT"
+  },
+  "metric_profile": "syntax-decisions-v1",
+  "metrics": [
+    {
+      "id": "complexity.functions.count",
+      "status": "supported",
+      "implementation": "codescan.languages.kotlin.complexity"
+    },
+    {
+      "id": "complexity.cyclomatic.syntax",
+      "status": "supported",
+      "implementation": "codescan.languages.kotlin.complexity"
+    },
+    {
+      "id": "complexity.function.physical_lines",
+      "status": "supported",
+      "implementation": "codescan.languages.kotlin.complexity"
+    },
+    {
+      "id": "complexity.nesting.syntax",
+      "status": "supported",
+      "implementation": "codescan.languages.kotlin.complexity"
+    },
+    {
+      "id": "security.code.candidates",
+      "status": "supported",
+      "implementation": "codescan.languages.kotlin.security"
+    }
+  ],
+  "unsupported_metrics": [
+    "security.taint_flow",
+    "complexity.control_flow_graph",
+    "coverage.runtime",
+    "observability.runtime"
+  ],
+  "resource_limits": {
+    "max_file_bytes": 2097152,
+    "parser_timeout_seconds": 2
+  },
+  "privacy": {
+    "reads_source": true,
+    "emits_source": false,
+    "executes_target": false,
+    "network": false
+  },
+  "fixtures": "tests/fixtures/languages/kotlin/conformance.json",
+  "references": [
+    "https://github.com/tree-sitter-grammars/tree-sitter-kotlin"
+  ],
+  "provenance": "CodeScan-authored implementation and synthetic fixtures; pinned upstream MIT grammar separately attributed."
+}

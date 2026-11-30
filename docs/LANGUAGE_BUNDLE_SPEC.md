@@ -1,52 +1,54 @@
-# Language pack contract
+# Language and infrastructure pack contract
 
-**Contract:** `1.0` · **Metric profile:** `syntax-decisions-v1`
+**Current contract:** `2.0` · **Legacy contract:** `1.0` remains accepted.
 
-Python, JavaScript, Java, C#, TypeScript and PHP now have reviewed offline packs. C/C++, Go, Ruby and SQL remain inventory-only for these metrics. Other analyzers have their own coverage: six-language complexity/security does not imply six-language observability, data modelling or framework analysis.
+The [capability-profile specification](CAPABILITY_PROFILES.md) defines current declaration, output, aggregation and validation behavior. [Enterprise pack coverage](ENTERPRISE_PACK_ROADMAP.md) lists the 16 language families, seven infrastructure packs and explicit gaps. A pack does not imply that every CodeScan analyzer supports its language or framework.
 
-## Layout and registration
+## Layout
 
 ```text
 src/codescan/languages/<id>/
     __init__.py
-    bundle.json       # detection, parser pin/license, metrics, limits, privacy
-    complexity.py    # measure_functions(root, source) -> list[FunctionMetric]
-    security.py      # RULES and find_signals(root, source) -> list[SecuritySignal]
-    README.md        # exact scope, rules, gaps, references
+    bundle.json       # detection, parser pin/license, profile, capabilities, limits
+    complexity.py    # imperative callable measurement only
+    parser.py        # SQL/infrastructure parsing
+    metrics.py       # SQL/infrastructure measurement
+    security.py      # RULES and find_signals(root, source)
+    README.md        # exact scope, definitions, primary references and limits
 tests/fixtures/languages/<id>/
     conformance.json
-    ...              # synthetic source inputs, never executed
-tests/unit/test_language_<id>.py
+    ...              # synthetic inputs, never executed
+tests/unit/test_*.py
 ```
 
-The registry in `languages/registry.py` explicitly lists reviewed IDs. Discovery uses their manifests for extensions. Shared dataclasses live in `base.py`, Tree-sitter traversal in `treesitter.py`, and execution/coverage in `runner.py`. JavaScript and TypeScript reuse executable-syntax rules but have separate grammars, manifests, fixtures and rule IDs. No plugin is discovered/imported from a scanned project.
+Use only modules appropriate to the profile. The explicit registry in `languages/registry.py` lists reviewed packs; discovery never imports target-provided plugins. Shared types live in `base.py`, capability/aggregation rules in `profiles.py`, Tree-sitter mechanics in `treesitter.py`, and bounded source execution/orchestration in `runner.py`. Infrastructure packs share inert parsing helpers under `languages/infrastructure/`; SQL dialects share one pack with separate dialect capabilities and fixtures.
 
-`bundle.json` follows [language-bundle-v1.schema.json](../schemas/language-bundle-v1.schema.json); existing manifests are complete examples. The schema checks structure; the offline validator additionally checks registry/detection conflicts, implementations, installed grammar pins, rule coverage and fixture behavior. v1 requires all five baseline metrics supported; advanced unsupported capabilities remain explicitly listed. New dependencies/core-boundary changes need maintainer review.
+## Manifest and metrics
 
-## Measurements and limits
+Current metadata follows [language-bundle-v2.schema.json](../schemas/language-bundle-v2.schema.json). The [v1 schema](../schemas/language-bundle-v1.schema.json) remains for existing manifests. Required fields cover ID/name, extensions or conditional detection, ambiguity, syntax scope, parser distribution/version/license, metric profile, capability declarations, explicit additional unsupported metrics, resource/privacy policy, fixtures, references and provenance. Existing manifests are complete examples.
 
-The baseline IDs are `complexity.functions.count`, `complexity.cyclomatic.syntax`, `complexity.function.physical_lines`, `complexity.nesting.syntax` and `security.code.candidates`. Definitions/output mapping are in [METRIC_STANDARDS.md](METRIC_STANDARDS.md#language-pack-syntax-profile-v1). No numeric quality/security score is inferred.
+V2 profiles are `syntax-decisions-v1`, `sql-static-v1`, `infrastructure-static-v1`. Declare every profile metric exactly once as supported, unsupported or not applicable. Supported declarations name the reviewed implementation; unavailable declarations require reasons and omit implementations. SQL/infrastructure callable metrics are not applicable. Legacy v1 still requires all five imperative baseline metrics supported. Never silently change existing metric IDs or fabricate zero for unavailable evidence.
 
-Every eligible file has a `results.json` → `language_analysis.files` record containing language, relative path, status, parser/version, numeric callable metrics and rule-ID/line security candidates. Invalid/binary/oversized/unsupported source is `partial` with **null** measurements; implementation/dependency failures are `failed`. A valid file with no callables/candidates is completed with empty arrays. Parsed/total coverage counts in-scope source files, not runtime coverage. Absent packs are skipped with unavailable totals. Inventory-only languages are outside the pack denominator.
+Parser pins/licenses and new dependencies need maintainer review. A successful syntax parse is not a compiler/database/deployment validity guarantee. Unsupported grammar constructs, dynamic/generated input, configuration conditions and ambiguous dialects must retain explicit limitations or partial states.
 
-The output block has independent contract version `1.0`; it is additive to the existing result schema. HTML/Markdown show the same coverage summary and link to raw JSON. Historical Python findings/assessment IDs remain separate because their profile differs; other-language findings cannot affect the Python-only assessment.
+## Detection and source boundaries
 
-Source is UTF-8 with optional BOM, capped at 2 MiB/file. Installed Tree-sitter grammar versions are pinned; native parses have a cooperative two-second deadline. Python uses the running interpreter's AST grammar with handled syntax/recursion errors and the file cap, but **no hard deadline**. A syntax parse does not certify compiler/runtime compatibility. Whole-scan resource budgets/worker isolation remain future work.
+Extension rules apply to reviewed imperative grammars; C and C++ are separate, `.C` follows the C++ convention, and `.h` requires explicit `--c-header-language c|cpp` to enter a pack. SQL requires `--sql-dialect` or per-path `--sql-dialect-for GLOB=DIALECT`; unknown and known-unsupported dialects are distinct. Infrastructure declares conditional filenames/path patterns or recognized schema context; generic YAML/JSON is not automatically claimed by a provider. Hidden inputs follow the scan's `--include-hidden` scope.
 
-No project imports, builds, package managers or fixture code are executed. New-pack output omits source excerpts, identifiers, arguments and credential values. Paths can contain sensitive names; review before sharing. Ordinary stale symlinks/escapes are rejected; hostile concurrent filesystem mutation is not fully isolated. See the [review backlog](PROJECT_REVIEW_2026-11-29.md).
+Sources are UTF-8 with optional BOM, capped at 2 MiB. Tree-sitter parsing has a cooperative two-second deadline; Python AST, SQLFluff raw parsing and YAML/JSON composition have no hard worker-enforced deadline. YAML/JSON parsing rejects unsafe construction, duplicate keys, aliases/cycles and bounded-depth violations; supported CloudFormation intrinsic tags stay inert. Whole-scan worker isolation/resource budgets remain open.
 
-## Offline contributor gate
+Never execute project imports/builds, SQL, package managers, shells, Terraform/Helm, dbt/Jinja templates or YAML constructors. Output contains relative locations, numeric measurements, stable rule IDs and canned metadata/reasons; omit source excerpts, identifiers, arguments and credential values. Relative paths themselves can contain sensitive names. Ordinary symlink escapes are rejected; hostile concurrent filesystem replacement is not an isolated security boundary. See the [review backlog](PROJECT_REVIEW_2026-11-29.md).
 
-From a trusted development checkout after installing dependencies:
+## Contributor gate
 
 ```shell
-python -m codescan languages list
-python -m codescan languages validate
-python -m codescan languages validate typescript --format json
+python -m codescan packs list
+python -m codescan packs validate
+python -m codescan packs validate sql --format json
 ```
 
-Exit codes: `0` pass, `1` conformance failure, `2` invalid CLI arguments. Fixtures are source-checkout assets, not installed runtime data. A wheel installation can use `--fixtures-root /path/to/codescan/tests/fixtures/languages`.
+`languages` remains a compatible alias. Exit codes are 0 pass, 1 conformance failure, 2 invalid CLI arguments. Fixtures stay in a trusted source checkout, not runtime wheels; installed validation can use `--fixtures-root /path/to/codescan/tests/fixtures/languages`.
 
-`conformance.json` contains `cases` with name, kind, relative path, expected status, exact functions and exact security signals. Optional `suffix` selects a declared extension for inert `.txt` inputs. Required kinds: positive, negative, malformed, ambiguity, portable. Every declared rule needs positive coverage. The portable example has one callable containing `if (a AND b) → loop → if`, giving cyclomatic **5**, nesting **3** in all packs. Repeated outputs must match. Malformed measurements must be null. Unit tests extend golden cases with false positives, nested scopes and syntax/resource boundaries.
+Five fixture kinds are required: positive, negative, malformed, ambiguity and portable. Every rule needs positive coverage and meaningful negative tests. Every supported SQL dialect needs a case. Imperative portable cases independently assert complexity 5/nesting 3; SQL/infrastructure assert exact normalized profile metrics, including unknown/unsupported/N/A states. Partial cases may retain measured subsets with reasons. Unit tests must go beyond self-consistent golden output to cover independent formulas, nested scopes, malformed/unsupported forms, routing/privacy and no-execution boundaries.
 
-The validator imports **contributor Python implementation code**, like pytest. It is **not a sandbox**: use normal isolated PR CI and review unfamiliar code first. Passing fixtures does not prove semantic completeness, synthetic authorship, absence of secrets or security correctness. Review official references, licenses and independent expectations. [CONTRIBUTING.md](../CONTRIBUTING.md) provides the contribution task list and acceptance criteria.
+The validator checks metadata/schema semantics, parser pins, profile applicability, conditional detection conflicts, fixture paths/locations, determinism and exact declared outputs. It imports contributor Python code like pytest and is **not a sandbox** or proof of correctness, authorship, secret absence or licensing. Run unfamiliar contributions in isolated PR CI and independently review primary references, expected values and licenses. [CONTRIBUTING.md](../CONTRIBUTING.md) provides the PR checklist and compatibility policy.

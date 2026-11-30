@@ -113,8 +113,27 @@ def build_parser() -> argparse.ArgumentParser:
         help="omit package license lookup",
     )
     scan.set_defaults(license_scan=True)
+    scan.add_argument(
+        "--sql-dialect",
+        choices=tuple(manifest("sql")["dialects"]),
+        help="explicit SQL dialect; .sql alone never selects a dialect",
+    )
+    scan.add_argument(
+        "--sql-dialect-for",
+        action="append",
+        default=[],
+        metavar="GLOB=DIALECT",
+        help="override SQL dialect for a relative path glob; repeatable, last match wins",
+    )
+    scan.add_argument(
+        "--c-header-language",
+        choices=("c", "cpp"),
+        help="explicitly parse ambiguous .h headers as C or C++",
+    )
     languages = commands.add_parser(
-        "languages", help="inspect and validate reviewed language packs"
+        "languages",
+        aliases=["packs"],
+        help="inspect and validate reviewed language/infrastructure packs",
     )
     language_commands = languages.add_subparsers(dest="languages_command", required=True)
     language_list = language_commands.add_parser("list", help="list language and metric support")
@@ -356,13 +375,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         args = parser.parse_args(argv)
     except SystemExit as exc:
         return exc.code if isinstance(exc.code, int) else 1
-    if args.command == "languages":
+    if args.command in {"languages", "packs"}:
         if args.languages_command == "list":
             packs = [manifest(key) for key in PACK_IDS]
             if args.format == "json":
                 print(
                     json.dumps(
-                        {"contract_version": "1.0", "packs": packs}, indent=2, sort_keys=True
+                        {"contract_version": "2.0", "packs": packs}, indent=2, sort_keys=True
                     )
                 )
             else:
@@ -438,6 +457,24 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.since and args.until and args.since > args.until:
             print("codescan: --since must be on or before --until", file=sys.stderr)
             return 2
+        dialect_overrides: list[tuple[str, str]] = []
+        for specification in args.sql_dialect_for:
+            pattern, separator, dialect = specification.rpartition("=")
+            if (
+                not separator
+                or not pattern
+                or dialect not in manifest("sql")["dialects"]
+                or Path(pattern).is_absolute()
+                or pattern.replace("\\", "/").startswith("/")
+                or ":" in pattern
+                or ".." in Path(pattern.replace("\\", "/")).parts
+            ):
+                print(
+                    "codescan: --sql-dialect-for requires a relative GLOB=known-dialect",
+                    file=sys.stderr,
+                )
+                return 2
+            dialect_overrides.append((pattern.replace("\\", "/"), dialect))
         developer_tracking = not args.minimal and not args.no_developer_tracking
         if args.developer_mapping and not developer_tracking:
             print(
@@ -526,6 +563,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                     )
                     else "full"
                 ),
+                sql_dialect=args.sql_dialect,
+                sql_dialect_overrides=tuple(dialect_overrides),
+                c_header_language=args.c_header_language,
             )
         except FileExistsError as exc:
             print(f"codescan: {exc}", file=sys.stderr)

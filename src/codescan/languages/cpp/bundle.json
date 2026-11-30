@@ -1,0 +1,71 @@
+{
+  "bundle_version": "2.0",
+  "id": "cpp",
+  "name": "C++",
+  "extensions": [
+    ".cc",
+    ".cpp",
+    ".cxx",
+    ".hpp",
+    ".hh",
+    ".hxx"
+  ],
+  "detection": "filename_extension",
+  "ambiguity": "Extensions select a syntax grammar; .h header language ambiguity is retained by core detection. Unsupported/error-recovered syntax is partial. See README.md.",
+  "runtime_scope": "Syntax accepted by the pinned grammar, without compiler/runtime/platform certification.",
+  "parser": {
+    "name": "Tree-sitter C++",
+    "distribution": "tree-sitter-cpp",
+    "version": "0.23.4",
+    "license": "MIT"
+  },
+  "metric_profile": "syntax-decisions-v1",
+  "metrics": [
+    {
+      "id": "complexity.functions.count",
+      "status": "supported",
+      "implementation": "codescan.languages.cpp.complexity"
+    },
+    {
+      "id": "complexity.cyclomatic.syntax",
+      "status": "supported",
+      "implementation": "codescan.languages.cpp.complexity"
+    },
+    {
+      "id": "complexity.function.physical_lines",
+      "status": "supported",
+      "implementation": "codescan.languages.cpp.complexity"
+    },
+    {
+      "id": "complexity.nesting.syntax",
+      "status": "supported",
+      "implementation": "codescan.languages.cpp.complexity"
+    },
+    {
+      "id": "security.code.candidates",
+      "status": "supported",
+      "implementation": "codescan.languages.cpp.security"
+    }
+  ],
+  "unsupported_metrics": [
+    "security.taint_flow",
+    "complexity.control_flow_graph",
+    "coverage.runtime",
+    "observability.runtime"
+  ],
+  "resource_limits": {
+    "max_file_bytes": 2097152,
+    "parser_timeout_seconds": 2
+  },
+  "privacy": {
+    "reads_source": true,
+    "emits_source": false,
+    "executes_target": false,
+    "network": false
+  },
+  "fixtures": "tests/fixtures/languages/cpp/conformance.json",
+  "references": [
+    "https://github.com/tree-sitter/tree-sitter-cpp"
+  ],
+  "provenance": "CodeScan-authored implementations and synthetic fixtures; MIT upstream grammar separately attributed."
+}

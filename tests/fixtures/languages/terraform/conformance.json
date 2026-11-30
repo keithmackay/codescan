@@ -1,0 +1,419 @@
+{
+  "cases": [
+    {
+      "name": "positive static profile",
+      "kind": "positive",
+      "path": "positive.tf",
+      "status": "completed",
+      "functions": [],
+      "security": [
+        {
+          "rule_id": "SEC-TERRAFORM-PUBLIC-CIDR-001",
+          "line": 3
+        }
+      ],
+      "metrics": [
+        {
+          "metric_id": "complexity.functions.count",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative infrastructure uses resource/configuration metrics, not callable complexity.",
+          "line": null
+        },
+        {
+          "metric_id": "complexity.cyclomatic.syntax",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative infrastructure uses resource/configuration metrics, not callable complexity.",
+          "line": null
+        },
+        {
+          "metric_id": "complexity.function.physical_lines",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative infrastructure uses resource/configuration metrics, not callable complexity.",
+          "line": null
+        },
+        {
+          "metric_id": "complexity.nesting.syntax",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative infrastructure uses resource/configuration metrics, not callable complexity.",
+          "line": null
+        },
+        {
+          "metric_id": "security.code.candidates",
+          "status": "completed",
+          "value": 1,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "infrastructure.documents.count",
+          "status": "completed",
+          "value": 1,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "infrastructure.resources.count",
+          "status": "completed",
+          "value": 1,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "infrastructure.commands.count",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "This declarative profile does not measure executable shell commands.",
+          "line": null
+        },
+        {
+          "metric_id": "infrastructure.dependencies.count",
+          "status": "completed",
+          "value": 0,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        }
+      ]
+    },
+    {
+      "name": "negative static profile",
+      "kind": "negative",
+      "path": "negative.tf",
+      "status": "completed",
+      "functions": [],
+      "security": [],
+      "metrics": [
+        {
+          "metric_id": "complexity.functions.count",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative infrastructure uses resource/configuration metrics, not callable complexity.",
+          "line": null
+        },
+        {
+          "metric_id": "complexity.cyclomatic.syntax",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative infrastructure uses resource/configuration metrics, not callable complexity.",
+          "line": null
+        },
+        {
+          "metric_id": "complexity.function.physical_lines",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative infrastructure uses resource/configuration metrics, not callable complexity.",
+          "line": null
+        },
+        {
+          "metric_id": "complexity.nesting.syntax",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative infrastructure uses resource/configuration metrics, not callable complexity.",
+          "line": null
+        },
+        {
+          "metric_id": "security.code.candidates",
+          "status": "completed",
+          "value": 0,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "infrastructure.documents.count",
+          "status": "completed",
+          "value": 1,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "infrastructure.resources.count",
+          "status": "completed",
+          "value": 1,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "infrastructure.commands.count",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "This declarative profile does not measure executable shell commands.",
+          "line": null
+        },
+        {
+          "metric_id": "infrastructure.dependencies.count",
+          "status": "completed",
+          "value": 0,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        }
+      ]
+    },
+    {
+      "name": "portable static profile",
+      "kind": "portable",
+      "path": "portable.tf",
+      "status": "completed",
+      "functions": [],
+      "security": [],
+      "metrics": [
+        {
+          "metric_id": "complexity.functions.count",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative infrastructure uses resource/configuration metrics, not callable complexity.",
+          "line": null
+        },
+        {
+          "metric_id": "complexity.cyclomatic.syntax",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative infrastructure uses resource/configuration metrics, not callable complexity.",
+          "line": null
+        },
+        {
+          "metric_id": "complexity.function.physical_lines",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative infrastructure uses resource/configuration metrics, not callable complexity.",
+          "line": null
+        },
+        {
+          "metric_id": "complexity.nesting.syntax",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative infrastructure uses resource/configuration metrics, not callable complexity.",
+          "line": null
+        },
+        {
+          "metric_id": "security.code.candidates",
+          "status": "completed",
+          "value": 0,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "infrastructure.documents.count",
+          "status": "completed",
+          "value": 1,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "infrastructure.resources.count",
+          "status": "completed",
+          "value": 1,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "infrastructure.commands.count",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "This declarative profile does not measure executable shell commands.",
+          "line": null
+        },
+        {
+          "metric_id": "infrastructure.dependencies.count",
+          "status": "completed",
+          "value": 1,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        }
+      ]
+    },
+    {
+      "name": "ambiguity static profile",
+      "kind": "ambiguity",
+      "path": "ambiguity.tf.json",
+      "status": "completed",
+      "functions": [],
+      "security": [],
+      "metrics": [
+        {
+          "metric_id": "complexity.functions.count",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative infrastructure uses resource/configuration metrics, not callable complexity.",
+          "line": null
+        },
+        {
+          "metric_id": "complexity.cyclomatic.syntax",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative infrastructure uses resource/configuration metrics, not callable complexity.",
+          "line": null
+        },
+        {
+          "metric_id": "complexity.function.physical_lines",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative infrastructure uses resource/configuration metrics, not callable complexity.",
+          "line": null
+        },
+        {
+          "metric_id": "complexity.nesting.syntax",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative infrastructure uses resource/configuration metrics, not callable complexity.",
+          "line": null
+        },
+        {
+          "metric_id": "security.code.candidates",
+          "status": "completed",
+          "value": 0,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "infrastructure.documents.count",
+          "status": "completed",
+          "value": 1,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "infrastructure.resources.count",
+          "status": "completed",
+          "value": 1,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        },
+        {
+          "metric_id": "infrastructure.commands.count",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "This declarative profile does not measure executable shell commands.",
+          "line": null
+        },
+        {
+          "metric_id": "infrastructure.dependencies.count",
+          "status": "completed",
+          "value": 1,
+          "unit": "count",
+          "reason": null,
+          "line": null
+        }
+      ]
+    },
+    {
+      "name": "malformed static profile",
+      "kind": "malformed",
+      "path": "malformed.tf",
+      "status": "partial",
+      "functions": [],
+      "security": [],
+      "metrics": [
+        {
+          "metric_id": "complexity.functions.count",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative infrastructure uses resource/configuration metrics, not callable complexity.",
+          "line": null
+        },
+        {
+          "metric_id": "complexity.cyclomatic.syntax",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative infrastructure uses resource/configuration metrics, not callable complexity.",
+          "line": null
+        },
+        {
+          "metric_id": "complexity.function.physical_lines",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative infrastructure uses resource/configuration metrics, not callable complexity.",
+          "line": null
+        },
+        {
+          "metric_id": "complexity.nesting.syntax",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "Declarative infrastructure uses resource/configuration metrics, not callable complexity.",
+          "line": null
+        },
+        {
+          "metric_id": "security.code.candidates",
+          "status": "partial",
+          "value": null,
+          "unit": "count",
+          "reason": "Source syntax or required dialect/context is unavailable.",
+          "line": null
+        },
+        {
+          "metric_id": "infrastructure.documents.count",
+          "status": "partial",
+          "value": null,
+          "unit": "count",
+          "reason": "Source syntax or required dialect/context is unavailable.",
+          "line": null
+        },
+        {
+          "metric_id": "infrastructure.resources.count",
+          "status": "partial",
+          "value": null,
+          "unit": "count",
+          "reason": "Source syntax or required dialect/context is unavailable.",
+          "line": null
+        },
+        {
+          "metric_id": "infrastructure.commands.count",
+          "status": "not_applicable",
+          "value": null,
+          "unit": "count",
+          "reason": "This declarative profile does not measure executable shell commands.",
+          "line": null
+        },
+        {
+          "metric_id": "infrastructure.dependencies.count",
+          "status": "partial",
+          "value": null,
+          "unit": "count",
+          "reason": "Source syntax or required dialect/context is unavailable.",
+          "line": null
+        }
+      ]
+    }
+  ]
+}

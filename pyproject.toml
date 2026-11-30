@@ -18,6 +18,20 @@ dependencies = [
     "tree-sitter-java==0.23.5",
     "tree-sitter-c-sharp==0.23.1",
     "tree-sitter-php==0.24.1",
+    "tree-sitter-go==0.25.0",
+    "tree-sitter-ruby==0.23.1",
+    "tree-sitter-cpp==0.23.4",
+    "tree-sitter-c==0.24.2",
+    "tree-sitter-kotlin==1.1.0",
+    "tree-sitter-bash==0.25.1",
+    "tree-sitter-powershell==0.26.4",
+    "tree-sitter-rust==0.24.2",
+    "tree-sitter-scala==0.26.14",
+    "tree-sitter-hcl==1.2.0",
+    "tree-sitter-dockerfile==0.2.0",
+    "tree-sitter-bicep==1.1.0",
+    "sqlfluff==4.5.0",
+    "PyYAML==6.0.4",
 ]
 
 [project.optional-dependencies]
@@ -40,7 +54,7 @@ testpaths = ["tests"]
 line-length = 100
 target-version = "py311"
 # Golden inputs include intentionally malformed code and fixed evidence line numbers.
-extend-exclude = ["tests/fixtures/languages"]
+extend-exclude = ["tests/fixtures/languages", "tests/fixtures/infrastructure"]
 
 [tool.mypy]
 python_version = "3.11"

@@ -1,0 +1,9 @@
+# C++ language pack
+
+Uses the pinned MIT `tree-sitter-cpp` 0.23.4 grammar for `.cc`, `.cpp`, `.cxx`, `.hpp`, `.hh` and `.hxx` inputs. `.h` remains a C/C++ detection ambiguity. No compiler, preprocessor, CMake, build script, source generator or compile-command entry executes. Grammar acceptance does not certify a C++ standard, template instantiation or target platform.
+
+`complexity.py` reuses C decision types and adds range-for, catches and lambdas. Functions, constructors/destructors/operators represented as definitions, and lambda bodies are measured independently. The shared profile is baseline 1 plus if, loops, catch, ternary, nondefault switch labels and logical AND/OR (including C++ `and`/`or` spellings); else-if retains its initial nesting. Bitwise operations, declarations, preprocessor conditions, template expansion, coroutine/generated control flow and capture/default-argument expressions are not additional decisions. Physical spans include the parser's definition node. Nested type/callable bodies do not inflate parents.
+
+The three `SEC-CPP-*` rules share C-library API logic with C but keep separate IDs: gets, strcpy/strcat and system. Direct global/`::`/`std::` names match; arbitrary namespace/member receivers do not. Runtime binding, using aliases, shadowing, macro expansion, buffer bounds, input provenance and exploitability are unresolved. Literal null system probes are excluded. The rules are manual review candidates, not memory-safety or vulnerability conclusions. Only IDs/line locations leave the analyzer.
+
+Fixtures are authored for CodeScan. References: [grammar/license](https://github.com/tree-sitter/tree-sitter-cpp), [CERT STR31-C](https://cmu-sei.github.io/secure-coding-standards/sei-cert-c-coding-standard/rules/characters-and-strings-str/str31-c/), [CERT ENV33-C](https://cmu-sei.github.io/secure-coding-standards/sei-cert-c-coding-standard/rules/environment-env/env33-c/).

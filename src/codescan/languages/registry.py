@@ -7,7 +7,30 @@ from functools import cache
 from importlib import resources
 from typing import Any
 
-PACK_IDS = ("python", "javascript", "java", "csharp", "typescript", "php")
+LEGACY_PACK_IDS = ("python", "javascript", "java", "csharp", "typescript", "php")
+LANGUAGE_PACK_IDS = (
+    *LEGACY_PACK_IDS,
+    "go",
+    "ruby",
+    "cpp",
+    "c",
+    "kotlin",
+    "bash",
+    "powershell",
+    "rust",
+    "scala",
+    "sql",
+)
+INFRASTRUCTURE_PACK_IDS = (
+    "terraform",
+    "kubernetes",
+    "helm",
+    "dockerfile",
+    "cloudformation",
+    "bicep",
+    "ci",
+)
+PACK_IDS = (*LANGUAGE_PACK_IDS, *INFRASTRUCTURE_PACK_IDS)
 METRIC_IDS = (
     "complexity.functions.count",
     "complexity.cyclomatic.syntax",
@@ -27,4 +50,14 @@ def manifest(language_id: str) -> dict[str, Any]:
 
 
 def language_for_suffix(suffix: str) -> str | None:
-    return next((key for key in PACK_IDS if suffix.lower() in manifest(key)["extensions"]), None)
+    if suffix == ".C" and "cpp" in PACK_IDS:
+        return "cpp"
+    return next(
+        (
+            key
+            for key in PACK_IDS
+            if manifest(key)["detection"] == "filename_extension"
+            and suffix.lower() in manifest(key)["extensions"]
+        ),
+        None,
+    )

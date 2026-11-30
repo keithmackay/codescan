@@ -15,6 +15,7 @@ from codescan.analyzers.dependencies import Dependency
 from codescan.analyzers.inventory import FileInventory
 from codescan.analyzers.osv_scanner import PackageLicense, Vulnerability
 from codescan.analyzers.package_licenses import DeclaredPackageLicense
+from codescan.languages.profiles import summary_value
 from codescan.languages.runner import LIMITATIONS, SourceAnalysis, summaries
 from codescan.models import AnalyzerStatus, Finding, ScanScope
 
@@ -73,6 +74,15 @@ def render_report(
         f"- Include hidden files: {'yes' if scan_scope.include_hidden else 'no'}",
         f"- Follow symlinks: {'yes' if scan_scope.follow_symlinks else 'no'}",
         f"- Git history window: since={scan_scope.history_since or 'unbounded'}, until={scan_scope.history_until or 'unbounded'}",
+        f"- Explicit SQL dialect: {scan_scope.sql_dialect or 'unknown/unselected'}; per-path overrides: "
+        + (
+            ", ".join(
+                _inline_code(pattern + "=" + dialect)
+                for pattern, dialect in scan_scope.sql_dialect_overrides
+            )
+            or "none"
+        ),
+        f"- Ambiguous C/C++ .h header selection: {scan_scope.c_header_language or 'unselected'}",
         "- User exclude patterns: "
         + (
             ", ".join(_inline_code(pattern) for pattern in scan_scope.exclude_patterns)
@@ -123,13 +133,33 @@ def render_report(
         for row in summaries(language_analysis):
             lines.append(
                 f"| {row['name']} | {row['status']} | {row['files_analyzed']}/{row['files_total']} | "
-                f"{row['functions'] if row['functions'] is not None else 'unknown'} | "
-                f"{row['hotspots'] if row['hotspots'] is not None else 'unknown'} | "
-                f"{row['security_candidates'] if row['security_candidates'] is not None else 'unknown'} |"
+                f"{summary_value(row, 'functions')} | "
+                f"{summary_value(row, 'hotspots')} | "
+                f"{summary_value(row, 'security_candidates')} |"
             )
         lines.extend(
             ["", "Per-file/function values, parser versions and rule IDs are in results.json."]
         )
+        lines.extend(
+            [
+                "",
+                "## Capability profile measurements",
+                "",
+                "Counts sum measured values; callable complexity/length/nesting use maxima. Partial values cover measured subsets only.",
+                "",
+                "| Pack | Profile | Metric | State | Value | Aggregation | Measured/applicable files |",
+                "|---|---|---|---|---:|---|---:|",
+            ]
+        )
+        for row in summaries(language_analysis):
+            if not row["files_total"]:
+                continue
+            for metric in row["metrics"]:
+                lines.append(
+                    f"| {row['name']} | {row['metric_profile']} | {metric['metric_id']} | "
+                    f"{metric['status']} | {metric['value'] if metric['value'] is not None else 'unavailable'} | "
+                    f"{metric['aggregation']} | {metric['files_measured']}/{metric['files_applicable']} |"
+                )
     if application_layers is not None:
         lines.extend(["", "## Application layer context", ""])
         layer_summary = application_layer_summary(list(items), list(application_layers))

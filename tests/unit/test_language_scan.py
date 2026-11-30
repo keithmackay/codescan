@@ -61,16 +61,24 @@ def _portable(language, destination):
 
 
 def _assert_report_table(output, summaries):
+    def displayed(row, field):
+        if row[field] is not None:
+            return str(row[field])
+        key = (
+            "security.code.candidates"
+            if field == "security_candidates"
+            else "complexity.functions.count"
+        )
+        return "not applicable" if row["capabilities"][key] == "not_applicable" else "unknown"
+
     expected = [
         [
             row["name"],
             row["status"],
             f"{row['files_analyzed']}/{row['files_total']}",
-            str(row["functions"]) if row["functions"] is not None else "unknown",
-            str(row["hotspots"]) if row["hotspots"] is not None else "unknown",
-            str(row["security_candidates"])
-            if row["security_candidates"] is not None
-            else "unknown",
+            displayed(row, "functions"),
+            displayed(row, "hotspots"),
+            displayed(row, "security_candidates"),
         ]
         for row in summaries
     ]
@@ -104,22 +112,33 @@ def test_six_language_cli_scan_reconciles_portable_metrics_and_reports(tmp_path)
         comment = "#" if language == "python" else "//"
         with path.open("a", encoding="utf-8") as stream:
             stream.write(f"\n{comment} codescan-private-source-marker\n")
-    (project / "other.go").write_text("package sample\n", encoding="utf-8")
+    (project / "other.h").write_text("int ambiguous_header;\n", encoding="utf-8")
     output = tmp_path / "output"
     payload = _scan(project, output)
     analysis = payload["language_analysis"]
-    assert analysis["contract_version"] == "1.0"
-    assert analysis["metric_profile"] == "syntax-decisions-v1"
-    assert set(analysis["metric_ids"]) == {
+    assert analysis["contract_version"] == "2.0"
+    assert analysis["metric_profile"] == "per-pack-capabilities-v2"
+    assert set(analysis["metric_profiles"]) == {
+        "syntax-decisions-v1",
+        "sql-static-v1",
+        "infrastructure-static-v1",
+    }
+    assert set(analysis["metric_ids"]) >= {
         "complexity.functions.count",
         "complexity.cyclomatic.syntax",
         "complexity.function.physical_lines",
         "complexity.nesting.syntax",
         "security.code.candidates",
     }
-    assert {row["language"]: row["name"] for row in analysis["summary"]} == PACK_NAMES
+    assert {
+        row["language"]: row["name"] for row in analysis["summary"] if row["language"] in PACK_NAMES
+    } == PACK_NAMES
     manifests = {pack["id"]: pack for pack in analysis["packs"]}
     for row in analysis["summary"]:
+        if row["language"] not in PACK_NAMES:
+            assert row["status"] == "skipped"
+            assert row["files_total"] == 0
+            continue
         assert row["status"] == "completed"
         assert row["files_analyzed"] == row["files_total"] == row["functions"] == 1
         assert row["hotspots"] == row["security_candidates"] == 0
@@ -132,8 +151,10 @@ def test_six_language_cli_scan_reconciles_portable_metrics_and_reports(tmp_path)
         assert file["functions"][0]["cyclomatic"] == 5
         assert file["functions"][0]["nesting"] == 3
         assert file["security"] == []
-    assert next(file for file in payload["files"] if file["path"] == "other.go")["language"] == "Go"
-    assert "other.go" not in {file["path"] for file in analysis["files"]}
+    assert (
+        next(file for file in payload["files"] if file["path"] == "other.h")["language"] == "C/C++"
+    )
+    assert "other.h" not in {file["path"] for file in analysis["files"]}
     assert "codescan-private-source-marker" not in json.dumps(payload)
     assert "not a control-flow-graph metric" in analysis["limitations"]
     assert payload["scope"]["analysis_profile"] == "minimal"

@@ -1,0 +1,60 @@
+"""Rust callable syntax metrics with explicit match-arm and scope handling."""
+
+from tree_sitter import Node
+
+from codescan.languages.base import FunctionMetric
+from codescan.languages.treesitter import text, walk
+
+FUNCTION_TYPES = frozenset({"function_item", "closure_expression"})
+_BOUNDARIES = FUNCTION_TYPES | {"impl_item", "trait_item", "struct_item", "enum_item", "mod_item"}
+_DECISIONS = frozenset({"if_expression", "for_expression", "while_expression", "loop_expression"})
+_NESTING = _DECISIONS | {"match_expression"}
+
+
+def measure_functions(root: Node, source: bytes) -> list[FunctionMetric]:
+    values = []
+    for function in walk(root):
+        if function.type not in FUNCTION_TYPES:
+            continue
+        body = function.child_by_field_name("body")
+        if body is None:
+            continue
+        decisions, nesting = 1, 0
+        pending = [(body, 0)]
+        while pending:
+            node, depth = pending.pop()
+            if node.type in _BOUNDARIES or node.type in {"match_guard", "guard"}:
+                continue
+            if node.type in _DECISIONS:
+                decisions += 1
+            if node.type == "binary_expression":
+                operator = node.child_by_field_name("operator")
+                if operator is not None and text(operator, source) in {"&&", "||"}:
+                    decisions += 1
+            if node.type == "match_arm":
+                pattern = node.child_by_field_name("pattern")
+                if pattern is not None:
+                    wildcard = text(pattern, source).strip() == "_"
+                    if not wildcard:
+                        decisions += 1
+            if node.type in _NESTING:
+                parent = node.parent
+                is_else_if = (
+                    node.type == "if_expression"
+                    and parent is not None
+                    and parent.type == "else_clause"
+                )
+                if not is_else_if:
+                    depth += 1
+                nesting = max(nesting, depth)
+            # A match guard does not contribute decisions in the shared syntax profile.
+            guard = node.child_by_field_name("condition") if node.type == "match_pattern" else None
+            pending.extend(
+                (child, depth) for child in reversed(node.named_children) if child != guard
+            )
+        values.append(
+            FunctionMetric(
+                function.start_point.row + 1, function.end_point.row + 1, decisions, nesting
+            )
+        )
+    return sorted(values, key=lambda value: (value.line, value.end_line))

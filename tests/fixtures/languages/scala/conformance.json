@@ -1,0 +1,70 @@
+{
+  "cases": [
+    {
+      "name": "portable",
+      "kind": "portable",
+      "path": "portable.scala",
+      "status": "completed",
+      "functions": [
+        {
+          "line": 1,
+          "end_line": 10,
+          "cyclomatic": 5,
+          "nesting": 3
+        }
+      ],
+      "security": []
+    },
+    {
+      "name": "positive",
+      "kind": "positive",
+      "path": "positive.scala",
+      "status": "completed",
+      "functions": [
+        {
+          "line": 1,
+          "end_line": 3,
+          "cyclomatic": 1,
+          "nesting": 0
+        }
+      ],
+      "security": [
+        {
+          "rule_id": "SEC-SCALA-HASH-WEAK-001",
+          "line": 2
+        }
+      ]
+    },
+    {
+      "name": "negative",
+      "kind": "negative",
+      "path": "negative.scala",
+      "status": "completed",
+      "functions": [
+        {
+          "line": 1,
+          "end_line": 5,
+          "cyclomatic": 1,
+          "nesting": 0
+        }
+      ],
+      "security": []
+    },
+    {
+      "name": "ambiguity",
+      "kind": "ambiguity",
+      "path": "ambiguity.scala",
+      "status": "completed",
+      "functions": [],
+      "security": []
+    },
+    {
+      "name": "malformed",
+      "kind": "malformed",
+      "path": "malformed.scala",
+      "status": "partial",
+      "functions": [],
+      "security": []
+    }
+  ]
+}

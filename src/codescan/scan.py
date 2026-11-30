@@ -144,6 +144,9 @@ def write_scan(
     identity_mapping: IdentityMapping | None = None,
     identity_mapping_path: Path | None = None,
     analysis_profile: str = "full",
+    sql_dialect: str | None = None,
+    sql_dialect_overrides: tuple[tuple[str, str], ...] = (),
+    c_header_language: str | None = None,
 ) -> None:
     root = root.resolve(strict=True)
     started_at = datetime.now(UTC)
@@ -192,7 +195,13 @@ def write_scan(
     items, unreadable_files = inventory_result
     language_bundle, language_error, language_failure = _run_isolated(
         "language_packs",
-        lambda: analyze_language_bundle(root, items),
+        lambda: analyze_language_bundle(
+            root,
+            items,
+            sql_dialect=sql_dialect,
+            sql_dialect_overrides=sql_dialect_overrides,
+            c_header_language=c_header_language,
+        ),
         cast(tuple[list[SourceAnalysis], list[Finding]], ([], [])),
     )
     language_results, language_findings = language_bundle
@@ -591,6 +600,9 @@ def write_scan(
         history_until=git_until,
         excluded_output_paths=output_scope_paths,
         identity_mapping_file_excluded=identity_mapping_file_excluded,
+        sql_dialect=sql_dialect,
+        sql_dialect_overrides=sql_dialect_overrides,
+        c_header_language=c_header_language,
     )
     finished_at = datetime.now(UTC)
     analyzers.extend(analyzer_statuses(language_results))

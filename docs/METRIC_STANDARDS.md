@@ -1,6 +1,6 @@
 # CodeScan metric standards
 
-**Standards version:** `1.1` (additive language-pack syntax profile; existing IDs retain their meanings)
+**Standards version:** `1.2` (capability profiles, SQL and infrastructure; existing IDs retain their meanings)
 **Applies to:** language bundles, local analyzers, hosted adapters, dependency analyzers, and report renderers.
 
 Research notes informing these conventions are in [`docs/research/`](research/README.md), especially the [maintainability and code-quality review](research/SOFTWARE_QUALITY_AND_MAINTAINABILITY.md), [delivery/review research](research/DELIVERY_AND_REVIEW.md), and [frontend accessibility/usability/performance research](research/FRONTEND_ACCESSIBILITY_USABILITY_PERFORMANCE.md). These sources inform metric selection and caveats; they do not by themselves validate CodeScan's implementations.
@@ -165,3 +165,28 @@ Nested callable/class decisions do not inflate a parent. Comprehensions, match/c
 Example: a single function with `if (a AND b)` containing one loop containing one `if` measures cyclomatic **5** and nesting **3**, independently asserted in all six portable fixtures. Hotspots use the same review prompts across packs: cyclomatic >10, span >50, or nesting >4. Thresholds are not defect probabilities. Security totals must never be used for cross-language risk ranking, since selected rules are different.
 
 `language_analysis.summary` records `files_analyzed/files_total` for each pack. The denominator is inventoried, in-scope source files matching that pack's extensions, including binary/malformed files as unmeasured candidates; unreadable files omitted from inventory remain separately reported by inventory. Unknown encoding/syntax/oversize/binary gives partial status and null measurements; unexpected pack/dependency errors give failed status. A valid no-function/no-match file gives completed zero; an absent language gives skipped/unavailable, not a zero-risk result. No function names, source excerpts or argument values are part of this measurement contract. See the [pack specification](LANGUAGE_BUNDLE_SPEC.md) for resource/privacy limits and the contributor gate.
+
+
+## Capability profiles and declarative metrics
+
+Contract 2.0 adds [capability profiles](CAPABILITY_PROFILES.md) without changing historical callable semantics. A metric declaration is supported, unsupported or not applicable. A per-file value is completed, partial, failed, unsupported or not applicable; unavailable values are null with reasons, while completed zero is a measurement. Counts aggregate by sum; per-callable complexity/span/nesting by labeled maximum. Every metric has measured/applicable/total file counts; not-applicable files are excluded from its denominator. Source parsed coverage and all-metrics-complete coverage are separate.
+
+| SQL ID | Static definition |
+|---|---|
+| `sql.statements.count` | Outer parsed statement wrappers, including supported routine declaration envelopes |
+| `sql.query.joins.count` | Parsed join-clause AST nodes |
+| `sql.query.subqueries.count` | Bracketed selectable query ASTs, including supported CTE forms |
+| `sql.schema.tables.count` | CREATE TABLE declaration AST nodes |
+| `sql.schema.constraints.count` | Defined parsed constraint/default/nullability clauses, normalized for tested dialect AST differences; not a claim of enforced constraints |
+| `sql.routines.count` | Supported function/procedure declaration envelopes; body-dependent analysis remains separately partial |
+
+SQL profile comparisons require the same declared parser/profile and explicit dialect. Thirteen dialects share an independently asserted portable case (2 statements, 1 join, 1 subquery, 1 table, 2 clauses, 0 routines). Missing dialect is unknown; HANA/Sybase are explicitly unsupported. Procedural bodies and dynamic/templated SQL do not become zero complexity or clean security. Nothing is executed against a database.
+
+| Infrastructure ID | Static definition and applicability |
+|---|---|
+| `infrastructure.documents.count` | Number of accepted static documents/configuration units under the pack's parser |
+| `infrastructure.resources.count` | Authored supported resource declarations; N/A for Helm/CI/Dockerfile where a cloud-resource total is not defined |
+| `infrastructure.commands.count` | Supported command declarations (Docker RUN/CMD/ENTRYPOINT, recognized CI script/step fields); not execution counts; N/A elsewhere |
+| `infrastructure.dependencies.count` | Supported explicit provider/module/image/chart/action references under each documented pack rule; CloudFormation dependency inference unsupported |
+
+Provider-specific README definitions identify exact resource/dependency scope. Cross-provider totals count different authored artifact types and do not estimate deployed size, operational maturity or security. Helm templates, Jenkins/Groovy, computed values, CloudFormation intrinsics and deployment-time effects retain explicit limits. No target commands, templates, package managers, constructors or build/deployment tools execute. Every pack has the five required fixture families and meaningful negative tests; successful fixtures are a reproducibility gate, not proof of comprehensive semantic coverage.

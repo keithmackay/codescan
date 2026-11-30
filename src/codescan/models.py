@@ -120,6 +120,9 @@ class ScanScope:
     history_until: str | None = None
     excluded_output_paths: tuple[str, ...] = ()
     identity_mapping_file_excluded: bool = False
+    sql_dialect: str | None = None
+    sql_dialect_overrides: tuple[tuple[str, str], ...] = ()
+    c_header_language: str | None = None
 
 
 @dataclass(frozen=True)

@@ -1,0 +1,12 @@
+# Ruby pack
+
+`.rb` selects the pinned MIT `tree-sitter-ruby` 0.23.1 grammar. `complexity.py` measures methods, singleton methods, lambdas and ordinary/do blocks independently. Lambda wrapper blocks are counted only once. Ruby if/unless/modifier forms, for/while/until, rescue handlers, ternaries, when arms and nondefault pattern-match arms map to the syntax profile; elsif retains its containing if's depth. Unguarded identifier/capture match arms add no decision; guard expressions and block-based iteration semantics are excluded. Dynamic metaprogramming and runtime-defined methods are not reconstructed.
+
+`SEC-RUBY-EVAL-001` reports argument-taking direct eval/Kernel.eval or instance_eval/class_eval/module_eval call shapes. Block-only evaluation forms are not flagged. Names can be shadowed and arguments can be safe; runtime binding and input trust are unresolved. Receivers other than Kernel are excluded for plain eval, while the named reflective eval APIs are syntax candidates on any receiver.
+
+References: [Ruby grammar/license](https://github.com/tree-sitter/tree-sitter-ruby), [Kernel eval](https://docs.ruby-lang.org/en/master/Kernel.html#method-i-eval), [BasicObject instance_eval](https://docs.ruby-lang.org/en/master/BasicObject.html#method-i-instance_eval), [Module class_eval](https://docs.ruby-lang.org/en/master/Module.html#method-i-class_eval).
+
+
+All fixtures are authored synthetically for CodeScan and are parsed, never run. Shared baseline: 1 plus supported if/loop/handler/conditional/case and logical AND/OR syntax, inclusive callable span, maximum control nesting. The portable fixture independently asserts complexity **5**, nesting **3**. Nested callable/type scopes do not inflate enclosing callables; guard expressions and implicit iteration are excluded. Comments/literals cannot themselves trigger a security rule. Security candidate counts describe selected syntax only, without taint, exploitability, runtime behavior or comparative risk claims. Output contains numeric spans/counts and rule IDs/lines, never source/identifier/argument text.
+
+UTF-8 inputs are capped at 2 MiB and parsed with the shared cooperative two-second Tree-sitter deadline. Error-recovered, unsupported or malformed syntax is unavailable, not zero. Grammar acceptance does not certify an interpreter/compiler version. No project code, build, dependency manager, interpreter or configuration is executed. See the [pack contract](../../../../docs/LANGUAGE_BUNDLE_SPEC.md) and [metric standards](../../../../docs/METRIC_STANDARDS.md).
