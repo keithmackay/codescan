@@ -101,7 +101,7 @@ def build_parser() -> argparse.ArgumentParser:
     scan.add_argument(
         "--encrypt-developer-identities",
         action="store_true",
-        help=argparse.SUPPRESS,
+        help="retain seed-protected stable IDs and encrypted identity map (prompts for a seed)",
     )
     scan.add_argument(
         "--no-developer-tracking",
@@ -112,6 +112,26 @@ def build_parser() -> argparse.ArgumentParser:
         "--developer-mapping",
         type=Path,
         help="optional JSON file that explicitly maps Git author aliases before pseudonymization",
+    )
+    scan.add_argument(
+        "--developer-pseudonyms",
+        action="store_true",
+        help="collect nested developer activity with scan-local generic labels, without a seed or retained identity map",
+    )
+    scan.add_argument(
+        "--developer-decoder",
+        type=Path,
+        help="explicit private CSV decoder export outside the scanned root and report output (overall/both layouts)",
+    )
+    scan.add_argument(
+        "--developer-handle-mapping",
+        type=Path,
+        help="private exact Git-name/email to GitHub-handle JSON mapping for decoder export; generic dev numbers are scan-local",
+    )
+    scan.add_argument(
+        "--resolve-github-handles",
+        action="store_true",
+        help="opt in to bounded GitHub commit-author lookup for the private decoder; sends repository names and sample commit IDs",
     )
     scan.add_argument(
         "--vulnerability-scan",
@@ -609,7 +629,22 @@ def main(argv: Sequence[str] | None = None) -> int:
                 )
                 return 2
             dialect_overrides.append((pattern.replace("\\", "/"), dialect))
-        developer_tracking = not args.minimal and not args.no_developer_tracking
+        if args.no_developer_tracking and (args.developer_pseudonyms or args.developer_decoder):
+            print(
+                "codescan: developer exports/pseudonyms cannot be combined with --no-developer-tracking",
+                file=sys.stderr,
+            )
+            return 2
+        if (
+            args.resolve_github_handles or args.developer_handle_mapping
+        ) and not args.developer_decoder:
+            print(
+                "codescan: GitHub handle resolution requires --developer-decoder", file=sys.stderr
+            )
+            return 2
+        developer_tracking = bool(args.developer_pseudonyms or args.developer_decoder) or (
+            not args.minimal and not args.no_developer_tracking
+        )
         if args.developer_mapping and not developer_tracking:
             print(
                 "codescan: --developer-mapping requires developer tracking",
@@ -654,7 +689,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             except ValueError as exc:
                 print(f"codescan: {exc}", file=sys.stderr)
                 return 2
-        if developer_tracking:
+        if developer_tracking and (
+            args.encrypt_developer_identities
+            or (not args.developer_pseudonyms and not args.developer_decoder)
+        ):
             try:
                 identity_seed = _prompt_seed("Encryption seed: ")
                 confirmation = _prompt_seed("Confirm encryption seed: ")
@@ -701,10 +739,13 @@ def main(argv: Sequence[str] | None = None) -> int:
                 args.developer_mapping,
                 (
                     "minimal"
-                    if args.minimal
+                    if args.minimal and not developer_tracking
                     else "custom"
                     if (
                         args.no_developer_tracking
+                        or args.developer_pseudonyms
+                        or args.developer_decoder
+                        or args.minimal
                         or not include_package_licenses
                         or vulnerability_mode != "online"
                     )
@@ -716,14 +757,23 @@ def main(argv: Sequence[str] | None = None) -> int:
                 report_layout=reporting.report_layout,
                 activity_view=reporting.activity_view,
                 subproject_discovery=subproject_discovery,
+                developer_pseudonyms=bool(args.developer_pseudonyms or args.developer_decoder),
+                developer_decoder_path=args.developer_decoder,
+                developer_handle_mapping_path=args.developer_handle_mapping,
+                resolve_github_handles=args.resolve_github_handles,
             )
         except FileExistsError as exc:
+            print(f"codescan: {exc}", file=sys.stderr)
+            return 2
+        except ValueError as exc:
             print(f"codescan: {exc}", file=sys.stderr)
             return 2
         except OSError as exc:
             print(f"codescan: unable to write scan output: {exc}", file=sys.stderr)
             return 1
         print(f"CodeScan report written to {output.resolve()}")
+        if args.developer_decoder:
+            print(f"Private developer decoder written to {args.developer_decoder.resolve()}")
         return 0
     if args.command == "decrypt-identities":
         try:

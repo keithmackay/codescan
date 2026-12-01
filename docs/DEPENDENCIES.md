@@ -11,7 +11,8 @@ Package license declarations are collected separately from dependency coordinate
 | `requirements.txt` | PyPI | Lines with a package name and a comparison constraint such as `==`, `>=`, or `~=` | Ignores includes, editable installs, direct URLs, and unconstrained names. Values are declarations, not resolved installs. |
 | `pyproject.toml` | PyPI | PEP 621 `project.dependencies` and optional dependency groups | Only constraints matched by the supported requirement pattern are emitted. Tool-specific dependency sections are not interpreted. |
 | `poetry.lock` | PyPI | Package name and resolved version | Lockfile groups and source metadata are not represented. |
-| `package-lock.json` | npm | Resolved versions from modern `packages` maps or legacy nested `dependencies` | Does not parse `npm-shrinkwrap.json`, Yarn, or pnpm lockfiles. |
+| `package-lock.json` | npm | Resolved versions from modern `packages` maps or legacy nested `dependencies` | Does not parse `npm-shrinkwrap.json` or Yarn lockfiles. |
+| `pnpm-lock.yaml` | npm | Reviewed v5.0–5.4, v6.0 and v9.0 package coordinates, including scoped names, peer/patch/platform variants and optional two-document v9 layouts | Package metadata is counted once; snapshot variants and multiple manifests retain deduplicated provenance. Workspace/local/Git/tarball/custom-registry references stay visible as redacted `non_registry` selectors and are never queried as public registry versions. Future versions and malformed/unsafe inputs are partial. |
 | `go.mod` | Go | `require` directives, including block form | Does not resolve replacements or report indirect/transitive closure beyond listed requirements. |
 | `composer.lock` | Composer | Names and versions from production and development package lists | Does not parse `composer.json` declarations. |
 | `Gemfile.lock` | RubyGems | Name and version entries under the `specs` section | Does not parse `Gemfile` declarations or platform/source metadata. |
@@ -19,7 +20,19 @@ Package license declarations are collected separately from dependency coordinate
 | `*.csproj` | NuGet | `PackageReference` name and version attributes or child elements | Central package versions and imported MSBuild properties are not resolved. |
 | `packages.lock.json` | NuGet | Resolved package versions grouped by target framework | Target framework and dependency type are not included in the normalized record. |
 
-Unsupported formats include Gradle, `build.sbt`, `Pipfile.lock`, `uv.lock`, Yarn, pnpm, npm shrinkwrap, and package-manager-specific formats not listed above. This list describes parser coverage, not a statement that other formats are absent from a project.
+Unsupported formats include Gradle, `build.sbt`, `Pipfile.lock`, `uv.lock`, Yarn, npm shrinkwrap, branch-specific pnpm lockfile names and package-manager-specific formats not listed above. This list describes parser coverage, not a statement that other formats are absent from a project. Recognizing a lockfile's purpose in Composition does not itself establish parser coverage.
+
+The pnpm reader constructs inert maps/lists/strings from YAML events; it never
+executes package scripts, resolves imports or downloads dependencies. It rejects
+explicit tags, anchors/aliases, duplicate/merge/complex keys and invalid schemas.
+Limits are 20 MiB, 500,000 YAML nodes, depth 64, two documents, 100,000 package/reference
+records and 16,384 characters per coordinate. Parse diagnostics remain sanitized
+and other manifests continue. Non-registry selectors omit raw URLs/absolute paths
+and retain a typed placeholder such as `link:non-registry`.
+
+Format references: [pnpm lockfile guidance](https://pnpm.io/lockfile),
+[current format specification](https://github.com/pnpm/pnpm/blob/main/pnpm/docs/lockfile-format.md)
+and [v5 specification](https://github.com/pnpm/spec/blob/master/lockfile/5.md).
 
 ## Status and interpretation
 

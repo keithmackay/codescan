@@ -1,6 +1,6 @@
 # CodeScan metric standards
 
-**Standards version:** `1.2` (capability profiles, SQL and infrastructure; existing IDs retain their meanings)
+**Standards version:** `1.4` (structured developer activity and decoder identity provenance; existing metric IDs retain their meanings)
 **Applies to:** language bundles, local analyzers, hosted adapters, dependency analyzers, and report renderers.
 
 Research notes informing these conventions are in [`docs/research/`](research/README.md), especially the [maintainability and code-quality review](research/SOFTWARE_QUALITY_AND_MAINTAINABILITY.md), [delivery/review research](research/DELIVERY_AND_REVIEW.md), and [frontend accessibility/usability/performance research](research/FRONTEND_ACCESSIBILITY_USABILITY_PERFORMANCE.md). These sources inform metric selection and caveats; they do not by themselves validate CodeScan's implementations.
@@ -40,6 +40,47 @@ These definitions are the project-wide baseline. A language bundle may declare t
 | `inventory.lines.physical` | Number of physical lines under the documented newline policy; a final newline terminates the last line but does not create an extra line. | `a\nb\n` gives 2; `a\nb` gives 2. | Language bundles must reuse the shared policy; decoding failure is partial/unavailable, not guessed. |
 | `inventory.lines.blank` | Physical lines containing only whitespace. | `\t\n` contributes one blank line. | Must use the same decode/newline policy as LOC. |
 | `language.files.detected` | Language chosen by a declared filename/extension mapping and precedence rule. | `.py` maps to Python; `.h` maps to the combined C/C++ inventory category without resolving the variant. | Detection is not evidence that every file parses or is supported by every metric. |
+
+File classification has its own versioned filename/path rules, separate from
+language detection and parser capabilities. Each file has one purpose/origin
+category and a recognized format or an explicit unknown. Categories reconcile to
+all inventoried files, bytes and LOC at both system and project scope. Classified
+source-code LOC includes only the `source_code` category; it is a descriptive
+composition total, not a substitute for each analyzer's applicability or parsed
+coverage denominator. Recognizing JSON, YAML, HTML, CSS or a lockfile does not
+claim that an analyzer assessed its contents. See [the classification contract](OUTPUT_SCHEMA.md#file-classification-contract-10).
+
+Dependency inventory identity includes ecosystem, normalized package identity,
+version and version kind. Identical pnpm package/snapshot variants and coordinates
+from multiple manifests count once while retaining every contributing
+`source_paths` entry. License lookup eligibility requires an exact supported
+registry version. Local/workspace/Git/tarball/custom-registry references remain
+explicit non-registry records with redacted selectors and are excluded from
+public registry lookups. Report eligible versions, returned metadata and usable
+license identifiers separately; missing metadata is not proof of no license.
+
+### Developer activity evidence
+
+The separate `developer_activity` v1 contract attributes selected local-HEAD
+commit records to exact normalized Git author pairs; timestamps use the UTC
+committer date. Monthly and repository/developer commit sums reconcile with
+collected commit totals. Separate repositories can contain shared history, so
+their sum is repository-commit observations, not a globally distinct commit set.
+Generic report labels do not identify verified people or employee headcount.
+
+Changed areas are deterministic directory-prefix proxies. A commit touching
+several areas counts once per area; those counts overlap. File-change entries
+count repeated touches. Numeric additions/deletions count known text changes;
+binary entries retain a separate count and have unknown line changes. Generated,
+documentation and dependency files can contribute unless excluded. These values
+do not measure time spent, effort, productivity, expertise or current ownership.
+
+Unknown/failed repository totals remain null, partial history keeps its scope and
+reason, and zero means a completed observed zero within that scope. Alias numbers
+are fixed only within one report. Decoder handles require a GitHub association
+for the same sample commit or an explicit canonical Git identity mapping; names
+and email fragments do not establish accounts. See [the developer contract and
+limits](DEVELOPER_ACTIVITY.md).
 
 ### Code quality and complexity metrics
 

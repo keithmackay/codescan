@@ -11,6 +11,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
+from codescan.analyzers.pnpm import parse_pnpm_lock
 from codescan.discovery import discover_files
 
 MAX_MANIFEST_BYTES = 20 * 1024 * 1024
@@ -233,6 +234,7 @@ def _xml_dependencies(path: Path, relative: str, ecosystem: str) -> list[Depende
 PARSERS: dict[str, tuple[str, Callable[[Path, str], list[Dependency]]]] = {
     "requirements.txt": ("pypi", _requirements),
     "package-lock.json": ("npm", _package_lock),
+    "pnpm-lock.yaml": ("npm", parse_pnpm_lock),
     "packages.lock.json": ("nuget", _nuget_packages_lock),
     "go.mod": ("go", _go_mod),
     "pyproject.toml": ("pypi", _toml),

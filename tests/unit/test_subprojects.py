@@ -190,3 +190,42 @@ def test_partial_measurement_does_not_become_zero_or_green():
     assert language["branching_max"] is None
     assert language["functions_above_branching_limit"] is None
     assert language["project_security_candidates"] is None
+
+
+def test_purpose_categories_and_format_rows_partition_every_nested_scope():
+    items = [
+        _file("README.md", "unknown", 10),
+        _file("api/main.py", "Python", 20),
+        _file("api/settings.json", "unknown", 30),
+        _file("api/package-lock.json", "unknown", 40),
+        _file("api/obj/project.assets.json", "unknown", 50),
+        _file("api/web/index.html", "unknown", 60),
+        _file("api/web/style.css", "unknown", 70),
+        _file("api/web/logo.png", "unknown", 0, True),
+        _file("api/web/custom.opaque", "unknown", 5),
+    ]
+    projects = [
+        Subproject("api", "api", "API", "git_marker", True),
+        Subproject("web", "api/web", "Web", "git_marker", True),
+    ]
+    composition = build_project_composition(items, projects=projects)
+    assert composition["source_loc"] == 150
+    assert composition["source_files"] == 3
+    assert composition["category_classifier"]["version"] == "1.0"
+    assert {row["language"] for row in composition["languages"]} == {
+        "Python",
+        "JSON",
+        "Markdown",
+        "HTML",
+        "CSS",
+        "PNG image",
+        "Unrecognized",
+    }
+    assert sum(row["loc"] for row in composition["categories"]) == composition["loc"]
+    assert sum(row["source_loc"] for row in composition["projects"]) == composition["source_loc"]
+    for scope in composition["projects"]:
+        assert sum(row["files"] for row in scope["categories"]) == scope["files"]
+        assert sum(row["loc"] for row in scope["categories"]) == scope["loc"]
+        assert sum(row["loc"] for row in scope["languages"]) == scope["loc"]
+    unknown = next(row for row in composition["categories"] if row["category"] == "unknown")
+    assert unknown["files"] == 1 and unknown["loc"] == 5

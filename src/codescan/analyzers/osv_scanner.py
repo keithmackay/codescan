@@ -138,7 +138,7 @@ def _deps_dev_http_batch_fallback(
     unresolved_count = 0
     for dependency in dependencies:
         system = _DEPS_DEV_SYSTEMS.get(dependency.ecosystem.casefold())
-        if system is None:
+        if system is None or dependency.version_kind == "non_registry":
             unresolved_count += 1
             continue
         if dependency.version_kind != "resolved" and not _EXACT_VERSION.fullmatch(

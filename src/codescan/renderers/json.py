@@ -19,6 +19,7 @@ from codescan.analyzers.dependencies import Dependency
 from codescan.analyzers.inventory import FileInventory
 from codescan.analyzers.osv_scanner import PackageLicense, Vulnerability
 from codescan.analyzers.package_licenses import DeclaredPackageLicense
+from codescan.file_classification import category_classifier_metadata, classification_fields
 from codescan.languages.profiles import PROFILE_METRICS
 from codescan.languages.registry import PACK_IDS, manifest
 from codescan.languages.runner import LIMITATIONS, SourceAnalysis, summaries
@@ -50,6 +51,8 @@ def render_results(
     priority_assessments: Sequence[PriorityAssessment] | None = None,
     project_structure: dict[str, Any] | None = None,
     repository_activity: dict[str, Any] | None = None,
+    composition_graph: dict[str, Any] | None = None,
+    developer_activity: dict[str, Any] | None = None,
 ) -> str:
     if priority_assessments is None:
         priority_assessments = build_priority_assessments(
@@ -75,9 +78,14 @@ def render_results(
         "started_at": start_time.isoformat().replace("+00:00", "Z"),
         "finished_at": end_time.isoformat().replace("+00:00", "Z"),
         "root_label": root_label,
+        "category_classifier": category_classifier_metadata(),
         "project_structure_contract_version": "1.0",
         "project_structure": project_structure,
         "repository_activity": repository_activity,
+        "developer_activity_contract_version": "1.0",
+        "developer_activity": developer_activity,
+        "composition_graph_contract_version": (composition_graph or {}).get("version", "1.1"),
+        "composition_graph": composition_graph,
         "scope": asdict(scope or ScanScope()),
         "analyzers": [asdict(item) for item in analyzers]
         or [{"name": "inventory", "status": "completed"}],
@@ -121,6 +129,7 @@ def render_results(
                 "total_lines": item.total_lines,
                 "bytes": item.bytes,
                 "is_binary": item.is_binary,
+                **classification_fields(item),
             }
             for item in items
         ],

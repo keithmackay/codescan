@@ -7,6 +7,7 @@ No source contents, filesystem access or package execution is used here.
 
 from __future__ import annotations
 
+import re
 from pathlib import PurePosixPath
 from typing import Literal
 
@@ -14,6 +15,46 @@ SourceOrigin = Literal["project", "generated", "vendor", "unknown"]
 _SCRIPT_SUFFIXES = {".js", ".mjs", ".cjs", ".jsx", ".ts", ".mts", ".cts", ".tsx"}
 _VENDOR_DIRECTORIES = {"node_modules", "vendor", "third_party", "third-party", "3rdparty"}
 _AUTHOR_DIRECTORIES = {"src", "source", "test", "tests", "spec", "specs"}
+
+
+def _dotnet_build_path(parts: tuple[str, ...]) -> bool:
+    """Require build context or a known NuGet/MSBuild output name."""
+    directories, filename = parts[:-1], parts[-1]
+    for index, directory in enumerate(directories):
+        if directory not in {"bin", "obj"}:
+            continue
+        tail = directories[index + 1 :]
+        if any(
+            re.fullmatch(r"net(?:standard|coreapp)?\d+(?:\.\d+)*(?:-[a-z0-9.]+)?", p) for p in tail
+        ):
+            return True
+        if (
+            tail
+            and tail[0] in {"debug", "release"}
+            and filename.endswith(
+                (
+                    ".dll",
+                    ".pdb",
+                    ".exe",
+                    ".deps.json",
+                    ".runtimeconfig.json",
+                    ".cache",
+                    ".assemblyinfo.cs",
+                    ".assemblyattributes.cs",
+                    ".g.cs",
+                    ".filelistabsolute.txt",
+                    ".generatedmsbuildeditorconfig.editorconfig",
+                )
+            )
+        ):
+            return True
+        if directory == "obj" and (
+            filename in {"project.assets.json", "project.nuget.cache"}
+            or filename.endswith((".nuget.g.props", ".nuget.g.targets", ".nuget.dgspec.json"))
+            or (".csproj." in filename and filename.endswith(".cache"))
+        ):
+            return True
+    return False
 
 
 def classify_source_origin(path: str) -> tuple[SourceOrigin, str | None]:
@@ -46,6 +87,8 @@ def classify_source_origin(path: str) -> tuple[SourceOrigin, str | None]:
         for index in range(len(directories) - 1)
     ):
         return "vendor", "Conventional third-party dependency directory."
+    if _dotnet_build_path(parts):
+        return "generated", "Recognized .NET/NuGet/MSBuild output path or artifact name."
     if filename.endswith((".min.js", ".min.mjs", ".min.cjs")):
         return "generated", "Explicit minified JavaScript filename."
     if filename.endswith(

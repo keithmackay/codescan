@@ -1,3 +1,4 @@
+import re
 from dataclasses import asdict
 from html import escape
 from html.parser import HTMLParser
@@ -6,6 +7,7 @@ from codescan.analyzers.inventory import FileInventory
 from codescan.languages.runner import SourceAnalysis, analyze_source
 from codescan.models import AnalyzerStatus, Evidence, Finding
 from codescan.priorities import build_priority_assessments
+from codescan.renderers.markdown import render_report
 from codescan.renderers.system_sections import (
     render_language_scorecards,
     render_missing_evidence,
@@ -85,7 +87,8 @@ def test_top_composition_explains_system_and_application_denominators_without_gr
     assert '<h2 id="what-it-is-heading">1. Composition</h2>' in report
     assert "<strong>100</strong> nonblank lines" in report
     assert "<strong>2</strong> application / project scopes" in report
-    assert "Overall language composition" in report
+    assert "Languages / file formats" in report
+    assert "<strong>2</strong> primary languages / file formats, <strong>0</strong> other" in report
     assert "Composition by application / project" in report
     assert "80.0%" in report and "20.0%" in report
     assert "TypeScript: 80 (100.0%)" in report
@@ -98,6 +101,160 @@ def test_top_composition_explains_system_and_application_denominators_without_gr
     audit.feed(report)
     assert len(audit.ids) == len(set(audit.ids))
     assert not audit.external_resources
+
+
+def test_purpose_categories_and_formats_reconcile_without_treating_metadata_as_source():
+    items = [
+        FileInventory("api/main.py", "Python", 20, 0, 20, 100),
+        FileInventory("api/settings.yaml", "unknown", 5, 0, 5, 80),
+        FileInventory("api/pnpm-lock.yaml", "unknown", 100, 0, 100, 2000),
+        FileInventory("api/README.md", "unknown", 10, 0, 10, 100),
+        FileInventory("api/cache.generated.js", "JavaScript", 40, 0, 40, 500),
+        FileInventory("api/third_party/lib.js", "JavaScript", 30, 0, 30, 400),
+        FileInventory("api/logo.png", "unknown", 0, 0, 0, 700, is_binary=True),
+        FileInventory("api/data.mystery", "unknown", 500, 0, 500, 900),
+    ]
+    structure = build_project_composition(
+        items, projects=[Subproject("api", "api", "API", "git_marker", True)]
+    )
+    assert structure["loc"] == sum(item.loc for item in items) == 705
+    assert sum(row["loc"] for row in structure["categories"]) == 705
+    assert sum(row["files"] for row in structure["categories"]) == len(items)
+    assert structure["source_loc"] == 20
+    html = render_system_overview(structure, None, escape=_e)
+    assert "<strong>705</strong> nonblank lines" in html
+    assert "<strong>20</strong> classified source-code lines" in html
+    assert "Configuration and data" in html
+    assert "Dependency and project metadata" in html
+    assert "Generated and build artifacts" in html
+    assert "Third-party and vendored files" in html
+    assert "Assets and binaries" in html
+    assert "Unrecognized files" in html
+    assert "YAML" in html and "Markdown" in html and "PNG image" in html
+    assert 'data-explorer-category="unknown"' in html
+    assert 'data-explorer-category="dependency_metadata" data-explorer-project="api"' in html
+    assert "not analyzer support or a quality grade" in html
+    assert "priority-5" not in html
+    markdown = render_report("Fixture", items, project_structure=structure)
+    assert "All-file nonblank lines: 705" in markdown
+    assert "Classified source-code lines: 20" in markdown
+    assert "### File purposes / origins" in markdown
+    assert "### File purposes by application" in markdown
+    assert "| YAML | 2 | 105 |" in markdown
+    assert "| Dependency and project metadata | 1 | 100 |" in markdown
+
+
+def test_composition_keeps_rule_languages_and_one_percent_formats_with_collapsed_other():
+    items = [
+        FileInventory("app/main.py", "Python", 9000, 0, 9000, 9000),
+        FileInventory("app/settings.json", "unknown", 500, 0, 500, 500),
+        FileInventory("app/NOTES.rtf", "unknown", 100, 0, 100, 100),
+        FileInventory("app/README.md", "unknown", 300, 0, 300, 300),
+        FileInventory("app/style.css", "unknown", 99, 0, 99, 99),
+        FileInventory("app/query.sql", "SQL", 1, 0, 1, 1),
+        FileInventory("app/empty.go", "Go", 0, 0, 0, 0),
+        FileInventory("app/logo.png", "unknown", 0, 0, 0, 100, is_binary=True),
+    ]
+    structure = build_project_composition(
+        items, projects=[Subproject("app", "app", "App", "git_marker", True)]
+    )
+    html = render_system_overview(structure, None, escape=_e)
+    table = re.search(
+        r"<table[^>]*><caption>Languages / file formats</caption>(.*?)</table>", html, re.DOTALL
+    ).group(1)
+    assert "Python" in table and "SQL" in table and "Go" in table
+    assert "JSON" in table and "RTF" in table and "Markdown" in table
+    assert "CSS" not in table and "PNG image" not in table
+    assert '<th scope="row">Other</th><td data-sort-value="99">99</td>' in table
+    assert (
+        sum(
+            int(value.replace(",", ""))
+            for value in re.findall(r"</th><td[^>]*>([\d,]+)</td>", table)
+        )
+        == 10000
+    )
+    assert '<details class="sys-other-formats">' in html
+    assert "<summary>Show Other breakdown (2 formats)</summary>" in html
+    detail = re.search(
+        r"<table[^>]*><caption>Other formats</caption>(.*?)</table>", html, re.DOTALL
+    ).group(1)
+    assert "CSS" in detail and "PNG image" in detail
+    assert "at least 1% of all system nonblank lines" in html
+    project_table = re.search(
+        r"<table[^>]*><caption>Languages / file formats in App</caption>(.*?)</table>",
+        html,
+        re.DOTALL,
+    ).group(1)
+    assert "Other" in project_table and "CSS" not in project_table
+    markdown = render_report("Fixture", items, project_structure=structure)
+    main = markdown.split("### Languages / file formats", 1)[1].split("<details>", 1)[0]
+    assert "| SQL |" in main and "| Go |" in main and "| RTF |" in main
+    assert "| Other | 2 | 99 | 0.99% |" in main
+    assert "| CSS |" not in main
+    assert "<summary>Show Other breakdown (2 formats)</summary>" in markdown
+    assert "| CSS | 1 | 99 | 0.99% |" in markdown
+
+
+def test_composition_default_sort_is_numeric_loc_descending_without_javascript():
+    items = [
+        FileInventory("api/main.py", "Python", 9, 0, 9, 9),
+        FileInventory("api/package-lock.json", "unknown", 80, 0, 80, 80),
+        FileInventory("web/README.md", "unknown", 1300, 0, 1300, 1300),
+        FileInventory("web/logo.png", "unknown", 0, 0, 0, 100, is_binary=True),
+    ]
+    structure = build_project_composition(
+        items,
+        projects=[
+            Subproject("api", "api", "API", "git_marker", True),
+            Subproject("web", "web", "Web", "git_marker", True),
+        ],
+    )
+    report = render_system_overview(structure, None, escape=_e)
+    tables = re.findall(r"<table\b([^>]*)>(.*?)</table>", report, re.DOTALL)
+    assert tables
+    for attributes, body in tables:
+        assert "data-sortable" in attributes
+        column = int(re.search(r'data-default-sort="(\d+)"', attributes).group(1))
+        headings = re.search(r"<thead>(.*?)</thead>", body, re.DOTALL).group(1)
+        assert headings.count('class="sys-sort-button"') == headings.count('<th scope="col"')
+        assert 'aria-sort="descending"' in headings
+        assert " disabled " in headings
+        values = []
+        rows = re.search(r"<tbody>(.*?)</tbody>", body, re.DOTALL).group(1)
+        for row in re.findall(r"<tr>(.*?)</tr>", rows, re.DOTALL):
+            cells = re.findall(r"<(?:td|th)\b([^>]*)>.*?</(?:td|th)>", row, re.DOTALL)
+            if len(cells) <= column:
+                continue
+            value = re.search(r'data-sort-value="([^"]*)"', cells[column]).group(1)
+            values.append(float(value))
+        assert values == sorted(values, reverse=True)
+    assert '<td data-sort-value="1300">1,300<br>' in report
+    assert "<strong>3</strong> primary languages / file formats, <strong>1</strong> other" in report
+
+
+def test_missing_classification_is_explicit_and_untrusted_category_labels_are_escaped():
+    structure = _composition()
+    structure.pop("categories", None)
+    structure.pop("source_loc", None)
+    for project in structure["projects"]:
+        project.pop("categories", None)
+        project.pop("source_loc", None)
+    legacy = render_system_overview(structure, None, escape=_e)
+    assert "classification was not supplied" in legacy
+    assert "<strong>—</strong> classified source-code lines" in legacy
+    structure["categories"] = [
+        {
+            "category": 'unknown" data-x="bad',
+            "label": "<img src=x onerror=alert(1)>",
+            "loc": 100,
+            "files": 2,
+            "percentage": 100,
+        }
+    ]
+    rendered = render_system_overview(structure, None, escape=_e)
+    assert "<img" not in rendered
+    assert "&lt;img src=x onerror=alert(1)&gt;" in rendered
+    assert 'data-explorer-category="unknown&quot; data-x=&quot;bad"' in rendered
 
 
 def test_language_tables_show_named_priorities_raw_measurements_and_sql_na():

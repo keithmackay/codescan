@@ -90,6 +90,21 @@ def test_inventory_csv_has_stable_columns_order_and_quotes_paths():
 
     rendered = render_inventory_csv(items)
 
-    assert rendered.splitlines()[0] == "path,language,loc,blank_lines,bytes,is_binary"
-    assert rendered.splitlines()[1] == '"a,`b.py",Python,2,1,20,false'
-    assert rendered.splitlines()[2] == "z.py,Python,1,0,9,false"
+    import csv
+    import io
+
+    reader = csv.DictReader(io.StringIO(rendered))
+    assert reader.fieldnames[:6] == ["path", "language", "loc", "blank_lines", "bytes", "is_binary"]
+    assert {"file_format", "file_category", "file_category_label", "classification_basis"} <= set(
+        reader.fieldnames
+    )
+    first, second = list(reader)
+    assert (first["path"], first["language"], first["loc"], first["blank_lines"]) == (
+        "a,`b.py",
+        "Python",
+        "2",
+        "1",
+    )
+    assert first["is_binary"] == "false"
+    assert first["file_format"] == "Python" and first["file_category"] == "source_code"
+    assert second["path"] == "z.py" and second["loc"] == "1"

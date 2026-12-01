@@ -95,6 +95,9 @@ def test_explorer_has_labeled_controls_and_no_javascript_fallback():
     assert "Maximum file size: 100 MiB" in rendered
     assert "Restore this report’s evidence" in rendered
     assert "Read the full JSON text (technical format)" in rendered
+    assert "evx-category" in audit.inputs
+    assert "evx-category" in audit.labels
+    assert "File purpose / origin" in rendered
 
 
 @pytest.mark.parametrize("payload", ["[]", '"string"', "null", "1"])
@@ -169,3 +172,68 @@ def test_project_scope_matching_is_deepest_exact_and_multi_path_without_dom():
     assert actual["paths"] == ["app", "app2", "child", "app", "root", None, None, None, None, None]
     assert actual["multi"] and actual["nested"] and actual["projectRow"]
     assert not actual["notParent"]
+
+
+def test_inventory_helpers_keep_classification_unknowns_distinct_and_largest_files_first():
+    import shutil
+    import subprocess
+
+    from codescan.renderers.evidence_explorer import _INVENTORY_HELPERS
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node is optional; browser runtime checks cover inventory filters.")
+    files = [
+        {"path": "app/main.py", "language": "Python", "loc": 10},
+        {
+            "path": "app/pnpm-lock.yaml",
+            "language": "unknown",
+            "loc": 120,
+            "file_format": "YAML",
+            "file_category": "dependency_metadata",
+            "file_category_label": "Dependency metadata",
+        },
+        {"path": "app/z.mystery", "language": "unknown", "loc": 500, "file_category": "unknown"},
+        {"path": "app/a.mystery", "language": "unknown", "loc": 500, "file_category": "unknown"},
+        {"path": "legacy.json", "language": "unknown", "loc": 5},
+    ]
+    code = (
+        "const files=JSON.parse(" + json.dumps(json.dumps(files)) + ");\n"
+        "const before=JSON.stringify(files);const humanize=value=>String(value).replace(/_/g,' ');\n"
+        + _INVENTORY_HELPERS
+        + """\nconsole.log(JSON.stringify({
+          order:inventoryOrder(files).map(record=>record.path),
+          categories:files.map(inventoryCategory),
+          labels:files.map(inventoryCategoryLabel),
+          formats:files.map(inventoryFormat),
+          prototypeLabelType:typeof inventoryCategoryLabel({file_category:'__proto__'}),
+          unchanged:before===JSON.stringify(files)
+        }));"""
+    )
+    result = subprocess.run([node, "-e", code], capture_output=True, text=True, check=True)
+    actual = json.loads(result.stdout)
+    assert actual["order"] == [
+        "app/a.mystery",
+        "app/z.mystery",
+        "app/pnpm-lock.yaml",
+        "app/main.py",
+        "legacy.json",
+    ]
+    assert actual["categories"] == [
+        "classification_unavailable",
+        "dependency_metadata",
+        "unknown",
+        "unknown",
+        "classification_unavailable",
+    ]
+    assert actual["labels"][0] == "Classification not supplied"
+    assert actual["labels"][2] == "Unrecognized files"
+    assert actual["formats"] == [
+        "Python",
+        "YAML",
+        "Format not supplied",
+        "Format not supplied",
+        "Format not supplied",
+    ]
+    assert actual["prototypeLabelType"] == "string"
+    assert actual["unchanged"]

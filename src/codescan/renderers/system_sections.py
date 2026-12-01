@@ -10,6 +10,11 @@ from typing import Any
 from codescan.languages.runner import SourceAnalysis
 from codescan.models import AnalyzerStatus
 from codescan.priorities import PRIORITY_LABELS, PriorityAssessment
+from codescan.renderers.composition_formats import (
+    FORMAT_GROUPING_DESCRIPTION,
+    group_composition_formats,
+)
+from codescan.renderers.composition_graph import render_composition_graph
 
 MAX_SECTION_ROWS = 30
 
@@ -41,18 +46,53 @@ def _percentage(value: Any) -> str:
 
 
 def _language(value: Any) -> str:
-    return "Other / unrecognized" if value == "unknown" else str(value)
+    return "Unrecognized file format" if value == "unknown" else str(value)
 
 
 def _table_start(
-    label: str, headings: Sequence[str], e: Callable[[object], str], *, wide: bool = False
+    label: str,
+    headings: Sequence[str],
+    e: Callable[[object], str],
+    *,
+    wide: bool = False,
+    sort_types: Sequence[str] = (),
+    default_sort: int = 0,
 ) -> str:
+    sortable = bool(sort_types)
+    attributes = f' data-sortable data-default-sort="{default_sort}"' if sortable else ""
+    header_cells = []
+    for index, heading in enumerate(headings):
+        if not sortable:
+            header_cells.append(f'<th scope="col">{e(heading)}</th>')
+            continue
+        current = index == default_sort
+        state = "descending" if current else "none"
+        indicator = "▼" if current else "↕"
+        header_cells.append(
+            f'<th scope="col" data-sort-type="{e(sort_types[index])}" aria-sort="{state}">'
+            f'<button type="button" class="sys-sort-button" disabled aria-label="{e(heading)}, sort ascending">'
+            f'{e(heading)} <span class="sys-sort-indicator" aria-hidden="true">{indicator}</span></button></th>'
+        )
     return (
         f'<div class="sys-scroll" role="group" aria-label="{e(label)}" tabindex="0">'
-        f'<table class="sys-table{" sys-language-table" if wide else ""}"><caption>{e(label)}</caption>'
-        "<thead><tr>"
-        + "".join(f'<th scope="col">{e(heading)}</th>' for heading in headings)
-        + "</tr></thead><tbody>"
+        f'<table class="sys-table{" sys-language-table" if wide else ""}"{attributes}><caption>{e(label)}</caption>'
+        "<thead><tr>" + "".join(header_cells) + "</tr></thead><tbody>"
+    )
+
+
+def _numeric_cell(value: Any, e: Callable[[object], str], *, percentage: bool = False) -> str:
+    raw = value if isinstance(value, int | float) and not isinstance(value, bool) else ""
+    shown = _percentage(value) if percentage else _number(value)
+    return f'<td data-sort-value="{e(raw)}">{shown}</td>'
+
+
+def _loc_descending(rows: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+    return sorted(
+        rows,
+        key=lambda row: (
+            not isinstance(row.get("loc"), int | float),
+            -row["loc"] if isinstance(row.get("loc"), int | float) else 0,
+        ),
     )
 
 
@@ -61,17 +101,129 @@ def _browser(label: str, e: Callable[[object], str], section: str = "other", **f
     return f'<a href="#evidence-explorer" data-explorer-section="{e(section)}"{attributes}>{e(label)}</a>'
 
 
+def _category_table(
+    scope: dict[str, Any], e: Callable[[object], str], *, project: str | None = None
+) -> str:
+    categories = scope.get("categories")
+    if not isinstance(categories, list):
+        return '<p class="sys-small">File-purpose classification was not supplied in this saved composition. Rerun CodeScan to separate source code, metadata, documentation and unknown files.</p>'
+    out = [
+        _table_start(
+            "File purposes / origins" if project is None else "File purposes in this scope",
+            ("File purpose / origin", "Files", "Nonblank lines", "% of scope"),
+            e,
+            sort_types=("text", "number", "number", "number"),
+            default_sort=2,
+        )
+    ]
+    for row in _loc_descending(categories)[:MAX_SECTION_ROWS]:
+        filters = {"category": str(row.get("category", ""))}
+        if project is not None:
+            filters["project"] = project
+        label = _browser(
+            str(row.get("label", row.get("category", "Category"))), e, "inventory", **filters
+        )
+        out.append(
+            f'<tr><th scope="row">{label}</th>'
+            + _numeric_cell(row.get("files"), e)
+            + _numeric_cell(row.get("loc"), e)
+            + _numeric_cell(row.get("percentage"), e, percentage=True)
+            + "</tr>"
+        )
+    if not categories:
+        out.append('<tr><td colspan="4">No inventoried files in this scope.</td></tr>')
+    out.append("</tbody></table></div>")
+    filters = {"project": project} if project is not None else {}
+    out.append(
+        '<p class="sys-small">'
+        + _browser("Inspect all files, largest first", e, "inventory", **filters)
+        + ". Categories describe file purpose or origin, not analyzer support or a quality grade.</p>"
+    )
+    return "\n".join(out)
+
+
+def _format_table(
+    scope: dict[str, Any],
+    e: Callable[[object], str],
+    *,
+    system_loc: int,
+    project: bool = False,
+    system_rows: Sequence[dict[str, Any]] | None = None,
+) -> str:
+    grouped = group_composition_formats(
+        scope.get("languages", []),
+        system_loc=system_loc,
+        scope_loc=scope.get("loc", 0),
+        system_rows=system_rows,
+    )
+    label = "Languages / file formats" + (
+        " in " + str(scope.get("name", "scope")) if project else ""
+    )
+    headings = (
+        ("Language / format", "Files", "Lines", "% of scope", "% of system")
+        if project
+        else ("Language / file format", "Nonblank lines", "% of system")
+    )
+
+    def table(rows: Sequence[dict[str, Any]], caption: str) -> str:
+        out = [
+            _table_start(
+                caption,
+                headings,
+                e,
+                sort_types=("text", "number", "number", "number", "number")
+                if project
+                else ("text", "number", "number"),
+                default_sort=2 if project else 1,
+            )
+        ]
+        for row in _loc_descending(rows):
+            cells = [f'<th scope="row">{e(_language(row.get("language")))}</th>']
+            if project:
+                cells.append(_numeric_cell(row.get("files"), e))
+            cells.append(_numeric_cell(row.get("loc"), e))
+            if project:
+                cells.append(_numeric_cell(row.get("percentage"), e, percentage=True))
+            cells.append(_numeric_cell(row.get("percentage_of_system"), e, percentage=True))
+            out.append("<tr>" + "".join(cells) + "</tr>")
+        if not rows:
+            out.append(
+                f'<tr><td colspan="{len(headings)}">No inventoried language rows were supplied.</td></tr>'
+            )
+        return "\n".join([*out, "</tbody></table></div>"])
+
+    visible = [*grouped.primary, *([grouped.aggregate] if grouped.aggregate else [])]
+    out = [table(visible, label)]
+    if grouped.other:
+        count = len(grouped.other)
+        out.extend(
+            [
+                '<details class="sys-other-formats">',
+                f"<summary>Show Other breakdown ({count} {'format' if count == 1 else 'formats'})</summary>",
+                table(
+                    grouped.other,
+                    "Other formats" + (" in " + str(scope.get("name", "scope")) if project else ""),
+                ),
+                "</details>",
+            ]
+        )
+    return "\n".join(out)
+
+
 def render_system_overview(
     project_structure: dict[str, Any],
     repository_activity: dict[str, Any] | None,
     *,
     escape: Callable[[object], str],
+    composition_graph: dict[str, Any] | None = None,
 ) -> str:
     """Describe size and composition before ratings, without grading code volume."""
     e = escape
     projects = project_structure.get("projects", [])
     applications = [project for project in projects if project.get("path") != "."]
     languages = project_structure.get("languages", [])
+    format_groups = group_composition_formats(languages, system_loc=project_structure.get("loc", 0))
+    ordered_projects = _loc_descending(projects)[:MAX_SECTION_ROWS]
     repositories = (repository_activity or {}).get("repositories", [])
     out = [
         '<section class="sys-section" id="what-it-is" aria-labelledby="what-it-is-heading">',
@@ -79,50 +231,55 @@ def render_system_overview(
         '<div class="sys-kpis">',
         f'<span class="sys-kpi"><strong>{_number(project_structure.get("files"))}</strong> files</span>',
         f'<span class="sys-kpi"><strong>{_number(project_structure.get("loc"))}</strong> nonblank lines</span>',
+        f'<span class="sys-kpi"><strong>{_number(project_structure.get("source_loc"))}</strong> classified source-code lines</span>',
         f'<span class="sys-kpi"><strong>{len(applications) if applications else 1}</strong> application / project scopes</span>',
-        f'<span class="sys-kpi"><strong>{len(languages)}</strong> language / file categories</span>',
+        f'<span class="sys-kpi"><strong>{len(format_groups.primary)}</strong> primary languages / file formats, <strong>{len(format_groups.other)}</strong> other</span>',
         f'<span class="sys-kpi"><strong>{len(repositories)}</strong> repositories reviewed</span>',
+        '</div><div class="sys-panel">',
+        _category_table(project_structure, e),
+        '<p class="sys-small">All-file LOC reconciles with inventory. Classified source-code LOC excludes configuration/data, dependency metadata, documentation, generated or third-party files, assets and unknowns. File classification does not establish parsed coverage; inspect language checks in Analysis.</p>',
         '</div><div class="sys-grid"><div class="sys-panel">',
-        _table_start(
-            "Overall language composition", ("Language", "Nonblank lines", "% of system"), e
-        ),
+        f'<p class="sys-small">{e(FORMAT_GROUPING_DESCRIPTION)}</p>',
+        _format_table(project_structure, e, system_loc=project_structure.get("loc", 0)),
     ]
-    for row in languages[:MAX_SECTION_ROWS]:
-        out.append(
-            f'<tr><th scope="row">{e(_language(row.get("language")))}</th><td>{_number(row.get("loc"))}</td><td>{_percentage(row.get("percentage_of_system"))}</td></tr>'
-        )
-    if not languages:
-        out.append('<tr><td colspan="3">No inventoried language rows were supplied.</td></tr>')
     out.extend(
         [
-            "</tbody></table></div>",
             '<p class="sys-small">Percentages use all inventoried nonblank text lines, including configuration, documentation and generated files. Binary files add no lines.</p>',
             '</div><div class="sys-panel">',
             _table_start(
                 "Composition by application / project",
-                ("Scope", "Lines / % of system", "Languages: lines (% of scope)"),
+                ("Scope", "Lines / % of system", "Languages / formats: lines (% of scope)"),
                 e,
+                sort_types=("text", "number", "text"),
+                default_sort=1,
             ),
         ]
     )
-    for project in projects[:MAX_SECTION_ROWS]:
+    for project in ordered_projects:
+        grouped = group_composition_formats(
+            project.get("languages", []),
+            system_loc=project_structure.get("loc", 0),
+            scope_loc=project.get("loc", 0),
+            system_rows=languages,
+        )
+        visible = [*grouped.primary, *([grouped.aggregate] if grouped.aggregate else [])]
         language_parts = [
             f"{_language(row.get('language'))}: {_number(row.get('loc'))} ({_percentage(row.get('percentage'))})"
-            for row in project.get("languages", [])[:3]
+            for row in visible[:3]
         ]
-        remaining = len(project.get("languages", [])) - len(language_parts)
+        remaining = len(visible) - len(language_parts)
         if remaining:
             language_parts.append(f"+{remaining} more; expand below")
         out.append(
-            f'<tr><th scope="row">{e(project.get("name", project.get("path", "Scope")))}</th><td>{_number(project.get("loc"))}<br>{_percentage(project.get("percentage_of_system"))}</td><td>{e(" · ".join(language_parts) or "No inventoried lines")}</td></tr>'
+            f'<tr><th scope="row">{e(project.get("name", project.get("path", "Scope")))}</th><td data-sort-value="{e(project.get("loc") if isinstance(project.get("loc"), int | float) else "")}">{_number(project.get("loc"))}<br>{_percentage(project.get("percentage_of_system"))}</td><td>{e(" · ".join(language_parts) or "No inventoried lines")}</td></tr>'
         )
     out.extend(
         [
             "</tbody></table></div>",
-            "<details><summary>Application languages, file counts and boundary details</summary>",
+            "<details><summary>Application formats, file purposes and boundary details</summary>",
         ]
     )
-    for project in projects[:MAX_SECTION_ROWS]:
+    for project in ordered_projects:
         anchor = hashlib.sha256(
             str(project.get("id", "root")).encode("utf-8", errors="replace")
         ).hexdigest()[:12]
@@ -130,20 +287,19 @@ def render_system_overview(
             [
                 f'<details id="system-project-{anchor}"><summary>{e(project.get("name", "Scope"))} · {_number(project.get("files"))} files</summary>',
                 f'<p class="sys-small">Path: <code>{e(project.get("path", "."))}</code>. Boundary: {e(project.get("detection", "scan_root"))}.</p>',
-                _table_start(
-                    "Languages in " + str(project.get("name", "scope")),
-                    ("Language", "Files", "Lines", "% of scope", "% of system"),
+                f'<p class="sys-small">All files: {_number(project.get("loc"))} nonblank lines. Classified source code: {_number(project.get("source_loc"))} lines.</p>',
+                _category_table(project, e, project=str(project.get("id", "root"))),
+                _format_table(
+                    project,
                     e,
+                    system_loc=project_structure.get("loc", 0),
+                    project=True,
+                    system_rows=languages,
                 ),
             ]
         )
-        for row in project.get("languages", [])[:MAX_SECTION_ROWS]:
-            out.append(
-                f'<tr><th scope="row">{e(_language(row.get("language")))}</th><td>{_number(row.get("files"))}</td><td>{_number(row.get("loc"))}</td><td>{_percentage(row.get("percentage"))}</td><td>{_percentage(row.get("percentage_of_system"))}</td></tr>'
-            )
         out.extend(
             [
-                "</tbody></table></div>",
                 _browser(
                     "Browse this scope’s files",
                     e,
@@ -153,9 +309,9 @@ def render_system_overview(
                 "</details>",
             ]
         )
-    if len(projects) > MAX_SECTION_ROWS or len(languages) > MAX_SECTION_ROWS:
+    if len(projects) > MAX_SECTION_ROWS:
         out.append(
-            f'<p class="sys-small">Previews show up to {MAX_SECTION_ROWS} scopes/languages. {_browser("Browse the complete composition", e, "other", search="project_structure")}</p>'
+            f'<p class="sys-small">Previews show up to {MAX_SECTION_ROWS} scopes. {_browser("Browse the complete composition", e, "other", search="project_structure")}</p>'
         )
     reports = project_structure.get("subproject_reports", [])
     if reports:
@@ -179,6 +335,7 @@ def render_system_overview(
             "</details></div></div>",
             f'<p class="sys-small">{e(project_structure.get("boundaries", "Detected scopes describe checkout/package structure, not verified deployed applications."))}</p>',
             '<p class="sys-small">Counts reconcile across the system and its non-overlapping scopes. Percentages are rounded independently; a size count is descriptive.</p>',
+            render_composition_graph(composition_graph, escape=e),
             "</section>",
         ]
     )

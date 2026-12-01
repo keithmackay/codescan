@@ -4,7 +4,7 @@ An overall scan writes four UTF-8 files. A scan with developer identity encrypti
 
 - `report.html`: self-contained offline reader report organized as **1. Composition; 2. Analysis; 3. What is missing**. System/project/language composition and LOC percentages appear before five-point metric priorities. Grades 1–3 show the observed problem, next action and drilldown; grades 4–5 and supporting technical records start collapsed; information gaps are collected in the third section. Metric details include conditional improvement targets, five criteria, coverage and at most ten path/measurement/package examples. There is no blended score. The report also embeds the complete normalized scan JSON for a searchable, filterable, paginated evidence browser. Readers can inspect full records and nested details in the report, optionally load another local result file, or open raw JSON as a secondary expert view. The static priority overview remains readable with JavaScript disabled.
 - `report.md`: text presentation of the same three-part flow, with system/project/language composition first, priorities and language-specific metric rows second, and missing evidence third; supporting findings, scope/profile, per-artifact coverage, dependency/advisory/license summaries, analyzer outcomes and limitations follow. It preserves grade labels and ungraded evidence gaps without deriving a separate score.
-- `files.csv`: stable columns `path`, `language`, `loc`, `blank_lines`, `bytes`, and `is_binary`, sorted by relative path.
+- `files.csv`: original columns `path`, `language`, `loc`, `blank_lines`, `bytes`, and `is_binary`, followed by additive `file_format`, `file_category`, `file_category_label` and `classification_basis`, sorted by relative path.
 - `results.json`: normalized evidence with outer `schema_version: "1.0"`, scan ID/version, UTC timestamps, root label, scope/profile, analyzer statuses, findings, dependency/advisory/license records, application-layer classifications and file inventory. It retains legacy score-free `metric_assessments` plus their independent `metric_assessment_contract_version: "1.0"`, and adds `priority_assessments` with separate `priority_assessment_contract_version: "1.0"`. It also adds `project_structure_contract_version: "1.0"`, `project_structure` and `repository_activity`. These independently scoped priority, project/activity and language contracts are described below. Application-layer records retain relative paths, classifier/rule IDs, confidence and basis. Scope records user excludes, in-root output exclusion and sensitive developer-mapping exclusion. Vulnerabilities preserve supplied affected-range events, fixed versions and advisory timestamps, and expose validated CVE IDs and canonical overview links as described below.
 - `developer-identities.enc.json` (standard scan): authenticated encrypted mapping from pseudonymous developer IDs to canonical names/emails, exact author aliases, aggregate activity, and UTC yearly activity. Names/emails do not appear in the Markdown/JSON report. `--minimal` and `--no-developer-tracking` omit it.
 
@@ -17,6 +17,56 @@ The static summary clips individual dynamic text values above 2,000 characters a
 Vulnerability results are absent when scanning is disabled or incomplete; check analyzer status to distinguish those cases from a completed scan with no findings. Online OSV and package-license checks are enabled by default for the standard CLI profile; use `--minimal` to omit them.
 
 Dependency records include `source_path` for a primary manifest and `source_paths` for all manifests that contributed the same ecosystem/package/version/version-kind record.
+
+## Developer activity contract 1.0
+
+`developer_activity_contract_version` identifies the optional structured
+`developer_activity` collection. The collection is null when omitted. It has
+status, identity mode, collection time, requested/observed UTC bounds and limits;
+`totals`, `developers`, `repositories`, `timeline`, `repository_developers` and
+`areas` retain complete normalized pseudonymous evidence. Generic `dev01` IDs
+and display labels are fixed within the report, including across its products,
+but are not cross-report identity keys. No author names/emails, GitHub handles,
+commit SHAs, private decoder paths or decoder records enter this collection.
+
+Monthly rows group repository × developer × UTC committer month. Repository
+rows retain individual coverage; unknown totals stay null. Changed areas use
+directory-path proxies and include commits, repeated file-change entries,
+numeric text additions/deletions and binary-entry counts. Area commit totals
+overlap. See [definitions, private decoder and limits](DEVELOPER_ACTIVITY.md).
+
+## File classification contract 1.0
+
+`category_classifier` identifies `codescan.file-classification` version `1.0`, its
+filename/path method and limitations. Every file retains its original measured
+`language` and adds `file_format`, `file_category`, `file_category_label` and
+`classification_basis`. Format recognition is independent of analyzer support;
+JSON, YAML, HTML, CSS, Markdown and MSBuild formats can be named without claiming
+that their behavior was analyzed.
+
+Exclusive category IDs are `source_code`, `configuration_data`,
+`dependency_metadata`, `documentation`, `generated_build`, `third_party`,
+`assets_binary` and `unknown`. Categories use reviewed filename/path/binary-flag
+rules, not verified authorship or runtime use. The classifier never reads source
+contents. Raw file/LOC/byte totals are preserved, including zero-line binaries.
+
+System and project composition add `categories`, `source_loc`, `source_files`
+and `category_classifier`. Each present category includes ID/label, file/LOC/byte
+counts, percent of its scope and percent of system LOC. Category totals reconcile
+with inventory; source-only totals include only `source_code`. They are descriptive
+counts, not language-parser coverage denominators or quality grades. Composition's
+`languages` uses known file formats when the legacy language is `unknown`.
+Registered language-profile metric rows retain their original IDs and applicability.
+
+HTML/Markdown composition groups formats without rules and below 1% of system
+LOC into an expandable Other row. The threshold uses exact whole-system format
+LOC and the same eligible set across projects. This is presentation only: the
+normalized `languages` arrays, per-file fields, CSV and embedded evidence remain
+complete and unaggregated. A displayed Other group is not the `unknown` category.
+
+The complete evidence browser filters inventory by category and lists largest
+files first. Older imported JSON remains readable with explicit missing
+classification labels rather than being reclassified as genuine unknowns.
 
 ## Nested project artifacts
 
@@ -49,6 +99,51 @@ A `language_metrics` row uses the registered pack's `language` ID and display `n
 `language_metrics[*].priority_assessments` contains normal priority-contract records scoped to that language and deepest project boundary. Imperative profiles emit branching, length, nesting, selected security and source completeness priorities; SQL emits selected security/completeness; infrastructure emits selected configuration/completeness. Callable N/A never becomes grade 5. Generated/vendor/unknown-origin files stay in raw measurements but outside project-code priorities. Global dependency/license/test/documentation/history metrics are not copied to each language. No blended language/project/system grade is emitted.
 
 `scope` adds `report_layout`, `activity_view` and relative `subproject_boundaries`. User preference files are separate local configuration, not part of the scan result; see [nested projects](NESTED_PROJECTS.md).
+
+## Composition graph contract 1.1
+
+`composition_graph_contract_version` is `"1.1"` for new graphs. `composition_graph` is null
+when no graph was collected, otherwise contains `version`, `node_unit: "file"`,
+`status` (`completed`, `partial` or `unavailable`), `nodes`, directed `links`,
+`coverage`, `sizing` and `limitations`. See [the code-map method](COMPOSITION_GRAPH.md).
+
+Each node has relative `id`/`path`, basename `label`, `project_id`, `project_path`,
+pack `language`, inventoried nonblank `loc`, continuous base pixel `diameter`,
+resolved same-file `internal_calls`, nullable measured `callable_count` and
+`purpose: {summary, basis: "path_heuristic", confidence: "low"}`. Purpose is
+inferred from the filename/path rather than verified behavior. Version 1.1
+removes the previous `septile` field. `sizing` records `method: "linear_diameter"`,
+`minimum_diameter: 32`, `reference_maximum_diameter: 160`, `loc_to_diameter`
+(160 divided by the largest eligible LOC, or zero) and
+`unit: "css_px_at_base_zoom"`. Diameter is `max(32, LOC * loc_to_diameter)`;
+filtering preserves the full-scan scale. Each link has node IDs
+`source`/`target` and positive integer `calls` counting static call sites.
+Reciprocal links are retained separately in JSON and summed for visual width.
+
+The renderer can still display graph 1.0, deriving continuous diameters from LOC
+and explaining when role/callable metadata was not collected. Serializing a
+caller-supplied older graph retains its declared contract version. The initial/reset
+overview fits the full displayed graph and can shrink nodes below their
+base diameter. The saved LOC scale remains unchanged; zoom and tree/table/keyboard
+selection provide detailed inspection views. Layout changes do not alter calls
+or require changing the evidence contract.
+
+Coverage includes `eligible_files`, `parsed_files`, `excluded_files`,
+`omitted_files`, `limited_files`, `observed_call_sites`, `resolved_call_sites`,
+`unresolved_call_sites` and nullable `omitted_call_sites`. Observed calls equal
+resolved plus unresolved; resolved calls equal directed link counts plus all
+node internal counts. Zero observed calls in a partial/unavailable map is not
+evidence that the project makes no calls. Omitted call counts are null when
+resource caps prevent establishing the total. No target source text or function
+identifiers are stored. Complete graph data is embedded in HTML as well as JSON.
+
+`inventory_files` contains every inventoried file, sorted by relative path, with
+`path`, `loc`, inventory `language`, `project_id`, `project_path` and `mapped`.
+Mapped files have a corresponding graph node; other entries include a
+`mapping_reason`. Generated, unsupported, binary and source-graph-cap-omitted
+files stay in this collection. Tree branch colors use the graph's shared
+application palette. The full tree remains available even without eligible
+source nodes or after an isolated call-analyzer failure.
 
 ## Repository activity contract 1.0
 

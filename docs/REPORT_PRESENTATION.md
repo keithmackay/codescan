@@ -10,6 +10,52 @@ The user-authorized scale is **1 red Must fix; 2 orange Strongly recommend fixin
 
 ### 1. Composition
 
+Start with all-file size and classified source-code LOC, then mutually exclusive
+file purposes/origins and recognized languages/file formats. Categories separate
+source, configuration/data, dependency metadata, documentation, generated/build
+output, third-party files, assets/binary and genuine unknowns; show present
+categories at both system and project scope. Each category opens its complete
+inventory, largest files first. Keep classification provenance and parser coverage
+distinct, and label missing classification explicitly for older imported results.
+
+Language/file-format tables show each format with CodeScan rules or at least
+1% of whole-system all-file nonblank LOC. Use exact LOC totals for the inclusive
+threshold, before rounding percentages, and reuse the same eligible format set
+in every project. Combine remaining formats into an Other row with reconciled
+file/LOC totals and percentages; a native disclosure, closed initially, exposes
+the complete breakdown. Other describes a display group, independent of file
+purpose or unknown classification. Rule availability does not mean every file
+was analyzed successfully. Zero-LOC formats with rules remain visible, and an
+Other row with files remains present even when it has zero LOC. Preserve complete
+format rows in JSON and the evidence browser; Markdown uses the same grouping.
+
+The top format KPI states the primary and other format counts separately (for
+example, “11 primary languages / file formats, 22 other”). Composition purpose,
+project and format tables, including expanded project/Other tables, start in LOC
+descending order. Every column has a native sort button toggling ascending and
+descending, visible indicators and an active aria-sort state. Sort raw numeric
+values rather than formatted text; missing values stay last and equal values
+retain stable row order. Moving rows preserves all evidence links and disclosures.
+Without JavaScript the static LOC order remains readable.
+
+Include the [offline D3 code map](COMPOSITION_GRAPH.md): file/module diameters
+follow LOC continuously above a 32 CSS-pixel base minimum, and darker link thickness
+shows resolved static call sites. The deterministic force-directed overview groups
+modules by application, fits the full viewing window and allows zooming in/out;
+its color key appears directly under the section heading. A Show Mekko / Show node
+graph action button sits left of Zoom in, retains shared filters/colors/details
+and hides graph-only zoom controls in Mekko mode. Project selection and returning
+to the node graph reset tree expansion to the selected project. Mekko application
+widths show mapped LOC share and stacked file areas show their share of mapped LOC.
+Overview nodes may be
+smaller than the base minimum after fitting. The graph has no visible node labels;
+selection shows inferred role, LOC, recognized callable count and directional
+module-call lists. An adjacent collapsible project tree retains the full file
+inventory and shares graph colors; selecting a mapped tree file centers its node
+and opens the same details. Application filters, search, keyboard navigation and a
+complete paginated file table support drilldown. Unresolved calls and collection/display
+caps remain visible; the map is descriptive rather than a risk rating or runtime diagram.
+
 Lead with system size and composition: files, nonblank physical LOC, languages and their shares of system LOC. Show the same facts for each detected application/project, with a compact summary followed by details for its language mix. Keep shared/root files separate and assign every file to its deepest scope exactly once. Language percentages within a project and contributions to total system LOC use explicit denominators; independent rounding can make displayed percentages differ slightly from 100%.
 
 Detected Git and package-manifest boundaries describe repository/package scopes, not verified deployed services. Show the detection basis and partial-discovery limits. Offer links to child reports when the selected layout produces them. Repository activity is descriptive context: follow the selected separate or aggregate presentation, and keep each repository's coverage and selected UTC window available. An aggregate is a count of repository-commit records, not globally unique commits or a combined team-size metric.
@@ -39,6 +85,23 @@ Give incomplete and unassessed evidence its own section with a next step. Distin
 Supported checks with incomplete results keep their reasons and source paths. Missing history at a non-Git root should not conceal completed child-repository evidence. A shallow, capped, failed or unreviewed repository remains visible, including in aggregate mode. Complete the relevant evidence before interpreting an empty result as a clean area.
 
 Keep the full technical taxonomy, descriptive dependency/test/documentation/application-layer context, analyzer outcomes, scope and normalized evidence below the three-part reader flow. Per-artifact coverage is not whole-project test coverage without a matching population. Readers should reach complete records from the report without searching or parsing JSON manually.
+
+## Developer contribution dashboard
+
+The optional contributor section supplies a generic author roster, product and
+multi-contributor filters, aggregate/by-contributor monthly and repository charts,
+and top changed directory areas. Labels/colors remain fixed while filtering.
+Full roster, monthly, repository, area and coverage records remain in native
+readable evidence and normalized JSON; large tables use explicit bounded previews
+plus complete compact text tables. Chart aggregation must preserve every count.
+Unknown history stays unmeasured, including when selecting an unavailable product.
+
+State author attribution, UTC committer dates, report-local labels and the limits
+of using file touches/commits to infer familiarity. Do not label them hours,
+productivity, verified expertise or ownership. Generic numbers cannot be matched
+across independent overall/child reports. The identity decoder is a separately
+requested private CSV; no raw identities, handles or decoder download belong in
+shared HTML/JSON. See [definitions and workflow](DEVELOPER_ACTIVITY.md).
 
 ## Complete evidence without parsing JSON
 

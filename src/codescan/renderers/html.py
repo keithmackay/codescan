@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 from collections import Counter
 from collections.abc import Sequence
@@ -25,12 +26,18 @@ from codescan.languages.runner import LIMITATIONS, SourceAnalysis, summaries
 from codescan.models import AnalyzerStatus, Finding, MetricAssessment, MetricCoverage, ScanScope
 from codescan.priorities import PriorityAssessment, build_priority_assessments
 from codescan.renderers.advisory_details import advisory_anchor, render_advisory_preview
+from codescan.renderers.composition_graph import GRAPH_STYLE
+from codescan.renderers.developer_activity import DEVELOPER_STYLE, render_developer_activity
 from codescan.renderers.evidence_explorer import EXPLORER_STYLE, render_evidence_explorer
 from codescan.renderers.json import render_results
 from codescan.renderers.priority_dashboard import (
     PRIORITY_STYLE,
     priority_legend,
     render_priority_dashboard,
+)
+from codescan.renderers.sortable_tables import (
+    SORTABLE_TABLE_STYLE,
+    render_sortable_tables_script,
 )
 from codescan.renderers.system_sections import (
     SYSTEM_STYLE,
@@ -398,6 +405,8 @@ def render_html_report(
     results_json: str | None = None,
     project_structure: dict[str, Any] | None = None,
     repository_activity: dict[str, Any] | None = None,
+    composition_graph: dict[str, Any] | None = None,
+    developer_activity: dict[str, Any] | None = None,
 ) -> str:
     """Render summary, descriptive inventory, grouped evidence, and limitations."""
     priorities = (
@@ -424,6 +433,20 @@ def render_html_report(
             root_label=root_label,
             repository_activity=repository_activity,
         )
+    if results_json is not None and (composition_graph is None or developer_activity is None):
+        saved = json.loads(results_json)
+        if (
+            composition_graph is None
+            and isinstance(saved, dict)
+            and isinstance(saved.get("composition_graph"), dict)
+        ):
+            composition_graph = saved["composition_graph"]
+        if (
+            developer_activity is None
+            and isinstance(saved, dict)
+            and isinstance(saved.get("developer_activity"), dict)
+        ):
+            developer_activity = saved["developer_activity"]
     if results_json is None:
         results_json = render_results(
             root_label,
@@ -444,13 +467,13 @@ def render_html_report(
             priority_assessments=priorities,
             project_structure=project_structure,
             repository_activity=repository_activity,
+            composition_graph=composition_graph,
+            developer_activity=developer_activity,
         )
     scan_scope = scope or ScanScope()
-    language_counts = Counter(item.language for item in items)
-    language_locs = {
-        language: sum(item.loc for item in items if item.language == language)
-        for language in language_counts
-    }
+    composition_rows = project_structure.get("languages", [])
+    language_counts = Counter({row["language"]: row["files"] for row in composition_rows})
+    language_locs = {row["language"]: row["loc"] for row in composition_rows}
     loc_total = sum(item.loc for item in items)
     binary_count = sum(item.is_binary for item in items)
     finding_by_id = {finding.id: finding for finding in findings}
@@ -610,7 +633,7 @@ def render_html_report(
         '<meta name="viewport" content="width=device-width, initial-scale=1">',
         '<link rel="icon" href="data:,">',
         f"<title>CodeScan report — {_e(root_label)}</title>",
-        f"<style>{_STYLE}{PRIORITY_STYLE}{EXPLORER_STYLE}{SYSTEM_STYLE}</style>",
+        f"<style>{_STYLE}{PRIORITY_STYLE}{EXPLORER_STYLE}{SYSTEM_STYLE}{GRAPH_STYLE}{SORTABLE_TABLE_STYLE}{DEVELOPER_STYLE}</style>",
         "</head>",
         "<body>",
         '<a class="skip-link" href="#main">Skip to report content</a>',
@@ -621,10 +644,13 @@ def render_html_report(
         "</header>",
         '<main id="main">',
         '<nav class="toolbar" aria-label="Report navigation">',
-        '<a href="#what-it-is">Composition</a><a href="#summary">Analysis</a><a href="#what-is-missing">What is missing</a><a href="#evidence-explorer">Browse all evidence</a><a href="#technical-evidence">Technical evidence</a><a href="#analyzers">Check status</a><a href="#scope">Scan scope</a><a href="#scoring">Rating guide</a><a href="files.csv">File inventory</a><a href="results.json" download>Download JSON</a>',
+        '<a href="#what-it-is">Composition</a><a href="#developer-activity">Developers</a><a href="#summary">Analysis</a><a href="#what-is-missing">What is missing</a><a href="#evidence-explorer">Browse all evidence</a><a href="#technical-evidence">Technical evidence</a><a href="#analyzers">Check status</a><a href="#scope">Scan scope</a><a href="#scoring">Rating guide</a><a href="files.csv">File inventory</a><a href="results.json" download>Download JSON</a>',
         "</nav>",
-        render_system_overview(project_structure, repository_activity, escape=_e),
+        render_system_overview(
+            project_structure, repository_activity, composition_graph=composition_graph, escape=_e
+        ),
         render_repository_activity(repository_activity, escape=_e),
+        render_developer_activity(developer_activity, escape=_e),
         render_priority_dashboard(
             priorities, escape=_e, resolve_ref=resolve_priority_ref, include_ungraded=False
         ),
@@ -644,8 +670,8 @@ def render_html_report(
         '<p class="section-intro">Supporting observations for technical reviewers. The action priorities and improvement targets are above.</p>',
         '<div class="kpis">',
         f'<div class="kpi"><strong>{len(items):,}</strong><span>Files inventoried</span></div>',
-        f'<div class="kpi"><strong>{loc_total:,}</strong><span>Nonblank source lines (LOC)</span></div>',
-        f'<div class="kpi"><strong>{len(language_counts)}</strong><span>Languages detected</span></div>',
+        f'<div class="kpi"><strong>{loc_total:,}</strong><span>Nonblank lines — all files</span></div>',
+        f'<div class="kpi"><strong>{len(language_counts)}</strong><span>Languages / file formats</span></div>',
         f'<div class="kpi"><strong>{_e(vulnerability_kpi_value)}</strong><span>{_e(vulnerability_kpi_label)}</span></div>',
         f'<div class="kpi"><strong>{len(dependencies):,}</strong><span>Dependency records</span></div>',
         f'<div class="kpi"><strong>{len(coverage_gaps):,}</strong><span>Partial, failed, or skipped checks</span></div>',
@@ -765,8 +791,8 @@ def render_html_report(
             '<h2 id="description-heading">Project description</h2>',
             '<p class="section-intro">Descriptive observations from the scan. File counts, LOC, dependencies, and artifacts are not interpreted as product outcomes.</p>',
             '<div class="grid">',
-            '<div class="panel"><h3>Languages</h3>',
-            '<div class="table-wrap" role="group" aria-label="Language inventory table" tabindex="0"><table><thead><tr><th scope="col">Language</th><th scope="col">Files</th><th scope="col">LOC</th></tr></thead><tbody>',
+            '<div class="panel"><h3>Languages / file formats</h3>',
+            '<div class="table-wrap" role="group" aria-label="Language and file format inventory" tabindex="0"><table><thead><tr><th scope="col">Language / file format</th><th scope="col">Files</th><th scope="col">LOC</th></tr></thead><tbody>',
         ]
     )
     for language in sorted(language_counts, key=str.casefold):
@@ -1253,6 +1279,7 @@ def render_html_report(
             "</section>",
             '<footer>CodeScan is a decision-support tool. Review evidence, scope, and limitations before drawing conclusions. <a href="#top">Return to top</a></footer>',
             "</main>",
+            render_sortable_tables_script(),
             "</body>",
             "</html>",
             "",

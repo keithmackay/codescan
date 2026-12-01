@@ -22,6 +22,10 @@ from codescan.languages.source_origin import classify_source_origin
         ("public/lib/charts.js", "vendor"),
         ("third_party/parser/main.c", "vendor"),
         (r"App\wwwroot\lib\jquery\jquery.min.js", "vendor"),
+        ("Api/obj/Debug/net8.0/Api.AssemblyInfo.cs", "generated"),
+        ("Api/bin/Release/net8.0/Api.xml", "generated"),
+        ("Api/obj/project.assets.json", "generated"),
+        ("Api/obj/Api.csproj.nuget.g.props", "generated"),
     ],
 )
 def test_explicit_generated_and_vendor_paths_have_explainable_labels(path, expected):
@@ -43,6 +47,9 @@ def test_explicit_generated_and_vendor_paths_have_explainable_labels(path, expec
         "src/min.js",
         "src/distillery/index.js",
         "build/task.js",
+        "bin/scripts/deploy.py",
+        "src/obj/models.cs",
+        "src/bin/Debug/helpers.cs",
         "src/assets/index-A1b2C3d4.js",
         "",
     ],

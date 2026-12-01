@@ -46,6 +46,18 @@ Standard local scans default to online OSV vulnerability lookup and deps.dev pac
 
 ## Nested projects and reporting preferences
 
+`--developer-pseudonyms` adds a nested developer dashboard without a seed or
+retained identity map. `--minimal --developer-pseudonyms` explicitly enables
+local developer evidence while leaving advisory/license lookups disabled.
+`--developer-decoder PRIVATE.csv` additionally exports the current generic labels
+and recorded Git identities outside the target and public report directories.
+`--resolve-github-handles` opts into bounded GitHub commit-account lookup for that
+decoder; `--developer-handle-mapping PRIVATE.json` instead supplies exact canonical
+Git name/email-to-handle mappings. Never reuse a prior report's dev numbers as
+mapping keys. The decoder selects scan-local mode unless
+`--encrypt-developer-identities` explicitly retains the seeded encrypted map.
+See [developer reporting, limits and mapping format](DEVELOPER_ACTIVITY.md).
+
 `--report-layout overall|subprojects|both` chooses one overall report with per-project breakdowns, independent child bundles, or both. `--activity-view separate|aggregate` chooses repository-level activity or combined repository-commit records with per-repository drilldowns. Discovery recognizes nested Git/worktree markers and conservative package-root clues; it does not run package managers or project configuration.
 
 When nested scopes are found, an interactive terminal asks for missing choices and remembers the result locally. Unattended overall/both scans must supply explicit or saved layout and activity preferences; a missing choice returns actionable instructions. Subproject-only layout defaults activity to separate when unspecified. Explicit flags override saved values for the current run; add `--save-project-preferences` to retain those overrides. Preferences are keyed by a hash of the canonical root in CodeScan-owned user configuration, outside the scanned checkout; `CODESCAN_CONFIG_DIR` can choose an absolute configuration directory. No absolute target path or encryption seed is stored in the preference JSON.

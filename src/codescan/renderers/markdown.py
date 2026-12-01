@@ -27,6 +27,10 @@ from codescan.priorities import (
     PriorityAssessment,
     build_priority_assessments,
 )
+from codescan.renderers.composition_formats import (
+    FORMAT_GROUPING_DESCRIPTION,
+    group_composition_formats,
+)
 from codescan.subprojects import build_project_composition
 
 
@@ -181,15 +185,59 @@ def _composition_sections(structure: dict[str, Any]) -> list[str]:
         "",
         _prose(str(structure.get("basis", "Nonblank physical line counts in the selected scope."))),
         "",
-        "### Overall language composition",
+        f"- All-file nonblank lines: {structure.get('loc', 'not supplied')}",
+        f"- Classified source-code lines: {structure.get('source_loc') if structure.get('source_loc') is not None else 'not supplied'}",
         "",
-        "| Language | Files | Nonblank lines | % of system lines |",
+        "Source-code LOC excludes configuration/data, dependency metadata, documentation, generated or third-party files, assets and unknowns. File purpose / format classification does not establish analyzer support or a quality grade.",
+        "",
+        "### File purposes / origins",
+        "",
+        "| File purpose / origin | Files | Nonblank lines | % of system lines |",
         "|---|---:|---:|---:|",
     ]
-    for row in structure.get("languages", []):
+    categories = structure.get("categories")
+    if categories is None:
+        lines.append("| Classification not supplied; rerun CodeScan | — | — | — |")
+    else:
+        for row in categories:
+            lines.append(
+                f"| {_table_cell(str(row['label']))} | {row['files']} | {row['loc']} | {row['percentage_of_system']:.2f}% |"
+            )
+    lines.extend(
+        [
+            "",
+            "### Languages / file formats",
+            "",
+            FORMAT_GROUPING_DESCRIPTION,
+            "",
+            "| Language / file format | Files | Nonblank lines | % of system lines |",
+            "|---|---:|---:|---:|",
+        ]
+    )
+    grouped = group_composition_formats(
+        structure.get("languages", []), system_loc=structure.get("loc", 0)
+    )
+    visible = [*grouped.primary, *([grouped.aggregate] if grouped.aggregate else [])]
+    for row in visible:
         lines.append(
             f"| {_table_cell(str(row['language']))} | {row['files']} | {row['loc']} | {row['percentage_of_system']:.2f}% |"
         )
+    if grouped.other:
+        lines.extend(
+            [
+                "",
+                "<details>",
+                f"<summary>Show Other breakdown ({len(grouped.other)} formats)</summary>",
+                "",
+                "| Language / file format | Files | Nonblank lines | % of system lines |",
+                "|---|---:|---:|---:|",
+            ]
+        )
+        for row in grouped.other:
+            lines.append(
+                f"| {_table_cell(str(row['language']))} | {row['files']} | {row['loc']} | {row['percentage_of_system']:.2f}% |"
+            )
+        lines.extend(["", "</details>"])
     lines.extend(
         [
             "",
@@ -197,14 +245,59 @@ def _composition_sections(structure: dict[str, Any]) -> list[str]:
             "",
             _prose(str(structure.get("boundaries", ""))),
             "",
-            "| Subproject / application scope | Language | Files | Nonblank lines | % of application lines | % of system lines |",
+            "| Subproject / application scope | Language / file format | Files | Nonblank lines | % of application lines | % of system lines |",
             "|---|---|---:|---:|---:|---:|",
         ]
     )
     for project in structure.get("projects", []):
-        for language in project.get("languages", []):
+        grouped = group_composition_formats(
+            project.get("languages", []),
+            system_loc=structure.get("loc", 0),
+            scope_loc=project.get("loc", 0),
+            system_rows=structure.get("languages", []),
+        )
+        visible = [*grouped.primary, *([grouped.aggregate] if grouped.aggregate else [])]
+        for language in visible:
             lines.append(
                 f"| {_table_cell(str(project['name']))} ({_inline_code(str(project['path']))}) | {_table_cell(str(language['language']))} | {language['files']} | {language['loc']} | {language['percentage']:.2f}% | {language['percentage_of_system']:.2f}% |"
+            )
+    for project in structure.get("projects", []):
+        grouped = group_composition_formats(
+            project.get("languages", []),
+            system_loc=structure.get("loc", 0),
+            scope_loc=project.get("loc", 0),
+            system_rows=structure.get("languages", []),
+        )
+        if not grouped.other:
+            continue
+        lines.extend(
+            [
+                "",
+                "<details>",
+                f"<summary>Other formats in {_table_cell(str(project['name']))} ({len(grouped.other)} formats)</summary>",
+                "",
+                "| Language / file format | Files | Nonblank lines | % of application lines | % of system lines |",
+                "|---|---:|---:|---:|---:|",
+            ]
+        )
+        for row in grouped.other:
+            lines.append(
+                f"| {_table_cell(str(row['language']))} | {row['files']} | {row['loc']} | {row['percentage']:.2f}% | {row['percentage_of_system']:.2f}% |"
+            )
+        lines.extend(["", "</details>"])
+    lines.extend(
+        [
+            "",
+            "### File purposes by application",
+            "",
+            "| Application / scope | File purpose / origin | Files | Nonblank lines | % of scope lines |",
+            "|---|---|---:|---:|---:|",
+        ]
+    )
+    for project in structure.get("projects", []):
+        for row in project.get("categories", []):
+            lines.append(
+                f"| {_table_cell(str(project['name']))} | {_table_cell(str(row['label']))} | {row['files']} | {row['loc']} | {row['percentage']:.2f}% |"
             )
     return lines + [""]
 
@@ -346,6 +439,8 @@ def render_report(
     priority_assessments: Sequence[PriorityAssessment] | None = None,
     project_structure: dict[str, Any] | None = None,
     repository_activity: dict[str, Any] | None = None,
+    composition_graph: dict[str, Any] | None = None,
+    developer_activity: dict[str, Any] | None = None,
 ) -> str:
     if project_structure is None:
         project_structure = build_project_composition(
@@ -376,6 +471,58 @@ def render_report(
         "",
     ]
     lines.extend(_composition_sections(project_structure))
+    if developer_activity is not None:
+        lines.extend(
+            [
+                "### Developer contribution evidence",
+                "",
+                "Generic labels are consistent across products within this report. Commit and changed-area activity can help identify familiarity; it does not measure time spent, productivity, verified expertise or ownership. Git author attribution uses UTC committer dates. Decoder identities are exported separately, never embedded here.",
+                "",
+                f"Collection status: {_prose(str(developer_activity.get('status', 'unavailable')))}.",
+                "",
+                "| Developer | Commits | Repositories | File-change entries | First observed | Last observed |",
+                "|---|---:|---:|---:|---|---|",
+            ]
+        )
+        for developer in developer_activity.get("developers", []):
+            lines.append(
+                f"| {_table_cell(str(developer.get('label', developer.get('id', 'Unknown'))))} | {developer.get('commits', 0)} | {developer.get('repository_count', 0)} | {developer.get('file_change_entries', 0)} | {_table_cell(str(developer.get('first_commit_at') or 'Not supplied'))} | {_table_cell(str(developer.get('last_commit_at') or 'Not supplied'))} |"
+            )
+        lines.extend(
+            [
+                "",
+                "Open report.html for product/developer filters, monthly commit charts, repository bars and complete changed-area tables. Full structured evidence is retained in results.json under developer_activity. Area commit counts overlap when a commit touches several areas; repeated file changes are not unique files.",
+                "",
+            ]
+        )
+        lines.extend(
+            f"- {_prose(str(value))}" for value in developer_activity.get("limitations", [])
+        )
+        lines.append("")
+    if composition_graph is not None:
+        graph_coverage = composition_graph.get("coverage", {})
+        lines.extend(
+            [
+                "### Functional code map",
+                "",
+                (
+                    "Open report.html for the interactive D3 map and accessible node table. "
+                    "Each node is a source file/module; diameter follows nonblank LOC with a "
+                    "32-pixel base diameter floor. A force-directed application overview fits "
+                    "the graph into the window; zoom in or select from the file tree for detail. "
+                    "Switch to the Mekko chart for application and file shares of mapped LOC. "
+                    "Select a module for its inferred role, LOC "
+                    "and incoming/outgoing calls. "
+                    "Thicker links mean more resolved static call sites, not runtime traffic."
+                ),
+                f"- Map status: {_table_cell(str(composition_graph.get('status', 'unavailable')))}",
+                f"- Source-file nodes: {len(composition_graph.get('nodes', []))}",
+                f"- Directed call links: {len(composition_graph.get('links', []))}",
+                f"- Resolved / observed call sites: {graph_coverage.get('resolved_call_sites', 0)} / {graph_coverage.get('observed_call_sites', 0)}",
+                "- Complete nodes, links, coverage and limitations: composition_graph in results.json.",
+                "",
+            ]
+        )
     lines.extend(["## 2. Analysis", ""])
     priority_lines = _priority_sections(priority_assessments)
     divider = priority_lines.index("## Metric actions and five-level criteria")

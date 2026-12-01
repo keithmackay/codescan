@@ -32,6 +32,16 @@ If OSV-Scanner's deps.dev gRPC lookup fails while advisory scanning succeeds, Co
 
 ## Normalized evidence
 
+The local dependency inventory now includes reviewed pnpm lockfiles. Exact npm
+coordinates from pnpm enter the same license lookup as npm lockfile and other
+supported dependency records, with all contributing manifest paths retained.
+`non_registry` entries are excluded explicitly, even if their selector resembles
+a version. Workspace links, local paths, Git/tarball sources and custom registry
+identities require separate license evidence. Registry responses with empty
+license identifiers or missing version metadata remain partial rather than clean.
+Advisory and license collectors have separate scope and completeness; a successful
+OSV advisory scan does not establish complete package-license coverage.
+
 CodeScan stores scanner output in the existing `results.json` as normalized vulnerability records: advisory ID and aliases, package name, ecosystem, resolved version, OSV affected range types/events, fixed versions when the advisory provides them, severity when supplied, advisory modified timestamp when supplied, relative source path, and source tool. Range events are preserved as evidence and are not interpreted by CodeScan. When license lookup is enabled, normalized package/license records are also stored. Markdown links each advisory to OSV.dev. Absolute paths from scanner output are converted to paths relative to the scan root; paths outside the root are reduced to their basename.
 
 CodeScan's `--exclude` patterns are applied to its local file-based analyzers, but are not translated to OSV-Scanner's version-dependent experimental exclusion flags. OSV-Scanner applies its own ignore rules while recursively searching the scan root. Review that scope before running the standard scan, especially because its default mode is online.

@@ -47,9 +47,39 @@ Critical advisory details include linked CVE IDs when supplied. The report embed
 
 Developer IDs use a seed-scoped encrypted identity map; see [Developer identity workflow](docs/DEVELOPER_IDENTITIES.md). Hosted integrations for GitHub, GitLab, Bitbucket Cloud, Azure DevOps Git and TFVC, Azure Boards, Jira Cloud, and YouTrack are separately invoked, explicitly scoped, and write their own JSON artifacts; reviewer/author pseudonymization is available with `--encrypt-developer-identities`.
 
+The [developer dashboard](docs/DEVELOPER_ACTIVITY.md) adds generic contributor
+rosters, product/developer filters, monthly commits, commits per repository and
+changed-area summaries across nested repositories. Use `--developer-pseudonyms`
+for seed-free report-local labels and `--developer-decoder PRIVATE.csv` for an
+explicit separate identity decoder. GitHub handles require a verified commit
+association or an exact private Git identity mapping; no handles are guessed.
+
 The `agent-bundle` command creates a selective, redacted JSON bundle without sending it anywhere; `agent-commentary` validates references and stores an attributed assistant response separately. See [agent bundle documentation](docs/AGENT_BUNDLE.md) and [commentary artifact/privacy](docs/AGENT_COMMENTARY.md). See the [hosted integration capability matrix](docs/INTEGRATIONS.md).
 
 LOC means nonblank physical lines; NUL-containing binary files have zero LOC and are marked in inventory. Language is inferred from file extension. Additional hosted providers remain planned.
+
+Composition separates source code, configuration/data, dependency metadata,
+documentation, generated/build output, third-party files, assets/binary and
+genuinely unknown formats. All-file and classified source-code LOC remain
+separate, with per-project breakdowns and category links to the complete file
+inventory, largest first. Recognized formats do not imply analyzer coverage.
+Format tables show languages with CodeScan rules and formats representing at
+least 1% of system LOC; an expandable Other row contains the rest. Project tables
+use the same format selection, with complete detail retained in JSON.
+Dependency and license inventory now includes supported v5/v6/v9
+`pnpm-lock.yaml` files; merged package coordinates retain all source manifests.
+See [dependency coverage and limits](docs/DEPENDENCIES.md).
+
+Composition also includes an [offline D3 code map](docs/COMPOSITION_GRAPH.md).
+Source files/modules use continuous LOC-proportional base diameters. A deterministic
+force-directed overview groups modules by application and fits the viewing window,
+with zoom in/out. A toggle switches to a Mekko chart of application/file LOC shares.
+The shared application legend sits above the chart and tree.
+Darker, thicker links show more resolved static call sites. Filter or select a module for its inferred
+role, LOC and incoming/outgoing calls. A collapsible project file tree uses matching
+colors, includes unmapped files and opens the same module details. The complete
+file table is also available. Unresolved calls and coverage limits are shown
+explicitly. The graph is descriptive, not runtime traffic or a risk score.
 
 ## License
 

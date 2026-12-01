@@ -16,6 +16,11 @@ from typing import Any, Literal
 
 from codescan.analyzers.inventory import FileInventory
 from codescan.discovery import IGNORED_DIRECTORIES, is_excluded_path
+from codescan.file_classification import (
+    aggregate_file_categories,
+    category_classifier_metadata,
+    classify_file,
+)
 from codescan.languages.profiles import MetricSummary
 from codescan.languages.runner import SourceAnalysis, summaries
 
@@ -180,14 +185,16 @@ def project_for_path(path: str, projects: Sequence[Subproject]) -> str:
 
 
 def _languages(items: Sequence[FileInventory], system_loc: int) -> list[dict[str, Any]]:
-    counts = Counter(item.language for item in items)
+    formats = [(item, classify_file(item).file_format) for item in items]
+    counts = Counter(file_format for _, file_format in formats)
     locs: dict[str, int] = defaultdict(int)
-    for item in items:
-        locs[item.language] += item.loc
+    for item, file_format in formats:
+        locs[file_format] += item.loc
     total = sum(locs.values())
     return [
         {
             "language": language,
+            "file_format": language,
             "files": counts[language],
             "loc": locs[language],
             "percentage": round(locs[language] / total * 100, 2) if total else 0.0,
@@ -292,19 +299,31 @@ def build_project_composition(
     for project in scopes:
         files = grouped[project.id]
         loc = sum(item.loc for item in files)
+        categories = aggregate_file_categories(files, total_loc)
+        source_category = next((row for row in categories if row["category"] == "source_code"), {})
         rows.append(
             asdict(project)
             | {
                 "files": len(files),
                 "loc": loc,
+                "categories": categories,
+                "source_loc": source_category.get("loc", 0),
+                "source_files": source_category.get("files", 0),
+                "category_classifier": category_classifier_metadata(),
                 "percentage_of_system": round(loc / total_loc * 100, 2) if total_loc else 0.0,
                 "languages": _languages(files, total_loc),
                 "language_metrics": _language_metrics(source_groups[project.id]),
             }
         )
+    categories = aggregate_file_categories(items, total_loc)
+    source_category = next((row for row in categories if row["category"] == "source_code"), {})
     return {
         "contract_version": "1.0",
-        "basis": "Nonblank physical lines across all inventoried text files; binary files contribute zero lines. Percentages are rounded independently; unknown includes unrecognized text/configuration formats.",
+        "basis": "Nonblank physical lines across all inventoried text files; binary files contribute zero lines. Formats and exclusive purpose categories use filename/path/inventory-flag heuristics, independent of parser support. Source-code LOC is descriptive and is not a metric-coverage denominator. Percentages are rounded independently.",
+        "categories": categories,
+        "source_loc": source_category.get("loc", 0),
+        "source_files": source_category.get("files", 0),
+        "category_classifier": category_classifier_metadata(),
         "boundaries": "Detected Git markers and conservative package-manifest directories describe repository/package scopes, not verified deployed applications. Files belong to their deepest boundary; shared root files are separate.",
         "files": len(items),
         "loc": total_loc,

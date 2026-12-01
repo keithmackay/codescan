@@ -414,6 +414,13 @@ def write_scan_collection(
     for plan in plans:
         try:
             kwargs = dict(scan_kwargs)
+            # One private decoder corresponds to the overall report namespace.
+            # Child reports have their own generic labels and no decoder export.
+            kwargs.update(
+                developer_decoder_path=None,
+                developer_handle_mapping_path=None,
+                resolve_github_handles=False,
+            )
             extra_paths = [*excluded_paths]
             for other in projects:
                 boundary = root / other.path

@@ -1,5 +1,18 @@
 # Privacy and data handling
 
+The optional [developer dashboard](DEVELOPER_ACTIVITY.md) publishes generic
+report-local labels and contribution aggregates, without names, emails, GitHub
+handles or commit IDs. `--developer-pseudonyms` uses a fresh in-memory identity
+namespace and retains no identity map. Commit patterns and paths can still be
+identifying; pseudonymization does not establish anonymity. An explicitly
+requested `--developer-decoder` writes a separate private mode-0600 CSV outside
+the target/report directories, containing recorded Git names/emails and resolved
+or explicitly mapped handles. It is never embedded or downloadable in the HTML.
+Opt-in GitHub lookup sends validated repository coordinates and sample commit
+IDs, uses existing environment credentials if supplied, and retains no API body
+or credentials. Non-GitHub origins remain unresolved. Private identity mappings
+use exact author pairs, so aliases from different reports cannot silently rebind.
+
 The standard local diligence scan makes online vulnerability and package-license lookups and prompts for an encryption seed for pseudonymous developer tracking. It does not execute project code. `--minimal` selects the exception profile that omits these three areas; individual flags can disable them for a custom profile. Reports disclose the selected profile and each analyzer's status. Review the output bundle before sharing it because filenames and project structure can still be sensitive.
 
 Symlinks are skipped and common generated/vendor directories are excluded. Nested-project discovery reads filesystem/Git markers and manifest filenames within the selected scope; it does not execute manifests or target configuration. Network-backed checks are enabled by default for the standard diligence profile and send dependency metadata to the named services, not source code by design.

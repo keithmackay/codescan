@@ -1,0 +1,572 @@
+"""Descriptive file formats and exclusive purpose categories from inventory only.
+
+Filename/path clues do not establish authorship, contents, parser support or
+runtime use. This module never opens a target file or executes project code.
+"""
+
+from __future__ import annotations
+
+import re
+from collections import defaultdict
+from collections.abc import Iterable
+from dataclasses import dataclass
+from pathlib import PurePosixPath
+from typing import Any
+
+from codescan.analyzers.inventory import FileInventory
+from codescan.languages.source_origin import classify_source_origin
+
+CLASSIFIER_ID = "codescan.file-classification"
+CLASSIFIER_VERSION = "1.0"
+CATEGORY_LABELS = {
+    "source_code": "Source code",
+    "configuration_data": "Configuration and data",
+    "dependency_metadata": "Dependency and project metadata",
+    "documentation": "Documentation",
+    "generated_build": "Generated and build artifacts",
+    "third_party": "Third-party and vendored files",
+    "assets_binary": "Assets and binaries",
+    "unknown": "Unrecognized files",
+}
+_SOURCE_FORMATS = {
+    ".py": "Python",
+    ".pyi": "Python",
+    ".pyw": "Python",
+    ".js": "JavaScript",
+    ".jsx": "JavaScript",
+    ".mjs": "JavaScript",
+    ".cjs": "JavaScript",
+    ".ts": "TypeScript",
+    ".tsx": "TypeScript",
+    ".mts": "TypeScript",
+    ".cts": "TypeScript",
+    ".java": "Java",
+    ".cs": "C#",
+    ".go": "Go",
+    ".php": "PHP",
+    ".rb": "Ruby",
+    ".c": "C",
+    ".h": "C/C++",
+    ".cc": "C++",
+    ".hh": "C++",
+    ".cpp": "C++",
+    ".hpp": "C++",
+    ".cxx": "C++",
+    ".hxx": "C++",
+    ".rs": "Rust",
+    ".kt": "Kotlin",
+    ".kts": "Kotlin",
+    ".scala": "Scala",
+    ".sc": "Scala",
+    ".sh": "Shell script",
+    ".bash": "Bash",
+    ".zsh": "Zsh",
+    ".fish": "Fish shell",
+    ".ps1": "PowerShell",
+    ".psm1": "PowerShell",
+    ".bat": "Windows batch",
+    ".cmd": "Windows batch",
+    ".sql": "SQL",
+    ".swift": "Swift",
+    ".vb": "Visual Basic",
+    ".fs": "F#",
+    ".fsi": "F#",
+    ".fsx": "F#",
+    ".r": "R",
+    ".jl": "Julia",
+    ".lua": "Lua",
+    ".pl": "Perl",
+    ".pm": "Perl",
+    ".dart": "Dart",
+    ".groovy": "Groovy",
+    ".ex": "Elixir",
+    ".exs": "Elixir",
+    ".erl": "Erlang",
+    ".hrl": "Erlang",
+    ".hs": "Haskell",
+    ".lhs": "Haskell",
+    ".clj": "Clojure",
+    ".cljs": "ClojureScript",
+    ".cljc": "Clojure",
+    ".m": "MATLAB / Objective-C",
+    ".mm": "Objective-C++",
+    ".html": "HTML",
+    ".htm": "HTML",
+    ".xhtml": "HTML",
+    ".css": "CSS",
+    ".scss": "SCSS",
+    ".sass": "Sass",
+    ".less": "Less",
+    ".vue": "Vue",
+    ".svelte": "Svelte",
+    ".astro": "Astro",
+    ".razor": "Razor",
+    ".cshtml": "Razor",
+    ".vbhtml": "Razor",
+    ".jsp": "JSP",
+    ".jspx": "JSP",
+    ".asp": "ASP",
+    ".aspx": "ASP.NET markup",
+    ".ascx": "ASP.NET markup",
+    ".hbs": "Handlebars",
+    ".handlebars": "Handlebars",
+    ".twig": "Twig",
+    ".jinja": "Jinja template",
+    ".jinja2": "Jinja template",
+    ".j2": "Jinja template",
+    ".graphql": "GraphQL",
+    ".gql": "GraphQL",
+    ".proto": "Protocol Buffers",
+}
+_CONFIG_FORMATS = {
+    ".json": "JSON",
+    ".jsonc": "JSON with comments",
+    ".json5": "JSON5",
+    ".jsonl": "JSON Lines",
+    ".ndjson": "JSON Lines",
+    ".yaml": "YAML",
+    ".yml": "YAML",
+    ".toml": "TOML",
+    ".xml": "XML",
+    ".csv": "CSV",
+    ".tsv": "TSV",
+    ".ini": "INI",
+    ".cfg": "Configuration file",
+    ".config": "Configuration file",
+    ".conf": "Configuration file",
+    ".properties": "Properties",
+    ".resx": ".NET resource XML",
+    ".resw": "Windows resource XML",
+    ".xaml": "XAML",
+    ".xsd": "XML Schema",
+    ".wsdl": "WSDL",
+    ".avsc": "Avro schema",
+    ".tf": "Terraform",
+    ".tfvars": "Terraform variables",
+    ".hcl": "HCL",
+    ".bicep": "Bicep",
+    ".bicepparam": "Bicep parameters",
+    ".env": "Environment configuration",
+    ".lock": "Lock data",
+    ".log": "Log text",
+    ".ipynb": "Jupyter notebook",
+    ".pubxml": "MSBuild publish profile",
+}
+_DOCUMENT_FORMATS = {
+    ".md": "Markdown",
+    ".markdown": "Markdown",
+    ".mdx": "MDX",
+    ".rst": "reStructuredText",
+    ".adoc": "AsciiDoc",
+    ".asciidoc": "AsciiDoc",
+    ".txt": "Plain text",
+    ".text": "Plain text",
+    ".rtf": "RTF",
+    ".tex": "LaTeX",
+    ".org": "Org document",
+}
+_ASSET_FORMATS = {
+    ".png": "PNG image",
+    ".jpg": "JPEG image",
+    ".jpeg": "JPEG image",
+    ".gif": "GIF image",
+    ".svg": "SVG image",
+    ".webp": "WebP image",
+    ".ico": "Icon",
+    ".bmp": "Bitmap image",
+    ".tif": "TIFF image",
+    ".tiff": "TIFF image",
+    ".avif": "AVIF image",
+    ".woff": "WOFF font",
+    ".woff2": "WOFF2 font",
+    ".ttf": "TrueType font",
+    ".otf": "OpenType font",
+    ".eot": "Embedded font",
+    ".pdf": "PDF",
+    ".doc": "Word document",
+    ".docx": "Word document",
+    ".odt": "OpenDocument text",
+    ".xls": "Excel workbook",
+    ".xlsx": "Excel workbook",
+    ".ods": "OpenDocument spreadsheet",
+    ".ppt": "PowerPoint presentation",
+    ".pptx": "PowerPoint presentation",
+    ".zip": "ZIP archive",
+    ".gz": "Gzip archive",
+    ".tgz": "Tar/Gzip archive",
+    ".tar": "Tar archive",
+    ".7z": "7-Zip archive",
+    ".rar": "RAR archive",
+    ".jar": "Java archive",
+    ".war": "Java web archive",
+    ".nupkg": "NuGet package",
+    ".snupkg": "NuGet symbol package",
+    ".dll": ".NET/native library",
+    ".exe": "Executable",
+    ".pdb": "Debug symbols",
+    ".so": "Shared library",
+    ".dylib": "Shared library",
+    ".a": "Static library",
+    ".lib": "Static library",
+    ".o": "Object file",
+    ".obj": "Object file",
+    ".bin": "Binary data",
+    ".wasm": "WebAssembly",
+    ".mp3": "MP3 audio",
+    ".wav": "WAV audio",
+    ".ogg": "Ogg audio",
+    ".mp4": "MP4 video",
+    ".webm": "WebM video",
+    ".mov": "QuickTime video",
+    ".sqlite": "SQLite database",
+    ".sqlite3": "SQLite database",
+    ".db": "Database file",
+}
+_PROJECT_FORMATS = {
+    ".csproj": "MSBuild project",
+    ".esproj": "Visual Studio JavaScript project",
+    ".dcproj": "Visual Studio Docker Compose project",
+    ".vbproj": "MSBuild project",
+    ".fsproj": "MSBuild project",
+    ".vcxproj": "MSBuild project",
+    ".sqlproj": "MSBuild project",
+    ".proj": "MSBuild project",
+    ".props": "MSBuild properties",
+    ".targets": "MSBuild targets",
+    ".sln": "Visual Studio solution",
+    ".slnx": "Visual Studio solution",
+}
+_USER_SETTINGS_SUFFIXES = tuple(
+    suffix + ".user" for suffix in _PROJECT_FORMATS if suffix.endswith("proj")
+) + (".pubxml.user",)
+_DEPENDENCY_NAMES = {
+    "package.json",
+    "package-lock.json",
+    "npm-shrinkwrap.json",
+    "pnpm-lock.yaml",
+    "yarn.lock",
+    "bun.lock",
+    "bun.lockb",
+    "pyproject.toml",
+    "pipfile",
+    "pipfile.lock",
+    "poetry.lock",
+    "uv.lock",
+    "pdm.lock",
+    "setup.py",
+    "setup.cfg",
+    "pom.xml",
+    "build.gradle",
+    "build.gradle.kts",
+    "settings.gradle",
+    "settings.gradle.kts",
+    "gradle.lockfile",
+    "libs.versions.toml",
+    "composer.json",
+    "composer.lock",
+    "gemfile",
+    "gemfile.lock",
+    "cargo.toml",
+    "cargo.lock",
+    "go.mod",
+    "go.sum",
+    "packages.config",
+    "packages.lock.json",
+    "package.swift",
+    "package.resolved",
+    "pubspec.yaml",
+    "pubspec.lock",
+    "mix.exs",
+    "mix.lock",
+    "project.clj",
+    "build.sbt",
+    "directory.packages.props",
+    "nuget.config",
+    "vcpkg.json",
+    "vcpkg-configuration.json",
+    "conanfile.txt",
+    "conanfile.py",
+    "conan.lock",
+}
+_NAMED_FORMATS = {
+    ".editorconfig": "EditorConfig",
+    "dockerfile": "Dockerfile",
+    "containerfile": "Containerfile",
+    "makefile": "Makefile",
+    "gnumakefile": "Makefile",
+    "justfile": "Justfile",
+    "jenkinsfile": "Jenkins pipeline",
+    "vagrantfile": "Vagrant configuration",
+    "procfile": "Process configuration",
+    "gemfile": "Ruby dependency manifest",
+    "gemfile.lock": "Ruby dependency lock",
+    "go.mod": "Go module manifest",
+    "go.sum": "Go dependency checksums",
+    "pipfile": "Python dependency manifest",
+    "pipfile.lock": "Python dependency lock",
+    "yarn.lock": "Yarn dependency lock",
+    "cargo.lock": "Rust dependency lock",
+    "composer.lock": "Composer dependency lock",
+    "bun.lock": "Bun dependency lock",
+    "bun.lockb": "Bun binary dependency lock",
+    "package.swift": "Swift package manifest",
+    "package.resolved": "Swift dependency lock",
+}
+_CONFIG_NAMES = {
+    ".env",
+    ".eslintrc",
+    ".prettierrc",
+    ".babelrc",
+    ".stylelintrc",
+    ".browserslistrc",
+    ".gitignore",
+    ".gitattributes",
+    ".gitmodules",
+    ".editorconfig",
+    ".dockerignore",
+    ".npmrc",
+    ".npmignore",
+    ".yarnrc",
+    ".nvmrc",
+    ".node-version",
+    ".python-version",
+    ".ruby-version",
+    ".tool-versions",
+    "dockerfile",
+    "containerfile",
+    "makefile",
+    "gnumakefile",
+    "justfile",
+    "jenkinsfile",
+    "vagrantfile",
+    "procfile",
+}
+_DOCUMENT_NAMES = {
+    "readme",
+    "changelog",
+    "changes",
+    "authors",
+    "contributors",
+    "license",
+    "licence",
+    "copying",
+    "notice",
+    "patents",
+    "contributing",
+    "codeowners",
+    "security",
+}
+_GENERATED_DIRS = {
+    "__pycache__",
+    ".next",
+    ".nuxt",
+    ".output",
+    ".parcel-cache",
+    ".cache",
+    "coverage",
+    "htmlcov",
+}
+
+
+@dataclass(frozen=True)
+class FileClassification:
+    file_format: str
+    category: str
+    category_label: str
+    basis: str
+
+
+def _format_name(filename: str, language: str, binary: bool) -> str:
+    suffix = PurePosixPath(filename).suffix
+    if filename.endswith((".js.map", ".mjs.map", ".cjs.map", ".ts.map")):
+        return "JavaScript/TypeScript source map"
+    if filename.endswith(".css.map"):
+        return "CSS source map"
+    if suffix in {".pyc", ".pyo"}:
+        return "Python bytecode"
+    if suffix == ".class":
+        return "Java bytecode"
+    if suffix == ".tsbuildinfo":
+        return "TypeScript build cache"
+    if filename.endswith(".pubxml.user"):
+        return "Publish profile user settings"
+    if filename.endswith(_USER_SETTINGS_SUFFIXES):
+        return "Visual Studio user settings"
+    if filename in _NAMED_FORMATS:
+        return _NAMED_FORMATS[filename]
+    if filename.startswith(("dockerfile.", "containerfile.")):
+        return "Dockerfile" if filename.startswith("dockerfile.") else "Containerfile"
+    if filename == ".env" or filename.startswith(".env."):
+        return "Environment configuration"
+    if filename.endswith(".gradle.kts"):
+        return "Gradle Kotlin DSL"
+    if filename.endswith(".gradle"):
+        return "Gradle build script"
+    if suffix in _PROJECT_FORMATS:
+        return _PROJECT_FORMATS[suffix]
+    for formats in (_CONFIG_FORMATS, _DOCUMENT_FORMATS, _ASSET_FORMATS):
+        if suffix in formats:
+            return formats[suffix]
+    if binary:
+        return "Binary file"
+    if language and language.casefold() not in {"unknown", "unrecognized"}:
+        return language
+    if suffix in _SOURCE_FORMATS:
+        return _SOURCE_FORMATS[suffix]
+    if filename in _CONFIG_NAMES:
+        return "Configuration file"
+    if filename.split(".")[0] in _DOCUMENT_NAMES:
+        return "Plain text"
+    return "Unrecognized"
+
+
+def classify_file(item: FileInventory) -> FileClassification:
+    """Classify a measured inventory item using bounded name/path clues only."""
+    path = item.path.replace("\\", "/")
+    relative = PurePosixPath(path)
+    if (
+        len(path) > 4096
+        or len(relative.parts) > 128
+        or relative.is_absolute()
+        or ".." in relative.parts
+        or re.match(r"^[A-Za-z]:", path)
+    ):
+        return FileClassification(
+            "Unrecognized",
+            "unknown",
+            CATEGORY_LABELS["unknown"],
+            "Path is outside the bounded relative-path classification rules.",
+        )
+    filename = relative.name.casefold()
+    suffix = PurePosixPath(filename).suffix
+    directories = {part.casefold() for part in relative.parts[:-1]}
+    file_format = _format_name(filename, item.language, item.is_binary)
+
+    def result(category: str, basis: str) -> FileClassification:
+        return FileClassification(file_format, category, CATEGORY_LABELS[category], basis)
+
+    origin, reason = classify_source_origin(item.path)
+    if (
+        origin == "generated"
+        and reason == "Recognized .NET/NuGet/MSBuild output path or artifact name."
+    ):
+        if filename.endswith(".generatedmsbuildeditorconfig.editorconfig"):
+            file_format = "EditorConfig"
+        elif suffix == ".up2date":
+            file_format = "MSBuild up-to-date tracking"
+        elif suffix == ".cache":
+            file_format = ".NET build cache"
+    if origin == "vendor":
+        return result("third_party", reason or "Conventional third-party directory path.")
+    if origin == "generated":
+        return result("generated_build", reason or "Conventional generated artifact filename/path.")
+    if (
+        directories & _GENERATED_DIRS
+        or filename.endswith(
+            (
+                ".min.css",
+                ".js.map",
+                ".mjs.map",
+                ".cjs.map",
+                ".css.map",
+                ".ts.map",
+                ".tsbuildinfo",
+                ".pyc",
+                ".pyo",
+                ".class",
+            )
+        )
+        or ".generated." in filename
+    ):
+        return result(
+            "generated_build",
+            "Explicit generated/build/cache filename or output-directory convention.",
+        )
+    if item.is_binary or suffix in _ASSET_FORMATS:
+        return result(
+            "assets_binary",
+            "Binary inventory flag or recognized asset/archive/binary filename extension.",
+        )
+    if (
+        filename in _DEPENDENCY_NAMES
+        or re.fullmatch(r"pnpm-lock\.[^./][^/]*\.yaml", filename)
+        or suffix in _PROJECT_FORMATS
+        or re.fullmatch(r"(?:requirements|constraints)(?:[-_.][^.]+)?\.(?:txt|in)", filename)
+        or filename.endswith((".gemspec", ".gradle", ".gradle.kts"))
+    ):
+        return result(
+            "dependency_metadata",
+            "Conventional dependency lock, package manifest or project/build metadata filename.",
+        )
+    if suffix in _DOCUMENT_FORMATS or filename.split(".")[0] in _DOCUMENT_NAMES:
+        return result(
+            "documentation",
+            "Recognized documentation/text format or conventional documentation filename.",
+        )
+    if (
+        suffix in _CONFIG_FORMATS
+        or filename.endswith(_USER_SETTINGS_SUFFIXES)
+        or filename in _CONFIG_NAMES
+        or filename.startswith((".env.", "dockerfile.", "containerfile."))
+    ):
+        return result(
+            "configuration_data",
+            "Recognized configuration, structured-data/schema or build/deployment configuration filename.",
+        )
+    if suffix in _SOURCE_FORMATS or item.language.casefold() not in {"", "unknown", "unrecognized"}:
+        return result(
+            "source_code",
+            "Recognized application source/markup/style extension or existing inventory language label; parser support is separate.",
+        )
+    return result("unknown", "No reviewed file-format or purpose rule matched this filename/path.")
+
+
+def classification_fields(item: FileInventory) -> dict[str, str]:
+    """Additive normalized fields; leave the measured raw language unchanged."""
+    selected = classify_file(item)
+    return {
+        "file_format": selected.file_format,
+        "file_category": selected.category,
+        "file_category_label": selected.category_label,
+        "classification_basis": selected.basis,
+    }
+
+
+def category_classifier_metadata() -> dict[str, Any]:
+    return {
+        "id": CLASSIFIER_ID,
+        "version": CLASSIFIER_VERSION,
+        "method": "Exclusive filename/path/inventory-flag purpose categories and file-format labels; no target file contents are read.",
+        "limitations": [
+            "Categories and formats are descriptive heuristics, not verified authorship, runtime use or parser support.",
+            "Generated and third-party filename/path conventions take precedence over other purposes. Binary/asset flags precede manifest/documentation/source categories.",
+            "Source-code LOC excludes configuration/data, dependency/project metadata, documentation, generated/vendor artifacts, assets/binaries and unrecognized files; it is not an analyzer coverage denominator.",
+        ],
+    }
+
+
+def aggregate_file_categories(
+    items: Iterable[FileInventory], system_loc: int | None = None
+) -> list[dict[str, Any]]:
+    """Aggregate each item once per exclusive category without changing LOC."""
+    totals: dict[str, dict[str, int]] = defaultdict(lambda: {"files": 0, "loc": 0, "bytes": 0})
+    for item in items:
+        category = classify_file(item).category
+        totals[category]["files"] += 1
+        totals[category]["loc"] += item.loc
+        totals[category]["bytes"] += item.bytes
+    scope_loc = sum(row["loc"] for row in totals.values())
+    denominator = scope_loc if system_loc is None else system_loc
+    return [
+        {
+            "category": category,
+            "label": label,
+            **totals[category],
+            "percentage": round(totals[category]["loc"] / scope_loc * 100, 2) if scope_loc else 0.0,
+            "percentage_of_system": round(totals[category]["loc"] / denominator * 100, 2)
+            if denominator
+            else 0.0,
+        }
+        for category, label in CATEGORY_LABELS.items()
+        if category in totals
+    ]

@@ -100,6 +100,24 @@ def test_missing_scanner_is_skipped_not_zero_vulnerability_claim(tmp_path, monke
     assert "not installed" in (result.message or "")
 
 
+def test_license_fallback_never_queries_non_registry_even_with_version_like_selector(monkeypatch):
+    from codescan.analyzers.dependencies import Dependency
+    from codescan.analyzers.osv_scanner import _deps_dev_http_batch_fallback
+
+    monkeypatch.setattr("codescan.analyzers.osv_scanner.shutil.which", lambda _: "curl")
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda *_args, **_kwargs: pytest.fail("Non-registry dependencies must not be queried"),
+    )
+    licenses, status, message = _deps_dev_http_batch_fallback(
+        [Dependency("npm", "local-package", "1.2.3", "pnpm-lock.yaml", "non_registry")]
+    )
+    assert licenses == []
+    assert status == "partial"
+    assert "no exact supported dependency versions" in message
+
+
 def test_invalid_json_or_nonresult_exit_is_partial(tmp_path, monkeypatch):
     def fake_run(command, **kwargs):
         if "--version" in command:

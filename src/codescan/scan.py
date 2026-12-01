@@ -18,7 +18,6 @@ from codescan.analyzers.dependencies import (
     discover_dependencies,
     is_supported_manifest,
 )
-from codescan.analyzers.developer_activity import analyze_developer_activity
 from codescan.analyzers.frontend_accessibility import analyze_frontend_accessibility
 from codescan.analyzers.git_history import analyze_git_history
 from codescan.analyzers.inventory import FileInventory, inventory_file
@@ -34,6 +33,8 @@ from codescan.analyzers.repository import analyze_repository
 from codescan.analyzers.security import analyze_python_security
 from codescan.analyzers.tests_docs import analyze_tests_docs
 from codescan.assessments import build_metric_assessments
+from codescan.composition_graph import build_composition_graph, build_inventory_tree_files
+from codescan.developer_report import DeveloperCollection, collect_developer_report
 from codescan.discovery import IGNORED_DIRECTORIES, discover_files
 from codescan.identity_crypto import encrypt_identity_map
 from codescan.identity_mapping import IdentityMapping
@@ -159,12 +160,48 @@ def write_scan(
     _collection_dispatch: bool = True,
     _collection_exclude_paths: tuple[Path, ...] = (),
     _subproject_reports: tuple[dict[str, Any], ...] = (),
+    developer_pseudonyms: bool = False,
+    developer_decoder_path: Path | None = None,
+    developer_handle_mapping_path: Path | None = None,
+    resolve_github_handles: bool = False,
 ) -> None:
     root = root.resolve(strict=True)
     if report_layout not in {"overall", "subprojects", "both"}:
         raise ValueError("report_layout must be overall, subprojects, or both")
     if activity_view not in {"separate", "aggregate"}:
         raise ValueError("activity_view must be separate or aggregate")
+    if developer_decoder_path is not None:
+        decoder = developer_decoder_path.resolve()
+        if decoder.is_relative_to(root) or decoder.is_relative_to(output.resolve()):
+            raise ValueError(
+                "private developer decoder must be outside the scanned root and report output"
+            )
+        if decoder.exists() and not force:
+            raise FileExistsError("private developer decoder already exists; use --force")
+        if report_layout == "subprojects":
+            raise ValueError("a single developer decoder requires --report-layout overall or both")
+        if any(
+            path is not None and decoder == path.resolve()
+            for path in (identity_mapping_path, developer_handle_mapping_path)
+        ):
+            raise ValueError(
+                "private decoder output must be different from identity mapping inputs"
+            )
+    if developer_handle_mapping_path is not None:
+        mapping = developer_handle_mapping_path.resolve()
+        if mapping.is_relative_to(root) or mapping.is_relative_to(output.resolve()):
+            raise ValueError(
+                "private developer handle mapping must be outside the scanned root and report output"
+            )
+    if (
+        resolve_github_handles or developer_handle_mapping_path is not None
+    ) and developer_decoder_path is None:
+        raise ValueError("GitHub handle resolution requires --developer-decoder")
+    if developer_handle_mapping_path is not None:
+        from codescan.developer_decoder import load_identity_handle_mapping
+
+        # Reject malformed private input before creating any report artifacts.
+        load_identity_handle_mapping(developer_handle_mapping_path, [])
     if report_layout != "overall" and _collection_dispatch:
         from codescan.scan_collection import write_scan_collection
 
@@ -197,6 +234,10 @@ def write_scan(
                 "sql_dialect": sql_dialect,
                 "sql_dialect_overrides": sql_dialect_overrides,
                 "c_header_language": c_header_language,
+                "developer_pseudonyms": developer_pseudonyms,
+                "developer_decoder_path": developer_decoder_path,
+                "developer_handle_mapping_path": developer_handle_mapping_path,
+                "resolve_github_handles": resolve_github_handles,
             },
         )
         return
@@ -459,22 +500,54 @@ def write_scan(
     accessibility_findings, accessibility_status, accessibility_message = accessibility_result
     developer_findings: list[Finding] = []
     identity_map: dict[str, dict[str, str | int]] = {}
-    if identity_seed is not None and discovered_projects.root_is_git:
+    developer_data: dict[str, Any] | None = None
+    developer_collection: DeveloperCollection | None = None
+    if identity_seed is not None or developer_pseudonyms or developer_decoder_path is not None:
         developer_result, developer_error, developer_failure = _run_isolated(
             "developer_activity",
-            lambda: analyze_developer_activity(
+            lambda: collect_developer_report(
                 root,
-                identity_seed,
+                repo_paths,
+                seed=identity_seed,
                 since=git_since,
                 until=git_until,
                 identity_mapping=identity_mapping,
+                project_paths=tuple(project.path for project in discovered_projects.projects),
+                excludes=excludes,
+                exclude_paths=analyzer_excluded_paths,
             ),
-            cast(
-                tuple[list[Finding], dict[str, dict[str, str | int]], AnalyzerState],
-                ([], {}, "partial"),
+            DeveloperCollection(
+                {
+                    "version": "1.0",
+                    "status": "partial",
+                    "identity_mode": "seeded" if identity_seed is not None else "scan_local",
+                    "since": git_since,
+                    "until": git_until,
+                    "totals": {
+                        "commits": None,
+                        "developers": None,
+                        "repositories": None,
+                        "file_change_entries": None,
+                        "additions": None,
+                        "deletions": None,
+                        "binary_file_entries": None,
+                    },
+                    "developers": [],
+                    "repositories": [],
+                    "timeline": [],
+                    "repository_developers": [],
+                    "areas": [],
+                    "limitations": [
+                        "Developer collection failed; no activity totals are available."
+                    ],
+                }
             ),
         )
-        developer_findings, identity_map, developer_status = developer_result
+        developer_collection = developer_result
+        developer_data = developer_result.report
+        developer_findings = developer_result.findings
+        identity_map = developer_result.identity_map
+        developer_status = cast(AnalyzerState, developer_data["status"])
     else:
         developer_status = "skipped"
         developer_error = developer_failure = None
@@ -575,13 +648,9 @@ def write_scan(
                 name="developer_activity",
                 status=developer_status,
                 message=(
-                    (
-                        None
-                        if discovered_projects.root_is_git
-                        else "This scope has no Git root; parent repository identities were not inherited. Use repository-level reports for identity tracking."
-                    )
-                    if identity_seed is not None
-                    else "Requires --encrypt-developer-identities."
+                    "Pseudonymous author evidence across selected local Git roots; decoder identities are separate."
+                    if developer_data is not None
+                    else "Developer tracking was omitted. Use --developer-pseudonyms for scan-local generic labels."
                 ),
             )
             if developer_error is None
@@ -709,7 +778,6 @@ def write_scan(
         activity_view=activity_view,
         subproject_boundaries=tuple(project.path for project in discovered_projects.projects),
     )
-    finished_at = datetime.now(UTC)
     analyzers.extend(analyzer_statuses(language_results))
     if language_error is not None:
         analyzers.append(language_error)
@@ -739,6 +807,48 @@ def write_scan(
     )
     project_structure["report_layout"] = report_layout
     project_structure["subproject_reports"] = list(_subproject_reports)
+    composition_graph, graph_error, graph_failure = _run_isolated(
+        "composition_graph",
+        lambda: build_composition_graph(root, items, language_results, project_structure),
+        cast(
+            dict[str, Any],
+            {
+                "version": "1.1",
+                "status": "unavailable",
+                "node_unit": "file",
+                "sizing": {
+                    "method": "linear_diameter",
+                    "minimum_diameter": 32,
+                    "reference_maximum_diameter": 160,
+                    "loc_to_diameter": 0,
+                    "unit": "css_px_at_base_zoom",
+                },
+                "nodes": [],
+                "links": [],
+                "coverage": {},
+                "limitations": ["Code-map analysis failed; other scan results are available."],
+            },
+        ),
+    )
+    if graph_error is not None:
+        composition_graph["inventory_files"] = build_inventory_tree_files(items, project_structure)
+        analyzers.append(graph_error)
+    else:
+        graph_status: AnalyzerState = (
+            "completed" if composition_graph["status"] == "completed" else "partial"
+        )
+        analyzers.append(
+            AnalyzerStatus(
+                "composition_graph",
+                graph_status,
+                f"{len(composition_graph['nodes'])} source-file nodes; "
+                f"{len(composition_graph['links'])} directed static call links. "
+                "Unresolved calls and coverage limits are reported separately.",
+            )
+        )
+    if graph_failure is not None:
+        findings.append(graph_failure)
+    finished_at = datetime.now(UTC)
     serialized_results = render_results(
         root_label,
         items,
@@ -758,6 +868,8 @@ def write_scan(
         priority_assessments=priority_assessments,
         project_structure=project_structure,
         repository_activity=repository_activity,
+        composition_graph=composition_graph,
+        developer_activity=developer_data,
     )
     artifacts: dict[Path, tuple[str, bool]] = {
         output / "report.html": (
@@ -780,6 +892,8 @@ def write_scan(
                 results_json=serialized_results,
                 project_structure=project_structure,
                 repository_activity=repository_activity,
+                composition_graph=composition_graph,
+                developer_activity=developer_data,
             ),
             False,
         ),
@@ -799,6 +913,8 @@ def write_scan(
                 priority_assessments=priority_assessments,
                 project_structure=project_structure,
                 repository_activity=repository_activity,
+                composition_graph=composition_graph,
+                developer_activity=developer_data,
             ),
             False,
         ),
@@ -814,3 +930,28 @@ def write_scan(
     _atomic_write_artifacts(artifacts)
     if (identity_seed is None or not identity_map) and force and identity_path.exists():
         identity_path.unlink()
+    if developer_decoder_path is not None and developer_collection is not None:
+        from codescan.developer_decoder import (
+            GitHubCommitResolver,
+            discover_github_repositories,
+            load_identity_handle_mapping,
+            write_developer_decoder,
+        )
+
+        records = developer_collection.decoder_records
+        handles = (
+            load_identity_handle_mapping(developer_handle_mapping_path, records)
+            if developer_handle_mapping_path is not None
+            else None
+        )
+        repositories = (
+            discover_github_repositories(root, records) if resolve_github_handles else None
+        )
+        write_developer_decoder(
+            developer_decoder_path,
+            records,
+            force=force,
+            github_handles=handles,
+            resolver=GitHubCommitResolver() if resolve_github_handles else None,
+            repository_slugs=repositories,
+        )

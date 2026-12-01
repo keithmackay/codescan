@@ -44,7 +44,7 @@ codescan = "codescan.cli:entrypoint"
 where = ["src"]
 
 [tool.setuptools.package-data]
-codescan = ["data/*.json", "languages/*/bundle.json"]
+codescan = ["data/*.json", "languages/*/bundle.json", "renderers/vendor/*"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]

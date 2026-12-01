@@ -1,5 +1,10 @@
 # Developer identity workflow
 
+The [developer activity dashboard and decoder guide](DEVELOPER_ACTIVITY.md)
+covers nested repository charts, seed-free `--developer-pseudonyms`, the explicit
+private CSV decoder, and verified or operator-mapped GitHub handles. Generic
+numbers are specific to one report; do not reuse them as identities across scans.
+
 ## Scan with pseudonymous developer IDs
 
 ```shell

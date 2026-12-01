@@ -1,0 +1,228 @@
+"""Purpose/format distinctions, precedence and reconciliation for inventory."""
+
+from dataclasses import asdict
+
+import pytest
+
+from codescan.analyzers.inventory import FileInventory
+from codescan.file_classification import (
+    CATEGORY_LABELS,
+    aggregate_file_categories,
+    category_classifier_metadata,
+    classification_fields,
+    classify_file,
+)
+
+
+def file(path, language="unknown", loc=10, binary=False):
+    return FileInventory(path, language, loc, 0, loc, 100, binary)
+
+
+@pytest.mark.parametrize(
+    ("path", "category", "file_format"),
+    [
+        ("settings.json", "configuration_data", "JSON"),
+        ("workflow.yaml", "configuration_data", "YAML"),
+        ("workflow.yml", "configuration_data", "YAML"),
+        ("settings.toml", "configuration_data", "TOML"),
+        ("schema.xml", "configuration_data", "XML"),
+        ("users.csv", "configuration_data", "CSV"),
+        (".env", "configuration_data", "Environment configuration"),
+        (".env.example", "configuration_data", "Environment configuration"),
+        (".gitignore", "configuration_data", "Configuration file"),
+        ("Dockerfile", "configuration_data", "Dockerfile"),
+        ("deploy/Dockerfile.production", "configuration_data", "Dockerfile"),
+        ("infra/main.tf", "configuration_data", "Terraform"),
+        ("infra/main.bicep", "configuration_data", "Bicep"),
+        ("README.md", "documentation", "Markdown"),
+        ("guides/overview.rtf", "documentation", "RTF"),
+        ("guides/index.rst", "documentation", "reStructuredText"),
+        ("LICENSE", "documentation", "Plain text"),
+        ("notes.txt", "documentation", "Plain text"),
+        ("package.json", "dependency_metadata", "JSON"),
+        ("package-lock.json", "dependency_metadata", "JSON"),
+        ("pnpm-lock.yaml", "dependency_metadata", "YAML"),
+        ("requirements-dev.txt", "dependency_metadata", "Plain text"),
+        ("pyproject.toml", "dependency_metadata", "TOML"),
+        ("project/Api.csproj", "dependency_metadata", "MSBuild project"),
+        ("project/Api.sln", "dependency_metadata", "Visual Studio solution"),
+        ("project/Directory.Build.props", "dependency_metadata", "MSBuild properties"),
+        ("index.html", "source_code", "HTML"),
+        ("styles/site.css", "source_code", "CSS"),
+        ("ui/App.vue", "source_code", "Vue"),
+        ("ui/Index.cshtml", "source_code", "Razor"),
+        ("src/main.swift", "source_code", "Swift"),
+        ("db/schema.sql", "source_code", "SQL"),
+        ("src/index.py", "source_code", "Python"),
+        ("assets/logo.svg", "assets_binary", "SVG image"),
+        ("assets/logo.png", "assets_binary", "PNG image"),
+        ("manual.pdf", "assets_binary", "PDF"),
+        ("app/obj/project.assets.json", "generated_build", "JSON"),
+        ("app/obj/Debug/net8.0/App.AssemblyInfo.cs", "generated_build", "C#"),
+        ("app/bin/Release/net8.0/App.deps.json", "generated_build", "JSON"),
+        ("src/site.generated.ts", "generated_build", "TypeScript"),
+        ("static/site.min.css", "generated_build", "CSS"),
+        ("static/site.js.map", "generated_build", "JavaScript/TypeScript source map"),
+        ("data/custom.opaque", "unknown", "Unrecognized"),
+    ],
+)
+def test_formats_and_exclusive_purposes_are_independent_of_parser_support(
+    path, category, file_format
+):
+    classified = classify_file(file(path))
+    assert classified.file_format == file_format
+    assert classified.category == category
+    assert classified.category_label == CATEGORY_LABELS[category]
+    assert classified.basis
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["bin/scripts/tool.py", "src/obj/models.cs", "src/bin/Debug/helpers.cs", "build/helper.js"],
+)
+def test_generic_source_directories_do_not_establish_generated_output(path):
+    assert classify_file(file(path)).category == "source_code"
+
+
+def test_precedence_keeps_vendor_and_generated_artifacts_out_of_application_source():
+    assert classify_file(file("vendor/lib/site.min.js", "JavaScript")).category == "third_party"
+    assert classify_file(file("wwwroot/lib/config.json")).category == "third_party"
+    assert classify_file(file("app/obj/project.assets.json")).category == "generated_build"
+    assert classify_file(file("coverage/report.html")).category == "generated_build"
+    assert classify_file(file("package-lock.json")).category == "dependency_metadata"
+    assert classify_file(file("notes.txt")).category == "documentation"
+
+
+def test_binary_flag_is_separate_from_extension_and_does_not_mutate_inventory():
+    item = file("blob.opaque", loc=0, binary=True)
+    before = asdict(item)
+    selected = classify_file(item)
+    assert selected.category == "assets_binary"
+    assert selected.file_format == "Binary file"
+    assert asdict(item) == before
+    assert classification_fields(item) == {
+        "file_format": "Binary file",
+        "file_category": "assets_binary",
+        "file_category_label": CATEGORY_LABELS["assets_binary"],
+        "classification_basis": selected.basis,
+    }
+
+
+def test_known_inventory_language_stays_raw_while_unknown_formats_gain_descriptions():
+    item = file("src/main.c", "C/C++")
+    assert classify_file(item).file_format == "C/C++"
+    assert item.language == "C/C++"
+    json_item = file("settings.json")
+    assert classify_file(json_item).file_format == "JSON"
+    assert json_item.language == "unknown"
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "../source.py",
+        "/private/source.py",
+        "C:\\private\\source.py",
+        "a/" * 129 + "source.py",
+        "a" * 4097,
+    ],
+)
+def test_unbounded_or_outside_paths_are_kept_unrecognized_without_io(path):
+    selected = classify_file(file(path))
+    assert selected.category == "unknown"
+    assert selected.file_format == "Unrecognized"
+    assert "bounded relative-path" in selected.basis
+
+
+def test_categories_partition_all_files_and_reconcile_loc_bytes_and_denominators():
+    items = [
+        file("src/main.py", "Python", 20),
+        file("settings.json", loc=10),
+        file("package-lock.json", loc=30),
+        file("README.md", loc=5),
+        file("obj/project.assets.json", loc=15),
+        file("third_party/lib.js", "JavaScript", 8),
+        file("assets/logo.png", loc=0, binary=True),
+        file("custom.opaque", loc=12),
+    ]
+    rows = aggregate_file_categories(items, system_loc=200)
+    assert {row["category"] for row in rows} == set(CATEGORY_LABELS)
+    assert sum(row["files"] for row in rows) == len(items)
+    assert sum(row["loc"] for row in rows) == sum(item.loc for item in items) == 100
+    assert sum(row["bytes"] for row in rows) == sum(item.bytes for item in items)
+    assert sum(row["percentage"] for row in rows) == 100
+    source = next(row for row in rows if row["category"] == "source_code")
+    assert source["percentage"] == 20
+    assert source["percentage_of_system"] == 10
+    assert aggregate_file_categories([]) == []
+    zero = aggregate_file_categories([file("assets/a.png", loc=0, binary=True)])[0]
+    assert zero["loc"] == zero["percentage"] == zero["percentage_of_system"] == 0
+
+
+def test_metadata_states_descriptive_method_and_coverage_limitations():
+    metadata = category_classifier_metadata()
+    assert metadata["id"] == "codescan.file-classification"
+    assert metadata["version"] == "1.0"
+    assert "no target file contents" in metadata["method"]
+    assert any("not an analyzer coverage denominator" in value for value in metadata["limitations"])
+
+
+@pytest.mark.parametrize(
+    ("path", "category", "file_format"),
+    [
+        ("frontend/frontend.esproj", "dependency_metadata", "Visual Studio JavaScript project"),
+        (
+            "containers/docker-compose.dcproj",
+            "dependency_metadata",
+            "Visual Studio Docker Compose project",
+        ),
+        (
+            "Api/Properties/PublishProfiles/Folder.pubxml",
+            "configuration_data",
+            "MSBuild publish profile",
+        ),
+        ("frontend/frontend.esproj.user", "configuration_data", "Visual Studio user settings"),
+        ("Api/Api.csproj.user", "configuration_data", "Visual Studio user settings"),
+        ("Api/Folder.pubxml.user", "configuration_data", "Publish profile user settings"),
+        (".editorconfig", "configuration_data", "EditorConfig"),
+        ("Api/obj/Debug/net8.0/Api.AssemblyReference.cache", "generated_build", ".NET build cache"),
+        (
+            "Api/obj/Debug/net8.0/Api.GeneratedMSBuildEditorConfig.editorconfig",
+            "generated_build",
+            "EditorConfig",
+        ),
+        (
+            "frontend/obj/Debug/net8.0/frontend.esproj.Up2Date",
+            "generated_build",
+            "MSBuild up-to-date tracking",
+        ),
+        ("data/custom.user", "unknown", "Unrecognized"),
+        ("data/custom.cache", "unknown", "Unrecognized"),
+        ("bin/scripts/custom.cache", "unknown", "Unrecognized"),
+        ("data/custom.Up2Date", "unknown", "Unrecognized"),
+        ("data/custom.GeneratedMSBuildEditorConfig.editorconfig", "unknown", "Unrecognized"),
+    ],
+)
+def test_reviewed_visual_studio_formats_and_context_bound_build_metadata(
+    path, category, file_format
+):
+    selected = classify_file(file(path))
+    assert selected.category == category
+    assert selected.file_format == file_format
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["pnpm-lock.feature-foo.yaml", "pnpm-lock.feature!1.yaml", "web/PNPM-LOCK.FEATURE-FOO.YAML"],
+)
+def test_pnpm_branch_lockfiles_keep_yaml_format_and_dependency_purpose(path):
+    selected = classify_file(file(path))
+    assert selected.category == "dependency_metadata"
+    assert selected.file_format == "YAML"
+
+
+@pytest.mark.parametrize(
+    "path", ["pnpm-lock..yaml", "pnpm-lock.feature-foo.yml", "pnpm-lock.yaml.backup"]
+)
+def test_nearby_pnpm_names_do_not_expand_the_reviewed_lockfile_pattern(path):
+    assert classify_file(file(path)).category != "dependency_metadata"
