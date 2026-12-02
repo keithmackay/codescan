@@ -5,6 +5,8 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import os
+import shutil
 import stat
 import sys
 import tarfile
@@ -17,7 +19,7 @@ import codescan.optional_tools as tools
 from codescan.optional_tool_adapters import normalize_tool_output
 
 
-def _fixture_executable():
+def _fixture_analyzer_script():
     return (
         f"#!{sys.executable}\n"
         + """
@@ -49,10 +51,22 @@ def _fixture_spec(payload):
 
 def _prepared(monkeypatch, tmp_path):
     cache = tmp_path / "cache"
-    payload = _fixture_executable()
+    payload = _fixture_analyzer_script()
     spec = _fixture_spec(payload)
+    process = tools._process
+
+    def run_fixture(arguments, workspace, **kwargs):
+        # A Python fixture is not a Windows PE binary. Use the real subprocess
+        # runner through an explicit interpreter on every OS, preserving tool
+        # arguments, owned cwd/environment, bounds and output normalization.
+        script = Path(arguments[0])
+        assert script.resolve().is_relative_to(cache.resolve())
+        assert script.name in {"ruff", "ruff.exe"}
+        return process([sys.executable, "-I", "-B", *arguments], workspace, **kwargs)
+
     monkeypatch.setattr(tools, "_spec", lambda tool: spec if tool == "ruff" else None)
     monkeypatch.setattr(tools, "_download", lambda url, path, digest: path.write_bytes(payload))
+    monkeypatch.setattr(tools, "_process", run_fixture)
     outcome = tools.prepare_tools(["ruff"], cache_dir=cache)[0]
     assert outcome["status"] == "ready"
     return cache, Path(outcome["executable"])
@@ -130,22 +144,46 @@ def test_recommendations_match_assets_without_commands_or_downloads(monkeypatch,
     assert next(row for row in rows if row["id"] == "ruff")["matching_files"] == 1
 
 
-def test_snapshot_no_symlinks_hidden_unselected_credentials_or_target_ignore(tmp_path):
+def _symlink_or_skip(link, target):
+    try:
+        link.symlink_to(target)
+    except NotImplementedError:
+        pytest.skip("This host does not support symlink fixtures.")
+    except OSError as error:
+        if os.name == "nt" and getattr(error, "winerror", None) == 1314:
+            pytest.skip("Windows symlink privilege is unavailable for this link-only fixture.")
+        raise
+
+
+def test_snapshot_excludes_hidden_unselected_credentials_or_target_ignore(tmp_path):
     root, workspace = tmp_path / "target", tmp_path / "work"
     root.mkdir()
     workspace.mkdir()
     (root / "main.py").write_text("pass")
     (root / ".gitleaksignore").write_text("hide-results")
     (root / "id_rsa").write_text("PRIVATE_KEY_DATA")
-    outside = tmp_path / "outside.py"
-    outside.write_text("OUTSIDE")
-    (root / "link.py").symlink_to(outside)
     files = tools._files(root, (), (), True)
     snapshot = tools._snapshot(root, "gitleaks", workspace, files)
     assert snapshot.files == {"main.py"}
     assert not (snapshot.directory / "id_rsa").exists()
     assert not (snapshot.directory / ".gitleaksignore").exists()
-    assert stat.S_IMODE((snapshot.directory / "main.py").stat().st_mode) == 0o400
+    mode = stat.S_IMODE((snapshot.directory / "main.py").stat().st_mode)
+    assert mode & 0o222 == 0
+    if os.name != "nt":
+        assert mode == 0o400
+
+
+def test_snapshot_omits_symlinks_and_rejects_link_reads(tmp_path):
+    root, workspace = tmp_path / "target", tmp_path / "work"
+    root.mkdir()
+    workspace.mkdir()
+    (root / "main.py").write_text("pass")
+    outside = tmp_path / "outside.py"
+    outside.write_text("OUTSIDE")
+    _symlink_or_skip(root / "link.py", outside)
+    snapshot = tools._snapshot(root, "gitleaks", workspace, tools._files(root, (), (), True))
+    assert snapshot.files == {"main.py"}
+    assert not (snapshot.directory / "link.py").exists()
     with pytest.raises(OSError):
         tools._read_file(root, "link.py")
 
@@ -422,21 +460,26 @@ def test_bandit_install_uses_hashed_wheels_and_owned_interpreter(monkeypatch, tm
     assert all("pip" not in args or args[0] == str(uv) for args, _ in calls)
 
 
-def test_bandit_integrity_covers_packages_and_allows_only_current_runtime_link(
-    monkeypatch, tmp_path
+@pytest.mark.parametrize("interpreter_kind", ["copy", "symlink"])
+def test_bandit_integrity_covers_packages_and_owned_runtime(
+    monkeypatch, tmp_path, interpreter_kind
 ):
     cache = tmp_path / "cache"
     spec = {"id": "bandit", "version": "1.9.4", "lock_sha256": "fixture"}
     monkeypatch.setattr(tools, "_spec", lambda tool: spec)
     directory = tools._install_dir(cache, "bandit", spec)
-    executable = directory / "venv" / "bin" / "python"
+    relative = "venv/Scripts/python.exe" if os.name == "nt" else "venv/bin/python"
+    executable = directory / relative
     executable.parent.mkdir(parents=True)
-    executable.symlink_to(Path(sys.executable).resolve())
+    if interpreter_kind == "symlink":
+        _symlink_or_skip(executable, Path(sys.executable).resolve())
+    else:
+        shutil.copyfile(Path(sys.executable).resolve(), executable)
     package = directory / "venv" / "package.py"
     package.write_text("SAFE")
     marker = {
         "version": "1.9.4",
-        "executable": "venv/bin/python",
+        "executable": relative,
         "sha256": tools._digest(executable),
         "environment_sha256": tools._environment_digest(directory / "venv"),
     }
@@ -444,10 +487,13 @@ def test_bandit_integrity_covers_packages_and_allows_only_current_runtime_link(
     assert tools._prepared_executable(cache, "bandit") == executable
     package.write_text("TAMPERED")
     assert tools._prepared_executable(cache, "bandit") is None
-    executable.unlink()
-    executable.symlink_to(tmp_path / "foreign-python")
-    (tmp_path / "foreign-python").write_text("foreign")
-    assert tools._prepared_executable(cache, "bandit") is None
+    package.write_text("SAFE")
+    assert tools._prepared_executable(cache, "bandit") == executable
+    if interpreter_kind == "symlink":
+        executable.unlink()
+        _symlink_or_skip(executable, tmp_path / "foreign-python")
+        (tmp_path / "foreign-python").write_text("foreign")
+        assert tools._prepared_executable(cache, "bandit") is None
 
 
 def test_binary_inputs_are_explicitly_non_text_and_readonly_snapshot_is_cleaned(tmp_path):
@@ -459,7 +505,10 @@ def test_binary_inputs_are_explicitly_non_text_and_readonly_snapshot_is_cleaned(
         snapshot = tools._snapshot(root, "scc", work, tools._files(root, (), ()))
         assert snapshot.binary_files == 1 and snapshot.omitted == 0
         assert snapshot.files == {"main.py"}
-        assert stat.S_IMODE(snapshot.directory.stat().st_mode) == 0o500
+        assert snapshot.directory.is_dir()
+        assert stat.S_IMODE((snapshot.directory / "main.py").stat().st_mode) & 0o222 == 0
+        if os.name != "nt":
+            assert stat.S_IMODE(snapshot.directory.stat().st_mode) == 0o500
         workspace = work
     assert not workspace.exists()
 

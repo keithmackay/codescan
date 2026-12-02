@@ -189,7 +189,12 @@ def render_external_tool_results(
             ),
             (
                 "Files in scope",
-                f"{_number(run.get('matched_files'))} matched; {_number(run.get('scanned_files'))} scanned; {_number(run.get('omitted_files'))} omitted",
+                f"{_number(run.get('matched_files'))} matched; {_number(run.get('scanned_files'))} supplied to tool; {_number(run.get('omitted_files'))} omitted"
+                + (
+                    f"; {_number(run['excluded_binary_files'])} binary files excluded"
+                    if "excluded_binary_files" in run
+                    else ""
+                ),
             ),
             ("Elapsed time", _number(run.get("elapsed_seconds")) + " seconds"),
             (

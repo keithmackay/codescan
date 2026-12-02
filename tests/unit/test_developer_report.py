@@ -207,6 +207,7 @@ def test_rename_binary_and_root_area_counts(tmp_path):
     assert areas["(root files)"]["binary_file_entries"] == 1
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows forbids control characters in file names")
 def test_control_characters_in_nul_rename_do_not_break_later_commit_or_leak_paths(tmp_path):
     repo = _repo(tmp_path)
     _commit(repo, "old.py")
@@ -219,6 +220,41 @@ def test_control_characters_in_nul_rename_do_not_break_later_commit_or_leak_path
     assert report["totals"]["commits"] == report["totals"]["file_change_entries"] == 3
     assert hostile not in json.dumps(report)
     assert len(report["timeline"]) == 1 and report["timeline"][0]["commits"] == 3
+    assert {row["area"] for row in report["areas"]} == {"(root files)", "normal"}
+
+
+def test_nul_rename_protocol_with_control_characters_is_safe_on_every_platform(
+    tmp_path, monkeypatch
+):
+    repo = _repo(tmp_path)
+    _commit(repo, "real.py")
+    original_git = activity._git
+    timestamp = "2025-01-02T12:00:00Z"
+    hostile = "new\tname\n.py"
+
+    def header(digit):
+        return f"\0{digit * 40}\0Private Author\0private@example.invalid\0{timestamp}\0\0\n"
+
+    output = (
+        header("a")
+        + "1\t0\told.py\0"
+        + header("b")
+        + f"0\t0\t\0old.py\0{hostile}\0"
+        + header("c")
+        + "1\t0\tnormal/next.py\0"
+    )
+
+    def run(root, *args, **kwargs):
+        return _GitResult(0, output) if "log" in args else original_git(root, *args, **kwargs)
+
+    monkeypatch.setattr(activity, "_git", run)
+    report = collect_developer_report(tmp_path, ["."]).report
+    assert report["status"] == "partial"
+    assert report["totals"]["commits"] == report["totals"]["file_change_entries"] == 3
+    assert report["totals"]["additions"] == 2
+    assert hostile not in json.dumps(report)
+    assert "private@example.invalid" not in json.dumps(report)
+    assert report["timeline"][0]["commits"] == 3
     assert {row["area"] for row in report["areas"]} == {"(root files)", "normal"}
 
 

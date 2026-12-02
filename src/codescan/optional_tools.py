@@ -542,10 +542,11 @@ def _environment(workspace: Path, executable: Path) -> dict[str, str]:
 
 
 def _resource_limits() -> None:
-    import resource
+    if sys.platform != "win32":
+        import resource
 
-    resource.setrlimit(resource.RLIMIT_CPU, (120, 121))
-    resource.setrlimit(resource.RLIMIT_FSIZE, (MAX_OUTPUT_BYTES, MAX_OUTPUT_BYTES))
+        resource.setrlimit(resource.RLIMIT_CPU, (120, 121))
+        resource.setrlimit(resource.RLIMIT_FSIZE, (MAX_OUTPUT_BYTES, MAX_OUTPUT_BYTES))
 
 
 def _process(
@@ -562,7 +563,7 @@ def _process(
         "env": _environment(workspace, Path(arguments[0])),
         "shell": False,
     }
-    if os.name != "nt":
+    if sys.platform != "win32":
         options.update(start_new_session=True, preexec_fn=_resource_limits)
     if preparation:
         options["env"]["UV_SYSTEM_CERTS"] = "true"
@@ -590,7 +591,7 @@ def _process(
                 ):
                     failure = "Analyzer exceeded its output limit."
                 if failure:
-                    if os.name != "nt":
+                    if sys.platform != "win32":
                         try:
                             os.killpg(process.pid, signal.SIGKILL)
                         except ProcessLookupError:

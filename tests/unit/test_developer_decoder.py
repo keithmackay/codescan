@@ -202,7 +202,6 @@ def test_strict_remote_validation(remote, expected):
 def test_origin_discovery_honors_boundary_and_sanitizes_credentials(monkeypatch, tmp_path):
     (tmp_path / "api").mkdir()
     (tmp_path / "web").mkdir()
-    (tmp_path / "escape").symlink_to(tmp_path.parent, target_is_directory=True)
     calls = []
 
     def local_git(root, *args, **kwargs):
@@ -221,6 +220,18 @@ def test_origin_discovery_honors_boundary_and_sanitizes_credentials(monkeypatch,
     assert {call[0].name for call in calls} == {"api", "web"}
     assert all(call[1] == ("remote", "get-url", "origin") for call in calls)
     assert "secret" not in repr(result)
+
+
+def test_origin_discovery_rejects_symlink_escape(monkeypatch, tmp_path):
+    try:
+        (tmp_path / "escape").symlink_to(tmp_path.parent, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("symlink creation is unavailable")
+    monkeypatch.setattr(
+        decoder, "_git", lambda *args, **kwargs: pytest.fail("Git followed a symlink escape")
+    )
+    samples = [{"repository": "escape", "sha": SHA}]
+    assert discover_github_repositories(tmp_path, [_record(sample_commits=samples)]) == {}
 
 
 class Response(io.BytesIO):
@@ -355,14 +366,16 @@ def test_write_private_atomic_mode_and_overwrite_behavior(tmp_path):
     summary = write_developer_decoder(path, [_record()], github_handles={"dev01": "verified"})
     assert summary.developer_count == summary.resolved == 1
     assert summary.unresolved == summary.ambiguous == 0
-    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    if os.name != "nt":
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600
     assert _rows(path.read_text())[0]["github_handle"] == "verified"
     with pytest.raises(FileExistsError, match="already exists"):
         write_developer_decoder(path, [_record()])
     assert _rows(path.read_text())[0]["github_handle"] == "verified"
     write_developer_decoder(path, [_record()], force=True)
     assert _rows(path.read_text())[0]["resolution_status"] == "unresolved"
-    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    if os.name != "nt":
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600
     assert list(path.parent.glob(".codescan-decoder-*")) == []
 
 
