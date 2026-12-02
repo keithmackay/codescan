@@ -24,7 +24,7 @@ def _graph(tmp_path: Path, files: dict[str, str], projects: list[dict[str, str]]
     for name, source in files.items():
         path = tmp_path / name
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(source)
+        path.write_bytes(source.encode("utf-8"))
         paths.append(path)
     inventory = [inventory_file(path, tmp_path) for path in paths]
     return build_composition_graph(
