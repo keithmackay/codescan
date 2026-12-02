@@ -2,14 +2,29 @@
 
 ## Description
 
-CodeScan is a portable, script-first command-line tool for assessing a software project from a working folder. It produces an offline HTML report, a Markdown text report, and CSV/JSON evidence for codebase size and language, code quality, tests, documentation, development process maturity, contributor concentration, dependency vulnerabilities, and license risk. The MVP prioritizes useful local scans on Linux and Windows, with optional adapters for repository hosting and issue tracking platforms. AI-agent skills and adapters can enrich analysis while the core scan remains usable without a particular assistant. Outputs are designed to be shared by email or placed in a project data room for further review.
+CodeScan assesses a software project from a working folder and opens an offline HTML report. A guided launcher handles installation, folder selection and optional extra checks; the advanced command-line interface remains available. It produces an offline HTML report, a Markdown text report, and CSV/JSON evidence for codebase size and language, code quality, tests, documentation, development process maturity, contributor concentration, dependency vulnerabilities, and license risk. The MVP prioritizes useful local scans on Linux and Windows, with optional adapters for repository hosting and issue tracking platforms. AI-agent skills and adapters can enrich analysis while the core scan remains usable without a particular assistant. Outputs are designed to be shared by email or placed in a project data room for further review.
 
-## Installation
+## Start here
 
-Requires Python 3.11 or newer.
+1. Download this repository as a ZIP and extract it into a folder you will keep.
+2. Open **CodeScan.cmd** on Windows or **CodeScan.command** on macOS; on Linux run **bash codescan.sh**.
+3. Choose the working folder, select optional matching checks and let CodeScan open the report.
+
+The launchers install a verified, pinned runtime and locked dependencies into your
+user cache. No Python setup, manual virtual environment, Docker, Git or admin
+access is needed for baseline scanning. The CodeScan application folder and the
+code folder you analyze are separate.
+
+**[End-user installation and scanning guide](docs/GETTING_STARTED.md)** covers
+first use, folder selection, extra tools, offline operation and troubleshooting.
+
+## Advanced installation and language coverage
+
+Manual installation requires Python 3.11 or newer:
 
 ```shell
 python -m pip install .
+codescan start
 ```
 
 For development, install `python -m pip install -e ".[dev]"`.
@@ -29,6 +44,7 @@ codescan scan PATH --minimal --sql-dialect postgres --sql-dialect-for 'legacy/**
 
 ```shell
 codescan --version
+codescan start
 codescan scan PATH --output OUTPUT_DIR
 # Exceptional minimized profile omits online lookups and developer tracking
 codescan scan PATH --minimal --output OUTPUT_DIR
@@ -37,7 +53,9 @@ codescan scan PATH --report-layout overall --activity-view aggregate --save-proj
 codescan integrate github OWNER/REPOSITORY --output hosted/github.json
 ```
 
-The standard local scan enables online OSV vulnerability lookup, package-license metadata lookup, and pseudonymous developer activity by default. It prompts for an encryption seed; names and emails are written only to the separately encrypted identity map. Use `--minimal` to omit all three, or individual `--vulnerability-scan disabled`, `--no-license-scan`, and `--no-developer-tracking` flags to tailor a scan. Reports label the profile (`full`, `custom`, or `minimal`) and expose analyzer status so omitted or unavailable evidence is not mistaken for a clean result. Online lookups send dependency metadata to OSV.dev and deps.dev; see [privacy guidance](docs/PRIVACY.md) and [OSV-Scanner integration](docs/OSV_SCANNER.md).
+Advanced `codescan scan` defaults enable online OSV vulnerability lookup, package-license metadata lookup, and pseudonymous developer activity by default. It prompts for an encryption seed; names and emails are written only to the separately encrypted identity map. Use `--minimal` to omit all three, or individual `--vulnerability-scan disabled`, `--no-license-scan`, and `--no-developer-tracking` flags to tailor a scan. Reports label the profile (`full`, `custom`, or `minimal`) and expose analyzer status so omitted or unavailable evidence is not mistaken for a clean result. Online lookups send dependency metadata to OSV.dev and deps.dev; see [privacy guidance](docs/PRIVACY.md) and [OSV-Scanner integration](docs/OSV_SCANNER.md).
+
+Guided setup offers reviewed optional checks matched to the folder: Gitleaks and scc for general code, Ruff/Bandit for Python, Hadolint for Dockerfiles and managed OSV dependency checks. Tools are explicitly prepared with pinned hashes. Static extras run on bounded owned copies, while OSV uses the existing advisory adapter; project packages, builds, tests and plugins are not executed. Upstream findings remain attributed separately from CodeScan ratings. See [native tool profiles](docs/NATIVE_TOOLS.md).
 
 An overall scan writes `report.html`, `report.md`, `files.csv`, and normalized `results.json`. Nested scans offer `overall`, `subprojects` or `both` layouts and separate or aggregate repository activity. Interactive choices are remembered outside the target checkout; unattended scans use explicit flags or saved preferences. Separate layouts add a collection index and independent child report bundles. See [nested projects and saved preferences](docs/NESTED_PROJECTS.md). Review the [artifact-by-artifact privacy and sharing guidance](docs/PRIVACY.md) before emailing or uploading reports; paths, dependency versions, findings, and repository structure can be sensitive.
 
@@ -45,7 +63,7 @@ The HTML report follows **1. Composition → 2. Analysis → 3. What is missing*
 
 Critical advisory details include linked CVE IDs when supplied. The report embeds complete JSON evidence behind friendly searchable/filterable views and record details; readers can also load a local result file without uploading it. Review HTML as carefully as full JSON before sharing. Unknown/context/N/A evidence stays ungraded; no combined score is produced. Source-quality priorities focus on project-origin files, while raw metrics retain generated/vendor evidence and dependency exposure remains included. See the [metric priority rubric](docs/PRIORITY_RUBRIC.md) and [scoring policy](docs/REPORT_SCORING.md).
 
-Developer IDs use a seed-scoped encrypted identity map; see [Developer identity workflow](docs/DEVELOPER_IDENTITIES.md). Hosted integrations for GitHub, GitLab, Bitbucket Cloud, Azure DevOps Git and TFVC, Azure Boards, Jira Cloud, and YouTrack are separately invoked, explicitly scoped, and write their own JSON artifacts; reviewer/author pseudonymization is available with `--encrypt-developer-identities`.
+Seeded mode uses a seed-scoped encrypted identity map; see [Developer identity workflow](docs/DEVELOPER_IDENTITIES.md). Hosted integrations for GitHub, GitLab, Bitbucket Cloud, Azure DevOps Git and TFVC, Azure Boards, Jira Cloud, and YouTrack are separately invoked, explicitly scoped, and write their own JSON artifacts; reviewer/author pseudonymization is available with `--encrypt-developer-identities`.
 
 The [developer dashboard](docs/DEVELOPER_ACTIVITY.md) adds generic contributor
 rosters, product/developer filters, monthly commits, commits per repository and

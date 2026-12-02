@@ -1,0 +1,399 @@
+"""A short interactive path from a local working folder to an opened report."""
+
+from __future__ import annotations
+
+import os
+import shlex
+import webbrowser
+from collections import Counter
+from collections.abc import Callable, Sequence
+from pathlib import Path
+from typing import Any, cast
+
+from codescan.analyzers.inventory import FileInventory
+from codescan.discovery import DiscoveredFile, detect_language, discover_files
+from codescan.file_classification import classify_file
+from codescan.languages.registry import manifest
+from codescan.project_preferences import (
+    ProjectPreferences,
+    ProjectPreferencesError,
+    ReportLayout,
+    load_project_preferences,
+    save_project_preferences,
+)
+from codescan.scan import write_scan
+from codescan.setup_preferences import (
+    SetupPreferences,
+    SetupPreferencesError,
+    create_report_directory,
+    load_setup_preferences,
+    save_setup_preferences,
+    setup_preferences_path,
+)
+from codescan.subprojects import SubprojectDiscovery, discover_subprojects
+
+Input = Callable[[str], str]
+Output = Callable[[str], None]
+
+
+class _Cancelled(Exception):
+    pass
+
+
+def _answer(ask: Input, prompt: str) -> str:
+    answer = ask(prompt).strip()
+    if answer.casefold() in {"q", "quit", "cancel"}:
+        raise _Cancelled
+    return answer
+
+
+def _folder_text(value: str) -> str:
+    """Accept pasted quotes/terminal drag-and-drop escaping without a shell."""
+    value = value.strip()
+    if Path(value).expanduser().exists():
+        return value
+    quoted = len(value) >= 2 and value[0] == value[-1] and value[0] in {"'", '"'}
+    if quoted and (os.name == "nt" or Path(value[1:-1]).expanduser().exists()):
+        return value[1:-1]
+    if os.name != "nt" and ("\\" in value or quoted):
+        try:
+            words = shlex.split(value)
+        except ValueError:
+            return value
+        if len(words) == 1:
+            return words[0]
+    return value[1:-1] if quoted else value
+
+
+def _browse_folder() -> str | None:
+    # Tk is optional, including on Python installations without GUI libraries.
+    import tkinter
+    from tkinter import filedialog
+
+    window = None
+    try:
+        window = tkinter.Tk()
+        window.withdraw()
+        selected = filedialog.askdirectory(title="Choose the project folder", mustexist=True)
+        return str(selected) if selected else None
+    except tkinter.TclError as exc:
+        raise RuntimeError("folder chooser is unavailable") from exc
+    finally:
+        if window is not None:
+            try:
+                window.destroy()
+            except tkinter.TclError:
+                pass
+
+
+def _choose_folder(
+    initial: Path | None,
+    saved: SetupPreferences,
+    ask: Input,
+    tell: Output,
+    browse: Callable[[], str | None],
+) -> Path:
+    candidate = str(initial) if initial is not None else None
+    while True:
+        if candidate is None:
+            default = f" [{saved.last_folder}]" if saved.last_folder else ""
+            candidate = _answer(ask, f"Project folder{default} (b = Browse, q = cancel): ")
+            if candidate.casefold() == "b":
+                try:
+                    candidate = browse()
+                except Exception:  # noqa: BLE001 - optional GUI failures always use the path fallback
+                    # Browse is an optional desktop integration. Any GUI failure
+                    # should leave the ordinary path prompt usable.
+                    tell("Browse is unavailable here. Paste the folder path instead.")
+                    candidate = None
+                if not candidate:
+                    candidate = None
+                    continue
+            elif not candidate:
+                candidate = saved.last_folder
+        if not candidate:
+            tell("Choose a folder to continue.")
+            continue
+        try:
+            folder = Path(_folder_text(candidate)).expanduser().resolve(strict=True)
+            if not folder.is_dir():
+                raise NotADirectoryError
+            setup_preferences_path(folder)
+            return folder
+        except SetupPreferencesError:
+            # A bad storage override cannot be fixed by repeatedly asking for
+            # the same valid project path. Fail once before any installation.
+            raise
+        except (OSError, RuntimeError, ValueError):
+            tell("That folder could not be opened. Check the path and try again.")
+            candidate = None
+
+
+def _yes_no(ask: Input, tell: Output, prompt: str, default: bool) -> bool:
+    while True:
+        answer = _answer(ask, prompt + (" [Y/n]: " if default else " [y/N]: ")).casefold()
+        if not answer:
+            return default
+        if answer in {"y", "yes"}:
+            return True
+        if answer in {"n", "no"}:
+            return False
+        tell("Enter yes or no.")
+
+
+def _reporting(
+    root: Path, discovery: SubprojectDiscovery, ask: Input, tell: Output
+) -> ProjectPreferences:
+    saved = None
+    try:
+        saved = load_project_preferences(root)
+    except ProjectPreferencesError:
+        tell("Saved report choices could not be read; using the usual defaults.")
+    if not discovery.projects:
+        return saved or ProjectPreferences("overall", "aggregate")
+    layout = saved.report_layout if saved else "overall"
+    while True:
+        answer = (
+            _answer(ask, f"Reports: overall, separate, or both [{layout}]: ").casefold() or layout
+        )
+        answer = "subprojects" if answer == "separate" else answer
+        if answer in {"overall", "subprojects", "both"}:
+            break
+        tell("Enter overall, separate, or both.")
+    activity = saved.activity_view if saved else "aggregate"
+    if answer != "subprojects":
+        activity = (
+            "aggregate"
+            if _yes_no(
+                ask,
+                tell,
+                "Combine repository activity with a breakdown for each repository?",
+                activity == "aggregate",
+            )
+            else "separate"
+        )
+    return ProjectPreferences(cast(ReportLayout, answer), activity)
+
+
+def _choose_tools(
+    recommendations: Sequence[dict[str, Any]],
+    saved: SetupPreferences,
+    ask: Input,
+    tell: Output,
+) -> tuple[str, ...]:
+    tools = {str(item["id"]): item for item in recommendations if item.get("id") != "osv"}
+    if not tools:
+        tell("No additional reviewed tools match this folder. Built-in analysis is ready.")
+        return ()
+    tell("Optional extra checks (project packages are not installed):")
+    for tool_id, item in tools.items():
+        version = f" {item['version']}" if item.get("version") else ""
+        tell(
+            f"  {tool_id}: {item.get('label', tool_id)}{version} — {item.get('reason', 'Matches these files.')}"
+        )
+    for field, label, fallback in (
+        ("install_hint", "Setup", "Download once; reuse on later scans."),
+        ("network", "Network", ""),
+    ):
+        notes: dict[str, list[str]] = {}
+        for tool_id, item in tools.items():
+            note = str(item.get(field, fallback)).strip()
+            if note:
+                notes.setdefault(note, []).append(tool_id)
+        for note, tool_ids in notes.items():
+            scope = f" ({', '.join(tool_ids)})" if len(notes) > 1 else ""
+            tell(f"  {label}{scope}: {note}")
+    default = tuple(
+        tool_id
+        for tool_id in tools
+        if saved.selected_tools is None or tool_id in saved.selected_tools
+    )
+    shown = ", ".join(default) or "skip"
+    while True:
+        answer = _answer(
+            ask, f"Install/run recommended tools? yes, comma-separated IDs, or skip [{shown}]: "
+        ).casefold()
+        if not answer:
+            return default
+        if answer in {"y", "yes", "all", "recommended"}:
+            return tuple(tools)
+        if answer in {"n", "no", "none", "skip"}:
+            return ()
+        selected = tuple(dict.fromkeys(part.strip() for part in answer.split(",") if part.strip()))
+        if selected and all(tool in tools for tool in selected):
+            return selected
+        tell("Choose IDs from the list, or enter skip.")
+
+
+def _sql_choice(files: Sequence[DiscoveredFile], ask: Input, tell: Output) -> str | None:
+    if not any(Path(item.relative_path).suffix.casefold() == ".sql" for item in files):
+        return None
+    dialects = tuple(str(value) for value in manifest("sql")["dialects"])
+    tell("SQL files found. Choose a dialect only if you know it: " + ", ".join(dialects) + ".")
+    while True:
+        selected = _answer(ask, "SQL dialect [skip]: ").casefold()
+        if selected in {"", "skip", "none"}:
+            tell("SQL dialect left unselected; the report will show this analysis gap.")
+            return None
+        if selected in dialects:
+            return selected
+        tell("Enter a dialect from the list, or skip.")
+
+
+def _file_types(files: Sequence[DiscoveredFile]) -> Counter[str]:
+    """Reuse the filename classifier without reading source before setup finishes."""
+    result: Counter[str] = Counter()
+    for item in files:
+        metadata = FileInventory(
+            item.relative_path, detect_language(item.relative_path), 0, 0, 0, 0
+        )
+        result[classify_file(metadata).file_format] += 1
+    return result
+
+
+def _prepare(tool_ids: tuple[str, ...], root: Path) -> list[dict[str, Any]]:
+    from codescan.optional_tools import prepare_tools
+
+    return prepare_tools(tool_ids, target_root=root)
+
+
+def _recommend(root: Path) -> list[dict[str, Any]]:
+    from codescan.optional_tools import recommend_tools
+
+    return recommend_tools(root)
+
+
+def run_setup_wizard(
+    initial_path: Path | None = None,
+    *,
+    input_fn: Input | None = None,
+    output_fn: Output | None = None,
+    browse_fn: Callable[[], str | None] | None = None,
+    open_fn: Callable[[str], bool] | None = None,
+) -> int:
+    """Run the same short setup on every platform; return a normal CLI exit code."""
+    ask, tell = input_fn or input, output_fn or print
+    tell("CodeScan — choose a project, run analysis, and open the report. Enter q to cancel.")
+    try:
+        try:
+            saved = load_setup_preferences()
+        except SetupPreferencesError:
+            tell("Saved setup choices could not be read; starting with fresh choices.")
+            saved = SetupPreferences()
+        root = _choose_folder(initial_path, saved, ask, tell, browse_fn or _browse_folder)
+        files = discover_files(root)
+        discovery = discover_subprojects(root)
+        formats = _file_types(files)
+        common_formats = sorted(formats.items(), key=lambda item: (-item[1], item[0]))
+        summary = ", ".join(
+            f"{file_format}: {count:,}" for file_format, count in common_formats[:6]
+        )
+        if len(common_formats) > 6:
+            summary += f"; {len(common_formats) - 6} other file types"
+        tell(f"{root}\n{len(files):,} files" + (f" — {summary}" if summary else "") + ".")
+        if discovery.projects:
+            names = ", ".join(project.path for project in discovery.projects[:8])
+            tell(
+                f"{len(discovery.projects):,} nested projects: {names}"
+                + (", …" if len(discovery.projects) > 8 else "")
+                + "."
+            )
+        reporting = _reporting(root, discovery, ask, tell)
+        try:
+            recommendations = _recommend(root)
+        except (OSError, ValueError, RuntimeError):
+            tell("Optional-tool suggestions are unavailable. Built-in analysis can continue.")
+            recommendations = []
+        selected = _choose_tools(recommendations, saved, ask, tell)
+        tell("OSV-Scanner adds vulnerability and package-license checks (download once).")
+        tell(
+            "Online checks share package names/versions with OSV.dev and deps.dev, not source files."
+        )
+        online = _yes_no(
+            ask,
+            tell,
+            "Include vulnerability and license checks?",
+            saved.online_metadata,
+        )
+        dialect = _sql_choice(files, ask, tell)
+        prepared: list[dict[str, Any]] = []
+        requested = (*selected, *(("osv",) if online else ()))
+        if requested:
+            tell("Preparing selected tools…")
+            try:
+                prepared = _prepare(requested, root)
+            except (OSError, ValueError, RuntimeError):
+                prepared = [
+                    {
+                        "id": tool_id,
+                        "status": "failed",
+                        "reason": "Selected tool preparation failed.",
+                    }
+                    for tool_id in requested
+                ]
+                tell(
+                    "Extra tools could not be prepared. Continuing with built-in analysis; missing checks remain visible."
+                )
+            for item in prepared:
+                if item.get("status") not in {"ready", "prepared", "completed"}:
+                    tell(
+                        f"{item.get('id', 'Tool')}: {item.get('reason', 'Not ready; the scan will continue.')} "
+                    )
+        osv = next(
+            (
+                item
+                for item in prepared
+                if item.get("id") == "osv"
+                and item.get("status") in {"ready", "prepared", "completed"}
+                and item.get("executable")
+            ),
+            None,
+        )
+        if online and osv is None:
+            tell(
+                "OSV-Scanner is unavailable. Vulnerability and package-license checks will be shown as not assessed."
+            )
+        elif not online:
+            tell("Online vulnerability and package-license checks are off for this scan.")
+        applicable = {str(item["id"]) for item in recommendations if item.get("id") != "osv"}
+        remembered = set(saved.selected_tools or ()) - applicable
+        preferences = SetupPreferences(str(root), tuple(sorted(remembered | set(selected))), online)
+        try:
+            save_setup_preferences(root, preferences)
+            save_project_preferences(root, reporting)
+        except (SetupPreferencesError, ProjectPreferencesError):
+            tell("Choices could not be saved. This scan can still continue.")
+        output = create_report_directory(root)
+        tell(f"Scanning… Reports will be saved in {output}")
+        write_scan(
+            root=root,
+            output=output,
+            developer_pseudonyms=True,
+            report_layout=reporting.report_layout,
+            activity_view=reporting.activity_view,
+            subproject_discovery=discovery,
+            vulnerability_mode="online" if osv else None,
+            osv_scanner=str(osv["executable"]) if osv else "osv-scanner",
+            include_package_licenses=bool(osv),
+            analysis_profile="custom",
+            sql_dialect=dialect,
+            external_tools=selected,
+            external_tool_preparations=tuple(prepared),
+        )
+        report = output / "report.html"
+        if not report.is_file():
+            report = output / "index.html"
+        tell(f"Report: {report}")
+        try:
+            opened = (open_fn or webbrowser.open)(report.resolve().as_uri())
+        except (OSError, webbrowser.Error):
+            opened = False
+        if not opened:
+            tell("Open the report path above in your browser.")
+        return 0
+    except (EOFError, KeyboardInterrupt, _Cancelled):
+        tell("CodeScan cancelled.")
+        return 0
+    except (OSError, ValueError, RuntimeError) as exc:
+        tell(f"CodeScan could not finish: {exc}")
+        return 1

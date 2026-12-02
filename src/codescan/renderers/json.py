@@ -53,6 +53,7 @@ def render_results(
     repository_activity: dict[str, Any] | None = None,
     composition_graph: dict[str, Any] | None = None,
     developer_activity: dict[str, Any] | None = None,
+    external_tool_runs: Sequence[dict[str, Any]] = (),
 ) -> str:
     if priority_assessments is None:
         priority_assessments = build_priority_assessments(
@@ -84,6 +85,8 @@ def render_results(
         "repository_activity": repository_activity,
         "developer_activity_contract_version": "1.0",
         "developer_activity": developer_activity,
+        "external_tool_contract_version": "1.0",
+        "external_tool_runs": list(external_tool_runs),
         "composition_graph_contract_version": (composition_graph or {}).get("version", "1.1"),
         "composition_graph": composition_graph,
         "scope": asdict(scope or ScanScope()),

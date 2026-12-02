@@ -4,7 +4,7 @@ CodeScan integrates OSV-Scanner as an executable for the standard diligence prof
 
 ## Install and select the tool
 
-Install a supported OSV-Scanner v2 release separately, following its official installation and release-verification guidance. CodeScan does not download or update the executable. By default it looks for `osv-scanner` on `PATH`; pass `--osv-scanner PATH` to select another binary. This can point to a compatible build of `keithmackay/osv-scanner`; report normalization is based on the documented JSON output, so verify compatibility when changing versions.
+Guided setup can explicitly prepare a pinned, hash-verified official OSV-Scanner release in CodeScan’s cache. Advanced users can run `codescan tools prepare osv` and select the returned executable with `--osv-scanner PATH`, or install a supported v2 release separately following its official verification guidance. The advanced scan defaults to `osv-scanner` on `PATH`; it never installs or updates a tool during analysis. This can point to a compatible build of `keithmackay/osv-scanner`; report normalization is based on the documented JSON output, so verify compatibility when changing versions.
 
 The recommended default source is an official upstream release. The named fork is a valid override for testing or when it contains a needed change, but should be kept current with upstream. At review time, GitHub's compare pages showed the fork 69 upstream scanner commits behind and the SCALIBR fork 176 commits behind, with no fork-only commits reported:
 

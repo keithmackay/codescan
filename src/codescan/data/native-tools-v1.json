@@ -1,0 +1,304 @@
+{
+  "schema_version": "1.0",
+  "verified_at": "2026-12-01",
+  "review_scope": "Upstream release-asset SHA256 metadata and declared license references only; not legal approval, a bundled-component license audit, platform acceptance, or a claim of operating-system isolation.",
+  "platform_policy": "Only enumerated platform keys are eligible. Other platforms are unsupported; architectures are never substituted. Ruff Linux uses upstream musl assets.",
+  "tools": [
+    {
+      "id": "osv",
+      "label": "OSV-Scanner",
+      "version": "2.7.1",
+      "license": "Apache-2.0",
+      "homepage": "https://google.github.io/osv-scanner/",
+      "install_kind": "binary",
+      "release_tag": "v2.7.1",
+      "release_url": "https://github.com/google/osv-scanner/releases/tag/v2.7.1",
+      "license_url": "https://github.com/google/osv-scanner/blob/v2.7.1/LICENSE",
+      "license_review": "upstream_metadata_only_not_legal_approval",
+      "platforms": {
+        "darwin-arm64": {
+          "url": "https://github.com/google/osv-scanner/releases/download/v2.7.1/osv-scanner_darwin_arm64",
+          "sha256": "b22c02877a811c8f78956e8643efa554932b7378f590d13f8e97d4e9448a29f3",
+          "archive": "none",
+          "member": "osv-scanner_darwin_arm64",
+          "asset_size_bytes": 55745714,
+          "sha256_source": "https://api.github.com/repos/google/osv-scanner/releases/tags/v2.7.1",
+          "sha256_source_kind": "github_release_asset_digest"
+        },
+        "darwin-x86_64": {
+          "url": "https://github.com/google/osv-scanner/releases/download/v2.7.1/osv-scanner_darwin_amd64",
+          "sha256": "b8420d5485ba792626315f1bf9a5a2046e971d38eea75bf9090c38852dbc3b1b",
+          "archive": "none",
+          "member": "osv-scanner_darwin_amd64",
+          "asset_size_bytes": 59352784,
+          "sha256_source": "https://api.github.com/repos/google/osv-scanner/releases/tags/v2.7.1",
+          "sha256_source_kind": "github_release_asset_digest"
+        },
+        "linux-arm64": {
+          "url": "https://github.com/google/osv-scanner/releases/download/v2.7.1/osv-scanner_linux_arm64",
+          "sha256": "983d22fbad9724514e3fcc6acc83b5fa64c5ffa6b0d9f510028f22c1b223ff81",
+          "archive": "none",
+          "member": "osv-scanner_linux_arm64",
+          "asset_size_bytes": 54198432,
+          "sha256_source": "https://api.github.com/repos/google/osv-scanner/releases/tags/v2.7.1",
+          "sha256_source_kind": "github_release_asset_digest"
+        },
+        "linux-x86_64": {
+          "url": "https://github.com/google/osv-scanner/releases/download/v2.7.1/osv-scanner_linux_amd64",
+          "sha256": "fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8",
+          "archive": "none",
+          "member": "osv-scanner_linux_amd64",
+          "asset_size_bytes": 58187936,
+          "sha256_source": "https://api.github.com/repos/google/osv-scanner/releases/tags/v2.7.1",
+          "sha256_source_kind": "github_release_asset_digest"
+        },
+        "windows-x86_64": {
+          "url": "https://github.com/google/osv-scanner/releases/download/v2.7.1/osv-scanner_windows_amd64.exe",
+          "sha256": "7121dcf420aefbbf89a7f0050c4d3094e079ff93afd334dfc96f16b02ec85800",
+          "archive": "none",
+          "member": "osv-scanner_windows_amd64.exe",
+          "asset_size_bytes": 59462656,
+          "sha256_source": "https://api.github.com/repos/google/osv-scanner/releases/tags/v2.7.1",
+          "sha256_source_kind": "github_release_asset_digest"
+        }
+      }
+    },
+    {
+      "id": "gitleaks",
+      "label": "Gitleaks",
+      "version": "8.30.1",
+      "license": "MIT",
+      "homepage": "https://github.com/gitleaks/gitleaks",
+      "install_kind": "binary",
+      "release_tag": "v8.30.1",
+      "release_url": "https://github.com/gitleaks/gitleaks/releases/tag/v8.30.1",
+      "license_url": "https://github.com/gitleaks/gitleaks/blob/v8.30.1/LICENSE",
+      "license_review": "upstream_metadata_only_not_legal_approval",
+      "platforms": {
+        "darwin-arm64": {
+          "url": "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_darwin_arm64.tar.gz",
+          "sha256": "b40ab0ae55c505963e365f271a8d3846efbc170aa17f2607f13df610a9aeb6a5",
+          "archive": "tar.gz",
+          "member": "gitleaks",
+          "asset_size_bytes": 7897593,
+          "sha256_source": "https://api.github.com/repos/gitleaks/gitleaks/releases/tags/v8.30.1",
+          "sha256_source_kind": "github_release_asset_digest"
+        },
+        "darwin-x86_64": {
+          "url": "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_darwin_x64.tar.gz",
+          "sha256": "dfe101a4db2255fc85120ac7f3d25e4342c3c20cf749f2c20a18081af1952709",
+          "archive": "tar.gz",
+          "member": "gitleaks",
+          "asset_size_bytes": 8359235,
+          "sha256_source": "https://api.github.com/repos/gitleaks/gitleaks/releases/tags/v8.30.1",
+          "sha256_source_kind": "github_release_asset_digest"
+        },
+        "linux-arm64": {
+          "url": "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_arm64.tar.gz",
+          "sha256": "e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080",
+          "archive": "tar.gz",
+          "member": "gitleaks",
+          "asset_size_bytes": 7601421,
+          "sha256_source": "https://api.github.com/repos/gitleaks/gitleaks/releases/tags/v8.30.1",
+          "sha256_source_kind": "github_release_asset_digest"
+        },
+        "linux-x86_64": {
+          "url": "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz",
+          "sha256": "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb",
+          "archive": "tar.gz",
+          "member": "gitleaks",
+          "asset_size_bytes": 8230402,
+          "sha256_source": "https://api.github.com/repos/gitleaks/gitleaks/releases/tags/v8.30.1",
+          "sha256_source_kind": "github_release_asset_digest"
+        },
+        "windows-x86_64": {
+          "url": "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_windows_x64.zip",
+          "sha256": "d29144deff3a68aa93ced33dddf84b7fdc26070add4aa0f4513094c8332afc4e",
+          "archive": "zip",
+          "member": "gitleaks.exe",
+          "asset_size_bytes": 8438883,
+          "sha256_source": "https://api.github.com/repos/gitleaks/gitleaks/releases/tags/v8.30.1",
+          "sha256_source_kind": "github_release_asset_digest"
+        }
+      }
+    },
+    {
+      "id": "scc",
+      "label": "scc",
+      "version": "4.1.0",
+      "license": "MIT",
+      "homepage": "https://github.com/boyter/scc",
+      "install_kind": "binary",
+      "release_tag": "v4.1.0",
+      "release_url": "https://github.com/boyter/scc/releases/tag/v4.1.0",
+      "license_url": "https://github.com/boyter/scc/blob/v4.1.0/LICENSE",
+      "license_review": "upstream_metadata_only_not_legal_approval",
+      "platforms": {
+        "darwin-arm64": {
+          "url": "https://github.com/boyter/scc/releases/download/v4.1.0/scc_Darwin_arm64.tar.gz",
+          "sha256": "7201c7aa4aace058d43308462cba72adb18f6094c08c0741727455976d0a0747",
+          "archive": "tar.gz",
+          "member": "scc",
+          "asset_size_bytes": 6555425,
+          "sha256_source": "https://api.github.com/repos/boyter/scc/releases/tags/v4.1.0",
+          "sha256_source_kind": "github_release_asset_digest"
+        },
+        "darwin-x86_64": {
+          "url": "https://github.com/boyter/scc/releases/download/v4.1.0/scc_Darwin_x86_64.tar.gz",
+          "sha256": "7f705031228add7e55edded409179a60de6b538d41f153ba2922dee95adda50d",
+          "archive": "tar.gz",
+          "member": "scc",
+          "asset_size_bytes": 7147397,
+          "sha256_source": "https://api.github.com/repos/boyter/scc/releases/tags/v4.1.0",
+          "sha256_source_kind": "github_release_asset_digest"
+        },
+        "linux-arm64": {
+          "url": "https://github.com/boyter/scc/releases/download/v4.1.0/scc_Linux_arm64.tar.gz",
+          "sha256": "6e0d2a1f8d3540ba7df185477dec40bb7340f1b214bfd303147de5cad2bd7b8b",
+          "archive": "tar.gz",
+          "member": "scc",
+          "asset_size_bytes": 6294379,
+          "sha256_source": "https://api.github.com/repos/boyter/scc/releases/tags/v4.1.0",
+          "sha256_source_kind": "github_release_asset_digest"
+        },
+        "linux-x86_64": {
+          "url": "https://github.com/boyter/scc/releases/download/v4.1.0/scc_Linux_x86_64.tar.gz",
+          "sha256": "c7328436d3027f4357d3d7853f7dc3ac2bbcb4ca08f1adad91a27c593884079b",
+          "archive": "tar.gz",
+          "member": "scc",
+          "asset_size_bytes": 7016834,
+          "sha256_source": "https://api.github.com/repos/boyter/scc/releases/tags/v4.1.0",
+          "sha256_source_kind": "github_release_asset_digest"
+        },
+        "windows-x86_64": {
+          "url": "https://github.com/boyter/scc/releases/download/v4.1.0/scc_Windows_x86_64.zip",
+          "sha256": "4a433984f45ff29c94eeb3af6db5b511c58f5bf74063dccedafcbf473cb8ff31",
+          "archive": "zip",
+          "member": "scc.exe",
+          "asset_size_bytes": 7244303,
+          "sha256_source": "https://api.github.com/repos/boyter/scc/releases/tags/v4.1.0",
+          "sha256_source_kind": "github_release_asset_digest"
+        }
+      }
+    },
+    {
+      "id": "ruff",
+      "label": "Ruff",
+      "version": "0.17.6",
+      "license": "MIT",
+      "homepage": "https://docs.astral.sh/ruff/",
+      "install_kind": "binary",
+      "release_tag": "0.17.6",
+      "release_url": "https://github.com/astral-sh/ruff/releases/tag/0.17.6",
+      "license_url": "https://github.com/astral-sh/ruff/blob/0.17.6/LICENSE",
+      "license_review": "upstream_metadata_only_not_legal_approval",
+      "platforms": {
+        "darwin-arm64": {
+          "url": "https://github.com/astral-sh/ruff/releases/download/0.17.6/ruff-aarch64-apple-darwin.tar.gz",
+          "sha256": "72a886253072cd1bb6a5978a33a5a7add848ee315a8b0f1589f164a11c26328d",
+          "archive": "tar.gz",
+          "member": "ruff-aarch64-apple-darwin/ruff",
+          "asset_size_bytes": 9496139,
+          "sha256_source": "https://api.github.com/repos/astral-sh/ruff/releases/tags/0.17.6",
+          "sha256_source_kind": "github_release_asset_digest"
+        },
+        "darwin-x86_64": {
+          "url": "https://github.com/astral-sh/ruff/releases/download/0.17.6/ruff-x86_64-apple-darwin.tar.gz",
+          "sha256": "5e554db9c2663e1b84911446cab0a9fd4aa6d9a14dc751a4869d2f92209dcb70",
+          "archive": "tar.gz",
+          "member": "ruff-x86_64-apple-darwin/ruff",
+          "asset_size_bytes": 10124482,
+          "sha256_source": "https://api.github.com/repos/astral-sh/ruff/releases/tags/0.17.6",
+          "sha256_source_kind": "github_release_asset_digest"
+        },
+        "linux-arm64": {
+          "url": "https://github.com/astral-sh/ruff/releases/download/0.17.6/ruff-aarch64-unknown-linux-musl.tar.gz",
+          "sha256": "dc96feed20df78c9498106cd2483e710a4db8b00b13a75954b2a37bc9f61e65c",
+          "archive": "tar.gz",
+          "member": "ruff-aarch64-unknown-linux-musl/ruff",
+          "asset_size_bytes": 9629408,
+          "sha256_source": "https://api.github.com/repos/astral-sh/ruff/releases/tags/0.17.6",
+          "sha256_source_kind": "github_release_asset_digest"
+        },
+        "linux-x86_64": {
+          "url": "https://github.com/astral-sh/ruff/releases/download/0.17.6/ruff-x86_64-unknown-linux-musl.tar.gz",
+          "sha256": "3c8d5a4264558df8b1587ce32409b658069b6a1ef5bfe4d279431eb1db62a183",
+          "archive": "tar.gz",
+          "member": "ruff-x86_64-unknown-linux-musl/ruff",
+          "asset_size_bytes": 10371489,
+          "sha256_source": "https://api.github.com/repos/astral-sh/ruff/releases/tags/0.17.6",
+          "sha256_source_kind": "github_release_asset_digest"
+        },
+        "windows-x86_64": {
+          "url": "https://github.com/astral-sh/ruff/releases/download/0.17.6/ruff-x86_64-pc-windows-msvc.zip",
+          "sha256": "00c5d5793d308e8575b16b7303527110dd49bd02d46db0a8668b0eefdca14c2e",
+          "archive": "zip",
+          "member": "ruff.exe",
+          "asset_size_bytes": 10307801,
+          "sha256_source": "https://api.github.com/repos/astral-sh/ruff/releases/tags/0.17.6",
+          "sha256_source_kind": "github_release_asset_digest"
+        }
+      }
+    },
+    {
+      "id": "hadolint",
+      "label": "Hadolint",
+      "version": "2.15.1",
+      "license": "GPL-3 (upstream Cabal declaration)",
+      "homepage": "https://github.com/hadolint/hadolint",
+      "install_kind": "binary",
+      "release_tag": "v2.15.1",
+      "release_url": "https://github.com/hadolint/hadolint/releases/tag/v2.15.1",
+      "license_url": "https://github.com/hadolint/hadolint/blob/v2.15.1/LICENSE",
+      "license_review": "upstream_metadata_only_not_legal_approval",
+      "platforms": {
+        "darwin-arm64": {
+          "url": "https://github.com/hadolint/hadolint/releases/download/v2.15.1/hadolint-macos-arm64",
+          "sha256": "5c09f3213f8e40406abe048233d985eebef336d4a6a20021be47fadb6cf480a2",
+          "archive": "none",
+          "member": "hadolint-macos-arm64",
+          "asset_size_bytes": 102616248,
+          "sha256_source": "https://api.github.com/repos/hadolint/hadolint/releases/tags/v2.15.1",
+          "sha256_source_kind": "github_release_asset_digest"
+        },
+        "darwin-x86_64": {
+          "url": "https://github.com/hadolint/hadolint/releases/download/v2.15.1/hadolint-macos-x86_64",
+          "sha256": "ffe9bb18b23d5ed1eae50237aecdbb523d016e96da0bd4e7aa432040acfc3fde",
+          "archive": "none",
+          "member": "hadolint-macos-x86_64",
+          "asset_size_bytes": 23407592,
+          "sha256_source": "https://api.github.com/repos/hadolint/hadolint/releases/tags/v2.15.1",
+          "sha256_source_kind": "github_release_asset_digest"
+        },
+        "linux-arm64": {
+          "url": "https://github.com/hadolint/hadolint/releases/download/v2.15.1/hadolint-linux-arm64",
+          "sha256": "f6198ef8090f404dbb771abfee086eb8c48ac177f30da7fd3510aca35b344b5d",
+          "archive": "none",
+          "member": "hadolint-linux-arm64",
+          "asset_size_bytes": 60491096,
+          "sha256_source": "https://api.github.com/repos/hadolint/hadolint/releases/tags/v2.15.1",
+          "sha256_source_kind": "github_release_asset_digest"
+        },
+        "linux-x86_64": {
+          "url": "https://github.com/hadolint/hadolint/releases/download/v2.15.1/hadolint-linux-x86_64",
+          "sha256": "c7187db94eeeeca956519a6af171adc31453941a1e777961f6e680f697c8c507",
+          "archive": "none",
+          "member": "hadolint-linux-x86_64",
+          "asset_size_bytes": 55661096,
+          "sha256_source": "https://api.github.com/repos/hadolint/hadolint/releases/tags/v2.15.1",
+          "sha256_source_kind": "github_release_asset_digest"
+        },
+        "windows-x86_64": {
+          "url": "https://github.com/hadolint/hadolint/releases/download/v2.15.1/hadolint-windows-x86_64.exe",
+          "sha256": "01d927294962b5387f9ead4f18679158452be4f17c765ad0bdffe5264b9c7b0a",
+          "archive": "none",
+          "member": "hadolint-windows-x86_64.exe",
+          "asset_size_bytes": 85316096,
+          "sha256_source": "https://api.github.com/repos/hadolint/hadolint/releases/tags/v2.15.1",
+          "sha256_source_kind": "github_release_asset_digest"
+        }
+      },
+      "license_declaration_url": "https://github.com/hadolint/hadolint/blob/v2.15.1/hadolint.cabal"
+    }
+  ]
+}

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import sys
+import warnings
 from collections.abc import Iterator
 from functools import cache
 from importlib import import_module
@@ -10,6 +12,9 @@ from time import monotonic
 from tree_sitter import Language, Node, Parser
 
 from codescan.languages.base import FunctionMetric
+
+_SAFE_PROGRESS_CALLBACK = sys.version_info >= (3, 14)
+_PARSE_TIMEOUT_SECONDS = 2
 
 GRAMMARS = {
     "javascript": ("tree_sitter_javascript", "language"),
@@ -28,7 +33,7 @@ GRAMMARS = {
     "rust": ("tree_sitter_rust", "language"),
     "scala": ("tree_sitter_scala", "language"),
     "terraform": ("tree_sitter_hcl", "language"),
-    "dockerfile": ("tree_sitter_dockerfile", "language"),
+    "dockerfile": ("codescan.languages.dockerfile.grammar", "language"),
     "bicep": ("tree_sitter_bicep", "language"),
 }
 
@@ -36,23 +41,34 @@ GRAMMARS = {
 @cache
 def _language(language_id: str) -> Language:
     module_name, factory_name = GRAMMARS[language_id]
-    return Language(getattr(import_module(module_name), factory_name)())
+    language = getattr(import_module(module_name), factory_name)()
+    return language if isinstance(language, Language) else Language(language)
 
 
 def parse_source(language_id: str, source: bytes, suffix: str = "") -> Node:
     """Reject error-recovered trees instead of treating malformed files as measured."""
     grammar = "tsx" if language_id == "typescript" and suffix == ".tsx" else language_id
-    parser = Parser(_language(grammar))
-    deadline = monotonic() + 2
+    language = _language(grammar)
+    if _SAFE_PROGRESS_CALLBACK:
+        parser = Parser(language)
+        deadline = monotonic() + _PARSE_TIMEOUT_SECONDS
 
-    def read_chunk(offset: int, point: object) -> bytes:
-        return source[offset : offset + 8192]
+        def read_chunk(offset: int, point: object) -> bytes:
+            return source[offset : offset + 8192]
 
-    def should_stop(offset: int, has_error: bool) -> bool:
-        return monotonic() > deadline
+        def should_stop(offset: int, has_error: bool) -> bool:
+            return monotonic() > deadline
 
-    # Callback parsing enables the native parser's cooperative deadline in v0.25.
-    tree = parser.parse(read_chunk, progress_callback=should_stop)
+        tree = parser.parse(read_chunk, progress_callback=should_stop)
+    else:
+        # v0.25.2 builds callback arguments with C format "p", added in Python
+        # 3.14, then dereferences NULL on older versions. Keep the native deadline
+        # through its supported legacy API instead of entering that callback.
+        # Upstream: tree-sitter/py-tree-sitter v0.25.2, binding/parser.c.
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", DeprecationWarning)
+            parser = Parser(language, timeout_micros=_PARSE_TIMEOUT_SECONDS * 1_000_000)
+        tree = parser.parse(source)
     if tree is None or tree.root_node.has_error:
         raise ValueError("source syntax unavailable")
     return tree.root_node

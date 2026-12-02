@@ -1,6 +1,8 @@
 # Dockerfile pack
 
-Uses pinned `tree-sitter-dockerfile` 0.2.0 (MIT) for conventional Dockerfile names and variants. It does not invoke Docker, BuildKit, build contexts, shell scripts, mounts, image pulls or registries. The pinned grammar may not understand newer instructions/extensions; unsupported/error-recovered source is partial, never guessed.
+Uses the Dockerfile grammar bundled in pinned `tree-sitter-language-pack` 0.13.0 for conventional Dockerfile names and variants. The distribution declares MIT OR Apache-2.0; the Dockerfile grammar itself is MIT, pinned upstream to `971acdd908568b4531b0ba28a445bf0bb720aba5`. Version 0.13.0 provides prebuilt wheels for Windows x64, macOS Intel/ARM, and Linux x64/ARM, replacing the platform-limited standalone grammar distribution. Those wheel records establish installation availability; actual execution on every platform still requires CI validation.
+
+The helper rejects other distribution versions before importing the factory. This release bundles the grammar locally; it does not download a parser at scan time. Other bundled languages are not enabled as CodeScan packs by this dependency. CodeScan does not invoke Docker, BuildKit, build contexts, shell scripts, mounts, image pulls or registries. The pinned grammar may not understand newer instructions/extensions; unsupported/error-recovered source is partial, never guessed.
 
 Files with no terminal newline receive a parser-only newline to accommodate the pinned grammar. Original source, byte offsets and instruction line numbers are preserved; malformed instructions still fail parsing.
 
@@ -8,7 +10,7 @@ Metrics: documents = one nonempty Dockerfile; commands = RUN/CMD/ENTRYPOINT inst
 
 `SEC-DOCKERFILE-LATEST-001` detects explicit `:latest` FROM tags without a digest; it does not claim other tags are immutable or safe. `SEC-DOCKERFILE-ROOT-001` detects explicit USER root/UID 0 declarations, including build stages. Neither rule establishes the final selected runtime stage/user or a vulnerability. Inherited users, variables, external image metadata and actual container settings are unknown. Only rule IDs and instruction lines are emitted.
 
-References: [Dockerfile reference](https://docs.docker.com/reference/dockerfile/), [grammar/license](https://github.com/camdencheek/tree-sitter-dockerfile).
+References: [Dockerfile reference](https://docs.docker.com/reference/dockerfile/), [bundled release and wheel matrix](https://pypi.org/project/tree-sitter-language-pack/0.13.0/), [distribution license](https://github.com/xberg-io/tree-sitter-language-pack/blob/v0.13.0/LICENSE), [bundled grammar revision](https://github.com/xberg-io/tree-sitter-language-pack/blob/v0.13.0/sources/language_definitions.json), [Dockerfile grammar license](https://github.com/camdencheek/tree-sitter-dockerfile/blob/971acdd908568b4531b0ba28a445bf0bb720aba5/LICENSE).
 
 All fixtures are CodeScan-authored synthetic examples. Output contains numeric counts, stable rule IDs and line locations, never configuration values, commands, addresses, source excerpts or object names. Source paths can still be sensitive. No target tools, project configuration, constructors, external resources or templates execute. Counts are declarations/references in the supplied files, not deployed resources, operational effectiveness, dependency resolution, successful builds or security certification.
 

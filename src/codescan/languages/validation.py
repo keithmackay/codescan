@@ -187,7 +187,9 @@ def _manifest_errors(language_id: str, config: object) -> list[str]:
         else:
             if parser["version"] != installed:
                 errors.append("Installed parser version does not match the manifest pin.")
-        if parser["license"] not in ({"MIT", "Apache-2.0", "PSF-2.0"} if v2 else {"MIT"}):
+        if parser["license"] not in (
+            {"MIT", "Apache-2.0", "PSF-2.0", "MIT OR Apache-2.0"} if v2 else {"MIT"}
+        ):
             errors.append("The reviewed parser license must be declared explicitly.")
     metrics = config["metrics"]
     metric_ids: list[str] = []

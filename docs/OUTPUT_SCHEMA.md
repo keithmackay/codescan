@@ -18,6 +18,18 @@ Vulnerability results are absent when scanning is disabled or incomplete; check 
 
 Dependency records include `source_path` for a primary manifest and `source_paths` for all manifests that contributed the same ecosystem/package/version/version-kind record.
 
+## External tool contract 1.0
+
+`external_tool_contract_version: "1.0"` and `external_tool_runs` retain normalized
+optional upstream runs. Each run names its tool/version/license, original rule
+and severity, relative path/line, overview references, metrics, status/reason,
+preparation outcome, elapsed time, input coverage and execution/configuration
+provenance. No raw logs, secret matches, source snippets or private executable
+paths are intended in shareable records. Missing/incomplete tools do not become
+clean results or contribute to native CodeScan grades. OSV uses its existing
+advisory/license evidence rather than duplicating findings. See [native tool
+profiles](NATIVE_TOOLS.md).
+
 ## Developer activity contract 1.0
 
 `developer_activity_contract_version` identifies the optional structured

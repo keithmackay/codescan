@@ -7,10 +7,10 @@
   "ambiguity": "Known filenames/paths or recognized root schema select this pack. Generic YAML/JSON is not silently classified; templates and unknown context remain partial.",
   "runtime_scope": "Static authored configuration only; no deployment, schema conformance, runtime effectiveness or compiler certification.",
   "parser": {
-    "name": "Tree-sitter Dockerfile",
-    "distribution": "tree-sitter-dockerfile",
-    "version": "0.2.0",
-    "license": "MIT"
+    "name": "Tree-sitter Dockerfile (bundled grammar)",
+    "distribution": "tree-sitter-language-pack",
+    "version": "0.13.0",
+    "license": "MIT OR Apache-2.0"
   },
   "metric_profile": "infrastructure-static-v1",
   "metrics": [
@@ -77,9 +77,14 @@
   },
   "fixtures": "tests/fixtures/languages/dockerfile/conformance.json",
   "references": [
-    "https://docs.docker.com/reference/dockerfile/"
+    "https://docs.docker.com/reference/dockerfile/",
+    "https://pypi.org/project/tree-sitter-language-pack/0.13.0/",
+    "https://github.com/xberg-io/tree-sitter-language-pack/blob/v0.13.0/LICENSE",
+    "https://github.com/xberg-io/tree-sitter-language-pack/blob/v0.13.0/sources/language_definitions.json",
+    "https://github.com/camdencheek/tree-sitter-dockerfile/tree/971acdd908568b4531b0ba28a445bf0bb720aba5",
+    "https://github.com/camdencheek/tree-sitter-dockerfile/blob/971acdd908568b4531b0ba28a445bf0bb720aba5/LICENSE"
   ],
-  "provenance": "CodeScan-authored rules and synthetic fixtures; parser dependencies are separately attributed.",
+  "provenance": "CodeScan-authored rules and synthetic fixtures. tree-sitter-language-pack 0.13.0 (MIT OR Apache-2.0) bundles the MIT Dockerfile grammar from camdencheek/tree-sitter-dockerfile at 971acdd908568b4531b0ba28a445bf0bb720aba5. The installed bundled grammar is loaded locally; parser downloads and target execution are prohibited.",
   "filenames": [
     "Dockerfile"
   ],

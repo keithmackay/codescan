@@ -59,3 +59,22 @@ Collapsed details, filters, pagination and escaped JSON are presentation and exe
 Developer activity reports can contain stable pseudonymous developer IDs and aggregate/yearly activity, so those records remain linkable across outputs created with the same seed. The ordinary report bundle does not include contributor names or email addresses. A scan with `--no-developer-tracking` or `--minimal` skips detailed developer activity. A user-supplied alias mapping file is excluded from scan analysis when configured and its path is omitted from report scope; review other explicit exclude patterns because they can reveal local project conventions.
 
 The 2026-11-19 first-pass artifact check looked for email-like strings, home-directory paths, private-key markers, AWS access-key patterns, and bearer-token patterns in one generated self-scan. It found no matches. That check did not inspect encrypted identity maps, know organization-specific confidential names, detect every credential format, or establish that an artifact is safe to disclose. It supplements, but does not replace, the human sharing review above.
+
+
+## Guided setup and optional native tools
+
+The launcher installs a pinned managed runtime and locked dependencies into
+CodeScan-owned user locations. The wizard remembers the last selected working
+folder as an absolute path in its private local setup preferences, alongside
+selected tool IDs and the metadata choice. Per-project reporting preferences
+remain separately keyed as before. Neither setup preferences nor cache paths are
+added to shared reports. Default reports are outside the target checkout.
+
+Optional tool preparation is explicit and verifies release hashes or full wheel
+locks. Scans never auto-fetch missing extra tools. Reviewed static profiles see
+bounded regular-text snapshots, owned settings and a clean environment; source
+snippets, secret matches, raw logs and arbitrary upstream messages are omitted
+from normalized evidence. Copies/temp outputs and tool installs stay outside the
+selected working folder. Native processes retain host privileges and are not an
+OS sandbox; network denial is not enforced. OSV advisory/license checks remain an
+explicit online metadata choice in the wizard. See [profiles](NATIVE_TOOLS.md).

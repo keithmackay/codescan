@@ -164,6 +164,8 @@ def write_scan(
     developer_decoder_path: Path | None = None,
     developer_handle_mapping_path: Path | None = None,
     resolve_github_handles: bool = False,
+    external_tools: tuple[str, ...] = (),
+    external_tool_preparations: tuple[dict[str, Any], ...] = (),
 ) -> None:
     root = root.resolve(strict=True)
     if report_layout not in {"overall", "subprojects", "both"}:
@@ -238,6 +240,8 @@ def write_scan(
                 "developer_decoder_path": developer_decoder_path,
                 "developer_handle_mapping_path": developer_handle_mapping_path,
                 "resolve_github_handles": resolve_github_handles,
+                "external_tools": external_tools,
+                "external_tool_preparations": external_tool_preparations,
             },
         )
         return
@@ -848,6 +852,84 @@ def write_scan(
         )
     if graph_failure is not None:
         findings.append(graph_failure)
+    external_runs: list[dict[str, Any]] = []
+    if external_tools:
+        from codescan.optional_tools import run_optional_tools
+
+        external_runs, external_error, external_failure = _run_isolated(
+            "external_tools",
+            lambda: run_optional_tools(
+                root,
+                external_tools,
+                excludes=excludes,
+                exclude_paths=analyzer_excluded_paths,
+                include_hidden=include_hidden,
+            ),
+            [
+                {
+                    "tool_id": tool,
+                    "status": "failed",
+                    "reason": "The optional-tool runner failed; built-in analysis continued.",
+                    "findings": [],
+                    "metrics": [],
+                }
+                for tool in dict.fromkeys(external_tools)
+            ],
+        )
+        if external_error:
+            analyzers.append(external_error)
+        if external_failure:
+            findings.append(external_failure)
+    prepared_by_id = {
+        str(item.get("id")): item
+        for item in external_tool_preparations
+        if isinstance(item.get("id"), str)
+    }
+    if "osv" in external_tools or "osv" in prepared_by_id:
+        external_runs = [run for run in external_runs if run.get("tool_id") != "osv"]
+        external_runs.append(
+            {
+                "tool_id": "osv",
+                "label": "OSV-Scanner",
+                "version": vulnerability_result.scanner_version,
+                "license": "Apache-2.0",
+                "homepage": "https://github.com/google/osv-scanner",
+                "status": vulnerability_result.status,
+                "reason": "Advisory results are in the existing dependency advisory section."
+                if vulnerability_mode is not None
+                else "OSV-Scanner was not available or was declined; advisory and license checks were not run.",
+                "matched_files": manifest_count,
+                "scanned_files": None,
+                "omitted_files": None,
+                "adapter_version": "1.0",
+                "execution_mode": "managed_native",
+                "findings": [],
+                "metrics": [],
+            }
+        )
+    for run in external_runs:
+        if preparation := prepared_by_id.get(str(run.get("tool_id"))):
+            state = preparation.get("status")
+            run["preparation"] = {
+                "status": state
+                if state
+                in {"ready", "prepared", "completed", "skipped", "failed", "partial", "unavailable"}
+                else "unavailable",
+                "message": "Tool preparation completed."
+                if state in {"ready", "prepared", "completed"}
+                else "Tool preparation did not complete. Run setup again to retry the selected download and verification.",
+            }
+        state = run.get("status")
+        analyzers.append(
+            AnalyzerStatus(
+                "external." + str(run.get("tool_id", "unknown")),
+                cast(
+                    AnalyzerState,
+                    state if state in {"completed", "partial", "skipped", "failed"} else "partial",
+                ),
+                "Optional upstream evidence is attributed separately from CodeScan metric ratings.",
+            )
+        )
     finished_at = datetime.now(UTC)
     serialized_results = render_results(
         root_label,
@@ -870,6 +952,7 @@ def write_scan(
         repository_activity=repository_activity,
         composition_graph=composition_graph,
         developer_activity=developer_data,
+        external_tool_runs=external_runs,
     )
     artifacts: dict[Path, tuple[str, bool]] = {
         output / "report.html": (
@@ -894,6 +977,7 @@ def write_scan(
                 repository_activity=repository_activity,
                 composition_graph=composition_graph,
                 developer_activity=developer_data,
+                external_tool_runs=external_runs,
             ),
             False,
         ),
@@ -915,6 +999,7 @@ def write_scan(
                 repository_activity=repository_activity,
                 composition_graph=composition_graph,
                 developer_activity=developer_data,
+                external_tool_runs=external_runs,
             ),
             False,
         ),

@@ -29,6 +29,7 @@ from codescan.renderers.advisory_details import advisory_anchor, render_advisory
 from codescan.renderers.composition_graph import GRAPH_STYLE
 from codescan.renderers.developer_activity import DEVELOPER_STYLE, render_developer_activity
 from codescan.renderers.evidence_explorer import EXPLORER_STYLE, render_evidence_explorer
+from codescan.renderers.external_tools import EXTERNAL_TOOLS_STYLE, render_external_tool_results
 from codescan.renderers.json import render_results
 from codescan.renderers.priority_dashboard import (
     PRIORITY_STYLE,
@@ -407,6 +408,7 @@ def render_html_report(
     repository_activity: dict[str, Any] | None = None,
     composition_graph: dict[str, Any] | None = None,
     developer_activity: dict[str, Any] | None = None,
+    external_tool_runs: Sequence[dict[str, Any]] | None = None,
 ) -> str:
     """Render summary, descriptive inventory, grouped evidence, and limitations."""
     priorities = (
@@ -433,7 +435,9 @@ def render_html_report(
             root_label=root_label,
             repository_activity=repository_activity,
         )
-    if results_json is not None and (composition_graph is None or developer_activity is None):
+    if results_json is not None and (
+        composition_graph is None or developer_activity is None or external_tool_runs is None
+    ):
         saved = json.loads(results_json)
         if (
             composition_graph is None
@@ -447,6 +451,12 @@ def render_html_report(
             and isinstance(saved.get("developer_activity"), dict)
         ):
             developer_activity = saved["developer_activity"]
+        if (
+            external_tool_runs is None
+            and isinstance(saved, dict)
+            and isinstance(saved.get("external_tool_runs"), list)
+        ):
+            external_tool_runs = saved["external_tool_runs"]
     if results_json is None:
         results_json = render_results(
             root_label,
@@ -469,6 +479,7 @@ def render_html_report(
             repository_activity=repository_activity,
             composition_graph=composition_graph,
             developer_activity=developer_activity,
+            external_tool_runs=external_tool_runs or (),
         )
     scan_scope = scope or ScanScope()
     composition_rows = project_structure.get("languages", [])
@@ -633,7 +644,7 @@ def render_html_report(
         '<meta name="viewport" content="width=device-width, initial-scale=1">',
         '<link rel="icon" href="data:,">',
         f"<title>CodeScan report — {_e(root_label)}</title>",
-        f"<style>{_STYLE}{PRIORITY_STYLE}{EXPLORER_STYLE}{SYSTEM_STYLE}{GRAPH_STYLE}{SORTABLE_TABLE_STYLE}{DEVELOPER_STYLE}</style>",
+        f"<style>{_STYLE}{PRIORITY_STYLE}{EXPLORER_STYLE}{SYSTEM_STYLE}{GRAPH_STYLE}{SORTABLE_TABLE_STYLE}{DEVELOPER_STYLE}{EXTERNAL_TOOLS_STYLE}</style>",
         "</head>",
         "<body>",
         '<a class="skip-link" href="#main">Skip to report content</a>',
@@ -644,13 +655,16 @@ def render_html_report(
         "</header>",
         '<main id="main">',
         '<nav class="toolbar" aria-label="Report navigation">',
-        '<a href="#what-it-is">Composition</a><a href="#developer-activity">Developers</a><a href="#summary">Analysis</a><a href="#what-is-missing">What is missing</a><a href="#evidence-explorer">Browse all evidence</a><a href="#technical-evidence">Technical evidence</a><a href="#analyzers">Check status</a><a href="#scope">Scan scope</a><a href="#scoring">Rating guide</a><a href="files.csv">File inventory</a><a href="results.json" download>Download JSON</a>',
+        '<a href="#what-it-is">Composition</a><a href="#developer-activity">Developers</a><a href="#summary">Analysis</a>'
+        + ('<a href="#external-tools">Extra checks</a>' if external_tool_runs else "")
+        + '<a href="#what-is-missing">What is missing</a><a href="#evidence-explorer">Browse all evidence</a><a href="#technical-evidence">Technical evidence</a><a href="#analyzers">Check status</a><a href="#scope">Scan scope</a><a href="#scoring">Rating guide</a><a href="files.csv">File inventory</a><a href="results.json" download>Download JSON</a>',
         "</nav>",
         render_system_overview(
             project_structure, repository_activity, composition_graph=composition_graph, escape=_e
         ),
         render_repository_activity(repository_activity, escape=_e),
         render_developer_activity(developer_activity, escape=_e),
+        render_external_tool_results(external_tool_runs or (), escape=_e),
         render_priority_dashboard(
             priorities, escape=_e, resolve_ref=resolve_priority_ref, include_ungraded=False
         ),

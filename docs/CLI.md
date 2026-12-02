@@ -1,4 +1,19 @@
-# Command-line interface
+# Command-line reference
+
+For everyday use, open the platform launcher or run `codescan` in an interactive
+terminal. The [end-user guide](GETTING_STARTED.md) walks through installation,
+folder selection and extra checks. `codescan start [PATH]` explicitly starts the
+same wizard; no-argument noninteractive use prints help and never waits for input.
+
+`codescan tools available PATH` lists reviewed native checks matching the folder.
+`codescan tools prepare ID...` explicitly downloads and verifies selected native
+tools. `codescan scan PATH --extra-tool ID` runs an already prepared tool, without
+installing anything during the scan. Repeat `--extra-tool` for several profiles.
+The older `tools list`, `recommend` and container `preflight` commands retain their
+inert proposal/research meaning; candidates are not automatically executable.
+See [native profiles and limits](NATIVE_TOOLS.md).
+
+## Advanced commands
 
 ```shell
 codescan --version
@@ -20,7 +35,7 @@ codescan agent-commentary BUNDLE.json RESPONSE.md --output commentary.json --ass
 
 Use `--format json` for a machine-readable preflight record with host platform and per-runtime status/version, including explicit `image_pull_performed: false` and `project_scanned: false` fields. A successful preflight command exits zero even when no runtime is installed; inspect `local_runtime_available` in JSON or the text status.
 
-`codescan tools recommend PATH --format json` inventories local filenames/extensions and emits an inert recommendation plan using [`analyzer-recommendation-plan-v1`](../schemas/analyzer-recommendation-plan-v1.schema.json). It does not read source contents, check tool availability, contact services, install tools, or execute repository configuration. Use `--exclude` and `--include-hidden` to match intended source scope. Networked advisory tools and test runners are marked as requiring explicit opt-in; destinations and tool versions are not checked. The output is a heuristic selection aid, not a scan result or authorization to run tools. Digest-pinned tool preparation and analyzer execution are planned but not implemented yet.
+`codescan tools recommend PATH --format json` inventories local filenames/extensions and emits an inert recommendation plan using [`analyzer-recommendation-plan-v1`](../schemas/analyzer-recommendation-plan-v1.schema.json). It does not read source contents, check tool availability, contact services, install tools, or execute repository configuration. Use `--exclude` and `--include-hidden` to match intended source scope. Networked advisory tools and test runners are marked as requiring explicit opt-in; destinations and tool versions are not checked. The output is a heuristic selection aid, not a scan result or authorization to run tools. Digest-pinned container preparation and execution remain planned; reviewed native profiles use the separate `available`/`prepare`/`scan --extra-tool` workflow.
 
 `codescan tools list` shows analyzer bundles and each tool's declared candidate/approval status, version, digest, applicability, and license-review state. It uses the bundled diligence proposal by default; `--catalog` selects another catalog JSON. The list is metadata only: execution is unavailable even if a custom catalog declares an approved bundle. It performs no tool, network, or runtime checks.
 
@@ -42,7 +57,7 @@ Standard local scans include pseudonymous developer activity and prompt twice fo
 
 `agent-commentary` saves an assistant response separately from scan outputs. It records assistant/model, prompt version, UTC timestamp, human-review status, and bracketed finding references validated against the bundle. It redacts absolute paths, emails, and `DEV-...` IDs from the response, but does not guarantee removal of every secret or sensitive detail. Review the response before sharing; see [Attributed agent commentary](AGENT_COMMENTARY.md).
 
-Standard local scans default to online OSV vulnerability lookup and deps.dev package-license lookup and require an installed OSV-Scanner executable. CodeScan prints a data-transfer notice before scanning. `--vulnerability-scan offline` uses its pre-downloaded local advisory database and performs no network requests; pair it with `--no-license-scan` because deps.dev lookup is online-only. `--vulnerability-scan disabled` omits advisory matching. `--no-license-scan` omits package-license metadata. `--minimal` disables all three default diligence areas (advisories, package-license metadata, and pseudonymous developer activity); individual flags support custom profiles. Local license-file detection is offline and does not interpret terms. Use `--osv-scanner` to select a binary. CodeScan does not download tools or invoke remediation commands. See [OSV-Scanner integration](OSV_SCANNER.md).
+Standard local scans default to online OSV vulnerability lookup and deps.dev package-license lookup and require an installed OSV-Scanner executable. CodeScan prints a data-transfer notice before scanning. `--vulnerability-scan offline` uses its pre-downloaded local advisory database and performs no network requests; pair it with `--no-license-scan` because deps.dev lookup is online-only. `--vulnerability-scan disabled` omits advisory matching. `--no-license-scan` omits package-license metadata. `--minimal` disables all three default diligence areas (advisories, package-license metadata, and pseudonymous developer activity); individual flags support custom profiles. Local license-file detection is offline and does not interpret terms. Use `--osv-scanner` to select a binary. The scan never installs tools or invokes remediation commands. Guided setup and `tools prepare` can explicitly download reviewed native profiles. See [OSV-Scanner integration](OSV_SCANNER.md).
 
 ## Nested projects and reporting preferences
 

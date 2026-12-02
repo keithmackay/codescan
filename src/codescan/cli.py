@@ -59,8 +59,17 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="codescan", description="Assess a software project.")
     parser.add_argument("--version", action="version", version=f"codescan {__version__}")
     commands = parser.add_subparsers(dest="command")
+    start = commands.add_parser("start", help="choose a working folder and run the guided setup")
+    start.add_argument("path", metavar="PATH", type=Path, nargs="?", help="optional working folder")
     scan = commands.add_parser("scan", help="scan a local project folder")
     scan.add_argument("path", metavar="PATH", type=Path, help="project folder to scan")
+    scan.add_argument(
+        "--extra-tool",
+        action="append",
+        default=[],
+        choices=("scc", "gitleaks", "ruff", "bandit", "hadolint", "osv"),
+        help="run a prepared optional static tool; use guided setup or tools prepare to install it (repeatable)",
+    )
     scan.add_argument("--output", type=Path, help="directory for generated report artifacts")
     scan.add_argument(
         "--report-layout",
@@ -226,6 +235,18 @@ def build_parser() -> argparse.ArgumentParser:
         "--include-hidden", action="store_true", help="include files in hidden folders"
     )
     recommend.add_argument("--format", choices=("json",), default="json", help="output format")
+    prepare = tool_commands.add_parser(
+        "prepare", help="download and verify selected reviewed native tools"
+    )
+    prepare.add_argument(
+        "tool_ids", nargs="+", choices=("scc", "gitleaks", "ruff", "bandit", "hadolint", "osv")
+    )
+    prepare.add_argument("--format", choices=("text", "json"), default="text")
+    available = tool_commands.add_parser(
+        "available", help="show reviewed optional checks matching a working folder"
+    )
+    available.add_argument("path", type=Path)
+    available.add_argument("--format", choices=("text", "json"), default="text")
     decrypt = commands.add_parser(
         "decrypt-identities", help="decrypt an encrypted developer identity map to CSV on stdout"
     )
@@ -529,6 +550,41 @@ def main(argv: Sequence[str] | None = None) -> int:
         args = parser.parse_args(argv)
     except SystemExit as exc:
         return exc.code if isinstance(exc.code, int) else 1
+    if args.command == "start" or (args.command is None and sys.stdin.isatty()):
+        if not sys.stdin.isatty():
+            print(
+                "codescan: guided setup needs an interactive terminal; use codescan scan PATH --output DIR for unattended scans",
+                file=sys.stderr,
+            )
+            return 2
+        from codescan.setup_wizard import run_setup_wizard
+
+        return run_setup_wizard(getattr(args, "path", None))
+    if args.command == "tools" and args.tools_command in {"prepare", "available"}:
+        from codescan.optional_tools import prepare_tools, recommend_tools
+
+        try:
+            outcomes = (
+                prepare_tools(args.tool_ids)
+                if args.tools_command == "prepare"
+                else recommend_tools(args.path)
+            )
+        except (ValueError, OSError) as exc:
+            print(f"codescan: optional tool setup failed ({type(exc).__name__})", file=sys.stderr)
+            return 2
+        if args.format == "json":
+            print(json.dumps(outcomes, indent=2, sort_keys=True))
+        else:
+            for item in outcomes:
+                print(
+                    f"{item.get('id', 'tool')} {item.get('version', '')}: {item.get('status') or item.get('reason', '')}"
+                )
+        return (
+            0
+            if args.tools_command == "available"
+            or all(item.get("status") == "ready" for item in outcomes)
+            else 1
+        )
     if args.command in {"languages", "packs"}:
         if args.languages_command == "list":
             packs = [manifest(key) for key in PACK_IDS]
@@ -761,6 +817,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 developer_decoder_path=args.developer_decoder,
                 developer_handle_mapping_path=args.developer_handle_mapping,
                 resolve_github_handles=args.resolve_github_handles,
+                external_tools=tuple(dict.fromkeys(args.extra_tool)),
             )
         except FileExistsError as exc:
             print(f"codescan: {exc}", file=sys.stderr)

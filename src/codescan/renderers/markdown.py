@@ -441,6 +441,7 @@ def render_report(
     repository_activity: dict[str, Any] | None = None,
     composition_graph: dict[str, Any] | None = None,
     developer_activity: dict[str, Any] | None = None,
+    external_tool_runs: Sequence[dict[str, Any]] = (),
 ) -> str:
     if project_structure is None:
         project_structure = build_project_composition(
@@ -471,6 +472,28 @@ def render_report(
         "",
     ]
     lines.extend(_composition_sections(project_structure))
+    if external_tool_runs:
+        lines.extend(
+            [
+                "### Optional open-source checks",
+                "",
+                "Upstream evidence is separate from CodeScan ratings. Original tool rules/severities are preserved; skipped or incomplete runs are not clean results.",
+                "",
+                "| Tool | Version | Status | Findings |",
+                "|---|---|---|---:|",
+            ]
+        )
+        for run in external_tool_runs:
+            lines.append(
+                f"| {_table_cell(str(run.get('label') or run.get('tool_id', 'Tool')))} | {_table_cell(str(run.get('version') or 'Not measured'))} | {_table_cell(str(run.get('status', 'unavailable')))} | {len(run.get('findings', []))} |"
+            )
+        lines.extend(
+            [
+                "",
+                "Open report.html for safe finding previews, tool coverage and next steps. Complete normalized records are in results.json under external_tool_runs.",
+                "",
+            ]
+        )
     if developer_activity is not None:
         lines.extend(
             [
