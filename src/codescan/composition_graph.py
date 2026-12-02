@@ -159,7 +159,11 @@ def _read_source(root: Path, relative: str) -> bytes:
                 return stream.read(MAX_SOURCE_BYTES + 1)
         finally:
             os.close(directory)
-    # On platforms without race-safe component opens, decline graph collection.
+    if os.name == "nt":
+        from codescan.windows_files import read_windows_regular_file
+
+        return read_windows_regular_file(root, relative, MAX_SOURCE_BYTES)
+    # On platforms without verified source opens, decline graph collection.
     raise OSError("safe graph source reads are unsupported on this platform")
 
 

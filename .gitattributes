@@ -1,0 +1,6 @@
+# Keep project text consistent in Windows, macOS and Linux checkouts.
+* text=auto eol=lf
+
+# Vendored upstream JavaScript is verified by its exact published SHA256.
+# Preserve its bytes instead of applying any Git newline conversion.
+src/codescan/renderers/vendor/*.js -text

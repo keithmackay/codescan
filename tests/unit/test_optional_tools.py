@@ -538,3 +538,16 @@ def test_unknown_selected_analyzer_remains_visible_without_execution(tmp_path):
     )
     assert result[0]["status"] == "skipped"
     assert "no reviewed" in result[0]["reason"]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX process-group signaling")
+def test_denied_group_signal_still_terminates_the_owned_child(tmp_path, monkeypatch):
+    def denied(*args):
+        raise PermissionError("group signaling denied")
+
+    monkeypatch.setattr(tools.os, "killpg", denied)
+    code, output, reason = tools._process(
+        [sys.executable, "-c", "import time; time.sleep(10)"], tmp_path, timeout=0.01
+    )
+    assert code is not None and output == ""
+    assert reason == "Analyzer exceeded its time limit."

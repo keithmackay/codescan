@@ -64,8 +64,10 @@ guessing is performed. Re-exports, configured module aliases, dependency
 injection, instance dispatch, reflection and runtime resolution remain unresolved.
 Inspect the graph's saved limitations for the exact implemented coverage.
 
-Source collection never imports or executes target code. Reads require no-follow
-component opens; unsupported platforms report missing graph coverage. Collection
+Source collection never imports or executes target code. POSIX reads use no-follow
+component opens; Windows reads reject leaf reparse points and verify the final
+opened handle’s path before reading. Unsupported platforms report missing graph
+coverage. Collection
 is bounded to 2 MiB per file, 128 MiB total source, 10,000 files, 200,000 retained
 call sites, 10,000 calls per file and 500,000 syntax nodes per file. When a cap is
 reached, the total number of omitted calls is unknown, not zero.

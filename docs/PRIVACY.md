@@ -5,7 +5,7 @@ report-local labels and contribution aggregates, without names, emails, GitHub
 handles or commit IDs. `--developer-pseudonyms` uses a fresh in-memory identity
 namespace and retains no identity map. Commit patterns and paths can still be
 identifying; pseudonymization does not establish anonymity. An explicitly
-requested `--developer-decoder` writes a separate private mode-0600 CSV outside
+requested `--developer-decoder` writes a separate private CSV (mode 0600 on POSIX; Windows uses destination-folder access controls) outside
 the target/report directories, containing recorded Git names/emails and resolved
 or explicitly mapped handles. It is never embedded or downloadable in the HTML.
 Opt-in GitHub lookup sends validated repository coordinates and sample commit

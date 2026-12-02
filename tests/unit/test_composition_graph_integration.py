@@ -84,7 +84,7 @@ def test_nested_call_graph_reconciles_inventory_scopes_and_full_report_data(tmp_
         "api/settings.custom": "Unsupported inventory format\n",
         "web/assets/image.dat": b"\x00binary fixture\x01",
         "web/cache.generated.js": "export function generatedOnly() {}\n",
-        "web/<img src=x onerror=alert(1)>.custom": "Untrusted filename\n",
+        "web/untrusted & 'quoted'.custom": "Untrusted filename\n",
     }
     for name, value in extras.items():
         path = root / name
@@ -181,10 +181,24 @@ def test_nested_call_graph_reconciles_inventory_scopes_and_full_report_data(tmp_
     assert "cg-view-graph" not in audit.element_sections
     assert "cg-view-mekko" not in audit.element_sections
     assert html.index('id="cg-view-toggle"') < html.index('id="cg-zoom-in"')
-    assert "<img src=x onerror=alert(1)>" not in html
     assert (
         html.index("1. Composition") < html.index("Functional code map") < html.index("2. Analysis")
     )
+    # Windows forbids angle brackets in filenames. Exercise hostile saved-report
+    # metadata in memory, while retaining the real portable inventory scan above.
+    hostile_graph = json.loads(json.dumps(graph))
+    hostile_path = "web/<img src=x onerror=alert(1)>.custom"
+    for row in hostile_graph["inventory_files"]:
+        if row["path"] == "web/untrusted & 'quoted'.custom":
+            row["path"] = hostile_path
+    hostile_html = render_html_report(
+        "Saved hostile metadata", [], results_json=json.dumps({"composition_graph": hostile_graph})
+    )
+    hostile_audit = _ReportData()
+    hostile_audit.feed(hostile_html)
+    assert json.loads(hostile_audit.scripts["codescan-code-map-data"]) == hostile_graph
+    assert hostile_path in {row["path"] for row in hostile_graph["inventory_files"]}
+    assert "<img src=x onerror=alert(1)>" not in hostile_html
 
 
 def test_graph_failure_is_sanitized_and_does_not_stop_scan(tmp_path, monkeypatch):

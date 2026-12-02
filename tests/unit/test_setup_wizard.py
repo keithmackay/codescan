@@ -106,10 +106,9 @@ def test_first_preview_recognizes_formats_without_reading_source(session, monkey
     assert wizard._file_types(files) == {"Python": 1, "JSON": 1}
 
 
-def test_drag_and_drop_escaped_path_is_not_executed(session):
+def test_drag_and_drop_quoted_path_is_not_executed(session):
     root, calls = session
-    escaped = str(root).replace(" ", "\\ ")
-    assert _run([escaped, "n"])[0] == 0
+    assert _run([f'"{root}"', "n"])[0] == 0
     assert calls[0]["root"] == root
     # Shell syntax stays literal. A real directory containing it is accepted.
     special = root.parent / "$(touch should-not-exist)"
@@ -117,6 +116,14 @@ def test_drag_and_drop_escaped_path_is_not_executed(session):
     assert _run([str(special), "n"])[0] == 0
     assert calls[1]["root"] == special
     assert not (root.parent / "should-not-exist").exists()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX terminal escaping")
+def test_drag_and_drop_backslash_escaped_spaces(session):
+    root, calls = session
+    escaped = str(root).replace(" ", "\\ ")
+    assert _run([escaped, "n"])[0] == 0
+    assert calls[0]["root"] == root
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX terminal escaping")

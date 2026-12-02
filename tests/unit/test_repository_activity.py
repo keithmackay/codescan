@@ -234,13 +234,19 @@ def test_shell_git_repository_overrides_cannot_redirect_activity(tmp_path, monke
     assert report.repositories[0].commits == 1
 
 
-def test_git_output_limit_and_time_budget_are_explicit(tmp_path):
+def test_git_output_limit_and_time_budget_are_explicit(tmp_path, monkeypatch):
+    from codescan import repository_activity as module
+
     _repo(tmp_path)
     _commit(tmp_path, 1)
     output = _git(tmp_path, "log", "--format=%H", timeout=20, max_output_bytes=4)
     assert output.returncode is None and "output exceeded" in output.reason
-    report = collect_repository_activity(tmp_path, ["."], max_total_seconds=0.000001)
+    ticks = iter([100.0, 101.0])
+    with monkeypatch.context() as clock:
+        clock.setattr(module.time, "monotonic", lambda: next(ticks))
+        report = collect_repository_activity(tmp_path, ["."], max_total_seconds=1.0)
     assert report.status == "partial"
+    assert report.repositories[0].status == "skipped"
     assert report.repositories[0].commits is None
     assert "limit" in report.repositories[0].reason
 

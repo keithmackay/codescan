@@ -17,7 +17,7 @@ codescan scan PATH --minimal --developer-decoder PRIVATE_DIR/decoder.csv --resol
 ```
 
 The decoder output must be outside the scanned root and public report directory.
-It is a mode-0600 CSV containing generic label/ID, GitHub handle, resolution
+It is a separate CSV (mode 0600 on POSIX; Windows uses the destination folder’s access controls) containing generic label/ID, GitHub handle, resolution
 status/source, recorded Git author name/email and repositories. It is never
 embedded in HTML/JSON or linked for download from the report. Treat it as the
 private companion to that particular report. The scanner refuses an existing

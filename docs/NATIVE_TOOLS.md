@@ -41,8 +41,8 @@ files are never modified. Tool environments and output/temporary files are owned
 by CodeScan outside the selected folder.
 
 Native processes retain host privileges. Clean environments, input copies and
-CPU/time/output bounds reduce exposure but do not establish an OS sandbox or
-network denial. The current profiles intend offline static analysis; only the
+wall-time/output bounds (plus CPU/file-size bounds on POSIX) reduce exposure but
+do not establish an OS sandbox or network denial. The current profiles intend offline static analysis; only the
 explicit metadata profile uses the network during scanning. Runtime/license/data
 download behavior must remain visible and reproducible.
 

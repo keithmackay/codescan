@@ -7,7 +7,6 @@ and do not enforce network denial. No target packages, scripts or config execute
 
 from __future__ import annotations
 
-import ctypes
 import hashlib
 import json
 import os
@@ -596,6 +595,14 @@ def _process(
                             os.killpg(process.pid, signal.SIGKILL)
                         except ProcessLookupError:
                             pass
+                        except PermissionError:
+                            # Some hosts deny group signals even for an owned
+                            # child; terminate that child directly instead.
+                            if process.poll() is None:
+                                try:
+                                    process.kill()
+                                except ProcessLookupError:
+                                    pass
                     else:
                         process.kill()
                     process.wait()
@@ -802,27 +809,9 @@ def _read_file(root: Path, relative: str) -> bytes:
         finally:
             os.close(descriptor)
     if os.name == "nt":
-        import msvcrt
+        from codescan.windows_files import read_windows_regular_file
 
-        with (root / relative).open("rb") as stream:
-            if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
-                raise OSError("Snapshot input is not regular")
-            buffer = ctypes.create_unicode_buffer(32768)
-            from ctypes import wintypes
-
-            windows_ctypes: Any = ctypes
-            windows_msvcrt: Any = msvcrt
-            kernel = windows_ctypes.WinDLL("kernel32", use_last_error=True)
-            final_path = kernel.GetFinalPathNameByHandleW
-            final_path.argtypes = [wintypes.HANDLE, wintypes.LPWSTR, wintypes.DWORD, wintypes.DWORD]
-            final_path.restype = wintypes.DWORD
-            size = final_path(windows_msvcrt.get_osfhandle(stream.fileno()), buffer, len(buffer), 0)
-            if not size or size >= len(buffer):
-                raise OSError("Snapshot handle path cannot be verified")
-            final = buffer.value.removeprefix("\\\\?\\")
-            if os.path.normcase(final) != os.path.normcase(str(root / relative)):
-                raise OSError("Snapshot input traverses a link")
-            return stream.read(MAX_FILE_BYTES + 1)
+        return read_windows_regular_file(root, relative, MAX_FILE_BYTES)
     raise OSError("Safe snapshot reads are unavailable on this platform")
 
 
