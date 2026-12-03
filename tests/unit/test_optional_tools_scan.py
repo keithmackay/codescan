@@ -65,6 +65,13 @@ def test_scan_consolidates_optional_evidence_without_installing_or_changing_nati
         result["priority_assessments"]
         == json.loads((baseline / "results.json").read_text())["priority_assessments"]
     )
+    html = (extra / "report.html").read_text()
+    assert (
+        html.index('id="what-it-is"')
+        < html.index('id="summary"')
+        < html.index('id="external-tools"')
+        < html.index('id="what-is-missing"')
+    )
     for name in ["report.html", "report.md", "results.json"]:
         content = (extra / name).read_text()
         assert "F821" in content or name == "report.md"

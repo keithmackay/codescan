@@ -280,6 +280,72 @@ def test_http_license_fallback_requires_an_identifier_for_complete_coverage(
         assert "the registry supplied no identifier" in message
 
 
+def test_http_license_fallback_queries_exact_requirements_pin_and_preserves_declaration(
+    monkeypatch, tmp_path
+):
+    from codescan.analyzers.dependencies import discover_dependencies
+    from codescan.analyzers.osv_scanner import _deps_dev_http_batch_fallback
+
+    (tmp_path / "requirements.txt").write_text("requests==2.31.0\n", encoding="utf-8")
+    dependencies, errors = discover_dependencies(tmp_path, include_errors=True)
+    assert errors == []
+    dependency = dependencies[0]
+    assert dependency.version == "==2.31.0" and dependency.version_kind == "declared"
+    key = {"system": "PYPI", "name": "requests", "version": "2.31.0"}
+
+    def fake_run(command, **kwargs):
+        assert json.loads(kwargs["input"])["requests"] == [{"versionKey": key}]
+        payload = {
+            "responses": [
+                {
+                    "request": {"versionKey": key},
+                    "version": {"versionKey": key, "licenses": ["Apache-2.0"]},
+                }
+            ]
+        }
+        return subprocess.CompletedProcess(command, 0, json.dumps(payload) + "\n200", "")
+
+    monkeypatch.setattr("codescan.analyzers.osv_scanner.shutil.which", lambda _: "curl")
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    licenses, status, _ = _deps_dev_http_batch_fallback(dependencies)
+
+    assert status == "completed" and len(licenses) == 1
+    assert licenses[0].licenses == ["Apache-2.0"]
+    assert licenses[0].version == dependency.version == "==2.31.0"
+    assert licenses[0].source_path == "requirements.txt"
+    assert licenses[0].source == "deps.dev v3alpha HTTP batch via CodeScan"
+
+
+@pytest.mark.parametrize(
+    "ecosystem,version,version_kind",
+    [
+        ("pypi", "==2.31.*", "declared"),
+        ("pypi", "==2.31.0,!=2.31.1", "declared"),
+        ("pypi", ">=2.31.0", "declared"),
+        ("pypi", "~=2.31.0", "declared"),
+        ("pypi", "===2.31.0", "declared"),
+        ("pypi", "==https://example.invalid/2.31.0", "declared"),
+        ("pypi", "==2.31.0", "non_registry"),
+        ("npm", "==2.31.0", "declared"),
+    ],
+)
+def test_http_license_fallback_does_not_query_nonexact_or_nonregistry_equality(
+    monkeypatch, ecosystem, version, version_kind
+):
+    from codescan.analyzers.dependencies import Dependency
+    from codescan.analyzers.osv_scanner import _deps_dev_http_batch_fallback
+
+    monkeypatch.setattr("codescan.analyzers.osv_scanner.shutil.which", lambda _: "curl")
+    monkeypatch.setattr(
+        subprocess, "run", lambda *args, **kwargs: pytest.fail("Nonexact selector was queried")
+    )
+    dependency = Dependency(
+        ecosystem, "requests", version, "requirements.txt", version_kind=version_kind
+    )
+    licenses, status, _ = _deps_dev_http_batch_fallback([dependency])
+    assert licenses == [] and status == "partial"
+
+
 @pytest.mark.parametrize(
     "returned_version_key",
     [

@@ -141,12 +141,20 @@ def _deps_dev_http_batch_fallback(
         if system is None or dependency.version_kind == "non_registry":
             unresolved_count += 1
             continue
-        if dependency.version_kind != "resolved" and not _EXACT_VERSION.fullmatch(
-            dependency.version
+        lookup_version = dependency.version
+        if (
+            system == "PYPI"
+            and dependency.version_kind == "declared"
+            and lookup_version.startswith("==")
         ):
+            # An exact requirements pin identifies one registry version. Keep the
+            # original declaration in evidence; only the lookup drops its operator.
+            # Wildcards, ranges, URLs and arbitrary === equality still fail below.
+            lookup_version = lookup_version[2:]
+        if dependency.version_kind != "resolved" and not _EXACT_VERSION.fullmatch(lookup_version):
             unresolved_count += 1
             continue
-        key = _deps_dev_identity(system, dependency.name, dependency.version)
+        key = _deps_dev_identity(system, dependency.name, lookup_version)
         candidates.setdefault(key, dependency)
 
     if not candidates:
