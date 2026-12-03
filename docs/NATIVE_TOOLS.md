@@ -7,7 +7,9 @@ proposal stays inert. No catalog entry alone authorizes execution.
 `codescan tools prepare ID...` is an explicit download/installation step.
 `codescan scan PATH --extra-tool ID` runs only already prepared tools and never
 downloads a missing executable. Missing, unsupported, invalid or incomplete
-tools yield visible status records while core analysis continues.
+tools yield visible status records while core analysis continues. With
+`CODESCAN_OFFLINE=1`, preparation reuses verified cached tools and never downloads
+missing ones. Advisory/license network choices remain explicit scan options.
 
 ## Pins and profiles
 

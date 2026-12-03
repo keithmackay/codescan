@@ -624,6 +624,12 @@ def _version_matches(executable: Path, tool: str, workspace: Path) -> bool:
         if tool == "bandit"
         else [str(executable), "--version"]
     )
+    if tool == "hadolint":
+        # Hadolint loads configuration before handling --version. An explicit
+        # owned file avoids host/Windows-known-folder discovery during preparation.
+        config = workspace / "hadolint-version.yaml"
+        config.write_text("ignored: []\n", encoding="utf-8")
+        args = [str(executable), "--config", str(config), "--version"]
     code, output, reason = _process(args, workspace, timeout=10, output_limit=65536)
     return (
         code == 0
@@ -722,6 +728,12 @@ def prepare_tools(
             existing = _prepared_executable(cache, tool)
             if existing is not None:
                 result.update(status="ready", executable=str(existing))
+                outcomes.append(result)
+                continue
+            if os.environ.get("CODESCAN_OFFLINE") == "1":
+                result["reason"] = (
+                    "Offline setup requires a prepared, verified tool; no download was attempted"
+                )
                 outcomes.append(result)
                 continue
             spec = _spec(tool)

@@ -246,6 +246,23 @@ def test_commands_use_owned_config_and_static_modes(tmp_path):
     assert "--disable-ignore-pragma" in hadolint
 
 
+def test_hadolint_version_probe_also_uses_owned_config_before_version(monkeypatch, tmp_path):
+    executable = tmp_path / "managed" / "hadolint.exe"
+
+    def run(arguments, workspace, **limits):
+        assert workspace == tmp_path
+        assert arguments[0] == str(executable)
+        assert arguments[1] == "--config" and arguments[-1] == "--version"
+        config = Path(arguments[2])
+        assert config.parent == workspace
+        assert config.read_text(encoding="utf-8") == "ignored: []\n"
+        assert limits == {"timeout": 10, "output_limit": 65536}
+        return 0, "Haskell Dockerfile Linter 2.15.1\n", None
+
+    monkeypatch.setattr(tools, "_process", run)
+    assert tools._version_matches(executable, "hadolint", tmp_path)
+
+
 def test_process_timeout_and_output_limit_do_not_return_raw_output(tmp_path):
     code, output, reason = tools._process(
         [sys.executable, "-I", "-c", "import time;time.sleep(2)"], tmp_path, timeout=0.05
@@ -551,3 +568,15 @@ def test_denied_group_signal_still_terminates_the_owned_child(tmp_path, monkeypa
     )
     assert code is not None and output == ""
     assert reason == "Analyzer exceeded its time limit."
+
+
+def test_offline_preparation_reuses_verified_cache_and_never_fetches_missing_tools(
+    monkeypatch, tmp_path
+):
+    cache, executable = _prepared(monkeypatch, tmp_path)
+    monkeypatch.setenv("CODESCAN_OFFLINE", "1")
+    monkeypatch.setattr(tools, "_download", lambda *args: pytest.fail("offline setup downloaded"))
+    ready, missing = tools.prepare_tools(["ruff", "gitleaks"], cache_dir=cache)
+    assert ready["status"] == "ready" and ready["executable"] == str(executable)
+    assert missing["status"] == "failed" and missing["executable"] is None
+    assert "no download was attempted" in missing["reason"]
