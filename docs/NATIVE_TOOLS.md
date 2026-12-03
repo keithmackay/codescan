@@ -75,6 +75,7 @@ bounded process failures and truthful skipped/partial states. Run host smoke
 tests with synthetic code only; normal tests do not download or install tools.
 
 The CI managed-launcher job exercises first and cached/offline startup from a
-different working directory on Windows, macOS and Linux. Actual platform support
-remains an acceptance gate until those jobs pass; a manifest entry alone is not
-evidence that a tool/environment has run on that platform.
+different working directory on Windows, macOS and Linux. The [verified matrix](https://github.com/keithmackay/codescan/actions/runs/47002930953)
+passes all three operating systems, six tool preparations and five static scans.
+Additional architectures/configurations still require actual execution evidence;
+a manifest entry alone is not proof of platform support.

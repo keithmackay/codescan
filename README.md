@@ -2,7 +2,7 @@
 
 ## Description
 
-CodeScan assesses a software project from a working folder and opens an offline HTML report. A guided launcher handles installation, folder selection and optional extra checks; the advanced command-line interface remains available. It produces an offline HTML report, a Markdown text report, and CSV/JSON evidence for codebase size and language, code quality, tests, documentation, development process maturity, contributor concentration, dependency vulnerabilities, and license risk. The MVP prioritizes useful local scans on Linux and Windows, with optional adapters for repository hosting and issue tracking platforms. AI-agent skills and adapters can enrich analysis while the core scan remains usable without a particular assistant. Outputs are designed to be shared by email or placed in a project data room for further review.
+CodeScan assesses a software project from a working folder and opens an offline HTML report. A guided launcher handles installation, folder selection and optional extra checks; the advanced command-line interface remains available. It produces an offline HTML report, a Markdown text report, and CSV/JSON evidence for codebase size and language, code quality, tests, documentation, development process maturity, contributor concentration, dependency vulnerabilities, and license risk. The MVP prioritizes useful local scans on macOS, Windows and Linux, with optional adapters for repository hosting and issue tracking platforms. AI-agent skills and adapters can enrich analysis while the core scan remains usable without a particular assistant. Outputs are designed to be shared by email or placed in a project data room for further review.
 
 ## Start here
 
