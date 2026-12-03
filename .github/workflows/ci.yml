@@ -32,23 +32,6 @@ jobs:
       - run: ruff check .
       - run: ruff format --check .
       - run: mypy src
-      - run: pytest
-      - run: codescan packs validate --format json
-
-      - name: Managed launcher from a different working directory (macOS/Linux)
-        if: runner.os != 'Windows' && matrix.python-version == '3.12'
-        shell: bash
-        run: |
-          cd "$RUNNER_TEMP"
-          bash "$GITHUB_WORKSPACE/codescan.sh" --version
-          CODESCAN_OFFLINE=1 bash "$GITHUB_WORKSPACE/codescan.sh" --version
-          mkdir -p 'CodeScan sample ü'
-          printf 'print(1)\n' > 'CodeScan sample ü/example.py'
-          printf 'export const value = 1;\n' > 'CodeScan sample ü/example.ts'
-          printf 'FROM alpine:3.20\nRUN echo sample\n' > 'CodeScan sample ü/Dockerfile'
-          bash "$GITHUB_WORKSPACE/codescan.sh" tools prepare gitleaks scc ruff bandit hadolint osv --format json
-          CODESCAN_OFFLINE=1 bash "$GITHUB_WORKSPACE/codescan.sh" scan "$RUNNER_TEMP/CodeScan sample ü" --minimal --developer-pseudonyms --extra-tool gitleaks --extra-tool scc --extra-tool ruff --extra-tool bandit --extra-tool hadolint --report-layout overall --activity-view aggregate --output "$RUNNER_TEMP/CodeScan sample report"
-          python -c 'import json,os,pathlib; p=json.loads((pathlib.Path(os.environ["RUNNER_TEMP"])/"CodeScan sample report"/"results.json").read_text()); runs=p["external_tool_runs"]; assert len(runs)==5 and all(r["status"] in {"completed","partial"} for r in runs), runs'
       - name: Managed launcher from a different working directory (Windows)
         if: runner.os == 'Windows' && matrix.python-version == '3.12'
         shell: pwsh
@@ -75,3 +58,21 @@ jobs:
           $data = Get-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'CodeScan sample report/results.json') -Raw | ConvertFrom-Json
           if ($data.external_tool_runs.Count -ne 5 -or @($data.external_tool_runs | Where-Object { $_.status -notin @('completed','partial') }).Count -gt 0) { throw 'Managed optional checks did not all run.' }
           Pop-Location
+
+      - run: pytest
+      - run: codescan packs validate --format json
+
+      - name: Managed launcher from a different working directory (macOS/Linux)
+        if: runner.os != 'Windows' && matrix.python-version == '3.12'
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP"
+          bash "$GITHUB_WORKSPACE/codescan.sh" --version
+          CODESCAN_OFFLINE=1 bash "$GITHUB_WORKSPACE/codescan.sh" --version
+          mkdir -p 'CodeScan sample ü'
+          printf 'print(1)\n' > 'CodeScan sample ü/example.py'
+          printf 'export const value = 1;\n' > 'CodeScan sample ü/example.ts'
+          printf 'FROM alpine:3.20\nRUN echo sample\n' > 'CodeScan sample ü/Dockerfile'
+          bash "$GITHUB_WORKSPACE/codescan.sh" tools prepare gitleaks scc ruff bandit hadolint osv --format json
+          CODESCAN_OFFLINE=1 bash "$GITHUB_WORKSPACE/codescan.sh" scan "$RUNNER_TEMP/CodeScan sample ü" --minimal --developer-pseudonyms --extra-tool gitleaks --extra-tool scc --extra-tool ruff --extra-tool bandit --extra-tool hadolint --report-layout overall --activity-view aggregate --output "$RUNNER_TEMP/CodeScan sample report"
+          python -c 'import json,os,pathlib; p=json.loads((pathlib.Path(os.environ["RUNNER_TEMP"])/"CodeScan sample report"/"results.json").read_text()); runs=p["external_tool_runs"]; assert len(runs)==5 and all(r["status"] in {"completed","partial"} for r in runs), runs'

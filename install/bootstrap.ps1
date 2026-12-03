@@ -4,6 +4,20 @@ $uvVersion = '0.13.10'
 $pythonVersion = '3.12.12'
 $projectDirectory = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 
+function Get-CodeScanSha256([string]$LiteralPath) {
+    # Do not depend on Get-FileHash/module autoloading when called from PowerShell 7.
+    $hasher = [Security.Cryptography.SHA256]::Create()
+    $stream = $null
+    try {
+        $stream = [IO.File]::OpenRead($LiteralPath)
+        return ([BitConverter]::ToString($hasher.ComputeHash($stream))).Replace('-', '').ToLowerInvariant()
+    }
+    finally {
+        if ($null -ne $stream) { $stream.Dispose() }
+        $hasher.Dispose()
+    }
+}
+
 try {
     $runtimeArchitecture = [Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant()
     if ($runtimeArchitecture -eq 'x64') { $runtimeArchitecture = 'x86_64' }
@@ -24,7 +38,7 @@ try {
     $executableHashFile = Join-Path $runtimeDirectory 'executable.sha256'
     $archiveFile = Join-Path $runtimeDirectory 'runtime.zip'
     $valid = (Test-Path -LiteralPath $uvExecutable -PathType Leaf) -and (Test-Path -LiteralPath $executableHashFile -PathType Leaf)
-    if ($valid) { $valid = (Get-FileHash -LiteralPath $uvExecutable -Algorithm SHA256).Hash.ToLowerInvariant() -eq (Get-Content -LiteralPath $executableHashFile -Raw).Trim() }
+    if ($valid) { $valid = (Get-CodeScanSha256 $uvExecutable) -eq (Get-Content -LiteralPath $executableHashFile -Raw).Trim() }
     if (-not $valid) {
         Write-Host 'CodeScan first-time setup: downloading the verified runtime.'
         $stageDirectory = Join-Path $runtimeDirectory ([Guid]::NewGuid().ToString('N'))
@@ -32,20 +46,21 @@ try {
         try {
             $downloadFile = Join-Path $stageDirectory 'runtime.zip'
             $cached = Test-Path -LiteralPath $archiveFile -PathType Leaf
-            if ($cached) { $cached = (Get-FileHash -LiteralPath $archiveFile -Algorithm SHA256).Hash.ToLowerInvariant() -eq $pin.sha256 }
+            if ($cached) { $cached = (Get-CodeScanSha256 $archiveFile) -eq $pin.sha256 }
             if ($cached) { Copy-Item -LiteralPath $archiveFile -Destination $downloadFile }
             elseif ($env:CODESCAN_OFFLINE -eq '1') { throw 'The verified runtime is not cached. Connect once for installation, then retry offline.' }
             else {
                 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
                 Invoke-WebRequest -Uri $pin.url -OutFile $downloadFile -UseBasicParsing -TimeoutSec 180
             }
-            if ((Get-FileHash -LiteralPath $downloadFile -Algorithm SHA256).Hash.ToLowerInvariant() -ne $pin.sha256) { throw 'Runtime checksum verification failed; nothing was installed.' }
+            if ((Get-CodeScanSha256 $downloadFile) -ne $pin.sha256) { throw 'Runtime checksum verification failed; nothing was installed.' }
             $unpackDirectory = Join-Path $stageDirectory 'unpacked'
-            Expand-Archive -LiteralPath $downloadFile -DestinationPath $unpackDirectory
+            Add-Type -AssemblyName System.IO.Compression.FileSystem
+            [IO.Compression.ZipFile]::ExtractToDirectory($downloadFile, $unpackDirectory)
             $binary = @(Get-ChildItem -LiteralPath $unpackDirectory -Recurse -Filter 'uv.exe' -File)
             if ($binary.Count -ne 1) { throw 'The verified archive has no unique runtime executable.' }
             Move-Item -LiteralPath $binary[0].FullName -Destination $uvExecutable -Force
-            (Get-FileHash -LiteralPath $uvExecutable -Algorithm SHA256).Hash.ToLowerInvariant() | Set-Content -LiteralPath $executableHashFile -Encoding Ascii
+            Get-CodeScanSha256 $uvExecutable | Set-Content -LiteralPath $executableHashFile -Encoding Ascii
             Move-Item -LiteralPath $downloadFile -Destination $archiveFile -Force
         }
         finally { if (Test-Path -LiteralPath $stageDirectory) { Remove-Item -LiteralPath $stageDirectory -Force -Recurse } }
