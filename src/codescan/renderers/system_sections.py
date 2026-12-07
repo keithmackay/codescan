@@ -15,6 +15,7 @@ from codescan.renderers.composition_formats import (
     group_composition_formats,
 )
 from codescan.renderers.composition_graph import render_composition_graph
+from codescan.renderers.line_units import LINE_UNITS_NOTE, format_kloc
 
 MAX_SECTION_ROWS = 30
 
@@ -80,10 +81,12 @@ def _table_start(
     )
 
 
-def _numeric_cell(value: Any, e: Callable[[object], str], *, percentage: bool = False) -> str:
+def _numeric_cell(
+    value: Any, e: Callable[[object], str], *, percentage: bool = False, lines: bool = False
+) -> str:
     raw = value if isinstance(value, int | float) and not isinstance(value, bool) else ""
-    shown = _percentage(value) if percentage else _number(value)
-    return f'<td data-sort-value="{e(raw)}">{shown}</td>'
+    shown = _percentage(value) if percentage else format_kloc(value) if lines else _number(value)
+    return f'<td data-sort-value="{e(raw)}">{e(shown)}</td>'
 
 
 def _loc_descending(rows: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -126,7 +129,7 @@ def _category_table(
         out.append(
             f'<tr><th scope="row">{label}</th>'
             + _numeric_cell(row.get("files"), e)
-            + _numeric_cell(row.get("loc"), e)
+            + _numeric_cell(row.get("loc"), e, lines=True)
             + _numeric_cell(row.get("percentage"), e, percentage=True)
             + "</tr>"
         )
@@ -181,7 +184,7 @@ def _format_table(
             cells = [f'<th scope="row">{e(_language(row.get("language")))}</th>']
             if project:
                 cells.append(_numeric_cell(row.get("files"), e))
-            cells.append(_numeric_cell(row.get("loc"), e))
+            cells.append(_numeric_cell(row.get("loc"), e, lines=True))
             if project:
                 cells.append(_numeric_cell(row.get("percentage"), e, percentage=True))
             cells.append(_numeric_cell(row.get("percentage_of_system"), e, percentage=True))
@@ -228,10 +231,11 @@ def render_system_overview(
     out = [
         '<section class="sys-section" id="what-it-is" aria-labelledby="what-it-is-heading">',
         '<h2 id="what-it-is-heading">1. Composition</h2>',
+        f'<p class="sys-small">{e(LINE_UNITS_NOTE)}</p>',
         '<div class="sys-kpis">',
         f'<span class="sys-kpi"><strong>{_number(project_structure.get("files"))}</strong> files</span>',
-        f'<span class="sys-kpi"><strong>{_number(project_structure.get("loc"))}</strong> nonblank lines</span>',
-        f'<span class="sys-kpi"><strong>{_number(project_structure.get("source_loc"))}</strong> classified source-code lines</span>',
+        f'<span class="sys-kpi"><strong>{e(format_kloc(project_structure.get("loc")))}</strong> nonblank lines</span>',
+        f'<span class="sys-kpi"><strong>{e(format_kloc(project_structure.get("source_loc")))}</strong> classified source-code lines</span>',
         f'<span class="sys-kpi"><strong>{len(applications) if applications else 1}</strong> application / project scopes</span>',
         f'<span class="sys-kpi"><strong>{len(format_groups.primary)}</strong> primary languages / file formats, <strong>{len(format_groups.other)}</strong> other</span>',
         f'<span class="sys-kpi"><strong>{len(repositories)}</strong> repositories reviewed</span>',
@@ -264,14 +268,14 @@ def render_system_overview(
         )
         visible = [*grouped.primary, *([grouped.aggregate] if grouped.aggregate else [])]
         language_parts = [
-            f"{_language(row.get('language'))}: {_number(row.get('loc'))} ({_percentage(row.get('percentage'))})"
+            f"{_language(row.get('language'))}: {format_kloc(row.get('loc'))} ({_percentage(row.get('percentage'))})"
             for row in visible[:3]
         ]
         remaining = len(visible) - len(language_parts)
         if remaining:
             language_parts.append(f"+{remaining} more; expand below")
         out.append(
-            f'<tr><th scope="row">{e(project.get("name", project.get("path", "Scope")))}</th><td data-sort-value="{e(project.get("loc") if isinstance(project.get("loc"), int | float) else "")}">{_number(project.get("loc"))}<br>{_percentage(project.get("percentage_of_system"))}</td><td>{e(" · ".join(language_parts) or "No inventoried lines")}</td></tr>'
+            f'<tr><th scope="row">{e(project.get("name", project.get("path", "Scope")))}</th><td data-sort-value="{e(project.get("loc") if isinstance(project.get("loc"), int | float) else "")}">{e(format_kloc(project.get("loc")))}<br>{_percentage(project.get("percentage_of_system"))}</td><td>{e(" · ".join(language_parts) or "No inventoried lines")}</td></tr>'
         )
     out.extend(
         [
@@ -287,7 +291,7 @@ def render_system_overview(
             [
                 f'<details id="system-project-{anchor}"><summary>{e(project.get("name", "Scope"))} · {_number(project.get("files"))} files</summary>',
                 f'<p class="sys-small">Path: <code>{e(project.get("path", "."))}</code>. Boundary: {e(project.get("detection", "scan_root"))}.</p>',
-                f'<p class="sys-small">All files: {_number(project.get("loc"))} nonblank lines. Classified source code: {_number(project.get("source_loc"))} lines.</p>',
+                f'<p class="sys-small">All files: {e(format_kloc(project.get("loc")))} nonblank lines. Classified source code: {e(format_kloc(project.get("source_loc")))} lines.</p>',
                 _category_table(project, e, project=str(project.get("id", "root"))),
                 _format_table(
                     project,
@@ -409,7 +413,7 @@ def _score_cell(
         ),
         None,
     )
-    value = _number(row.get(key))
+    value = format_kloc(row.get(key)) if key == "function_length_max" else _number(row.get(key))
     if row.get(key) is None:
         metric_key = {
             "branching_max": "complexity.cyclomatic.syntax",

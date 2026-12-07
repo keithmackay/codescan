@@ -157,7 +157,10 @@ def test_nested_call_graph_reconciles_inventory_scopes_and_full_report_data(tmp_
     html = (output / "report.html").read_text(encoding="utf-8")
     audit = _ReportData()
     audit.feed(html)
-    assert json.loads(audit.scripts["codescan-evidence-data"]) == data
+    assert "codescan-evidence-data" not in audit.scripts
+    evidence_audit = _ReportData()
+    evidence_audit.feed((output / "evidence.html").read_text(encoding="utf-8"))
+    assert json.loads(evidence_audit.scripts["codescan-evidence-data"]) == data
     assert json.loads(audit.scripts["codescan-code-map-data"]) == graph
     assert "what-it-is" in audit.element_sections["composition-code-map"]
     assert "what-it-is" in audit.element_sections["cg-file-tree"]

@@ -12,6 +12,8 @@ from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 from urllib.parse import urlsplit
 
+from codescan.renderers.line_units import format_kloc, format_line_prose
+
 FINDING_PREVIEW_LIMIT = 100
 RUN_PREVIEW_LIMIT = 50
 METRIC_PREVIEW_LIMIT = 50
@@ -21,16 +23,16 @@ EXTERNAL_TOOLS_STYLE = """
 """
 
 _TOOL_HELP = {
-    "scc": "Use this inventory cross-check to understand counting differences. Its line definitions can differ from CodeScan's nonblank physical LOC; neither set replaces the other.",
+    "scc": "Use these independent counts to understand counting differences. Its line definitions can differ from CodeScan's nonblank lines; neither set replaces the other.",
     "gitleaks": "Review flagged locations privately. Confirm whether each match is a real credential and rotate any exposed credential; removing text alone does not revoke it.",
-    "ruff": "Review the listed Python rule and location. The upstream overview explains the pattern and possible changes; apply it in the context of this project.",
+    "ruff": "Review the listed Python rule and location. The tool's guide explains the pattern and possible changes; apply it in the context of this project.",
     "bandit": "Review whether each flagged Python pattern is reachable and unsafe in this application. A static match needs context before it is treated as a vulnerability.",
-    "hadolint": "Review the Dockerfile instruction against the upstream rule. Confirm that any change suits the image and deployment requirements.",
+    "hadolint": "Review the Dockerfile instruction against the tool's rule. Confirm that any change suits the image and deployment requirements.",
     "osv": "Dependency advisory evidence is retained in CodeScan's existing advisory section, including affected versions and CVE links. It is not duplicated or counted again here.",
 }
 _MATCH_HELP = {
-    "scc": "Inventory cross-check for discovered files.",
-    "gitleaks": "Credential-pattern review of the selected file snapshot.",
+    "scc": "Independent counts for the files found in this scan.",
+    "gitleaks": "Search a copy of the selected files for possible credentials.",
     "ruff": "Optional static checks for Python source files.",
     "bandit": "Optional security-pattern checks for Python source files.",
     "hadolint": "Optional instruction checks for Dockerfiles.",
@@ -139,7 +141,7 @@ def _link(tool: str, url: object, label: str, escape: Callable[[object], str]) -
 
 
 def _evidence_link() -> str:
-    return '<a href="#evidence-explorer" data-explorer-section="other" data-explorer-search="external_tool_runs">Browse complete normalized tool evidence</a>'
+    return '<a href="#evidence-explorer" data-explorer-section="other" data-explorer-search="external_tool_runs">Browse complete tool evidence</a>'
 
 
 def render_external_tool_results(
@@ -147,17 +149,17 @@ def render_external_tool_results(
 ) -> str:
     """Render bounded native disclosures; full evidence belongs to results.json."""
     out = [
-        '<section class="ext-tools" id="external-tools" aria-labelledby="external-tools-heading"><h3 id="external-tools-heading">Optional tool results</h3>'
+        '<section class="ext-tools" id="external-tools" aria-labelledby="external-tools-heading"><h3 id="external-tools-heading">Extra checks</h3>'
     ]
     if not runs:
         return out[0] + "<p>No optional tool run data was supplied for this report.</p></section>"
     records = [run for run in runs if isinstance(run, Mapping)]
     out.extend(
         [
-            "<p>These results come from the named upstream tools. Their rules, severities and counting definitions are preserved separately from CodeScan’s five-point metric ratings; no additional grade is assigned.</p>",
+            "<p>These results come from the named tools. Their rules, severity labels and counting methods are kept separately from CodeScan’s five-point metric ratings; no additional grade is assigned.</p>",
             "<p>"
             + _evidence_link()
-            + '. Full normalized records are also available in <a href="results.json">results.json</a> under <code>external_tool_runs</code>.</p>',
+            + '. Complete records are also available in <a href="results.json">results.json</a> under <code>external_tool_runs</code>.</p>',
         ]
     )
     for index, run in enumerate(records[:RUN_PREVIEW_LIMIT], 1):
@@ -177,8 +179,8 @@ def render_external_tool_results(
             ]
         )
         metadata = [
-            ("Upstream version", _text(run.get("version"), 100)),
-            ("Declared tool license", _text(run.get("license"), 200)),
+            ("Tool version", _text(run.get("version"), 100)),
+            ("Published tool license", _text(run.get("license"), 200)),
             (
                 "Why selected",
                 _text(
@@ -198,19 +200,19 @@ def render_external_tool_results(
             ),
             ("Elapsed time", _number(run.get("elapsed_seconds")) + " seconds"),
             (
-                "Execution / configuration",
-                f"{_text({'native_process': 'Native process'}.get(str(run.get('execution_mode')), run.get('execution_mode')), 100)} / {_text({'codescan_managed': 'CodeScan-managed settings'}.get(str(run.get('configuration_mode')), run.get('configuration_mode')), 100)}",
+                "How this check ran",
+                f"{_text({'native_process': 'Installed tool'}.get(str(run.get('execution_mode')), run.get('execution_mode')), 100)} / {_text({'codescan_managed': 'Settings managed by CodeScan'}.get(str(run.get('configuration_mode')), run.get('configuration_mode')), 100)}",
             ),
             (
-                "Network boundary",
+                "Network access",
                 _text(
                     {
-                        "not_intended_not_os_enforced": "No network use is intended; this native process has no operating-system network sandbox."
+                        "not_intended_not_os_enforced": "No network use is intended. The tool is not prevented from accessing the network."
                     }.get(str(run.get("network")), run.get("network")),
                     200,
                 ),
             ),
-            ("Adapter version", _text(run.get("adapter_version"), 100)),
+            ("CodeScan integration version", _text(run.get("adapter_version"), 100)),
         ]
         out.extend(f"<dt>{escape(key)}</dt><dd>{escape(value)}</dd>" for key, value in metadata)
         out.append("</dl>")
@@ -221,7 +223,7 @@ def render_external_tool_results(
             + escape(
                 _TOOL_HELP.get(
                     tool,
-                    "Review each upstream rule and listed location in context before choosing a change.",
+                    "Review each tool rule and listed location in context before choosing a change.",
                 )
             )
             + "</p>"
@@ -229,15 +231,29 @@ def render_external_tool_results(
         if metrics:
             out.extend(
                 [
-                    f"<details><summary>Descriptive cross-check measurements ({len(metrics):,})</summary>",
-                    "<p>These are upstream measurements, not CodeScan ratings. Compare only values with matching definitions and scope.</p>",
-                    '<div class="ext-table-wrap" tabindex="0" role="group" aria-label="Upstream measurements"><table><caption>Upstream measurement definitions</caption><thead><tr><th scope="col">Measurement</th><th scope="col">Value</th><th scope="col">Unit</th><th scope="col">Counting basis</th></tr></thead><tbody>',
+                    f"<details><summary>Comparison measurements ({len(metrics):,})</summary>",
+                    "<p>These are tool measurements, not CodeScan ratings. Compare only values with matching definitions and scope.</p>",
+                    '<div class="ext-table-wrap" tabindex="0" role="group" aria-label="Tool measurements"><table><caption>Tool measurement definitions</caption><thead><tr><th scope="col">Measurement</th><th scope="col">Value</th><th scope="col">Unit</th><th scope="col">How counted</th></tr></thead><tbody>',
                 ]
             )
             for metric in metrics[:METRIC_PREVIEW_LIMIT]:
                 value = metric.get("value")
+                unit = metric.get("unit")
+                line_measurement = isinstance(unit, str) and unit.casefold() in {
+                    "lines",
+                    "nonblank_lines",
+                    "physical_lines",
+                    "loc",
+                    "sloc",
+                    "code_lines",
+                    "lines_of_code",
+                    "nonblank lines",
+                    "physical lines",
+                }
                 rendered = (
-                    _number(value)
+                    format_kloc(value)
+                    if line_measurement
+                    else _number(value)
                     if isinstance(value, (int, float))
                     else _text(value, 200)
                     if isinstance(value, str)
@@ -257,16 +273,16 @@ def render_external_tool_results(
                     + "</tr>"
                 )
             out.append("</tbody></table></div></details>")
-        out.append(f"<details><summary>Upstream findings ({len(findings):,})</summary>")
+        out.append(f"<details><summary>Tool findings ({len(findings):,})</summary>")
         if not findings:
             out.append(
-                "<p>No normalized findings were collected. Review run status and scope before interpreting this result; an empty list is not proof of safety.</p>"
+                "<p>No findings were collected. Review the check's status and scope before interpreting this result; an empty list is not proof of safety.</p>"
             )
         else:
             out.append(
-                '<div class="ext-table-wrap" tabindex="0" role="group" aria-label="Upstream findings"><table><caption>Findings attributed to '
+                '<div class="ext-table-wrap" tabindex="0" role="group" aria-label="Tool findings"><table><caption>Findings from '
                 + escape(label)
-                + '</caption><thead><tr><th scope="col">Upstream rule</th><th scope="col">Original upstream severity</th><th scope="col">Location</th><th scope="col">What to review</th></tr></thead><tbody>'
+                + '</caption><thead><tr><th scope="col">Tool rule</th><th scope="col">Original tool severity</th><th scope="col">Location</th><th scope="col">What to review</th></tr></thead><tbody>'
             )
             for finding in findings[:FINDING_PREVIEW_LIMIT]:
                 path = _text(finding.get("path") or "Location not supplied", 500)
@@ -284,7 +300,7 @@ def render_external_tool_results(
                     + escape(
                         _text(
                             finding.get("message")
-                            or "Review the upstream rule at the listed location."
+                            or "Review the tool's rule at the listed location."
                         )
                     )
                     + "</td></tr>"
@@ -294,15 +310,18 @@ def render_external_tool_results(
             out.append(
                 f"<p>Preview shows up to {FINDING_PREVIEW_LIMIT:,} findings and {METRIC_PREVIEW_LIMIT:,} measurements per tool. "
                 + _evidence_link()
-                + " retains every normalized record.</p>"
+                + " includes every record.</p>"
             )
         out.append("</details>")
         limitations = run.get("limitations")
         if isinstance(limitations, list) and limitations:
-            out.append("<details><summary>Coverage and upstream limits</summary><ul>")
-            out.extend("<li>" + escape(_text(value)) + "</li>" for value in limitations[:20])
+            out.append("<details><summary>What was covered and remaining limits</summary><ul>")
+            out.extend(
+                "<li>" + escape(format_line_prose(_text(value))) + "</li>"
+                for value in limitations[:20]
+            )
             if len(limitations) > 20:
-                out.append("<li>Additional limits are in the complete normalized evidence.</li>")
+                out.append("<li>Additional limits are in the complete tool evidence.</li>")
             out.append("</ul></details>")
         out.append("</article>")
     if len(records) > RUN_PREVIEW_LIMIT:

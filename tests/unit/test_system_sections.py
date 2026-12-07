@@ -85,13 +85,13 @@ class Audit(HTMLParser):
 def test_top_composition_explains_system_and_application_denominators_without_grading_size():
     report = render_system_overview(_composition(), _activity(), escape=_e)
     assert '<h2 id="what-it-is-heading">1. Composition</h2>' in report
-    assert "<strong>100</strong> nonblank lines" in report
+    assert "<strong>&lt;1k</strong> nonblank lines" in report
     assert "<strong>2</strong> application / project scopes" in report
     assert "Languages / file formats" in report
     assert "<strong>2</strong> primary languages / file formats, <strong>0</strong> other" in report
     assert "Composition by application / project" in report
     assert "80.0%" in report and "20.0%" in report
-    assert "TypeScript: 80 (100.0%)" in report
+    assert "TypeScript: &lt;1k (100.0%)" in report
     assert "% of scope" in report and "% of system" in report
     assert "including configuration, documentation and generated files" in report
     assert "priority-1" not in report
@@ -122,8 +122,8 @@ def test_purpose_categories_and_formats_reconcile_without_treating_metadata_as_s
     assert sum(row["files"] for row in structure["categories"]) == len(items)
     assert structure["source_loc"] == 20
     html = render_system_overview(structure, None, escape=_e)
-    assert "<strong>705</strong> nonblank lines" in html
-    assert "<strong>20</strong> classified source-code lines" in html
+    assert "<strong>&lt;1k</strong> nonblank lines" in html
+    assert "<strong>&lt;1k</strong> classified source-code lines" in html
     assert "Configuration and data" in html
     assert "Dependency and project metadata" in html
     assert "Generated and build artifacts" in html
@@ -136,12 +136,12 @@ def test_purpose_categories_and_formats_reconcile_without_treating_metadata_as_s
     assert "not analyzer support or a quality grade" in html
     assert "priority-5" not in html
     markdown = render_report("Fixture", items, project_structure=structure)
-    assert "All-file nonblank lines: 705" in markdown
-    assert "Classified source-code lines: 20" in markdown
+    assert "All-file nonblank lines: &lt;1k" in markdown
+    assert "Classified source-code lines: &lt;1k" in markdown
     assert "### File purposes / origins" in markdown
     assert "### File purposes by application" in markdown
-    assert "| YAML | 2 | 105 |" in markdown
-    assert "| Dependency and project metadata | 1 | 100 |" in markdown
+    assert "| YAML | 2 | &lt;1k |" in markdown
+    assert "| Dependency and project metadata | 1 | &lt;1k |" in markdown
 
 
 def test_composition_keeps_rule_languages_and_one_percent_formats_with_collapsed_other():
@@ -165,11 +165,11 @@ def test_composition_keeps_rule_languages_and_one_percent_formats_with_collapsed
     assert "Python" in table and "SQL" in table and "Go" in table
     assert "JSON" in table and "RTF" in table and "Markdown" in table
     assert "CSS" not in table and "PNG image" not in table
-    assert '<th scope="row">Other</th><td data-sort-value="99">99</td>' in table
+    assert '<th scope="row">Other</th><td data-sort-value="99">&lt;1k</td>' in table
     assert (
         sum(
             int(value.replace(",", ""))
-            for value in re.findall(r"</th><td[^>]*>([\d,]+)</td>", table)
+            for value in re.findall(r'</th><td data-sort-value="([\d,]+)">', table)
         )
         == 10000
     )
@@ -189,10 +189,10 @@ def test_composition_keeps_rule_languages_and_one_percent_formats_with_collapsed
     markdown = render_report("Fixture", items, project_structure=structure)
     main = markdown.split("### Languages / file formats", 1)[1].split("<details>", 1)[0]
     assert "| SQL |" in main and "| Go |" in main and "| RTF |" in main
-    assert "| Other | 2 | 99 | 0.99% |" in main
+    assert "| Other | 2 | &lt;1k | 0.99% |" in main
     assert "| CSS |" not in main
     assert "<summary>Show Other breakdown (2 formats)</summary>" in markdown
-    assert "| CSS | 1 | 99 | 0.99% |" in markdown
+    assert "| CSS | 1 | &lt;1k | 0.99% |" in markdown
 
 
 def test_composition_default_sort_is_numeric_loc_descending_without_javascript():
@@ -228,7 +228,7 @@ def test_composition_default_sort_is_numeric_loc_descending_without_javascript()
             value = re.search(r'data-sort-value="([^"]*)"', cells[column]).group(1)
             values.append(float(value))
         assert values == sorted(values, reverse=True)
-    assert '<td data-sort-value="1300">1,300<br>' in report
+    assert '<td data-sort-value="1300">1k<br>' in report
     assert "<strong>3</strong> primary languages / file formats, <strong>1</strong> other" in report
 
 
@@ -241,7 +241,7 @@ def test_missing_classification_is_explicit_and_untrusted_category_labels_are_es
         project.pop("source_loc", None)
     legacy = render_system_overview(structure, None, escape=_e)
     assert "classification was not supplied" in legacy
-    assert "<strong>—</strong> classified source-code lines" in legacy
+    assert "<strong>Not measured</strong> classified source-code lines" in legacy
     structure["categories"] = [
         {
             "category": 'unknown" data-x="bad',

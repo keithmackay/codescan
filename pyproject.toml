@@ -39,12 +39,13 @@ dev = ["pytest>=8", "ruff>=0.6", "mypy>=1.11"]
 
 [project.scripts]
 codescan = "codescan.cli:entrypoint"
+codescan-web = "codescan.web_cli:entrypoint"
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.setuptools.package-data]
-codescan = ["data/*.json", "data/*.lock", "data/*.in", "languages/*/bundle.json", "renderers/vendor/*"]
+codescan = ["data/*.json", "data/*.lock", "data/*.in", "data/web_tools/*", "data/web_tools/licenses/*", "languages/*/bundle.json", "renderers/vendor/*"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]

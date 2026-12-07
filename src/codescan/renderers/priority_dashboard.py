@@ -9,6 +9,7 @@ from collections.abc import Callable, Sequence
 
 from codescan.advisories import advisory_url
 from codescan.priorities import PRIORITY_LABELS, PriorityAssessment
+from codescan.renderers.line_units import format_line_prose
 
 PRIORITY_STYLE = """
 header{padding:.5rem max(1rem,calc((100vw - 1280px)/2))}
@@ -187,12 +188,12 @@ def render_priority_dashboard(
             '<summary class="priority-summary">',
             f'<span class="priority-title">{e(item.title)}</span>',
             f'<span class="priority-level"><span class="priority-badge priority-{grade}">{e(badge)}</span></span>',
-            f'<span class="priority-observation">{e(_brief(item.summary))}</span>',
+            f'<span class="priority-observation">{e(_brief(format_line_prose(item.summary)))}</span>',
             f'<span class="priority-action">{e(_brief(item.action))}</span>',
             "</summary>",
             '<div class="priority-detail">',
             f"<h3>{e(item.title)}</h3>",
-            f"<p><strong>Why this priority:</strong> {e(item.summary)}</p>",
+            f"<p><strong>Why this priority:</strong> {e(format_line_prose(item.summary))}</p>",
             f"<p><strong>Recommended action:</strong> {e(item.action)}</p>",
             _evidence_shortcuts(item),
             '<div class="next-target">',
@@ -207,13 +208,13 @@ def render_priority_dashboard(
                     location += f":{e(example.line)}"
                 parts.append(
                     f"<li>{'<span class=path>' + location + '</span> — ' if location else ''}"
-                    f"{_linked_cves(example.detail, e)}</li>"
+                    f"{_linked_cves(format_line_prose(example.detail), e)}</li>"
                 )
             parts.append(
                 '</ul><p class="muted">Up to 10 starting points are shown here. Use the links above to browse the full evidence in this report.</p>'
             )
         parts.append(
-            f"<p><strong>Coverage:</strong> {e(item.coverage)}<br><strong>Confidence:</strong> {e(item.confidence)}</p>"
+            f"<p><strong>Coverage:</strong> {e(format_line_prose(item.coverage))}<br><strong>Confidence:</strong> {e(item.confidence)}</p>"
         )
         if item.criteria:
             parts.extend(

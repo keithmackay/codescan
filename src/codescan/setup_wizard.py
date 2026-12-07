@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from codescan.analyzers.inventory import FileInventory
+from codescan.contact_prompt import ContactPromptCancelled, collect_run_contact
 from codescan.discovery import DiscoveredFile, detect_language, discover_files
 from codescan.file_classification import classify_file
 from codescan.languages.registry import manifest
@@ -281,6 +282,7 @@ def run_setup_wizard(
             tell("Saved setup choices could not be read; starting with fresh choices.")
             saved = SetupPreferences()
         root = _choose_folder(initial_path, saved, ask, tell, browse_fn or _browse_folder)
+        contact = collect_run_contact(ask, tell)
         files = discover_files(root)
         discovery = discover_subprojects(root)
         formats = _file_types(files)
@@ -379,6 +381,7 @@ def run_setup_wizard(
             sql_dialect=dialect,
             external_tools=selected,
             external_tool_preparations=tuple(prepared),
+            run_contact=contact,
         )
         report = output / "report.html"
         if not report.is_file():
@@ -391,7 +394,7 @@ def run_setup_wizard(
         if not opened:
             tell("Open the report path above in your browser.")
         return 0
-    except (EOFError, KeyboardInterrupt, _Cancelled):
+    except (EOFError, KeyboardInterrupt, _Cancelled, ContactPromptCancelled):
         tell("CodeScan cancelled.")
         return 0
     except (OSError, ValueError, RuntimeError) as exc:

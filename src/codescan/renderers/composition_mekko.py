@@ -1,5 +1,7 @@
 """Proportional application/module Mekko view for the offline Composition map."""
 
+from codescan.renderers.line_units import KLOC_JS
+
 MEKKO_STYLE = """
 .cg-mekko-view[hidden]{display:none}.cg-mekko-view{min-width:0}
 .cg-mekko-canvas{width:100%;height:480px;border:1px solid #cbd5e1;border-radius:7px;background:#f8fafc;display:block}
@@ -19,7 +21,9 @@ MEKKO_MARKUP = """
 </div>
 """
 
-MEKKO_CONTROLLER = r"""
+MEKKO_CONTROLLER = (
+    KLOC_JS
+    + r"""
 function buildMekkoSeries(input, stableCompare, maximumModules = 2000) {
   const compare = stableCompare || ((a,b) => a < b ? -1 : a > b ? 1 : 0);
   const source = input.map(node => ({node, loc: Math.max(0, Number(node.loc) || 0), scope: String(node.project_path || '.')}));
@@ -64,7 +68,7 @@ function createMekkoView({d, element, color, onSelect, stableCompare}) {
   const label = segment => {
     const app = segment.scope === '.' ? 'Shared / root' : segment.scope;
     const name = segment.aggregate ? `Other ${number(segment.moduleCount)} modules in ${app}` : String(segment.node.path || segment.node.id);
-    return `${name}: ${number(segment.loc)} nonblank lines; ${percent(segment.shareOfApplication)} of ${app}; ${percent(segment.shareOfTotal)} of matching mapped source code.${segment.aggregate ? ' Combined for readability; filter this application or use the file tree to inspect its modules.' : ' Open module details.'}`;
+    return `${name}: ${formatKloc(segment.loc)} nonblank lines; ${percent(segment.shareOfApplication)} of ${app}; ${percent(segment.shareOfTotal)} of matching mapped source code.${segment.aggregate ? ' Combined for readability; filter this application or use the file tree to inspect its modules.' : ' Open module details.'}`;
   };
   const select = id => {
     selected = id;
@@ -94,7 +98,7 @@ function createMekkoView({d, element, color, onSelect, stableCompare}) {
     layer.selectAll('*').remove();
     if (status) {
       status.textContent = series.totalLoc
-        ? `${number(series.totalLoc)} mapped nonblank lines across ${number(series.groups.length)} applications and ${number(series.positiveFiles)} positive-line modules. ${number(series.renderedFiles)} modules shown individually.${series.aggregatedFiles ? ` ${number(series.aggregatedFiles)} additional modules are combined into Other segments within their own applications; all their lines remain included.` : ''}${series.zeroLocFiles ? ` ${number(series.zeroLocFiles)} zero-line modules have no area; select them in the file tree or table.` : ''} Widths and areas use only matching mapped source files; other inventoried files remain in the file tree.`
+        ? `${formatKloc(series.totalLoc)} mapped nonblank lines across ${number(series.groups.length)} applications and ${number(series.positiveFiles)} positive-line modules. ${number(series.renderedFiles)} modules shown individually.${series.aggregatedFiles ? ` ${number(series.aggregatedFiles)} additional modules are combined into Other segments within their own applications; all their lines remain included.` : ''}${series.zeroLocFiles ? ` ${number(series.zeroLocFiles)} zero-line modules have no area; select them in the file tree or table.` : ''} Widths and areas use only matching mapped source files; other inventoried files remain in the file tree.`
         : `No positive-line mapped modules match this view.${series.zeroLocFiles ? ` ${number(series.zeroLocFiles)} zero-line modules remain in the file tree and table.` : ''} No rectangle area or application share can be calculated.`;
     }
     const focusSegment = segments.find(segment => !segment.aggregate && segment.id === selected) || segments[0];
@@ -125,3 +129,4 @@ function createMekkoView({d, element, color, onSelect, stableCompare}) {
   return {render, select, focus};
 }
 """
+)

@@ -310,7 +310,7 @@ def test_scan_embeds_complete_same_json_and_all_advisories_beyond_static_preview
     saved = json.loads((output / "results.json").read_text(encoding="utf-8"))
     report = (output / "report.html").read_text(encoding="utf-8")
     embedded = _EmbeddedResults()
-    embedded.feed(report)
+    embedded.feed((output / "evidence.html").read_text(encoding="utf-8"))
     assert len(embedded.payloads) == 1
     assert embedded.payloads[0] == saved
     assert len(embedded.payloads[0]["vulnerabilities"]) == 105

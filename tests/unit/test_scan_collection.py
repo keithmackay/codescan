@@ -380,6 +380,7 @@ def test_real_minimal_collection_produces_complete_child_artifacts(tmp_path, lay
         assert child["scope"]["report_layout"] == "overall"
         assert child["scope"]["activity_view"] == "aggregate"
         assert (output / record["report_path"]).is_file()
+        assert (output / record["report_path"]).with_name("evidence.html").is_file()
     if layout == "both":
         overall = json.loads((output / "results.json").read_text())
         assert overall["scope"]["report_layout"] == "both"

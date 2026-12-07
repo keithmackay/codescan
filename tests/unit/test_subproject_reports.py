@@ -98,9 +98,9 @@ def test_markdown_follows_three_part_story_and_explains_percentage_and_activity_
     assert report.index("## 3. What is missing") < report.index(
         "## Supporting metric definitions and evidence"
     )
-    assert "| Web (`web`) | TypeScript | 1 | 80 | 100.00% | 80.00% |" in report
-    assert "| API (`api`) | Python | 1 | 20 | 100.00% | 20.00% |" in report
-    assert "| API | Python | 1/1 | 1 | 1 | 2 | 0 | 0 |" in report
+    assert "| Web (`web`) | TypeScript | 1 | &lt;1k | 100.00% | 80.00% |" in report
+    assert "| API (`api`) | Python | 1 | &lt;1k | 100.00% | 20.00% |" in report
+    assert "| API | Python | 1/1 | 1 | 1 | &lt;1k | 0 | 0 |" in report
     assert "Overall: language-specific priorities" in report
     assert "Dark green — Best practice" in report
     assert "Combined observed repository-commit records: 3" in report

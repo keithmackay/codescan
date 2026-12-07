@@ -21,7 +21,7 @@ GRAPH_STYLE = (
 .cg-controls input,.cg-controls select,.code-map button{font:inherit;color:#10283f;border:1px solid #94a3b8;border-radius:5px;background:#fff;padding:.4rem .55rem;min-width:0;max-width:100%}
 .code-map button{font-size:.82rem;cursor:pointer;background:#f1f5f9}.code-map button:hover{background:#e2e8f0}.code-map button:disabled{cursor:default;color:#64748b;background:#f8fafc}
 .code-map :is(button,input,select,[tabindex]):focus-visible{outline:3px solid #f1a82b;outline-offset:3px}
-.cg-map-layout{display:grid;grid-template-columns:minmax(230px,.7fr) minmax(0,2fr);gap:.8rem;align-items:start}.cg-cloud{min-width:0}.cg-tree-panel{border:1px solid #cbd5e1;border-radius:7px;background:#f8fafc;min-width:0;margin:0!important;padding:.5rem!important}.cg-tree-panel>summary{font-weight:750;font-size:.9rem}.cg-tree-panel label{display:flex;flex-direction:column;gap:.25rem;font-size:.8rem;margin:.6rem 0}.cg-tree-panel input{min-width:0;width:100%;box-sizing:border-box;font:inherit;padding:.4rem;border:1px solid #94a3b8;border-radius:4px}.cg-tree{max-height:370px;overflow:auto;padding:.25rem .15rem .25rem .8rem;font-size:.8rem}.cg-tree ul{list-style:none;margin:.2rem 0;padding-left:.8rem;border-left:2px solid var(--cg-tree-color,#64748b)}.cg-tree li{position:relative;margin:.2rem 0;padding-left:.15rem;overflow-wrap:anywhere}.cg-tree li:before{content:"";position:absolute;top:.8rem;left:-.8rem;width:.7rem;border-top:2px solid var(--cg-tree-color,#64748b)}.cg-tree details{margin:.1rem 0!important;padding:0!important;border:0!important}.cg-tree summary{font-size:.8rem!important;overflow-wrap:anywhere;cursor:pointer}.cg-tree .cg-tree-file{font-size:.78rem;display:block;max-width:100%;text-align:left;overflow-wrap:anywhere;white-space:normal;background:#fff;border-left:3px solid var(--cg-tree-color,#64748b)}.cg-tree-file[aria-pressed="true"]{outline:2px solid #10283f;outline-offset:1px}.cg-tree-unmapped{font-size:.7rem;color:#526579;margin-left:.3rem}.cg-tree-count{font-size:.76rem;color:#526579}.cg-tree-more{font-size:.75rem!important}.cg-canvas{width:100%;height:480px;border:1px solid #cbd5e1;border-radius:7px;background:#f8fafc;display:block;touch-action:pan-y}
+.cg-map-layout{display:grid;grid-template-columns:minmax(230px,.7fr) minmax(0,2fr);gap:.8rem;align-items:start}.cg-cloud{min-width:0}.cg-tree-panel{border:1px solid #cbd5e1;border-radius:7px;background:#f8fafc;min-width:0;margin:0!important;padding:.5rem!important}.cg-tree-panel>summary{font-weight:750;font-size:.9rem}.cg-tree-panel label{display:flex;flex-direction:column;gap:.25rem;font-size:.8rem;margin:.6rem 0}.cg-tree-panel input{min-width:0;width:100%;box-sizing:border-box;font:inherit;padding:.4rem;border:1px solid #94a3b8;border-radius:4px}.cg-tree{max-height:370px;overflow:auto;padding:.25rem .15rem .25rem .8rem;font-size:.8rem}.cg-tree ul{list-style:none;margin:.2rem 0;padding-left:.8rem;border-left:2px solid var(--cg-tree-color,#64748b)}.cg-tree li{position:relative;margin:.2rem 0;padding-left:.15rem;overflow-wrap:anywhere}.cg-tree li:before{content:"";position:absolute;top:.8rem;left:-.8rem;width:.7rem;border-top:2px solid var(--cg-tree-color,#64748b)}.cg-tree details{margin:.1rem 0!important;padding:0!important;border:0!important}.cg-tree summary{font-size:.8rem!important;overflow-wrap:anywhere;cursor:pointer;min-height:24px;box-sizing:border-box;padding:.15rem 0;line-height:1.4}.cg-tree .cg-tree-file{font-size:.78rem;display:block;max-width:100%;text-align:left;overflow-wrap:anywhere;white-space:normal;background:#fff;border-left:3px solid var(--cg-tree-color,#64748b)}.cg-tree-file[aria-pressed="true"]{outline:2px solid #10283f;outline-offset:1px}.cg-tree-unmapped{font-size:.7rem;color:#526579;margin-left:.3rem}.cg-tree-count{font-size:.76rem;color:#526579}.cg-tree-more{font-size:.75rem!important}.cg-canvas{width:100%;height:480px;border:1px solid #cbd5e1;border-radius:7px;background:#f8fafc;display:block;touch-action:pan-y}
 .cg-canvas text{font:10px system-ui,sans-serif;fill:#10283f;pointer-events:none;paint-order:stroke;stroke:#fff;stroke-width:3px;stroke-linejoin:round}
 .cg-node{cursor:pointer;stroke:#fff;stroke-width:2px}.cg-node.is-selected{stroke:#10283f;stroke-width:4px}.cg-node:focus{outline:none;stroke:#10283f;stroke-width:5px}
 .cg-color-key{display:flex;flex-wrap:wrap;gap:.35rem .8rem;font-size:.8rem}.cg-color-key span{display:inline-flex;align-items:center;gap:.3rem;overflow-wrap:anywhere}.cg-swatch{display:inline-block;width:11px;height:11px;border:1px solid #34485b;border-radius:50%;flex-shrink:0}
@@ -145,7 +145,7 @@ _CONTROLLER = r"""
       detail.append(text('h5', purpose && purpose.basis === 'path_heuristic' ? 'Likely module role' : 'Module function'));
       detail.append(text('p', purpose && typeof purpose.summary === 'string' ? purpose.summary : 'A purpose description was not collected for this saved module. Rerun the scan for filename and path-based role clues.'));
       if (purpose && purpose.basis === 'path_heuristic') detail.append(text('p', 'Inferred from the filename and folder path; confirm the module’s behavior with its owner.', 'cg-help'));
-      detail.append(text('p', `Lines of code (LOC): ${number(node.loc)} nonblank lines.`));
+      detail.append(text('p', `Lines of code (LOC): ${formatKloc(node.loc)} nonblank lines.`));
       detail.append(text('p', Number.isInteger(node.callable_count) ? `Recognized functions and methods: ${number(node.callable_count)}.` : 'Recognized functions and methods: Not measured.'));
       const count = counts.get(node.id);
       detail.append(text('p', `${number(count.incoming)} incoming call sites from ${number(new Set(count.incomingLinks.map(link => link.source)).size)} other modules; ${number(count.outgoing)} outgoing call sites to ${number(new Set(count.outgoingLinks.map(link => link.target)).size)} other modules.`));
@@ -165,7 +165,7 @@ _CONTROLLER = r"""
     };
     const renderTable = () => {
       const body = get('cg-body'); body.replaceChildren(); page = Math.max(0, Math.min(page, Math.max(0, Math.ceil(filtered.length / PAGE) - 1)));
-      filtered.slice(page * PAGE, (page + 1) * PAGE).forEach(node => { const row = document.createElement('tr'), cell = document.createElement('td'), button = text('button', node.path || node.id); button.type = 'button'; button.addEventListener('click', () => selectMapped(node).catch(failed)); cell.append(button); row.append(cell, text('td', number(node.loc)), text('td', number(counts.get(node.id).incoming)), text('td', number(counts.get(node.id).outgoing))); body.append(row); });
+      filtered.slice(page * PAGE, (page + 1) * PAGE).forEach(node => { const row = document.createElement('tr'), cell = document.createElement('td'), button = text('button', node.path || node.id); button.type = 'button'; button.addEventListener('click', () => selectMapped(node).catch(failed)); cell.append(button); row.append(cell, text('td', formatKloc(node.loc)), text('td', number(counts.get(node.id).incoming)), text('td', number(counts.get(node.id).outgoing))); body.append(row); });
       if (!filtered.length) { const row = document.createElement('tr'), cell = text('td', 'No files match these filters.'); cell.colSpan = 4; row.append(cell); body.append(row); }
       get('cg-page').textContent = `Page ${filtered.length ? page + 1 : 0} of ${Math.ceil(filtered.length / PAGE)} · ${number(filtered.length)} matching files`;
       get('cg-prev').disabled = page === 0; get('cg-next').disabled = (page + 1) * PAGE >= filtered.length;
@@ -241,14 +241,14 @@ _CONTROLLER = r"""
       const strokeWidth = d.scaleSqrt().domain([1,Math.max(2,maximumCalls)]).range([1.5,10]);
       edgeLayer.selectAll('line').data(visibleEdges).join('line').attr('x1', link => link.x1).attr('y1', link => link.y1).attr('x2', link => link.x2).attr('y2', link => link.y2).attr('stroke', '#334155').attr('stroke-opacity', .85).attr('stroke-width', link => strokeWidth(link.calls)).attr('vector-effect', 'non-scaling-stroke').append('title').text(link => `${link.source} ↔ ${link.target}: ${number(link.calls)} resolved call sites in both directions`);
       const focusId = subset.some(node => node.id === selected) ? selected : subset[0].id;
-      const circles = nodeLayer.selectAll('circle').data(subset).join('circle').attr('class', node => 'cg-node' + (node.id === selected ? ' is-selected' : '')).attr('cx', node => node.x).attr('cy', node => node.y).attr('r', node => node.diameter / 2).attr('fill', node => color(String(node.project_path || '.'))).attr('tabindex', node => node.id === focusId ? 0 : -1).attr('role', 'button').attr('aria-label', node => `${node.path}, ${number(node.loc)} lines of code. Open module function and call details.`).on('click', (_,node) => choose(node)).on('keydown', (event,node) => {
+      const circles = nodeLayer.selectAll('circle').data(subset).join('circle').attr('class', node => 'cg-node' + (node.id === selected ? ' is-selected' : '')).attr('cx', node => node.x).attr('cy', node => node.y).attr('r', node => node.diameter / 2).attr('fill', node => color(String(node.project_path || '.'))).attr('tabindex', node => node.id === focusId ? 0 : -1).attr('role', 'button').attr('aria-label', node => `${node.path}, ${formatKloc(node.loc)} lines of code. Open module function and call details.`).on('click', (_,node) => choose(node)).on('keydown', (event,node) => {
         if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); choose(node); }
         else if (['ArrowRight','ArrowDown','ArrowLeft','ArrowUp','Home','End'].includes(event.key)) {
           event.preventDefault(); const elements = circles.nodes(), index = elements.indexOf(event.currentTarget), next = event.key === 'Home' ? 0 : event.key === 'End' ? elements.length - 1 : (index + (event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 1 : -1) + elements.length) % elements.length;
           elements.forEach((circle,i) => circle.setAttribute('tabindex', i === next ? '0' : '-1')); centerNode(subset[next].id); elements[next].focus({preventScroll: true});
         }
       });
-      circles.append('title').text(node => `${node.path} · ${number(node.loc)} nonblank lines of code`);
+      circles.append('title').text(node => `${node.path} · ${formatKloc(node.loc)} nonblank lines of code`);
       status.textContent = finalStatus; highlightSelection(); fitGraph();
     };
     const failed = () => { status.textContent = 'The visual map could not be drawn. The searchable file table and full saved JSON remain available.'; status.classList.add('cg-error'); };
@@ -279,7 +279,7 @@ _CONTROLLER = r"""
       detail.append(text('p', `${file.file_format || file.language || 'Unrecognized format'} · Application: ${file.project_path || '.'}`));
       if (file.file_category_label) detail.append(text('p', `File category: ${file.file_category_label}.`));
       if (file.classification_basis) detail.append(text('p', file.classification_basis, 'cg-help'));
-      detail.append(text('p', `Lines of code (LOC): ${number(file.loc)} nonblank lines.`));
+      detail.append(text('p', `Lines of code (LOC): ${formatKloc(file.loc)} nonblank lines.`));
       detail.append(text('p', 'Not mapped to the call graph.'));
       detail.append(text('p', typeof file.mapping_reason === 'string' ? file.mapping_reason : 'This inventoried file is outside the collected source-module call map. It may be unsupported, generated, excluded or beyond a collection limit.'));
       detail.append(text('p', 'Incoming and outgoing calls: Not assessed for this file.'));
@@ -333,7 +333,7 @@ _CONTROLLER = r"""
             } else {
               const file = item.file, mapped = file.mapped !== false && byId.has(file.path), name = file.path.split('/').pop() || file.path;
               li.style.setProperty('--cg-tree-color', color(String(file.project_path || '.')));
-              const button = text('button', name, 'cg-tree-file'); button.type = 'button'; button.dataset.filePath = file.path; button.dataset.mapped = String(mapped); button.setAttribute('aria-pressed', String(selected === file.path)); button.setAttribute('aria-label', `${file.path}, ${number(file.loc)} lines, ${mapped ? 'show module and calls' : 'not mapped; show file facts'}`);
+              const button = text('button', name, 'cg-tree-file'); button.type = 'button'; button.dataset.filePath = file.path; button.dataset.mapped = String(mapped); button.setAttribute('aria-pressed', String(selected === file.path)); button.setAttribute('aria-label', `${file.path}, ${formatKloc(file.loc)} lines, ${mapped ? 'show module and calls' : 'not mapped; show file facts'}`);
               button.addEventListener('click', () => { if (mapped) selectMapped(byId.get(file.path)).catch(failed); else selectUnmapped(file); });
               li.append(button); if (!mapped) li.append(text('span', 'Not mapped', 'cg-tree-unmapped'));
             }
@@ -421,7 +421,7 @@ def render_composition_graph(
         '<h3 id="cg-heading">Functional code map</h3>',
         (
             '<p class="cg-help"><strong>Application colors</strong></p>'
-            '<div id="cg-colors" class="cg-color-key" aria-label="Node colors by application"></div>'
+            '<div id="cg-colors" class="cg-color-key" role="group" aria-label="Node colors by application"></div>'
         ),
         (
             '<p class="cg-help">Each node represents a source file / module: a practical grouping '

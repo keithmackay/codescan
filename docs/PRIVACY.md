@@ -13,6 +13,14 @@ IDs, uses existing environment credentials if supplied, and retains no API body
 or credentials. Non-GitHub origins remain unresolved. Private identity mappings
 use exact author pairs, so aliases from different reports cannot silently rebind.
 
+A separately supplied **run contact** is intentionally visible: name, email and
+optional phone appear in the assessment/evidence headers and local JSON/Markdown.
+It is not inferred from Git identities, account profiles or private decoders and
+is not linked to generic contributor IDs. Human runs ask anew; setup preferences
+do not retain it. Benchmark previews exclude contact fields in every profile.
+Email is a mailto link only; CodeScan performs no contact lookup or email send.
+Include these supplied personal details in your artifact-sharing review.
+
 The standard local diligence scan makes online vulnerability and package-license lookups and prompts for an encryption seed for pseudonymous developer tracking. It does not execute project code. `--minimal` selects the exception profile that omits these three areas; individual flags can disable them for a custom profile. Reports disclose the selected profile and each analyzer's status. Review the output bundle before sharing it because filenames and project structure can still be sensitive.
 
 Symlinks are skipped and common generated/vendor directories are excluded. Nested-project discovery reads filesystem/Git markers and manifest filenames within the selected scope; it does not execute manifests or target configuration. Network-backed checks are enabled by default for the standard diligence profile and send dependency metadata to the named services, not source code by design.
@@ -45,16 +53,17 @@ The four standard outputs omit source contents and absolute scan-root paths, but
 
 | Artifact | Data that can identify or expose the target | Sharing check |
 |---|---|---|
-| `report.html` | Full embedded normalized evidence, including the complete inventory, paths, findings, dependency/package versions, CVE/advisory references, repository/process clues, license declarations, scope and scan metadata | Review with the same care as `results.json`, including data hidden behind collapsed sections or pagination. The embedded evidence browser travels with the HTML; sibling CSV/JSON remain separate export artifacts. |
+| `report.html` | Assessment summaries, inventory/code-map/contributor datasets, finding paths, package/advisory summaries, scope and technical details | Review hidden sections and embedded component data as well as the opening summary. Compact units and a smaller file do not redact evidence. Keep the linked bundle together. |
+| `evidence.html` | Complete embedded normalized evidence, including inventory, findings, dependencies, timestamps and all structured records | Review with the same care as results.json; every embedded value is available even when not on the first page. |
 | `report.md` | Project label, scope/options, per-language and layer totals, finding evidence and paths, dependency/advisory/license summaries, analyzer statuses, and limitations | Review paths and summaries for internal codenames, customer names, proprietary components, or sensitive architecture clues. |
 | `files.csv` | Relative file paths and language/LOC/blank-line/byte/binary metadata | Review folder and file names; directory structure alone may reveal products, customers, or unreleased work. |
-| `results.json` | Full structured results, relative inventory and evidence paths, package/version records, scan metadata/scope, analyzer messages, and untruncated evidence | Review all findings and metadata before sharing. The HTML embeds the same complete evidence even when its opening view is concise. |
+| `results.json` | Full structured results, relative inventory and evidence paths, package/version records, scan metadata/scope, analyzer messages, and untruncated evidence | Review all findings and metadata before sharing. The evidence.html page embeds the same complete evidence even when its opening view is concise. |
 | `collection.json` / collection index (nested layouts) | Project names/paths, composition, relative child links, priority counts, generation/coverage outcomes and scoped summaries | Review all scope names and follow links into every child bundle; an index does not sanitize its referenced reports. |
 | `developer-identities.enc.json` (standard profile) | Encrypted identity-to-name/email and alias mapping plus pseudonymous activity data | This is sensitive even though encrypted. Share only with authorized custodians; transmit the seed separately and never include it in the standard report bundle. |
 
-The HTML evidence browser uses bundled JavaScript and embedded JSON; it does not upload the report or fetch external data in the background. Its optional file picker reads only a local result file chosen by the reader and changes the evidence shown in that browser session. It does not edit the source file, run a scan or persist imported results to a service. CVE and advisory hyperlinks contact their destination when deliberately opened; no external overview is loaded merely by viewing the report.
+The evidence.html browser uses bundled JavaScript and embedded JSON; it does not upload the report or fetch external data in the background. Its optional file picker reads only a local result file chosen by the reader and changes the evidence shown in that browser session. It does not edit the source file, run a scan or persist imported results to a service. CVE and advisory hyperlinks contact their destination when deliberately opened; no external overview is loaded merely by viewing the report.
 
-Collapsed details, filters, pagination and escaped JSON are presentation and execution-safety measures, not redaction or encryption. Sharing an HTML file shares the complete embedded result. A reader can inspect embedded data even if a record is not visible on the first page. Review the complete evidence before disclosure, not only the opening summary. The embedded dataset can make HTML substantially larger than a summary-only report.
+Collapsed details, filters, pagination and escaped JSON are presentation and execution-safety measures, not redaction or encryption. Sharing evidence.html shares the complete embedded result; report.html still includes sensitive component data and summaries. A reader can inspect embedded data even if a record is not visible on the first page. Review the complete evidence before disclosure, not only the opening summary. The embedded dataset can make HTML substantially larger than a summary-only report.
 
 Developer activity reports can contain stable pseudonymous developer IDs and aggregate/yearly activity, so those records remain linkable across outputs created with the same seed. The ordinary report bundle does not include contributor names or email addresses. A scan with `--no-developer-tracking` or `--minimal` skips detailed developer activity. A user-supplied alias mapping file is excluded from scan analysis when configured and its path is omitted from report scope; review other explicit exclude patterns because they can reveal local project conventions.
 

@@ -406,6 +406,7 @@ def test_scan_writes_report_csv_and_json(tmp_path, capsys):
     )
     assert {path.name for path in output.iterdir()} == {
         "report.html",
+        "evidence.html",
         "report.md",
         "files.csv",
         "results.json",
@@ -418,8 +419,14 @@ def test_scan_writes_report_csv_and_json(tmp_path, capsys):
     assert [row["path"] for row in csv_rows] == [row["path"] for row in payload["files"]]
     assert sum(int(row["loc"]) for row in csv_rows) == sum(row["loc"] for row in payload["files"])
     assert f"- Files inventoried: {len(csv_rows)}" in report
+    from html import escape
+
+    from codescan.renderers.line_units import format_kloc
+
     assert (
-        f"- Nonblank physical lines (LOC): {sum(row['loc'] for row in payload['files'])}" in report
+        "- Nonblank physical lines (LOC): "
+        + escape(format_kloc(sum(row["loc"] for row in payload["files"])), quote=False)
+        in report
     )
     assert all(f"(`{finding['id']}`)" in report for finding in payload["findings"])
     assert "<!doctype html>" in html_report

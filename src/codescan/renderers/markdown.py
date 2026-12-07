@@ -31,6 +31,8 @@ from codescan.renderers.composition_formats import (
     FORMAT_GROUPING_DESCRIPTION,
     group_composition_formats,
 )
+from codescan.renderers.line_units import LINE_UNITS_NOTE, format_kloc, format_line_prose
+from codescan.run_contact import RunContact, mailto_href
 from codescan.subprojects import build_project_composition
 
 
@@ -112,7 +114,7 @@ def _priority_sections(assessments: Sequence[PriorityAssessment]) -> list[str]:
     for item in ordered:
         lines.append(
             f"| [{_table_cell(item.title)}](#{_priority_anchor(item.metric_id)}) | "
-            f"{_table_cell(_assessment_label(item))} | {_table_cell(item.summary)} | "
+            f"{_table_cell(_assessment_label(item))} | {_table_cell(format_line_prose(item.summary))} | "
             f"{_table_cell(item.action)} |"
         )
     if not ordered:
@@ -127,11 +129,11 @@ def _priority_sections(assessments: Sequence[PriorityAssessment]) -> list[str]:
                 "",
                 f"### {_prose(item.title)}",
                 "",
-                f"**Priority: {_prose(_assessment_label(item))}.** {_prose(item.summary)}",
+                f"**Priority: {_prose(_assessment_label(item))}.** {_prose(format_line_prose(item.summary))}",
                 "",
                 f"**Fix first:** {_prose(item.action)}",
                 "",
-                f"**Coverage:** {_prose(item.coverage)}",
+                f"**Coverage:** {_prose(format_line_prose(item.coverage))}",
                 "",
                 f"**Confidence:** {_prose(item.confidence)}",
                 "",
@@ -169,7 +171,9 @@ def _priority_sections(assessments: Sequence[PriorityAssessment]) -> list[str]:
                     f":{example.line}" if example.line else ""
                 )
                 reference = f" ({_inline_code(example.ref)})" if example.ref else ""
-                lines.append(f"- {_inline_code(location)} — {_prose(example.detail)}{reference}")
+                lines.append(
+                    f"- {_inline_code(location)} — {_prose(format_line_prose(example.detail))}{reference}"
+                )
         lines.extend(["", "**Evidence references:** "])
         lines.append(
             ", ".join(_inline_code(ref) for ref in item.evidence_refs)
@@ -185,8 +189,8 @@ def _composition_sections(structure: dict[str, Any]) -> list[str]:
         "",
         _prose(str(structure.get("basis", "Nonblank physical line counts in the selected scope."))),
         "",
-        f"- All-file nonblank lines: {structure.get('loc', 'not supplied')}",
-        f"- Classified source-code lines: {structure.get('source_loc') if structure.get('source_loc') is not None else 'not supplied'}",
+        f"- All-file nonblank lines: {_prose(format_kloc(structure.get('loc')))}",
+        f"- Classified source-code lines: {_prose(format_kloc(structure.get('source_loc')))}",
         "",
         "Source-code LOC excludes configuration/data, dependency metadata, documentation, generated or third-party files, assets and unknowns. File purpose / format classification does not establish analyzer support or a quality grade.",
         "",
@@ -201,7 +205,7 @@ def _composition_sections(structure: dict[str, Any]) -> list[str]:
     else:
         for row in categories:
             lines.append(
-                f"| {_table_cell(str(row['label']))} | {row['files']} | {row['loc']} | {row['percentage_of_system']:.2f}% |"
+                f"| {_table_cell(str(row['label']))} | {row['files']} | {_table_cell(format_kloc(row['loc']))} | {row['percentage_of_system']:.2f}% |"
             )
     lines.extend(
         [
@@ -220,7 +224,7 @@ def _composition_sections(structure: dict[str, Any]) -> list[str]:
     visible = [*grouped.primary, *([grouped.aggregate] if grouped.aggregate else [])]
     for row in visible:
         lines.append(
-            f"| {_table_cell(str(row['language']))} | {row['files']} | {row['loc']} | {row['percentage_of_system']:.2f}% |"
+            f"| {_table_cell(str(row['language']))} | {row['files']} | {_table_cell(format_kloc(row['loc']))} | {row['percentage_of_system']:.2f}% |"
         )
     if grouped.other:
         lines.extend(
@@ -235,7 +239,7 @@ def _composition_sections(structure: dict[str, Any]) -> list[str]:
         )
         for row in grouped.other:
             lines.append(
-                f"| {_table_cell(str(row['language']))} | {row['files']} | {row['loc']} | {row['percentage_of_system']:.2f}% |"
+                f"| {_table_cell(str(row['language']))} | {row['files']} | {_table_cell(format_kloc(row['loc']))} | {row['percentage_of_system']:.2f}% |"
             )
         lines.extend(["", "</details>"])
     lines.extend(
@@ -259,7 +263,7 @@ def _composition_sections(structure: dict[str, Any]) -> list[str]:
         visible = [*grouped.primary, *([grouped.aggregate] if grouped.aggregate else [])]
         for language in visible:
             lines.append(
-                f"| {_table_cell(str(project['name']))} ({_inline_code(str(project['path']))}) | {_table_cell(str(language['language']))} | {language['files']} | {language['loc']} | {language['percentage']:.2f}% | {language['percentage_of_system']:.2f}% |"
+                f"| {_table_cell(str(project['name']))} ({_inline_code(str(project['path']))}) | {_table_cell(str(language['language']))} | {language['files']} | {_table_cell(format_kloc(language['loc']))} | {language['percentage']:.2f}% | {language['percentage_of_system']:.2f}% |"
             )
     for project in structure.get("projects", []):
         grouped = group_composition_formats(
@@ -282,7 +286,7 @@ def _composition_sections(structure: dict[str, Any]) -> list[str]:
         )
         for row in grouped.other:
             lines.append(
-                f"| {_table_cell(str(row['language']))} | {row['files']} | {row['loc']} | {row['percentage']:.2f}% | {row['percentage_of_system']:.2f}% |"
+                f"| {_table_cell(str(row['language']))} | {row['files']} | {_table_cell(format_kloc(row['loc']))} | {row['percentage']:.2f}% | {row['percentage_of_system']:.2f}% |"
             )
         lines.extend(["", "</details>"])
     lines.extend(
@@ -297,13 +301,19 @@ def _composition_sections(structure: dict[str, Any]) -> list[str]:
     for project in structure.get("projects", []):
         for row in project.get("categories", []):
             lines.append(
-                f"| {_table_cell(str(project['name']))} | {_table_cell(str(row['label']))} | {row['files']} | {row['loc']} | {row['percentage']:.2f}% |"
+                f"| {_table_cell(str(project['name']))} | {_table_cell(str(row['label']))} | {row['files']} | {_table_cell(format_kloc(row['loc']))} | {row['percentage']:.2f}% |"
             )
     return lines + [""]
 
 
 def _metric_text(row: dict[str, Any], key: str) -> str:
-    return "—" if row.get(key) is None else str(row[key])
+    return (
+        "—"
+        if row.get(key) is None
+        else _table_cell(format_kloc(row[key]))
+        if key == "function_length_max"
+        else str(row[key])
+    )
 
 
 def _language_metric_sections(structure: dict[str, Any]) -> list[str]:
@@ -345,7 +355,7 @@ def _language_metric_sections(structure: dict[str, Any]) -> list[str]:
         )
         for language, assessment in assessed:
             lines.append(
-                f"| {_table_cell(str(language['name']))} | {_table_cell(str(assessment['title']))} | {_table_cell(_priority_label(assessment.get('level')))} | {_table_cell(str(assessment['summary']))} {_table_cell(str(assessment['action']))} |"
+                f"| {_table_cell(str(language['name']))} | {_table_cell(str(assessment['title']))} | {_table_cell(_priority_label(assessment.get('level')))} | {_table_cell(format_line_prose(str(assessment['summary'])))} {_table_cell(str(assessment['action']))} |"
             )
     return lines + [""]
 
@@ -363,7 +373,9 @@ def _missing_sections(
     ]
     missing = [item for item in assessments if item.level is None and item.kind != "context"]
     for item in missing:
-        lines.append(f"- **{_prose(item.title)}:** {_prose(item.summary)} {_prose(item.action)}")
+        lines.append(
+            f"- **{_prose(item.title)}:** {_prose(format_line_prose(item.summary))} {_prose(item.action)}"
+        )
     gaps = [item for item in analyzers if item.status in {"partial", "failed"}]
     for analyzer in gaps:
         lines.append(
@@ -442,6 +454,7 @@ def render_report(
     composition_graph: dict[str, Any] | None = None,
     developer_activity: dict[str, Any] | None = None,
     external_tool_runs: Sequence[dict[str, Any]] = (),
+    run_contact: RunContact | None = None,
 ) -> str:
     if project_structure is None:
         project_structure = build_project_composition(
@@ -462,16 +475,39 @@ def render_report(
     language_counts = Counter(item.language for item in items)
     loc_total = sum(item.loc for item in items)
     binary_count = sum(item.is_binary for item in items)
+    contact_lines = (
+        [
+            f"- Run contact: {_prose(run_contact.name)}",
+            f"- Contact email: [{_prose(run_contact.email)}]({mailto_href(run_contact.email)})",
+            *([f"- Contact phone: {_prose(run_contact.phone)}"] if run_contact.phone else []),
+        ]
+        if run_contact is not None
+        else []
+    )
     lines = [
         "# CodeScan report",
         "",
         f"- Project: {_inline_code(root_label)}",
+        *contact_lines,
         f"- Files inventoried: {len(items)}",
-        f"- Nonblank physical lines (LOC): {loc_total}",
+        f"- Nonblank physical lines (LOC): {_table_cell(format_kloc(loc_total))}",
         f"- Binary files excluded from line counts: {binary_count}",
+        "",
+        "[Browse complete evidence, filter records, or load saved scan JSON](evidence.html).",
+        _prose(LINE_UNITS_NOTE),
         "",
     ]
     lines.extend(_composition_sections(project_structure))
+    if any(str(row.severity).upper() == "CRITICAL" for row in vulnerabilities):
+        lines.extend(
+            [
+                "",
+                "## Action plan",
+                "",
+                "[Open the app-by-app action plan](remediation.html). Review exposure and possible false matches before treating every critical match as a production incident.",
+                "",
+            ]
+        )
     if external_tool_runs:
         lines.extend(
             [
@@ -605,7 +641,9 @@ def render_report(
     )
     for language, count in sorted(language_counts.items(), key=lambda pair: pair[0].casefold()):
         language_loc = sum(item.loc for item in items if item.language == language)
-        lines.append(f"| {_table_cell(language)} | {count} | {language_loc} |")
+        lines.append(
+            f"| {_table_cell(language)} | {count} | {_table_cell(format_kloc(language_loc))} |"
+        )
     if language_analysis:
         lines.extend(
             [
@@ -648,7 +686,7 @@ def render_report(
             for metric in row["metrics"]:
                 lines.append(
                     f"| {row['name']} | {row['metric_profile']} | {metric['metric_id']} | "
-                    f"{metric['status']} | {metric['value'] if metric['value'] is not None else 'unavailable'} | "
+                    f"{metric['status']} | {_table_cell(format_kloc(metric['value'])) if metric['unit'] == 'lines' else metric['value'] if metric['value'] is not None else 'unavailable'} | "
                     f"{metric['aggregation']} | {metric['files_measured']}/{metric['files_applicable']} |"
                 )
     if application_layers is not None:
@@ -663,7 +701,9 @@ def render_report(
         )
         lines.extend(["", "| Layer | Files | LOC |", "|---|---:|---:|"])
         for layer, values in layer_summary.items():
-            lines.append(f"| {_table_cell(layer)} | {values['files']} | {values['loc']} |")
+            lines.append(
+                f"| {_table_cell(layer)} | {values['files']} | {_table_cell(format_kloc(values['loc']))} |"
+            )
     lines.extend(["", "## Findings", ""])
     if findings:
         findings_by_category: dict[str, list[Finding]] = {}
@@ -676,7 +716,7 @@ def render_report(
                     [
                         f"#### {_prose(finding.title)} ({_inline_code(finding.id)})",
                         "",
-                        _prose(finding.summary),
+                        _prose(format_line_prose(finding.summary)),
                         "",
                     ]
                 )
@@ -684,7 +724,11 @@ def render_report(
                     location = (
                         _inline_code(evidence.path) if evidence.path else _prose(evidence.kind)
                     )
-                    detail = f" — {_prose(evidence.detail)}" if evidence.detail else ""
+                    detail = (
+                        f" — {_prose(format_line_prose(evidence.detail))}"
+                        if evidence.detail
+                        else ""
+                    )
                     lines.append(f"- Evidence: {location}{detail}")
                 for limitation in finding.limitations:
                     lines.append(f"- Limitation: {_prose(limitation)}")
@@ -805,7 +849,9 @@ def render_report(
     project_license_findings = [finding for finding in findings if finding.category == "licensing"]
     if project_license_findings:
         for finding in project_license_findings:
-            lines.append(f"- **{_prose(finding.title)}:** {_prose(finding.summary)}")
+            lines.append(
+                f"- **{_prose(finding.title)}:** {_prose(format_line_prose(finding.summary))}"
+            )
             if finding.evidence:
                 lines.append(
                     "  - Files: "

@@ -16,6 +16,7 @@ from typing import Literal, cast
 from codescan import __version__
 from codescan.agent_bundle import AgentBundleError, create_agent_bundle
 from codescan.agent_commentary import AgentCommentaryError, create_agent_commentary
+from codescan.contact_prompt import ContactPromptCancelled, collect_run_contact
 from codescan.container_runtime import check_container_runtimes, render_preflight_text
 from codescan.identity_crypto import decrypt_identity_map, encrypt_identity_map
 from codescan.identity_mapping import load_identity_mapping
@@ -39,7 +40,8 @@ from codescan.project_preferences import (
     load_project_preferences,
     save_project_preferences,
 )
-from codescan.scan import write_scan
+from codescan.run_contact import RunContact
+from codescan.scan import _atomic_write_artifacts, write_scan
 from codescan.subprojects import SubprojectDiscovery, discover_subprojects
 from codescan.tool_catalog import ToolCatalogError, create_tool_list, render_tool_list_text
 from codescan.tool_recommendations import RecommendationError, create_recommendation_plan
@@ -59,10 +61,18 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="codescan", description="Assess a software project.")
     parser.add_argument("--version", action="version", version=f"codescan {__version__}")
     commands = parser.add_subparsers(dest="command")
+    commands.add_parser("web", help="assess a public website; use codescan web --help")
     start = commands.add_parser("start", help="choose a working folder and run the guided setup")
     start.add_argument("path", metavar="PATH", type=Path, nargs="?", help="optional working folder")
     scan = commands.add_parser("scan", help="scan a local project folder")
     scan.add_argument("path", metavar="PATH", type=Path, help="project folder to scan")
+    contact = scan.add_argument_group(
+        "report contact",
+        "Interactive scans ask for a contact. For unattended scans, provide name and email to include one in the report.",
+    )
+    contact.add_argument("--contact-name", help="contact name for this report")
+    contact.add_argument("--contact-email", help="contact email for this report")
+    contact.add_argument("--contact-phone", help="optional contact phone for this report")
     scan.add_argument(
         "--extra-tool",
         action="append",
@@ -247,6 +257,28 @@ def build_parser() -> argparse.ArgumentParser:
     )
     available.add_argument("path", type=Path)
     available.add_argument("--format", choices=("text", "json"), default="text")
+    benchmarks = commands.add_parser(
+        "benchmarks", help="preview optional benchmark sharing locally; never uploads"
+    )
+    benchmark_commands = benchmarks.add_subparsers(dest="benchmarks_command", required=True)
+    preview = benchmark_commands.add_parser(
+        "preview", help="write the exact proposed fields and a readable local consent preview"
+    )
+    preview.add_argument("results", type=Path, help="CodeScan results.json input")
+    preview.add_argument(
+        "--output", type=Path, required=True, help="new preview .json and sibling .html"
+    )
+    preview.add_argument(
+        "--include-libraries",
+        action="store_true",
+        help="explicitly include catalog-approved public library versions",
+    )
+    preview.add_argument(
+        "--library-catalog",
+        type=Path,
+        help="reviewed public package/version and current-reference catalog JSON",
+    )
+    preview.add_argument("--force", action="store_true", help="replace existing preview outputs")
     decrypt = commands.add_parser(
         "decrypt-identities", help="decrypt an encrypted developer identity map to CSV on stdout"
     )
@@ -410,6 +442,31 @@ def _prompt_seed(prompt: str) -> str:
     return getpass.getpass(prompt)
 
 
+def _scan_contact(args: argparse.Namespace) -> RunContact | None:
+    """Collect once, before any discovery, without changing unattended defaults."""
+    values = (args.contact_name, args.contact_email, args.contact_phone)
+    if sys.stdin.isatty():
+
+        def ask(prompt: str) -> str:
+            print(prompt, end="", file=sys.stderr, flush=True)
+            return input()
+
+        return collect_run_contact(
+            ask,
+            lambda message: print(message, file=sys.stderr),
+            name=args.contact_name,
+            email=args.contact_email,
+            phone=args.contact_phone,
+        )
+    if all(value is None for value in values):
+        return None
+    if args.contact_name is None or args.contact_email is None:
+        raise ValueError(
+            "unattended contact details require both --contact-name and --contact-email; --contact-phone is optional"
+        )
+    return RunContact(args.contact_name, args.contact_email, args.contact_phone)
+
+
 def _write_integration_output(output: Path, result: IntegrationResult, seed: str | None) -> bool:
     private_map_path: Path | None = None
     if seed is not None:
@@ -545,6 +602,11 @@ def _resolve_project_reporting(
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    arguments = list(sys.argv[1:] if argv is None else argv)
+    if arguments[:1] == ["web"]:
+        from codescan.web_cli import main as web_main
+
+        return web_main(arguments[1:])
     parser = build_parser()
     try:
         args = parser.parse_args(argv)
@@ -560,6 +622,70 @@ def main(argv: Sequence[str] | None = None) -> int:
         from codescan.setup_wizard import run_setup_wizard
 
         return run_setup_wizard(getattr(args, "path", None))
+    if args.command == "benchmarks":
+        from codescan.benchmark_preview import (
+            BenchmarkPreviewError,
+            create_benchmark_preview,
+            render_benchmark_preview,
+        )
+
+        output = args.output
+        html_output = output.with_suffix(".html")
+        inputs = {args.results.resolve()}
+        if args.library_catalog is not None:
+            inputs.add(args.library_catalog.resolve())
+        if output.suffix.lower() != ".json" or any(
+            path.resolve() in inputs for path in (output, html_output)
+        ):
+            print(
+                "codescan: use a separate .json output; input files cannot be overwritten",
+                file=sys.stderr,
+            )
+            return 2
+        if not args.force and any(path.exists() for path in (output, html_output)):
+            print("codescan: benchmark preview already exists; use --force", file=sys.stderr)
+            return 2
+
+        def bounded_text(path: Path, limit: int) -> str:
+            with path.open("rb") as stream:
+                data = stream.read(limit + 1)
+            if len(data) > limit:
+                raise BenchmarkPreviewError("preview input exceeds its size limit")
+            return data.decode("utf-8")
+
+        try:
+            preview_data = create_benchmark_preview(
+                bounded_text(args.results, 100 * 1024 * 1024),
+                include_libraries=args.include_libraries,
+                library_catalog=bounded_text(args.library_catalog, 5 * 1024 * 1024)
+                if args.library_catalog is not None
+                else None,
+            )
+            preview_json = (
+                json.dumps(
+                    preview_data, indent=2, sort_keys=True, ensure_ascii=False, allow_nan=False
+                )
+                + "\n"
+            )
+            preview_html = render_benchmark_preview(preview_data)
+        except (OSError, UnicodeError, BenchmarkPreviewError) as exc:
+            message = str(exc) if isinstance(exc, BenchmarkPreviewError) else type(exc).__name__
+            print(f"codescan: unable to create benchmark preview: {message}", file=sys.stderr)
+            return 2
+        try:
+            output.parent.mkdir(parents=True, exist_ok=True)
+            _atomic_write_artifacts(
+                {output: (preview_json, True), html_output: (preview_html, True)}
+            )
+        except OSError as exc:
+            print(
+                f"codescan: unable to write benchmark preview: {type(exc).__name__}",
+                file=sys.stderr,
+            )
+            return 1
+        print(f"Local benchmark preview written to {html_output.resolve()}")
+        print("Nothing was uploaded. Review every field before any future publication.")
+        return 0
     if args.command == "tools" and args.tools_command in {"prepare", "available"}:
         from codescan.optional_tools import prepare_tools, recommend_tools
 
@@ -725,6 +851,14 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
             return 2
         try:
+            contact = _scan_contact(args)
+        except (EOFError, KeyboardInterrupt, ContactPromptCancelled):
+            print("codescan: contact entry was cancelled; no analysis was started", file=sys.stderr)
+            return 2
+        except ValueError as exc:
+            print(f"codescan: {exc}", file=sys.stderr)
+            return 2
+        try:
             reporting, subproject_discovery = _resolve_project_reporting(
                 args.path,
                 output,
@@ -818,6 +952,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 developer_handle_mapping_path=args.developer_handle_mapping,
                 resolve_github_handles=args.resolve_github_handles,
                 external_tools=tuple(dict.fromkeys(args.extra_tool)),
+                run_contact=contact,
             )
         except FileExistsError as exc:
             print(f"codescan: {exc}", file=sys.stderr)

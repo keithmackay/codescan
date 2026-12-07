@@ -1,0 +1,218 @@
+# Assess a public website
+
+`codescan-web` examines a public web page without a Git checkout or access to the
+company's source code. It loads the page in a fresh browser session and writes
+its own website report. Repository analysis and its five-point metric ratings
+remain separate.
+
+The first version assesses **one URL and one device profile per run**. It does
+not crawl the whole website, sign in, submit forms, test a purchase journey or
+measure whether representative people can use the product successfully.
+
+## Start a scan
+
+Local Lighthouse and axe-core are optional downloads. First install
+[Node.js](https://nodejs.org/en/download) **22.19 or later**, including npm, and
+make sure `node --version` works in the terminal. Prepare the locked tools once:
+
+```shell
+codescan-web tools prepare
+codescan-web tools status
+codescan-web https://example.com --output website-results --open
+```
+
+Without tool flags, the scan runs **local Lighthouse and axe-core**. Preparing
+is explicit; normal scans never install missing tools. A missing runtime or
+failed check produces an unavailable/partial result, not an invented clean
+score. The default output folder is new for each run. Use a fresh `--output`
+folder for each snapshot you want to keep.
+
+The portable CodeScan launchers expose the same commands, so a separate Python
+installation is unnecessary:
+
+```shell
+# macOS / Linux, from the extracted CodeScan folder
+bash codescan.sh web tools prepare
+bash codescan.sh web https://example.com --output website-results --open
+```
+
+```powershell
+# Windows PowerShell, from the extracted CodeScan folder
+.\CodeScan.cmd web tools prepare
+.\CodeScan.cmd web https://example.com --output website-results --open
+```
+
+Select checks or a device explicitly:
+
+```shell
+codescan-web https://example.com --lighthouse --device mobile --output mobile-results
+codescan-web https://example.com --axe --device desktop --output desktop-accessibility
+codescan-web https://example.com --pagespeed --output hosted-results
+codescan-web https://example.com --all --output all-checks --open
+```
+
+`--pagespeed` alone runs only the hosted Google check. `--all` includes it as well
+as both local tools. These choices send the target URL to Google. API access and
+limits depend on Google's service; this is not an unlimited local FOSS check.
+Set `PAGESPEED_API_KEY` in the environment if needed; do not put the key in the
+URL or report. The adapter reads that variable without copying it into results.
+Google documents keyless access and recommends a key for frequent automated
+requests. [PageSpeed API guide](https://developers.google.com/speed/docs/insights/v5/get-started).
+
+For prompts, including run-contact collection, use:
+
+```shell
+codescan-web --interactive --open
+```
+
+Unattended runs do not prompt. Contact flags are optional as a group: supply a
+complete name/email and optionally phone, or omit them all. Contact details
+appear in local JSON and the report header; they are not sent to Google.
+
+```shell
+codescan-web https://example.com --contact-name "Example Owner" --contact-email owner@example.invalid --output website-results
+```
+
+## What each tool contributes
+
+| Check | Evidence | How to interpret it |
+|---|---|---|
+| Local Lighthouse | Performance, accessibility, best-practices and SEO category scores; measured loading/layout metrics; failed and manual audit records | One lab observation under the recorded browser/device conditions |
+| axe-core | Accessibility rule findings, impact labels, affected-element counts, structural selector hints and incomplete checks | Actionable automated leads plus items requiring human judgement; no numeric score is invented |
+| Google PageSpeed Insights | A separate hosted Lighthouse lab run, plus page/origin field data when supplied by the response | Keep hosted lab scores distinct from local scores and from real-user data |
+
+**axe-core is the preferred additional accessibility engine** here: it provides
+traceable rule IDs, repair guidance, affected elements and incomplete results,
+and fits the Playwright browser workflow already used by the local tools.
+Playwright's official accessibility guide demonstrates axe integration and
+recommends combining automation with manual assessment and inclusive user
+research. [Playwright accessibility testing](https://playwright.dev/docs/accessibility-testing).
+
+This is a selection for this tool, not a claim that one engine covers every
+accessibility need. W3C explains that evaluation tools assist human judgement
+and can miss problems or report misleading results. An automated pass does not
+establish WCAG conformance. [W3C tool-selection guidance](https://www.w3.org/WAI/test-evaluate/tools/selecting/).
+
+Lighthouse and axe may flag the same underlying issue. Their counts are retained
+with tool attribution, not summed into a unique issue count or averaged into a
+new accessibility grade. Lighthouse's accessibility score excludes some manual
+and best-practice checks. [Lighthouse accessibility scoring](https://developer.chrome.com/docs/lighthouse/accessibility/scoring).
+
+## Read the report
+
+The output folder contains **report.html** and **results.json**. Keep both files
+together. The report is offline HTML with no remotely loaded scripts, fonts or
+analytics; opening the assessed site or a rule-help link is an explicit external
+navigation.
+
+Start with the page/device/check status and the compact score table. Upstream
+scores keep their **0–100** scale and are separate observations; they are not
+CodeScan's repository five-point grades, and no overall site score is calculated.
+The first three higher-impact findings appear as starting points. Expand the
+remaining findings, confirm them in context, follow the rule guidance, repair
+and rerun the affected task. axe impact is not a confirmed business-risk rating. Lighthouse does not supply the same impact labels; its findings retain the individual audit score with severity unknown.
+
+Each tool retains its version, environment, reason for any failure, measurements,
+coverage and limitations. Expand **Environment and coverage, including blocked
+requests** to inspect proxy/browser exclusions or incomplete audits. Missing
+resources can change both accessibility and performance observations. Review
+**What still needs human review** for keyboard, screen-reader, reflow/readability
+and representative-user tasks.
+
+**Complete scan data** includes a readable nested inspector, the complete JSON
+inside the HTML, and a JSON download link. Unknown or unavailable measurements
+stay unknown. A partial run with no findings does not establish a clean page.
+
+## Lab data and real-user data
+
+Local Lighthouse and hosted PageSpeed are both lab measurements; do not count
+the hosted run as an independent second measure of the same risk or average the
+scores. Tool/browser versions, network conditions, hardware, device settings and
+page changes affect comparisons. Repeated snapshots should match those
+conditions as closely as possible; compare each source separately.
+
+PageSpeed's optional CrUX data describes real-user observations with a page or
+origin scope. The report retains that distinction, device segment, available
+percentiles/distributions and any supplied period. If the provider does not
+supply a period or field measurements, the report says so; absence is not a low
+performance score. Preserve the provider's native metric units rather than
+comparing unlike lab/field values.
+
+Google plans to remove field data from PageSpeed and recommends the dedicated
+CrUX/CrUX History APIs. Direct CrUX history collection and automated snapshot
+comparisons remain future work; the current integration preserves any field
+data present in the PageSpeed response. [PageSpeed API guidance](https://developers.google.com/speed/docs/insights/v5/get-started),
+[CrUX History API](https://developer.chrome.com/docs/crux/history-api).
+
+## Public targets, execution and data handling
+
+Targets must be public HTTP(S) pages. Credentials in URLs, target query strings,
+local/private destinations and unsupported schemes are rejected; fragments are stripped.
+Target checks and the public proxy validate destination DNS/IPs and connect to
+approved numeric addresses. Redirect/resource requests are subject to the
+public-target controls. Do not supply login cookies or a company credential;
+the CLI does not accept them.
+
+Local tools use fresh browser processes with Chromium sandboxing enabled;
+preparation does not disable the sandbox to make an unsupported environment
+appear to work. The runner blocks downloads, service workers, WebSockets and
+non-read HTTP methods, and uses bounded tool output/time/resource handling.
+Public resource query strings may be used transiently to load normal pages but
+are not retained in normalized results. These controls are **not an OS network
+sandbox**; HTTPS proxy tunnels are opaque, and untrusted page JavaScript runs in
+the browser. The browser and the target's public resources still use the network.
+
+Local reports retain bounded normalized rule descriptions, structural selector
+hints and measurements, without page HTML excerpts, screenshots, page text,
+network bodies, headers, cookies or raw browser errors. Selector IDs, classes
+and attribute values are omitted; the hints may match several elements and need
+investigation in the live page. Complete target URLs and supplied contact are
+intentionally visible in the report. Review the artifacts before sharing.
+
+PageSpeed sends the public URL/device choice to Google and runs on Google's
+infrastructure. This is a separate explicit choice from running local checks.
+CodeScan does not upload local reports/source or send the run contact to Google.
+An alternate `--browser PATH` is an advanced override: its actual version/source
+and comparison limits must remain visible; it is not equivalent to the prepared
+browser merely because it launches.
+
+## Free/open-source licenses and notices
+
+The reviewed local package pins are below, checked against official upstream
+sources on **2026-12-07**. Installed versions and the actual browser version are
+recorded in each assessment; updates require a reviewed lock change.
+
+| Component | Reviewed pin | License/source |
+|---|---|---|
+| Lighthouse | 13.7.0 | [Apache-2.0 license](https://github.com/GoogleChrome/lighthouse/blob/v13.7.0/LICENSE), [release](https://github.com/GoogleChrome/lighthouse/releases/tag/v13.7.0) |
+| axe-core | 4.14.1 | [MPL-2.0 license](https://github.com/dequelabs/axe-core/blob/v4.14.1/LICENSE), [third-party notices](https://github.com/dequelabs/axe-core/blob/v4.14.1/LICENSE-3RD-PARTY.txt) |
+| Playwright | 1.65.2 | [Apache-2.0 license](https://github.com/microsoft/playwright/blob/v1.65.2/LICENSE), [release](https://github.com/microsoft/playwright/releases/tag/v1.65.2) |
+| Chromium / prepared browser | Revision/version tied to the Playwright lock | [Chromium BSD-style license](https://chromium.googlesource.com/chromium/src/+/refs/heads/main/LICENSE); browser dependencies have additional terms |
+| PageSpeed Insights | Hosted v5 API; its Lighthouse version is recorded separately | Google service/API terms, not a locally redistributed FOSS analyzer |
+
+Preserve upstream copyright, license and applicable NOTICE/third-party files
+when redistributing the downloaded tool environment or browser. Apache-2.0
+requires its distribution conditions/notices; MPL-2.0 has file-level source
+availability obligations for covered files and modifications, rather than
+blanket relicensing of all independent CodeScan files. Chromium's top-level
+license does not replace its third-party notices. These summaries describe the
+reviewed sources; they do not establish that every possible redistribution
+configuration has completed a licensing review.
+
+The Python wheel ships the runner/lock/notices, not downloaded `node_modules`
+or browser binaries. Explicit preparation downloads unmodified packages and a
+browser into CodeScan-owned storage, retaining package/browser notices. The
+repository preserves direct-tool license texts and notices in
+[`data/web_tools/NOTICES.md`](../src/codescan/data/web_tools/NOTICES.md). Its lock
+records transitive package versions and integrity digests; those packages keep
+their own license obligations. [Lighthouse license](https://github.com/GoogleChrome/lighthouse/blob/v13.7.0/LICENSE),
+[axe-core license](https://github.com/dequelabs/axe-core/blob/v4.14.1/LICENSE),
+[Playwright license](https://github.com/microsoft/playwright/blob/v1.65.2/LICENSE).
+
+## Initial scope and remaining work
+
+This release provides a single-page, unauthenticated snapshot. Authenticated
+journeys, whole-site crawling, direct CrUX/history APIs, automatic historical
+comparison, Google Trends context, broader browser/platform acceptance and a
+whole-distribution review remain separate work. A useful diligence deliverable
+combines these automated leads with human accessibility review and user research.

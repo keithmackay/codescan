@@ -8,7 +8,7 @@ import re
 from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import datetime
 from html import escape
 from typing import Any
 
@@ -28,14 +28,26 @@ from codescan.priorities import PriorityAssessment, build_priority_assessments
 from codescan.renderers.advisory_details import advisory_anchor, render_advisory_preview
 from codescan.renderers.composition_graph import GRAPH_STYLE
 from codescan.renderers.developer_activity import DEVELOPER_STYLE, render_developer_activity
-from codescan.renderers.evidence_explorer import EXPLORER_STYLE, render_evidence_explorer
+from codescan.renderers.evidence_explorer import (
+    EXPLORER_STYLE,
+    link_separate_evidence,
+    render_evidence_explorer,
+)
 from codescan.renderers.external_tools import EXTERNAL_TOOLS_STYLE, render_external_tool_results
 from codescan.renderers.json import render_results
+from codescan.renderers.line_units import format_kloc, format_line_prose
+from codescan.renderers.nearby_details import NEARBY_STYLE, render_nearby_details_script
 from codescan.renderers.priority_dashboard import (
     PRIORITY_STYLE,
     priority_legend,
     render_priority_dashboard,
 )
+from codescan.renderers.report_header import (
+    REPORT_HEADER_STYLE,
+    render_report_header,
+    source_scan_date_label,
+)
+from codescan.renderers.section_navigation import NAVIGATION_STYLE, render_report_navigation
 from codescan.renderers.sortable_tables import (
     SORTABLE_TABLE_STYLE,
     render_sortable_tables_script,
@@ -48,6 +60,7 @@ from codescan.renderers.system_sections import (
     render_system_overview,
 )
 from codescan.report_context import build_report_context
+from codescan.run_contact import RunContact, RunContactError, parse_run_contact
 from codescan.subprojects import SubprojectDiscovery
 
 MAX_HTML_EVIDENCE_PER_FINDING = 100
@@ -80,15 +93,15 @@ _METRIC_DEFINITIONS = {
         "Python only. Files over 10 MiB and unreadable or invalid Python files are skipped and make analyzer coverage partial. Function length includes the definition line and blank/comment lines. Thresholds are review prompts, not quality grades.",
     ),
     "code.security.python": _MetricDefinition(
-        "Selected Python source security patterns",
-        "Surface syntax-level API patterns for security review without claiming exploitability.",
+        "Selected Python security code patterns",
+        "Highlight API calls that need security review, without assuming they can be exploited.",
         "Parse Python AST and identify selected calls to eval/exec, pickle deserialization, subprocess shell=True, os.system/os.popen, unsafe or unspecified PyYAML loaders, tempfile.mktemp, direct Requests/urllib3 TLS verification disablement, and MD5/SHA-1 constructors.",
         "Python syntax only. The analyzer does not execute code, trace data flow or reachability, evaluate input trust, or establish vulnerability or impact. Computed TLS settings, other HTTP clients, and several runtime behaviors are outside scope; parse failures make coverage partial.",
     ),
     "accessibility.static_html_candidates": _MetricDefinition(
         "Static HTML accessibility naming candidates",
         "Flag selected source-level HTML naming patterns that merit human accessibility review.",
-        "Inspect static .html/.htm files for img elements without recognized text alternatives, native form controls without a recognized programmatic name, and image-only links without a recognized name. Separate analyzer findings also report tooling/test/CI clues and usability artifact names.",
+        "Inspect static .html/.htm files for img elements without recognized text alternatives, native form controls without a recognized programmatic name, and image-only links without a recognized name. Separate findings report accessibility tools, tests, CI settings and usability research filenames.",
         "Static source only. No JSX/templates, rendered DOM, ARIA reference resolution, text quality, keyboard behavior, contrast, assistive technology behavior, or WCAG conformance is determined. No candidate is not evidence of accessibility.",
     ),
     "dependencies.advisories": _MetricDefinition(
@@ -163,7 +176,7 @@ _GROUPS = (
         "What evidence exists that behavior is checked and defects can be found?",
         ("testing",),
         ("tests_docs_discovery",),
-        ("Test discovery", "Supported coverage artifacts"),
+        ("Test discovery", "Supported test-coverage files"),
     ),
     _MetricGroup(
         "accessibility-usability",
@@ -174,7 +187,7 @@ _GROUPS = (
         (
             "Static HTML accessibility candidates",
             "Accessibility tool/test evidence",
-            "Usability research artifacts",
+            "Usability research files",
         ),
     ),
     _MetricGroup(
@@ -191,7 +204,7 @@ _GROUPS = (
         "Can operators understand and respond to system behavior?",
         ("observability", "standards_evidence"),
         ("observability_standards", "process_artifacts"),
-        ("Logging, tracing, audit, and usage evidence", "CI/CD artifact evidence"),
+        ("Logging, tracing, audit, and usage evidence", "Build and delivery files (CI/CD)"),
     ),
     _MetricGroup(
         "compatibility-interoperability",
@@ -220,7 +233,7 @@ _GROUPS = (
         "What evidence exists for controlled change and repeatable delivery?",
         ("process_evidence", "history_coverage"),
         ("git_history", "process_artifacts"),
-        ("Git history and pull-request process clues", "CI/CD and policy artifacts"),
+        ("Git history and pull-request process clues", "CI/CD and policy files"),
     ),
     _MetricGroup(
         "team-continuity",
@@ -228,7 +241,7 @@ _GROUPS = (
         "Does evidence suggest concentrated ownership or continuity exposure?",
         ("contributor_concentration", "developer_activity"),
         ("git_history", "developer_activity"),
-        ("Contributor concentration", "Optional pseudonymous developer activity"),
+        ("Contributor concentration", "Optional developer activity with generic names"),
     ),
     _MetricGroup(
         "safety-assurance",
@@ -246,21 +259,21 @@ _CATEGORY_TO_GROUP["repository_configuration"] = next(
 )
 
 _GROUP_METHODS = {
-    "functional-suitability": "No local analyzer compares repository behavior with product requirements, user goals, or business rules. Tests and API artifacts are only clues; they cannot establish functional fit.",
-    "reliability-resilience": "The local scan does not measure uptime, failure rates, recovery time, fault tolerance, or production incidents. Test, CI, and configuration artifacts are listed as context only.",
-    "security-privacy": "Selected Python AST rules report narrow source patterns. OSV-Scanner advisory lookup is optional and depends on scan mode and dependency resolution. Neither determines reachability, exploitability, data exposure, or privacy compliance.",
+    "functional-suitability": "The scan does not compare software behavior with product requirements, user goals, or business rules. Tests and API files are only clues; they cannot establish whether the product meets those needs.",
+    "reliability-resilience": "The local scan does not measure uptime, failure rates, recovery time, fault tolerance, or production incidents. Test, CI, and configuration files provide context only.",
+    "security-privacy": "Selected Python syntax checks identify a small set of code patterns. Optional OSV-Scanner advisory checks depend on the scan mode and the dependencies it can identify. Neither confirms that vulnerable code can run in this application, be exploited, expose data, or breach privacy requirements.",
     "performance-capacity": "The repository scan does not run representative workloads or measure latency, throughput, resource use, or capacity. Public-site lab/field measurements belong to the separate URL assessment tool.",
     "flexibility-scalability": "No validated local metric measures scalability, adaptation to changed requirements, or component replacement. Path, dependency, and deployment clues are descriptive only.",
     "maintainability-changeability": "Python functions are parsed for cyclomatic complexity, physical length, and nesting thresholds. Repository organization, TODO markers, documentation, and tests use file/path conventions. These are review signals; there is no cross-language maintainability grade.",
-    "verification-testability": "Test candidates are identified from conventional file and directory names. Supported LCOV, Cobertura, and JaCoCo artifacts may supply per-artifact line totals. The scan does not run tests or reconcile artifacts with the inventoried source population.",
-    "accessibility-usability": "Selected static HTML image, form-control, and image-link naming patterns are reviewed. Tool/test/CI configuration and usability artifact names are separate clues; none establishes rendered accessibility, task success, or WCAG conformance.",
+    "verification-testability": "Likely tests are identified from file and directory names. Supported LCOV, Cobertura, and JaCoCo coverage reports may supply their own line totals. The scan does not run tests or verify that coverage reports match all source files in this scan.",
+    "accessibility-usability": "Selected static HTML image, form-control, and image-link naming patterns are reviewed. Tool/test/CI settings and usability research filenames are separate clues; none establishes the accessibility of the running interface, successful use, or WCAG conformance.",
     "data-integrity-architecture": "Selected database dependencies, imports, configuration/migration names, Python ORM fields, and SQL line patterns identify storage, tenancy, field-shape, and monetary-type review candidates. They do not establish deployed database use, tenant isolation, correctness, or workload fit.",
-    "operability-observability": "Selected Python logging/tracing/usage calls, dependency and configuration names, audit-event names, standards artifacts, and CI/CD files are reported. Presence does not establish production instrumentation, alert quality, audit completeness, or incident readiness.",
-    "compatibility-interoperability": "OpenAPI/AsyncAPI, schema and protocol filenames/dependencies are detected as artifacts. The scan does not validate specifications, protocol behavior, compatibility, or consumer integration.",
+    "operability-observability": "Selected Python logging/tracing/usage calls, dependency and configuration names, audit-event names, standards-related files, and CI/CD files are reported. Their presence does not confirm that production monitoring, alerts, audit records, or incident response work well.",
+    "compatibility-interoperability": "OpenAPI/AsyncAPI files, schemas, and protocol-related filenames/dependencies are detected. The scan does not validate specifications, protocol behavior, compatibility, or integrations with other systems.",
     "dependency-sustainability": "Supported manifests are parsed into dependency records. Project declarations and optional registry metadata provide license clues; optional OSV results provide advisory records. Resolution, source authority, freshness, and legal interpretation remain bounded.",
-    "delivery-governance": "Local Git history and common CI, ownership, branch-policy, and contribution filenames are summarized. Hosted pull-request/review evidence requires a separate opt-in adapter; artifact presence does not prove enforcement or effectiveness.",
-    "team-continuity": "Local commit authorship and changed-file summaries can describe observed activity, with optional pseudonymous identity mapping. Shallow or capped history and unmerged aliases can distort distribution; counts are not productivity or key-person conclusions.",
-    "safety-assurance": "No general hazard-analysis or regulatory-conformance analyzer is implemented. Applicability and evidence must be defined for the product's domain; repository artifact presence cannot establish safety or compliance.",
+    "delivery-governance": "Local Git history and common CI, ownership, branch-policy, and contribution filenames are summarized. Hosted pull-request/review evidence needs a separate optional integration; the presence of files does not prove policies are enforced or effective.",
+    "team-continuity": "Local commit authors and changed-file summaries describe recorded activity, with optional generic developer names. Incomplete history, scan limits, and separate names for the same person can distort the distribution. Counts do not measure productivity or establish dependence on a key person.",
+    "safety-assurance": "The scan does not perform general hazard analysis or check regulatory conformance. Relevant requirements and evidence must be defined for the product's field; files alone cannot establish safety or compliance.",
 }
 
 _STYLE = """
@@ -409,8 +422,11 @@ def render_html_report(
     composition_graph: dict[str, Any] | None = None,
     developer_activity: dict[str, Any] | None = None,
     external_tool_runs: Sequence[dict[str, Any]] | None = None,
+    separate_evidence_page: bool = False,
+    run_contact: RunContact | None = None,
 ) -> str:
     """Render summary, descriptive inventory, grouped evidence, and limitations."""
+    saved_results_supplied = results_json is not None
     priorities = (
         list(priority_assessments)
         if priority_assessments is not None
@@ -480,6 +496,7 @@ def render_html_report(
             composition_graph=composition_graph,
             developer_activity=developer_activity,
             external_tool_runs=external_tool_runs or (),
+            run_contact=run_contact,
         )
     scan_scope = scope or ScanScope()
     composition_rows = project_structure.get("languages", [])
@@ -600,11 +617,24 @@ def render_html_report(
         "security-privacy": vulnerability_facts,
         "dependency-sustainability": dependency_facts + license_facts,
     }
-    timestamp = "Not recorded"
-    if finished_at is not None:
-        timestamp = finished_at.astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC")
-    elif started_at is not None:
-        timestamp = started_at.astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC")
+    saved_header = json.loads(results_json)
+    report_date = source_scan_date_label(
+        finished_at
+        if finished_at is not None
+        else saved_header.get("finished_at")
+        if saved_results_supplied
+        else None,
+        started_at
+        if started_at is not None
+        else saved_header.get("started_at")
+        if saved_results_supplied
+        else None,
+    )
+    if run_contact is None:
+        try:
+            run_contact = parse_run_contact(saved_header.get("run_contact"))
+        except (RunContactError, TypeError):
+            run_contact = None
 
     def resolve_priority_ref(reference: str) -> str | None:
         if reference.startswith("finding:"):
@@ -644,21 +674,20 @@ def render_html_report(
         '<meta name="viewport" content="width=device-width, initial-scale=1">',
         '<link rel="icon" href="data:,">',
         f"<title>CodeScan report — {_e(root_label)}</title>",
-        f"<style>{_STYLE}{PRIORITY_STYLE}{EXPLORER_STYLE}{SYSTEM_STYLE}{GRAPH_STYLE}{SORTABLE_TABLE_STYLE}{DEVELOPER_STYLE}{EXTERNAL_TOOLS_STYLE}</style>",
+        f"<style>{_STYLE}{REPORT_HEADER_STYLE}{PRIORITY_STYLE}{NAVIGATION_STYLE}{NEARBY_STYLE if separate_evidence_page else EXPLORER_STYLE}{SYSTEM_STYLE}{GRAPH_STYLE}{SORTABLE_TABLE_STYLE}{DEVELOPER_STYLE}{EXTERNAL_TOOLS_STYLE}</style>",
         "</head>",
         "<body>",
         '<a class="skip-link" href="#main">Skip to report content</a>',
-        '<header id="top">',
-        '<p class="eyebrow">CodeScan repository assessment</p>',
-        f"<h1>{_e(root_label)}</h1>",
-        f"<p>Code review priorities · {len(items):,} files · {loc_total:,} nonblank lines · {timestamp}</p>",
-        "</header>",
+        render_report_header(root_label, report_date, "CodeScan assessment", run_contact, "report"),
         '<main id="main">',
-        '<nav class="toolbar" aria-label="Report navigation">',
-        '<a href="#what-it-is">Composition</a><a href="#developer-activity">Developers</a><a href="#summary">Analysis</a>'
-        + ('<a href="#external-tools">Extra checks</a>' if external_tool_runs else "")
-        + '<a href="#what-is-missing">What is missing</a><a href="#evidence-explorer">Browse all evidence</a><a href="#technical-evidence">Technical evidence</a><a href="#analyzers">Check status</a><a href="#scope">Scan scope</a><a href="#scoring">Rating guide</a><a href="files.csv">File inventory</a><a href="results.json" download>Download JSON</a>',
-        "</nav>",
+        render_report_navigation(
+            priorities,
+            has_action_plan=bool(json.loads(results_json).get("remediation_plan")),
+            has_external_tools=bool(external_tool_runs),
+        ).replace(
+            'href="evidence.html"',
+            'href="evidence.html"' if separate_evidence_page else 'href="#evidence-explorer"',
+        ),
         render_system_overview(
             project_structure, repository_activity, composition_graph=composition_graph, escape=_e
         ),
@@ -677,14 +706,14 @@ def render_html_report(
             escape=_e,
             collection_reports=project_structure.get("subproject_reports", ()),
         ),
-        render_evidence_explorer(results_json),
+        "" if separate_evidence_page else render_evidence_explorer(results_json),
         '<details class="technical-evidence" id="technical-evidence"><summary>Technical evidence and raw measurements</summary>',
         '<section class="section" id="technical-summary" aria-labelledby="technical-summary-heading">',
         '<h2 id="technical-summary-heading">Scan facts and diligence context</h2>',
         '<p class="section-intro">Supporting observations for technical reviewers. The action priorities and improvement targets are above.</p>',
         '<div class="kpis">',
         f'<div class="kpi"><strong>{len(items):,}</strong><span>Files inventoried</span></div>',
-        f'<div class="kpi"><strong>{loc_total:,}</strong><span>Nonblank lines — all files</span></div>',
+        f'<div class="kpi"><strong>{_e(format_kloc(loc_total))}</strong><span>Nonblank lines — all files</span></div>',
         f'<div class="kpi"><strong>{len(language_counts)}</strong><span>Languages / file formats</span></div>',
         f'<div class="kpi"><strong>{_e(vulnerability_kpi_value)}</strong><span>{_e(vulnerability_kpi_label)}</span></div>',
         f'<div class="kpi"><strong>{len(dependencies):,}</strong><span>Dependency records</span></div>',
@@ -693,7 +722,7 @@ def render_html_report(
         '<p class="muted">Keep each metric separate: counts describe scan scope; advisory severity comes from its publisher. Metric priorities use their own documented criteria.</p>',
         "<h3>Diligence context for technical reviewers</h3>",
         '<div class="table-wrap" role="group" aria-label="Investor diligence risk summary" tabindex="0"><table class="investor-table"><thead><tr><th scope="col">Area</th><th scope="col">Evidence and investor relevance</th><th scope="col">What to confirm</th></tr></thead><tbody>',
-        f'<tr><th scope="row"><a href="#group-security-privacy">Security</a></th><td data-label="Evidence and investor relevance">{_e(vulnerability_summary)} {sum(f.category == "security" for f in findings):,} source-pattern review candidate(s); source check {_e(source_security_state)}. {secret_file_candidates} Affected deployed components may require exposure analysis and remediation. Source and filename patterns are review leads, not confirmed vulnerabilities or secret disclosures.</td><td data-label="What to confirm">Check analyzer coverage, investigate any filename candidates, then verify deployed versions, reachability, exposure, compensating controls, and remediation ownership.</td></tr>',
+        f'<tr><th scope="row"><a href="#group-security-privacy">Security</a></th><td data-label="Evidence and investor relevance">{_e(vulnerability_summary)} {sum(f.category == "security" for f in findings):,} code-pattern review candidate(s); code check {_e(source_security_state)}. {secret_file_candidates} If affected components are deployed, investigate their exposure and plan fixes. Code and filename patterns are leads for review, not confirmed vulnerabilities or disclosed secrets.</td><td data-label="What to confirm">Check what was analyzed and investigate flagged filenames. Confirm which versions are deployed, whether affected code can run, what is exposed, what protections exist, and who will fix it.</td></tr>',
         f'<tr><th scope="row"><a href="#group-dependency-sustainability">Dependencies &amp; IP</a></th><td data-label="Evidence and investor relevance">{len(dependencies):,} dependency record(s); {_e(package_license_summary)} Dependency and license obligations may affect distribution rights, supportability, and upgrade work.</td><td data-label="What to confirm">Confirm shipped components, license obligations, and exceptions with engineering and counsel; inventory alone does not establish infringement or exposure.</td></tr>',
         f'<tr><th scope="row"><a href="#group-maintainability-changeability">Maintainability &amp; change</a></th><td data-label="Evidence and investor relevance">{sum(f.category == "code_quality" for f in findings):,} complexity/quality review candidate(s); complexity check {_e(complexity_state)}. Concentrated complexity in important workflows can make roadmap changes slower or riskier.</td><td data-label="What to confirm">Check whether complexity coverage supports a conclusion, then assess overlap with roadmap-critical workflows and likely remediation/regression effort with engineering.</td></tr>',
         f'<tr><th scope="row"><a href="#group-data-integrity-architecture">Architecture, data &amp; scale</a></th><td data-label="Evidence and investor relevance">{architecture_candidates:,} data-layer, observability, or standards evidence record(s). Architecture constraints or weak operational visibility may create growth and incident-response questions.</td><td data-label="What to confirm">Confirm runtime topology, tenancy, workload, resilience, and production configuration. Repository clues do not prove deployed behavior or growth capacity.</td></tr>',
@@ -725,7 +754,7 @@ def render_html_report(
         "</section>",
         '<section class="section" id="metric-groups" aria-labelledby="groups-heading">',
         '<h2 id="groups-heading">Technical detail index</h2>',
-        '<p class="section-intro">Browse the wider evidence taxonomy. Only metrics with defined priority criteria receive a rating in the overview.</p>',
+        '<p class="section-intro">Browse all review areas. Only metrics with defined priority criteria receive a rating in the overview.</p>',
         f"<details><summary>Browse all {len(_GROUPS)} assessment dimensions</summary>",
         '<div class="grid">',
     ]
@@ -803,21 +832,21 @@ def render_html_report(
         [
             '<section class="section" id="project-description" aria-labelledby="description-heading">',
             '<h2 id="description-heading">Project description</h2>',
-            '<p class="section-intro">Descriptive observations from the scan. File counts, LOC, dependencies, and artifacts are not interpreted as product outcomes.</p>',
+            '<p class="section-intro">Facts recorded by the scan. File counts, nonblank lines, dependencies and detected files do not establish how well the product works.</p>',
             '<div class="grid">',
             '<div class="panel"><h3>Languages / file formats</h3>',
-            '<div class="table-wrap" role="group" aria-label="Language and file format inventory" tabindex="0"><table><thead><tr><th scope="col">Language / file format</th><th scope="col">Files</th><th scope="col">LOC</th></tr></thead><tbody>',
+            '<div class="table-wrap" role="group" aria-label="Language and file format inventory" tabindex="0"><table><thead><tr><th scope="col">Language / file format</th><th scope="col">Files</th><th scope="col">Nonblank lines</th></tr></thead><tbody>',
         ]
     )
     for language in sorted(language_counts, key=str.casefold):
         out.append(
-            f"<tr><td>{_e(language)}</td><td>{language_counts[language]:,}</td><td>{language_locs[language]:,}</td></tr>"
+            f"<tr><td>{_e(language)}</td><td>{language_counts[language]:,}</td><td>{_e(format_kloc(language_locs[language]))}</td></tr>"
         )
     out.extend(["</tbody></table></div></div>"])
     if language_analysis:
         out.extend(
             [
-                '<div class="panel"><h3>Language pack metrics</h3><p>Raw counts include generated/vendor files. Project-code priorities exclude recognized generated/vendor artifacts.</p>',
+                '<div class="panel"><h3>Language pack metrics</h3><p>Raw counts include files classified as generated or third-party. Project-code priorities exclude those files.</p>',
                 f'<p class="muted">{_e(LIMITATIONS)}</p>',
                 '<div class="table-wrap" role="group" aria-label="Language pack metrics table" tabindex="0"><table><thead><tr>',
                 '<th scope="col">Language</th><th scope="col">Status</th><th scope="col">Parsed/total files</th>',
@@ -845,7 +874,7 @@ def render_html_report(
         out.extend(
             [
                 "</tbody></table></div>",
-                '<p class="muted">Counts use in-scope source files; unavailable values are unknown. Per-file values and parser provenance are in <a href="#evidence-explorer" data-explorer-section="source">the full evidence browser</a>.</p></div>',
+                '<p class="muted">Counts use source files included in this scan; unavailable values are unknown. Individual file measurements and parser details are in <a href="#evidence-explorer" data-explorer-section="source">the full evidence browser</a>.</p></div>',
             ]
         )
         out.extend(
@@ -895,7 +924,7 @@ def render_html_report(
                 f'<a href="#group-dependency-sustainability">{_e(package_license_summary)}</a>'
                 "</p>"
             ),
-            f"<p>{binary_count:,} binary file(s) have zero LOC in inventory.</p>",
+            f"<p>{binary_count:,} binary file(s) have no lines counted in the file inventory.</p>",
             "</div>",
             "</div>",
         ]
@@ -925,16 +954,20 @@ def render_html_report(
     if coverage_finding:
         coverage_anchor = "finding-" + _anchor_id(coverage_finding.id)
         out.append(
-            f'<p><a href="#{_attr(coverage_anchor)}">{len(coverage_finding.evidence):,} coverage artifact record(s)</a></p>'
+            f'<p><a href="#{_attr(coverage_anchor)}">{len(coverage_finding.evidence):,} test-coverage file record(s)</a></p>'
         )
         out.append("<ul>")
         for coverage_evidence in coverage_finding.evidence[:MAX_HTML_EVIDENCE_PER_FINDING]:
             path = (
                 f'<code class="path">{_e(coverage_evidence.path)}</code>'
                 if coverage_evidence.path
-                else "Coverage artifact"
+                else "Test-coverage file"
             )
-            detail = f" — {_e(coverage_evidence.detail)}" if coverage_evidence.detail else ""
+            detail = (
+                f" — {_e(format_line_prose(coverage_evidence.detail))}"
+                if coverage_evidence.detail
+                else ""
+            )
             out.append(f"<li>{path}{detail}</li>")
         if len(coverage_finding.evidence) > MAX_HTML_EVIDENCE_PER_FINDING:
             out.append(
@@ -942,11 +975,11 @@ def render_html_report(
             )
         out.append("</ul>")
         out.append(
-            '<p class="muted">Line totals and percentages are per supplied artifact. Artifacts are not reconciled or combined into a repository-wide coverage percentage.</p>'
+            '<p class="muted">Line totals and percentages come from each supplied coverage report. The scan does not combine them or verify that they cover the same files, so no overall test-coverage percentage is calculated.</p>'
         )
     else:
         out.append(
-            "<p>No supported line coverage artifact was detected. This does not mean tests lack coverage.</p>"
+            "<p>No supported test-coverage file was found. This does not mean tests lack coverage.</p>"
         )
     out.append(
         '<p class="muted">Test and documentation counts use conventional path/name clues; they do not measure completeness, execution, or effectiveness.</p></div>'
@@ -986,7 +1019,9 @@ def render_html_report(
             ]
         )
         for layer, values in layer_summary.items():
-            out.append(f"<li>{_e(layer)}: {values['files']:,} files, {values['loc']:,} LOC</li>")
+            out.append(
+                f"<li>{_e(layer)}: {values['files']:,} files, {_e(format_kloc(values['loc']))} nonblank lines</li>"
+            )
         out.extend(
             [
                 (
@@ -1091,7 +1126,7 @@ def render_html_report(
             out.append("</ul></details>")
         elif not group.analyzers:
             out.append(
-                '<p class="muted">No direct analyzer currently measures this assessment dimension in the local repository scan. It is shown for taxonomy completeness and remains not assessed.</p>'
+                '<p class="muted">This scan has no direct check for this review area. It remains visible to show what has not been assessed.</p>'
             )
         else:
             out.append(
@@ -1171,7 +1206,7 @@ def render_html_report(
                     f'<details class="finding" id="{_attr(finding_anchor)}">',
                     f'<summary><span class="finding-id">{_e(finding.id)} · {_e(finding.category)}</span> — {_e(finding.title)}</summary>',
                     '<div class="finding-content">',
-                    f"<p>{_e(finding.summary)}</p>",
+                    f"<p>{_e(format_line_prose(finding.summary))}</p>",
                 ]
             )
             if finding.severity or finding.confidence:
@@ -1190,7 +1225,7 @@ def render_html_report(
                     path = (
                         f'<code class="path">{_e(item.path)}</code>' if item.path else _e(item.kind)
                     )
-                    detail = f" — {_e(item.detail)}" if item.detail else ""
+                    detail = f" — {_e(format_line_prose(item.detail))}" if item.detail else ""
                     out.append(f"<li>{path}{detail}</li>")
                 if len(finding.evidence) > len(evidence):
                     out.append(
@@ -1223,7 +1258,7 @@ def render_html_report(
                     f'<details class="finding" id="{_attr(finding_anchor)}">',
                     f'<summary><span class="finding-id">{_e(finding.id)} · {_e(finding.category)}</span> — {_e(finding.title)}</summary>',
                     '<div class="finding-content">',
-                    f"<p>{_e(finding.summary)}</p>",
+                    f"<p>{_e(format_line_prose(finding.summary))}</p>",
                 ]
             )
             if finding.evidence:
@@ -1234,7 +1269,7 @@ def render_html_report(
                     path = (
                         f'<code class="path">{_e(item.path)}</code>' if item.path else _e(item.kind)
                     )
-                    detail = f" — {_e(item.detail)}" if item.detail else ""
+                    detail = f" — {_e(format_line_prose(item.detail))}" if item.detail else ""
                     out.append(f"<li>{path}{detail}</li>")
                 if len(finding.evidence) > MAX_HTML_EVIDENCE_PER_FINDING:
                     out.append(
@@ -1251,8 +1286,8 @@ def render_html_report(
     out.extend(
         [
             '<section class="section" id="analyzers" aria-labelledby="analyzer-heading">',
-            '<h2 id="analyzer-heading">Analyzer status</h2>',
-            '<div class="table-wrap" role="group" aria-label="Analyzer status table" tabindex="0"><table><thead><tr><th scope="col">Analyzer</th><th scope="col">Status</th><th scope="col">Details</th></tr></thead><tbody>',
+            '<h2 id="analyzer-heading">Check status</h2>',
+            '<div class="table-wrap" role="group" aria-label="Check status table" tabindex="0"><table><thead><tr><th scope="col">Check</th><th scope="col">Status</th><th scope="col">Details</th></tr></thead><tbody>',
         ]
     )
     for analyzer in analyzers:
@@ -1274,14 +1309,14 @@ def render_html_report(
             '<section class="section" id="scope" aria-labelledby="scope-heading">',
             '<h2 id="scope-heading">Scan scope</h2>',
             '<div class="table-wrap" role="group" aria-label="Scan scope table" tabindex="0"><table><tbody>',
-            f'<tr><th scope="row">Analysis profile</th><td>{_e(scan_scope.analysis_profile)}</td></tr>',
+            f'<tr><th scope="row">Scan profile</th><td>{_e(scan_scope.analysis_profile)}</td></tr>',
             f'<tr><th scope="row">Hidden files included</th><td>{"Yes" if scan_scope.include_hidden else "No"}</td></tr>',
-            f'<tr><th scope="row">Symlinks followed</th><td>{"Yes" if scan_scope.follow_symlinks else "No"}</td></tr>',
-            f'<tr><th scope="row">Git history window</th><td>since={_e(scan_scope.history_since or "unbounded")}, until={_e(scan_scope.history_until or "unbounded")}</td></tr>',
-            f'<tr><th scope="row">User exclusions</th><td>{_scope_list(scan_scope.exclude_patterns)}</td></tr>',
-            f'<tr><th scope="row">Default ignored directories</th><td>{_scope_list(scan_scope.default_ignored_directories)}</td></tr>',
-            f'<tr><th scope="row">Output paths excluded from scan</th><td>{_scope_list(scan_scope.excluded_output_paths)}</td></tr>',
-            f'<tr><th scope="row">In-root developer mapping path excluded from inventory</th><td>{"Yes (path omitted)" if scan_scope.identity_mapping_file_excluded else "Not applicable (no in-root mapping path)"}</td></tr>',
+            f'<tr><th scope="row">Symbolic links followed</th><td>{"Yes" if scan_scope.follow_symlinks else "No"}</td></tr>',
+            f'<tr><th scope="row">Git history dates</th><td>Start: {_e(scan_scope.history_since or "no date limit")}; end: {_e(scan_scope.history_until or "no date limit")}</td></tr>',
+            f'<tr><th scope="row">Files/folders excluded by user</th><td>{_scope_list(scan_scope.exclude_patterns)}</td></tr>',
+            f'<tr><th scope="row">Folders skipped by default</th><td>{_scope_list(scan_scope.default_ignored_directories)}</td></tr>',
+            f'<tr><th scope="row">Report files/folders excluded from scan</th><td>{_scope_list(scan_scope.excluded_output_paths)}</td></tr>',
+            f'<tr><th scope="row">Supplied developer identity file inside this folder excluded from inventory</th><td>{"Yes (path omitted)" if scan_scope.identity_mapping_file_excluded else "Not applicable (no identity file supplied inside this folder)"}</td></tr>',
             "</tbody></table></div>",
             "</section>",
             "</details>",
@@ -1299,4 +1334,8 @@ def render_html_report(
             "",
         ]
     )
-    return "\n".join(out)
+    markup = "\n".join(out)
+    if separate_evidence_page:
+        markup = markup.replace("</body>", render_nearby_details_script() + "\n</body>")
+        markup = link_separate_evidence(markup)
+    return markup

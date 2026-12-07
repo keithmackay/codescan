@@ -29,6 +29,8 @@ from codescan.priorities import (
     PriorityAssessment,
     build_priority_assessments,
 )
+from codescan.remediation import build_remediation_plan
+from codescan.run_contact import RunContact, run_contact_to_dict
 from codescan.subprojects import build_project_composition
 
 
@@ -54,6 +56,8 @@ def render_results(
     composition_graph: dict[str, Any] | None = None,
     developer_activity: dict[str, Any] | None = None,
     external_tool_runs: Sequence[dict[str, Any]] = (),
+    scan_timing: dict[str, Any] | None = None,
+    run_contact: RunContact | None = None,
 ) -> str:
     if priority_assessments is None:
         priority_assessments = build_priority_assessments(
@@ -137,4 +141,11 @@ def render_results(
             for item in items
         ],
     }
+    if run_contact is not None:
+        payload["run_contact"] = run_contact_to_dict(run_contact)
+    if scan_timing is not None:
+        payload["scan_timing"] = scan_timing
+    if remediation := build_remediation_plan(payload):
+        payload["remediation_plan_contract_version"] = "1.0"
+        payload["remediation_plan"] = remediation
     return json.dumps(payload, indent=2, sort_keys=True, ensure_ascii=False) + "\n"

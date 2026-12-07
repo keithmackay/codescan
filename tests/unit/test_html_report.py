@@ -23,6 +23,72 @@ def _static_html(report):
     return re.sub(r"<script\b[^>]*>.*?</script>", "", report, flags=re.DOTALL | re.IGNORECASE)
 
 
+def test_assessment_header_keeps_project_source_date_and_sibling_pages():
+    report = render_html_report(
+        "sample-project",
+        [FileInventory("src/app.py", "Python", 120, 4, 124, 900)],
+        started_at=datetime(2026, 1, 1, 23, 50, tzinfo=UTC),
+        finished_at=datetime(2026, 1, 2, 15, 45, tzinfo=UTC),
+        results_json=json.dumps({"remediation_plan": {"schema_version": "1.0"}}),
+    )
+    header = re.search(r"<header\b[^>]*>(.*?)</header>", report, flags=re.DOTALL).group(1)
+    text = re.sub(r"<[^>]+>", " ", header)
+    assert text.split() == [
+        "CodeScan",
+        "assessment",
+        "sample-project",
+        "2026-01-02",
+        "Assessment",
+        "Complete",
+        "evidence",
+    ]
+    assert "<h1>sample-project</h1>" in header
+    for previous in [
+        "Repository assessment",
+        "Code review priorities",
+        "Files",
+        "120",
+        "UTC",
+        "15:45",
+    ]:
+        assert previous.casefold() not in header.casefold()
+    assert 'href="remediation.html"' in report
+    assert "Action plan" in report
+
+
+def test_header_does_not_turn_a_missing_date_into_an_unexplained_not():
+    report = render_html_report("sample-project", [])
+    header = re.search(r"<header\b[^>]*>(.*?)</header>", report, flags=re.DOTALL).group(1)
+    assert "Date not recorded" in header
+    assert "<p>Not</p>" not in header
+
+
+def test_report_uses_clear_labels_without_changing_coverage_limits():
+    report = _static_html(
+        render_html_report(
+            "sample-project",
+            [],
+            analyzers=[
+                AnalyzerStatus("developer_activity", "skipped"),
+                AnalyzerStatus("frontend_accessibility", "completed"),
+            ],
+        )
+    )
+    assert "code-pattern review candidate(s)" in report
+    assert "Optional developer activity with generic names" in report
+    assert "Usability research files" in report
+    assert "Nonblank lines</th>" in report
+    assert "Check status</h2>" in report
+    assert (
+        "No supported test-coverage file was found. This does not mean tests lack coverage."
+        in report
+    )
+    assert (
+        "The scan does not run tests or verify that coverage reports match all source files"
+        in report
+    )
+
+
 def test_html_report_renders_taxonomy_evidence_and_offline_links():
     finding = Finding(
         id="SECURITY-TEST-001",

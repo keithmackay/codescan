@@ -7,10 +7,115 @@ uses DOM text nodes and canonical advisory routes, never project-controlled HTML
 from __future__ import annotations
 
 import json
+import re
+from html import escape
+from html.parser import HTMLParser
+from urllib.parse import quote, urlencode
+
+from codescan.renderers.line_units import KLOC_JS, LINE_UNITS_NOTE
+from codescan.renderers.nearby_details import NEARBY_CONTROLLER, NEARBY_STYLE
+from codescan.renderers.report_header import (
+    REPORT_HEADER_STYLE,
+    render_report_header,
+    source_scan_date_label,
+)
 
 MAX_IMPORTED_JSON_BYTES = 100 * 1024 * 1024
+_FILTER_KEYS = (
+    "section",
+    "project",
+    "search",
+    "severity",
+    "status",
+    "language",
+    "category",
+    "origin",
+    "family",
+    "metric",
+    "license",
+    "level",
+    "size",
+)
 
-EXPLORER_STYLE = """
+
+def evidence_url(section: str = "vulnerabilities", **filters: object) -> str:
+    """Build a relative, inert evidence-page route from explicit filter fields."""
+    state = {"section": section}
+    for key, value in filters.items():
+        if key in _FILTER_KEYS and isinstance(value, str) and len(value) <= 2_000:
+            state[key] = value
+    if filters.get("infrastructure") in ("true", "false"):
+        state["family"] = "infrastructure" if filters["infrastructure"] == "true" else "source"
+    return "evidence.html#" + urlencode(state, quote_via=quote)
+
+
+class _EvidenceLinkAdapter(HTMLParser):
+    """Change trusted generated anchors without touching text or script data."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=False)
+        self.parts: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        raw = self.get_starttag_text()
+        assert raw is not None  # HTMLParser supplies the original opening tag here.
+        values = dict(attrs)
+        if tag == "a" and (
+            values.get("href") == "#evidence-explorer" or "data-explorer-section" in values
+        ):
+            filters = {
+                key.removeprefix("data-explorer-"): value
+                for key, value in attrs
+                if key.startswith("data-explorer-") and value is not None
+            }
+            section = filters.pop("section", "vulnerabilities")
+            href = escape(evidence_url(section, **filters), quote=True)
+            if "href" in values:
+                raw = re.sub(
+                    r"\bhref\s*=\s*(['\"]).*?\1",
+                    'href="' + href + '"',
+                    raw,
+                    count=1,
+                    flags=re.IGNORECASE,
+                )
+            else:
+                raw = raw[:-1] + ' href="' + href + '">'
+        self.parts.append(raw)
+
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        raw = self.get_starttag_text()
+        assert raw is not None
+        self.parts.append(raw)
+
+    def handle_endtag(self, tag: str) -> None:
+        self.parts.append("</" + tag + ">")
+
+    def handle_data(self, data: str) -> None:
+        self.parts.append(data)
+
+    def handle_entityref(self, name: str) -> None:
+        self.parts.append("&" + name + ";")
+
+    def handle_charref(self, name: str) -> None:
+        self.parts.append("&#" + name + ";")
+
+    def handle_comment(self, data: str) -> None:
+        self.parts.append("<!--" + data + "-->")
+
+    def handle_decl(self, decl: str) -> None:
+        self.parts.append("<!" + decl + ">")
+
+
+def link_separate_evidence(markup: str) -> str:
+    """Keep legacy renderer fragments usable with a separate evidence page."""
+    adapter = _EvidenceLinkAdapter()
+    adapter.feed(markup)
+    adapter.close()
+    return "".join(adapter.parts)
+
+
+EXPLORER_STYLE = (
+    """
 .evidence-explorer{margin:1rem 0;padding:.85rem 1rem;border:1px solid var(--line,#cbd5e1);border-radius:10px;background:#fff;overflow-wrap:anywhere}
 .evidence-explorer>summary{font-size:1.05rem}.evx-content h2{font-size:1.45rem;margin:1rem 0 .4rem}
 .evx-intro,.evx-context{margin:.5rem 0;color:#34485b}.evx-context{padding:.7rem;border-left:4px solid #075985;background:#eff6ff}
@@ -40,18 +145,21 @@ EXPLORER_STYLE = """
 .evx-related{background:#eff6ff;padding:.6rem;border-radius:5px}.evx-small{font-size:.82rem;color:#526579}.evx-busy{font-size:.9rem}
 @media(max-width:700px){.evx-table,.evx-table tbody,.evx-table tr,.evx-table td{display:block;width:100%}.evx-table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap}.evx-table tr{padding:.45rem;border-bottom:1px solid #94a3b8}.evx-table td{display:grid;grid-template-columns:30% minmax(0,1fr);gap:.45rem;padding:.3rem 0;border:0}.evx-table td:first-child{display:block}.evx-mobile-label{display:block;font-weight:700;color:#34485b;font-size:.78rem}.evx-record{padding:.6rem}.evx-load{align-items:start;flex-direction:column}}
 """
+    + NEARBY_STYLE
+)
 
 _MARKUP = """
 <details class="evidence-explorer" id="evidence-explorer">
 <summary>Browse complete evidence and load a saved report</summary>
 <div class="evx-content">
-<h2 id="evx-heading">Complete evidence browser</h2>
+<h2 id="evx-heading" tabindex="-1">Complete evidence browser</h2>
 <p class="evx-intro">Search every record, open readable details, and follow the evidence behind a metric. The full scan data is included in this report and works offline.</p>
 <p id="evx-context" class="evx-context"></p>
 <details class="evx-import"><summary>Load a different saved scan</summary>
 <div class="evx-load">
 <label for="evx-file">Load a saved CodeScan results.json<input id="evx-file" type="file" accept=".json,application/json" aria-describedby="evx-file-help"></label>
 <button type="button" id="evx-reset">Restore this report’s evidence</button>
+<button type="button" id="evx-download">Download shown scan JSON</button>
 </div>
 <p id="evx-file-help" class="evx-small">Files stay in your browser; nothing is uploaded. Maximum file size: 100 MiB. Loading another scan changes only this browser, not the overview above.</p>
 </details>
@@ -99,6 +207,33 @@ _INVENTORY_HELPERS = r"""
   const inventoryOrder = records => records.slice().sort((a,b) => inventoryLoc(b) - inventoryLoc(a) || (String(a.path) < String(b.path) ? -1 : String(a.path) > String(b.path) ? 1 : 0));
 """
 
+_FILTER_STATE = r"""
+  const readEvidenceFilters = hash => {
+    const state=Object.create(null), allowed=new Set(['section','project','search','severity','status','language','category','origin','family','metric','license','level','size']);
+    if (typeof hash !== 'string' || hash.length > 8192) return state;
+    const params=new URLSearchParams(hash.replace(/^#/,'')), seen=new Set();
+    for (const [key,value] of params) { if (!allowed.has(key)) continue; if (seen.has(key) || value.length > 2000) return Object.create(null); seen.add(key); state[key]=value; }
+    return state;
+  };
+  const applyEvidenceFilters = state => {
+    clearFilters();
+    const requested=state.section || 'vulnerabilities', key=sectionAliases[requested] || requested;
+    controls.section.value=sections.some(item => item[0] === key) ? key : 'vulnerabilities';
+    const select=(name,value) => { if (typeof value === 'string' && [...controls[name].options].some(option => option.value === value)) controls[name].value=value; };
+    if (['security','functions'].includes(controls.section.value)) controls.origin.value='project';
+    if (controls.section.value === 'security') controls.family.value='source';
+    if (state.metric && [...controls.metric.options].some(option => option.value === state.metric)) { controls.section.value='functions'; controls.metric.value=state.metric; controls.origin.value='project'; }
+    for (const name of ['origin','family','status','level','size']) select(name,state[name]);
+    if (state.severity) select('severity',severity(state.severity));
+    select('license',state.license === 'missing' ? 'unknown' : state.license);
+    if (typeof state.search === 'string') controls.search.value=state.search;
+    changeSection();
+    for (const name of ['category','project']) select(name,state[name]);
+    if (typeof state.language === 'string') { const pack=arr(data.language_analysis && data.language_analysis.packs).find(item => item.id === state.language); const option=[...controls.language.options].find(item => item.value === state.language || (pack && item.value === pack.name) || item.value.toLowerCase() === state.language.toLowerCase()); if (option) controls.language.value=option.value; }
+    render();
+  };
+"""
+
 _CONTROLLER = r"""
 (() => {
   'use strict';
@@ -106,6 +241,8 @@ _CONTROLLER = r"""
   const container = byId('evidence-explorer');
   const payload = byId('codescan-evidence-data');
   if (!container || !payload) return;
+  const standalone=container.dataset.standalone === 'true';
+  /*LINE_UNITS*/
   const controls = Object.fromEntries(['section','project','search','severity','status','language','category','origin','family','metric','license','level','size'].map(name => [name, byId('evx-' + name)]));
   const labelNodes = Object.fromEntries(['project','severity','status','language','category','origin','family','metric','license','level'].map(name => [name, byId('evx-' + name + '-label')]));
   const severityRank = {critical:0, high:1, medium:2, low:3, unknown:4};
@@ -124,6 +261,7 @@ _CONTROLLER = r"""
   const scalar = value => { if (value === null || value === undefined) return 'Not supplied'; if (typeof value === 'boolean') return value ? 'Yes' : 'No'; if (typeof value === 'object') { try { return JSON.stringify(value); } catch (_) { return '[Nested data — open details]'; } } return String(value); };
   const text = (tag, value, className) => { const node = document.createElement(tag); node.textContent = scalar(value); if (className) node.className = className; return node; };
   const button = (label, action) => { const node = text('button', label); node.type = 'button'; node.addEventListener('click', action); return node; };
+  /*NEARBY_HELPERS*/
   const severity = value => { const normalized = scalar(value || '').trim().toLowerCase(); return normalized === 'moderate' ? 'medium' : Object.hasOwn(severityRank, normalized) ? normalized : 'unknown'; };
   const origin = record => ['project','generated','vendor'].includes(record.source_origin) ? record.source_origin : 'unknown';
   const licenseKnown = record => arr(record.licenses).some(value => typeof value === 'string' && !unavailableLicenses.has(value.trim().toLowerCase()));
@@ -208,15 +346,15 @@ _CONTROLLER = r"""
     const name = scalar(data.root_label);
     const stamp = data.finished_at ? ' · completed ' + friendlyTime(data.finished_at) : '';
     node.classList.toggle('is-imported', imported);
-    node.textContent = imported ? 'Loaded saved scan: ' + name + stamp + '. The overview and metric ratings above still belong to the embedded report (' + scalar(original.root_label) + (original.finished_at ? ' · ' + friendlyTime(original.finished_at) : '') + '). Opening an overview evidence link restores that report’s evidence.' : 'Showing this report’s complete evidence: ' + name + stamp + '.';
+    node.textContent = imported ? 'Loaded saved scan: ' + name + stamp + '. The ' + (standalone ? 'linked assessment' : 'overview and metric ratings above') + ' still belongs to the embedded report (' + scalar(original.root_label) + (original.finished_at ? ' · ' + friendlyTime(original.finished_at) : '') + '). Opening an assessment evidence link restores that report’s evidence.' : 'Showing this report’s complete evidence: ' + name + stamp + '.';
     byId('evx-reset').disabled = !imported;
   };
-  const clearFilters = () => { for (const key of ['project','search','severity','status','language','category','origin','family','metric','license','level']) controls[key].value = ''; page = 0; };
-  const closeRecord = () => { byId('evx-record').replaceChildren(); byId('evx-record').hidden = true; };
-  const renderStructured = (value, title) => {
+  const clearFilters = () => { clearTimeout(timer); for (const key of ['project','search','severity','status','language','category','origin','family','metric','license','level']) controls[key].value = ''; page = 0; };
+  const closeRecord = () => { const host=byId('evx-record'); nearby.restore(host); host.replaceChildren(); host.hidden = true; };
+  const renderStructured = (value, title, compactLines=true) => {
     if (value === null || typeof value !== 'object') {
       if (typeof value === 'string' && value.length > 700) { const details = document.createElement('details'); details.append(text('summary', 'Read complete text (' + value.length.toLocaleString() + ' characters)')); details.addEventListener('toggle', () => { if (details.open && details.children.length === 1) details.append(text('pre', value, 'evx-long-text')); }); return details; }
-      return text('span', scalar(value));
+      return text('span', compactLines && (value === null || typeof value === 'number') && ['loc','source_loc','physical_lines','function_length_max','lines','additions','deletions','code','comments','blank'].includes(title) ? formatKloc(value) : scalar(value));
     }
     if (Array.isArray(value)) {
       if (!value.length) return text('span','No records supplied','evx-value-muted');
@@ -224,7 +362,7 @@ _CONTROLLER = r"""
       let shown = 0;
       const more = button('Show next 25 items', () => append());
       const progress = text('p','', 'evx-small');
-      const append = () => { const end = Math.min(shown + 25, value.length); for (; shown < end; shown++) { const item = document.createElement('li'); const entry = value[shown]; if (entry && typeof entry === 'object') { const detail = document.createElement('details'); const description = obj(entry) ? entry.title || entry.path || entry.metric_id || entry.rule_id || entry.id || 'Item ' + (shown+1) : 'Item ' + (shown+1); detail.append(text('summary', description)); detail.addEventListener('toggle', () => { if (detail.open && detail.children.length === 1) detail.append(renderStructured(entry, description)); }); item.append(detail); } else item.append(renderStructured(entry, title)); list.append(item); } progress.textContent = 'Showing ' + shown.toLocaleString() + ' of ' + value.length.toLocaleString() + ' items.'; more.hidden = shown >= value.length; };
+      const append = () => { const end = Math.min(shown + 25, value.length); for (; shown < end; shown++) { const item = document.createElement('li'); const entry = value[shown]; if (entry && typeof entry === 'object') { const detail = document.createElement('details'); const description = obj(entry) ? entry.title || entry.path || entry.metric_id || entry.rule_id || entry.id || 'Item ' + (shown+1) : 'Item ' + (shown+1); detail.append(text('summary', description)); detail.addEventListener('toggle', () => { if (detail.open && detail.children.length === 1) detail.append(renderStructured(entry, description, compactLines)); }); item.append(detail); } else item.append(renderStructured(entry, title, compactLines)); list.append(item); } progress.textContent = 'Showing ' + shown.toLocaleString() + ' of ' + value.length.toLocaleString() + ' items.'; more.hidden = shown >= value.length; };
       wrapper.append(progress,more); append(); return wrapper;
     }
     const list = document.createElement('dl'); list.className = 'evx-structured';
@@ -232,17 +370,18 @@ _CONTROLLER = r"""
       const term = text('dt',humanize(key)), definition = document.createElement('dd');
       if (child && typeof child === 'object') {
         const detail = document.createElement('details'); const size = Array.isArray(child) ? child.length + ' items' : Object.keys(child).length + ' fields'; detail.append(text('summary','Open ' + humanize(key).toLowerCase() + ' (' + size + ')'));
-        detail.addEventListener('toggle', () => { if (detail.open && detail.children.length === 1) detail.append(renderStructured(child, key)); }); definition.append(detail);
+        detail.addEventListener('toggle', () => { if (detail.open && detail.children.length === 1) detail.append(renderStructured(child, key, compactLines && !['criteria','rubric','thresholds','rules'].includes(key))); }); definition.append(detail);
       } else if ((key === 'advisory_id' || key === 'id') && typeof child === 'string' && (cvePattern.test(child) || ghsaPattern.test(child))) definition.append(overviewLink(child));
-      else definition.append(renderStructured(child,key));
+      else definition.append(renderStructured(child,key === 'value' && value.unit === 'lines' ? 'loc' : key,compactLines));
       list.append(term,definition);
     }
     return list;
   };
   const recordTitle = (record,key) => key === 'vulnerabilities' ? scalar(record.package) + ' ' + scalar(record.version) + ' — ' + scalar(record.advisory_id) : record.title || record.path || record.name || record.package || record.field || record.metric_id || record.id || 'Evidence record';
   const openRecord = (record,key,sourceButton) => {
+    closeRecord();
     const host = byId('evx-record'); host.replaceChildren(); host.hidden = false;
-    const toolbar = document.createElement('div'); toolbar.className = 'evx-record-toolbar'; const heading = text('h3',recordTitle(record,key)); heading.id = 'evx-record-title'; toolbar.append(heading,button('Close details', () => { closeRecord(); if (sourceButton && sourceButton.isConnected) sourceButton.focus(); })); host.append(toolbar);
+    const toolbar = document.createElement('div'); toolbar.className = 'evx-record-toolbar'; const heading = text('h3',recordTitle(record,key)); heading.id = 'evx-record-title'; toolbar.append(heading,button('Close details', () => { closeRecord(); if (sourceButton && sourceButton.isConnected) sourceButton.focus({preventScroll:true}); })); host.append(toolbar);
     if (key === 'vulnerabilities') {
       host.append(text('h4','What to fix'));
       host.append(text('p',arr(record.fixed_versions).length ? 'Published fixed version(s): ' + record.fixed_versions.join(', ') + '. Choose a compatible supported release and verify the affected code path.' : 'No fixed version was supplied. Review the maintainer advisory; remove, replace or isolate the dependency when a suitable fix is unavailable.'));
@@ -257,22 +396,22 @@ _CONTROLLER = r"""
     if (key === 'inventory') host.append(text('p',inventoryCategory(record) === 'classification_unavailable' ? 'This saved record has no file-purpose classification. Rerun CodeScan to classify it; absence is not an unrecognized-file result.' : 'Recorded format and purpose describe inventory; the classification basis is included below. They do not establish parser coverage, source quality or verified authorship.','evx-related'));
     if (controls.project.value && ['findings','dependencies','vulnerabilities','licenses'].includes(key) && new Set(recordPaths(record).map(path => projectForPath(path))).size > 1) host.append(text('p','This shared record matches the selected project and also references other scopes. The full record below retains every supplied location.','evx-related'));
     host.append(renderStructured(record,recordTitle(record,key)));
-    host.focus({preventScroll:true}); host.scrollIntoView({block:'start',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'});
+    nearby.show(host,sourceButton,recordTitle(record,key),() => { host.replaceChildren(); host.hidden=true; });
   };
   const join = value => { const result = Array.isArray(value) ? value.map(scalar).join(', ') : scalar(value); return result || 'Not supplied'; };
   const columns = key => {
     switch (key) {
-      case 'projects': return [['Project / scope',r => r.name || r.path],['Path / boundary',r => scalar(r.path) + ' · ' + scalar(r.detection)],['Files',r => r.files],['Nonblank lines',r => r.loc],['Share of system lines',r => typeof r.percentage_of_system === 'number' ? r.percentage_of_system.toFixed(1) + '%' : 'Not supplied']];
-      case 'language_metrics': return [['Language',r => r.name || r.language],['Project files complete / selected',r => scalar(r.project_files_completed) + '/' + scalar(r.project_files_total)],['Functions',r => r.project_functions],['Max branching / lines / nesting',r => [r.branching_max,r.function_length_max,r.nesting_max].map(scalar).join(' / ')],['Source candidates',r => r.project_security_candidates]];
+      case 'projects': return [['Project / scope',r => r.name || r.path],['Path / boundary',r => scalar(r.path) + ' · ' + scalar(r.detection)],['Files',r => r.files],['Nonblank lines',r => formatKloc(r.loc)],['Share of system lines',r => typeof r.percentage_of_system === 'number' ? r.percentage_of_system.toFixed(1) + '%' : 'Not supplied']];
+      case 'language_metrics': return [['Language',r => r.name || r.language],['Project files complete / selected',r => scalar(r.project_files_completed) + '/' + scalar(r.project_files_total)],['Functions',r => r.project_functions],['Max branching / lines / nesting',r => [scalar(r.branching_max),formatKloc(r.function_length_max),scalar(r.nesting_max)].join(' / ')],['Source candidates',r => r.project_security_candidates]];
       case 'repositories': return [['Repository',r => r.path],['Result',r => r.status],['Observed commits',r => r.commits],['Author accounts',r => r.author_accounts],['Latest commit / coverage',r => scalar(r.last_commit_at) + (r.reason ? ' · ' + scalar(r.reason) : '')]];
       case 'vulnerabilities': return [['Package / version',r => scalar(r.package) + ' @ ' + scalar(r.version)],['Severity',r => ({severity:severity(r.severity)})],['CVE / advisory',r => ({advisory:r})],['Published fixed versions',r => join(r.fixed_versions)],['Source manifest',r => join(r.source_paths && r.source_paths.length ? r.source_paths : r.source_path)]];
       case 'priorities': return [['Metric',r => r.title],['Priority',r => r.level ? r.level + ' · ' + priorityNames[r.level] : 'Needs evidence / context'],['What was found',r => r.summary],['Recommended action',r => r.action]];
-      case 'functions': return [['Location',r => scalar(r.path) + ':' + scalar(r.line)],['Language / origin',r => scalar(r.language) + ' · ' + origin(r)],['Length (lines)',r => r.physical_lines],['Decision score',r => r.decision_score],['Nested levels',r => r.nested_levels]];
+      case 'functions': return [['Location',r => scalar(r.path) + ':' + scalar(r.line)],['Language / origin',r => scalar(r.language) + ' · ' + origin(r)],['Length (lines)',r => formatKloc(r.physical_lines)],['Decision score',r => r.decision_score],['Nested levels',r => r.nested_levels]];
       case 'security': return [['Location',r => scalar(r.path) + ':' + scalar(r.line)],['Review candidate',r => r.title || r.rule_id],['Language / origin',r => scalar(r.language) + ' · ' + origin(r)],['Why review',r => r.summary]];
       case 'licenses': return [['Package / version',r => scalar(r.package) + ' @ ' + scalar(r.version)],['Ecosystem',r => r.ecosystem],['License identifiers',r => licenseKnown(r) ? join(r.licenses) : 'Missing — confirm this version'],['Source manifest',r => join(r.source_paths && r.source_paths.length ? r.source_paths : r.source_path)]];
       case 'declarations': return [['Package / version',r => scalar(r.package) + ' @ ' + scalar(r.version)],['Declared license',r => r.license],['Source manifest',r => r.source_path]];
       case 'source': return [['File',r => r.path],['Language',r => r.language],['Result',r => r.status],['Origin',r => origin(r)],['Reason / coverage',r => r.reason || 'Open details for supported metrics and rules.']];
-      case 'inventory': return [['File',r => r.path],['Language / format',inventoryFormat],['File purpose / origin',inventoryCategoryLabel],['Nonblank lines',r => r.loc],['Bytes',r => r.bytes]];
+      case 'inventory': return [['File',r => r.path],['Language / format',inventoryFormat],['File purpose / origin',inventoryCategoryLabel],['Nonblank lines',r => formatKloc(r.loc)],['Bytes',r => r.bytes]];
       case 'dependencies': return [['Package / version',r => scalar(r.name) + ' @ ' + scalar(r.version)],['Ecosystem',r => r.ecosystem],['Version evidence',r => r.version_kind],['Source manifest',r => join(r.source_paths && r.source_paths.length ? r.source_paths : r.source_path)]];
       case 'analyzers': return [['Check',r => r.name],['Result',r => r.status],['Explanation',r => r.message]];
       case 'findings': return [['Finding',r => r.title],['Identifier',r => r.id],['Area',r => r.category],['What was found',r => r.summary],['Evidence records',r => controls.project.value ? arr(r.evidence).filter(item => obj(item) && recordMatchesProject(item,'evidence',controls.project.value)).length + '/' + arr(r.evidence).length + ' entries in scope' : arr(r.evidence).length]];
@@ -329,6 +468,7 @@ _CONTROLLER = r"""
     page = 0; closeRecord(); render();
   };
   const activate = (value,raw,isImport) => { importRequest++; if (!isImport) byId('evx-file').value=''; data = value; dataText = raw; imported = isImport; page = 0; cached = new Map(); searchCache = new Map(); provenanceCache=null; clearFilters(); closeRecord(); byId('evx-raw').open = false; byId('evx-raw-text').textContent = ''; refreshContext(); changeSection(); };
+  /*FILTER_STATE*/
   try { original = validate(JSON.parse(originalText)); data = original; dataText = originalText; }
   catch (_) { error('The embedded evidence could not be read. The static report remains available; load a valid CodeScan results.json to browse its records.'); return; }
   for (const [key,label] of sections) { const option = text('option',label); option.value = key; controls.section.append(option); }
@@ -341,6 +481,7 @@ _CONTROLLER = r"""
   byId('evx-clear').addEventListener('click',() => { clearFilters(); closeRecord(); render(); });
   byId('evx-reset').addEventListener('click',() => { activate(original,originalText,false); error(''); byId('evx-file').value=''; });
   byId('evx-raw').addEventListener('toggle',() => { if (byId('evx-raw').open && !byId('evx-raw-text').textContent) byId('evx-raw-text').textContent = dataText; });
+  byId('evx-download').addEventListener('click',() => { const url=URL.createObjectURL(new Blob([dataText],{type:'application/json'})), link=document.createElement('a'); link.href=url; link.download='codescan-results.json'; link.click(); setTimeout(() => URL.revokeObjectURL(url),0); });
   byId('evx-file').addEventListener('change',async event => {
     const request = ++importRequest;
     const file = event.target.files && event.target.files[0]; if (!file) return; error('');
@@ -351,6 +492,7 @@ _CONTROLLER = r"""
   });
   document.addEventListener('click',event => {
     const trigger = event.target instanceof Element && event.target.closest('[data-explorer-section],a[href="#evidence-explorer"]'); if (!trigger) return;
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     const requested = trigger.dataset.explorerSection || 'vulnerabilities', key = sectionAliases[requested] || requested;
     if (!sections.some(item => item[0] === key)) return; event.preventDefault();
     if (imported) activate(original,originalText,false); else { importRequest++; byId('evx-file').value=''; } clearFilters(); controls.section.value = key;
@@ -367,14 +509,21 @@ _CONTROLLER = r"""
     if (trigger.dataset.explorerCategory && [...controls.category.options].some(option => option.value === trigger.dataset.explorerCategory)) controls.category.value=trigger.dataset.explorerCategory;
     if (trigger.dataset.explorerProject && projectRows().some(project => project.id === trigger.dataset.explorerProject)) controls.project.value=trigger.dataset.explorerProject;
     if (trigger.dataset.explorerLanguage) { const requestedLanguage=trigger.dataset.explorerLanguage, pack=arr(data.language_analysis && data.language_analysis.packs).find(item => item.id === requestedLanguage); const selected=[...controls.language.options].find(option => option.value === requestedLanguage || (pack && option.value === pack.name) || option.value.toLowerCase() === requestedLanguage.toLowerCase()); if (selected) controls.language.value=selected.value; }
-    render(); container.open=true; container.scrollIntoView({block:'start',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'}); controls.section.focus({preventScroll:true});
+    render();
+    if (trigger.closest('nav')) { nearby.restore(container); container.open=true; container.scrollIntoView({block:'start',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'}); }
+    else { if (!nearby.show(container,trigger,'Supporting evidence — ' + sectionTitle(controls.section.value))) return; container.open=true; }
+    controls.section.focus({preventScroll:true});
   });
   byId('evx-app').hidden=false; activate(original,originalText,false);
+  if (standalone) {
+    applyEvidenceFilters(readEvidenceFilters(window.location.hash));
+    window.addEventListener('hashchange',() => { if (imported) activate(original,originalText,false); else { importRequest++; byId('evx-file').value=''; } error(''); container.open=true; applyEvidenceFilters(readEvidenceFilters(window.location.hash)); });
+  }
 })();
 """
 
 
-def render_evidence_explorer(results_json: str) -> str:
+def render_evidence_explorer(results_json: str, *, standalone: bool = False) -> str:
     """Embed all normalized evidence without interpolating data into executable code."""
     value = json.loads(results_json, parse_constant=_invalid_constant)
     if not isinstance(value, dict):
@@ -383,16 +532,68 @@ def render_evidence_explorer(results_json: str) -> str:
     # delimiters here prevents a repository string from terminating the inert tag.
     payload = json.dumps(value, ensure_ascii=True, separators=(",", ":"), allow_nan=False)
     payload = payload.replace("&", "\\u0026").replace("<", "\\u003c").replace(">", "\\u003e")
+    markup = _MARKUP
+    if standalone:
+        markup = markup.replace(
+            'id="evidence-explorer">', 'id="evidence-explorer" data-standalone="true" open>'
+        )
+        markup = markup.replace("not the overview above", "not the linked assessment")
+    markup = markup.replace(
+        '<p id="evx-context"',
+        '<p class="evx-small">' + escape(LINE_UNITS_NOTE) + '</p><p id="evx-context"',
+    )
     return (
-        _MARKUP
+        markup
         + '<script type="application/json" id="codescan-evidence-data">'
         + payload
         + "</script>\n"
         + '<script id="codescan-evidence-controller">'
-        + _CONTROLLER.replace("/*PROJECT_FILTER_HELPERS*/", _PROJECT_FILTERS).replace(
-            "/*INVENTORY_HELPERS*/", _INVENTORY_HELPERS
-        )
+        + _CONTROLLER.replace("/*PROJECT_FILTER_HELPERS*/", _PROJECT_FILTERS)
+        .replace("/*INVENTORY_HELPERS*/", _INVENTORY_HELPERS)
+        .replace("/*NEARBY_HELPERS*/", NEARBY_CONTROLLER)
+        .replace("/*LINE_UNITS*/", KLOC_JS)
+        .replace("/*FILTER_STATE*/", _FILTER_STATE)
         + "</script>\n"
+    )
+
+
+def render_evidence_report(results_json: str) -> str:
+    """Render the complete, offline evidence artifact for one normalized scan."""
+    value = json.loads(results_json, parse_constant=_invalid_constant)
+    if not isinstance(value, dict):
+        raise TypeError("evidence report requires a JSON object")
+    root_label = str(value.get("root_label", "CodeScan scan"))
+    title = escape(root_label)
+    action = '<a href="remediation.html">Action plan</a>' if value.get("remediation_plan") else ""
+    style = """
+    *{box-sizing:border-box}body{margin:0;background:#f5f7fa;color:#10283f;font:16px/1.55 system-ui,sans-serif}main{max-width:1160px;margin:auto;padding:1.25rem 1rem 4rem}a{color:#075985}nav{display:flex;gap:1rem;flex-wrap:wrap}table{border-collapse:collapse}th{background:#edf2f5;text-align:left}td,th{border-bottom:1px solid #cbd5e1}summary{cursor:pointer;font-weight:650}.skip-link:focus{position:static}.skip-link{position:absolute;left:-10000px}.evidence-explorer>summary{font-size:1.1rem}code{overflow-wrap:anywhere}
+    """
+    return "\n".join(
+        [
+            '<!doctype html><html lang="en"><head><meta charset="utf-8">',
+            '<meta name="viewport" content="width=device-width, initial-scale=1"><link rel="icon" href="data:,">',
+            "<title>Complete evidence — "
+            + title
+            + "</title><style>"
+            + style
+            + REPORT_HEADER_STYLE
+            + EXPLORER_STYLE
+            + "</style></head><body>",
+            '<a class="skip-link" href="#evx-heading">Skip to complete evidence</a>',
+            render_report_header(
+                root_label,
+                source_scan_date_label(value.get("finished_at"), value.get("started_at")),
+                "Complete evidence",
+                value.get("run_contact"),
+                "evidence",
+            ),
+            '<main><nav aria-label="Evidence downloads">'
+            + action
+            + '<a href="results.json" download>Download original JSON</a></nav>',
+            "<p>Search the complete scan records or load another saved scan locally. The linked assessment stays unchanged.</p>",
+            render_evidence_explorer(results_json, standalone=True),
+            "</main></body></html>",
+        ]
     )
 
 

@@ -25,3 +25,18 @@ If the input is not a valid CodeScan bundle or a referenced finding is missing, 
 ```
 
 This is a reusable instruction contract, not an automated model integration. The analyst chooses whether to send the bundle to a hosted service, checks that service's data controls, and reviews the response before using it. Prompt version and model attribution must be recorded if commentary is later saved as a project artifact. Use `codescan agent-commentary` to create a separate, attributed artifact and validate bracketed finding references.
+
+
+## Critical advisory follow-up
+
+When a scan contains critical matches, include the [action-plan review](REMEDIATION.md)
+in the handoff. Use primary publisher sources and read-only repository context;
+keep raw scanner evidence and review conclusions separate. Attach only sanitized,
+scan-bound conclusions and re-render both HTML pages and JSON together. Leave
+unknown exposure explicit; do not substitute an ID-only overlay for review or test
+credentials/target code as part of report preparation. The deterministic CLI
+always produces a draft page and does not invoke a model or external reviewer.
+
+### Portable report bundle
+
+New local scans include evidence.html as the complete offline explorer. Keep it with report.html, report.md, results.json, files.csv and remediation.html when present. Re-render both assessment and evidence pages when refreshing a saved report. Main-report dataset links may carry encoded evidence filters; nearby metric/finding details stay on the assessment. Displayed LOC uses rounded thousands, while JSON/CSV, source coordinates and rubric cutoffs remain exact.

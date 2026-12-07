@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import json
 import os
+import platform
 import uuid
 from collections.abc import Callable
 from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
+from time import perf_counter
 from typing import Any, TypeVar, cast
 
 from codescan.analyzers.application_layers import LayerClassification, classify_application_layers
@@ -46,18 +49,23 @@ from codescan.languages.runner import (
 from codescan.models import AnalyzerState, AnalyzerStatus, Evidence, Finding, ScanScope
 from codescan.priorities import build_priority_assessments
 from codescan.renderers.csv import render_inventory_csv
+from codescan.renderers.evidence_explorer import render_evidence_report
 from codescan.renderers.html import render_html_report
 from codescan.renderers.json import render_results
 from codescan.renderers.markdown import render_report
+from codescan.renderers.remediation import render_remediation_report
 from codescan.report_context import build_report_context
 from codescan.repository_activity import ActivityMode, collect_repository_activity
+from codescan.run_contact import RunContact
 from codescan.subprojects import SubprojectDiscovery, discover_subprojects
 
 OUTPUT_FILES = (
     "report.html",
+    "evidence.html",
     "report.md",
     "files.csv",
     "results.json",
+    "remediation.html",
     "developer-identities.enc.json",
 )
 T = TypeVar("T")
@@ -166,7 +174,10 @@ def write_scan(
     resolve_github_handles: bool = False,
     external_tools: tuple[str, ...] = (),
     external_tool_preparations: tuple[dict[str, Any], ...] = (),
+    run_contact: RunContact | None = None,
 ) -> None:
+    if run_contact is not None and not isinstance(run_contact, RunContact):
+        raise ValueError("run_contact must be a validated RunContact")
     root = root.resolve(strict=True)
     if report_layout not in {"overall", "subprojects", "both"}:
         raise ValueError("report_layout must be overall, subprojects, or both")
@@ -242,10 +253,12 @@ def write_scan(
                 "resolve_github_handles": resolve_github_handles,
                 "external_tools": external_tools,
                 "external_tool_preparations": external_tool_preparations,
+                "run_contact": run_contact,
             },
         )
         return
     started_at = datetime.now(UTC)
+    collection_started = perf_counter()
     output.mkdir(parents=True, exist_ok=True)
     output = output.resolve(strict=True)
     existing = [name for name in OUTPUT_FILES if (output / name).exists()]
@@ -555,6 +568,7 @@ def write_scan(
     else:
         developer_status = "skipped"
         developer_error = developer_failure = None
+    lookup_started = perf_counter()
     vulnerability_run = (
         _run_isolated(
             "vulnerability_lookup",
@@ -575,6 +589,7 @@ def write_scan(
         )
     )
     vulnerability_result, vulnerability_error, vulnerability_failure = vulnerability_run
+    lookup_seconds = perf_counter() - lookup_started if vulnerability_mode is not None else 0.0
     analyzer_failures = [
         failure
         for failure in (
@@ -853,6 +868,7 @@ def write_scan(
     if graph_failure is not None:
         findings.append(graph_failure)
     external_runs: list[dict[str, Any]] = []
+    optional_started = perf_counter()
     if external_tools:
         from codescan.optional_tools import run_optional_tools
 
@@ -880,6 +896,7 @@ def write_scan(
             analyzers.append(external_error)
         if external_failure:
             findings.append(external_failure)
+    optional_seconds = perf_counter() - optional_started if external_tools else 0.0
     prepared_by_id = {
         str(item.get("id")): item
         for item in external_tool_preparations
@@ -931,6 +948,28 @@ def write_scan(
             )
         )
     finished_at = datetime.now(UTC)
+    collection_seconds = perf_counter() - collection_started
+    scan_timing = {
+        "version": "1.0",
+        "clock": "monotonic_wall_time",
+        "collection_seconds": round(collection_seconds, 6),
+        "local_analysis_seconds": round(
+            max(0.0, collection_seconds - lookup_seconds - optional_seconds), 6
+        ),
+        "advisory_license_seconds": round(lookup_seconds, 6),
+        "optional_static_tools_seconds": round(optional_seconds, 6),
+        "local_analysis_includes": "inventory, built-in analyzers, local Git history, ratings and code map",
+        "excluded_from_collection": "setup, tool installation, pre-scan scope selection, report rendering and writing",
+        "project_discovery": "reused pre-scan discovery"
+        if subproject_discovery is not None
+        else "collected within timed analysis",
+        "environment": {
+            "os": platform.system(),
+            "architecture": platform.machine(),
+            "logical_cpu_count": os.cpu_count(),
+        },
+        "comparability": "Observed elapsed time, not a controlled performance benchmark; hardware, caches, scope and contention affect results.",
+    }
     serialized_results = render_results(
         root_label,
         items,
@@ -953,6 +992,8 @@ def write_scan(
         composition_graph=composition_graph,
         developer_activity=developer_data,
         external_tool_runs=external_runs,
+        scan_timing=scan_timing,
+        run_contact=run_contact,
     )
     artifacts: dict[Path, tuple[str, bool]] = {
         output / "report.html": (
@@ -978,9 +1019,12 @@ def write_scan(
                 composition_graph=composition_graph,
                 developer_activity=developer_data,
                 external_tool_runs=external_runs,
+                separate_evidence_page=True,
+                run_contact=run_contact,
             ),
             False,
         ),
+        output / "evidence.html": (render_evidence_report(serialized_results), False),
         output / "report.md": (
             render_report(
                 root_label,
@@ -1000,12 +1044,17 @@ def write_scan(
                 composition_graph=composition_graph,
                 developer_activity=developer_data,
                 external_tool_runs=external_runs,
+                run_contact=run_contact,
             ),
             False,
         ),
         output / "files.csv": (render_inventory_csv(items), False),
         output / "results.json": (serialized_results, False),
     }
+    remediation = json.loads(serialized_results).get("remediation_plan")
+    remediation_path = output / "remediation.html"
+    if remediation is not None:
+        artifacts[remediation_path] = (render_remediation_report(remediation), False)
     identity_path = output / "developer-identities.enc.json"
     if identity_seed is not None and identity_map:
         artifacts[identity_path] = (
@@ -1013,6 +1062,8 @@ def write_scan(
             True,
         )
     _atomic_write_artifacts(artifacts)
+    if remediation is None and force and remediation_path.exists():
+        remediation_path.unlink()
     if (identity_seed is None or not identity_map) and force and identity_path.exists():
         identity_path.unlink()
     if developer_decoder_path is not None and developer_collection is not None:

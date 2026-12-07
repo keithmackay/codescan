@@ -18,6 +18,17 @@ code folder you analyze are separate.
 **[End-user installation and scanning guide](docs/GETTING_STARTED.md)** covers
 first use, folder selection, extra tools, offline operation and troubleshooting.
 
+## Assess a public website
+
+Website checks run separately from a code scan and need no source code or website login. Install Node.js 22.19 or newer, then prepare the optional tools once:
+
+```bash
+bash codescan.sh web tools prepare
+bash codescan.sh web --interactive --open
+```
+
+On Windows use `CodeScan.cmd web` with the same arguments. Installed Python packages also provide `codescan-web` directly. Local Lighthouse and axe-core run by default; `--all` additionally sends the public URL to Google PageSpeed Insights. Each selected check has its own findings, coverage, versions and limits in a portable HTML/JSON report. See [Website assessment](docs/WEBSITE_ASSESSMENT.md) for unattended runs, API keys, installation prerequisites and license details.
+
 ## Advanced installation and language coverage
 
 Manual installation requires Python 3.11 or newer:
@@ -57,20 +68,33 @@ Advanced `codescan scan` defaults enable online OSV vulnerability lookup, packag
 
 Guided setup offers reviewed optional checks matched to the folder: Gitleaks and scc for general code, Ruff/Bandit for Python, Hadolint for Dockerfiles and managed OSV dependency checks. Tools are explicitly prepared with pinned hashes. Static extras run on bounded owned copies, while OSV uses the existing advisory adapter; project packages, builds, tests and plugins are not executed. Upstream findings remain attributed separately from CodeScan ratings. See [native tool profiles](docs/NATIVE_TOOLS.md).
 
-An overall scan writes `report.html`, `report.md`, `files.csv`, and normalized `results.json`. Nested scans offer `overall`, `subprojects` or `both` layouts and separate or aggregate repository activity. Interactive choices are remembered outside the target checkout; unattended scans use explicit flags or saved preferences. Separate layouts add a collection index and independent child report bundles. See [nested projects and saved preferences](docs/NESTED_PROJECTS.md). Review the [artifact-by-artifact privacy and sharing guidance](docs/PRIVACY.md) before emailing or uploading reports; paths, dependency versions, findings, and repository structure can be sensitive.
+Interactive runs ask for a run contact before analysis: name and email are required; phone is optional. The assessment and complete evidence pages share the same project/date/contact header, including a mailto email link and relative links to each other. Unattended scans can supply `--contact-name`, `--contact-email` and optional `--contact-phone`; legacy unattended omission remains supported. Contacts are not reused from preferences or included in benchmark previews.
+
+An overall scan writes `report.html`, the separate complete browser `evidence.html`, `report.md`, `files.csv`, and normalized `results.json`. Keep the bundle together when sharing. Critical advisory matches also produce a linked `remediation.html` action plan, grouped by app/project with explicit review status; see [review and sharing standards](docs/REMEDIATION.md). Nested scans offer `overall`, `subprojects` or `both` layouts and separate or aggregate repository activity. Interactive choices are remembered outside the target checkout; unattended scans use explicit flags or saved preferences. Separate layouts add a collection index and independent child report bundles. See [nested projects and saved preferences](docs/NESTED_PROJECTS.md). Review the [artifact-by-artifact privacy and sharing guidance](docs/PRIVACY.md) before emailing or uploading reports; paths, dependency versions, findings, and repository structure can be sensitive.
 
 The HTML report follows **1. Composition → 2. Analysis → 3. What is missing**. Language composition and LOC percentages appear first, including per-project breakdowns. Metric priorities then use **1 red Must fix; 2 orange Strongly recommend fixing; 3 yellow Fix opportunistically; 4 light green Improve for best practice; 5 dark green Best practice**. Open a metric for evidence, a next action and its conditional improvement target. Supported source metrics are graded independently by language and project; global dependency/testing/documentation evidence is not assigned to languages by guesswork. Child Git histories are reviewed even when the parent folder has no repository. Aggregate activity retains per-repository drilldowns and never sums author identities.
 
-Critical advisory details include linked CVE IDs when supplied. The report embeds complete JSON evidence behind friendly searchable/filterable views and record details; readers can also load a local result file without uploading it. Review HTML as carefully as full JSON before sharing. Unknown/context/N/A evidence stays ungraded; no combined score is produced. Source-quality priorities focus on project-origin files, while raw metrics retain generated/vendor evidence and dependency exposure remains included. See the [metric priority rubric](docs/PRIORITY_RUBRIC.md) and [scoring policy](docs/REPORT_SCORING.md).
+Critical advisory details include linked CVE IDs when supplied. The linked evidence.html page embeds complete JSON behind searchable/filterable views and record details; readers can also load a local result file without uploading it. Main-report metric and finding drilldowns still open nearby. Displayed line counts use rounded thousands (k); raw data and scoring thresholds stay exact. Review HTML as carefully as full JSON before sharing. Unknown/context/N/A evidence stays ungraded; no combined score is produced. Source-quality priorities focus on project-origin files, while raw metrics retain generated/vendor evidence and dependency exposure remains included. See the [metric priority rubric](docs/PRIORITY_RUBRIC.md) and [scoring policy](docs/REPORT_SCORING.md).
 
 Seeded mode uses a seed-scoped encrypted identity map; see [Developer identity workflow](docs/DEVELOPER_IDENTITIES.md). Hosted integrations for GitHub, GitLab, Bitbucket Cloud, Azure DevOps Git and TFVC, Azure Boards, Jira Cloud, and YouTrack are separately invoked, explicitly scoped, and write their own JSON artifacts; reviewer/author pseudonymization is available with `--encrypt-developer-identities`.
 
 The [developer dashboard](docs/DEVELOPER_ACTIVITY.md) adds generic contributor
-rosters, product/developer filters, monthly commits, commits per repository and
-changed-area summaries across nested repositories. Use `--developer-pseudonyms`
+rosters, product/developer filters, monthly commits, commits per repository,
+changed-area summaries and a sortable language/year additions/removals table
+across nested repositories. Use `--developer-pseudonyms`
 for seed-free report-local labels and `--developer-decoder PRIVATE.csv` for an
 explicit separate identity decoder. GitHub handles require a verified commit
 association or an exact private Git identity mapping; no handles are guessed.
+
+The [public benchmark proposal](docs/PUBLIC_BENCHMARKS_PROPOSAL.md) describes
+opt-in aggregate comparisons of size, languages, quality, coverage and scan
+duration. CodeScan does not publish benchmark contributions. New JSON results
+separate local analysis time from advisory lookup and optional-tool time.
+
+Use `codescan benchmarks preview REPORT_DIR/results.json --output PRIVATE_DIR/benchmark-preview.json`
+to review the exact proposed fields in JSON and a readable HTML page, entirely
+locally. Public library/version/CVE records require a separate explicit selection
+and reviewed catalog; no upload occurs. See [benchmark preview instructions](docs/BENCHMARK_PREVIEW.md).
 
 The `agent-bundle` command creates a selective, redacted JSON bundle without sending it anywhere; `agent-commentary` validates references and stores an attributed assistant response separately. See [agent bundle documentation](docs/AGENT_BUNDLE.md) and [commentary artifact/privacy](docs/AGENT_COMMENTARY.md). See the [hosted integration capability matrix](docs/INTEGRATIONS.md).
 

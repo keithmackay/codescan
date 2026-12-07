@@ -1,8 +1,9 @@
 # Output artifacts
 
-An overall scan writes four UTF-8 files. A scan with developer identity encryption also writes a separate encrypted identity map. Subproject-only and combined layouts add a collection index and child bundles as described under [nested project artifacts](#nested-project-artifacts).
+An overall scan writes five UTF-8 files. A scan with developer identity encryption also writes a separate encrypted identity map. Subproject-only and combined layouts add a collection index and child bundles as described under [nested project artifacts](#nested-project-artifacts).
 
-- `report.html`: self-contained offline reader report organized as **1. Composition; 2. Analysis; 3. What is missing**. System/project/language composition and LOC percentages appear before five-point metric priorities. Grades 1–3 show the observed problem, next action and drilldown; grades 4–5 and supporting technical records start collapsed; information gaps are collected in the third section. Metric details include conditional improvement targets, five criteria, coverage and at most ten path/measurement/package examples. There is no blended score. The report also embeds the complete normalized scan JSON for a searchable, filterable, paginated evidence browser. Readers can inspect full records and nested details in the report, optionally load another local result file, or open raw JSON as a secondary expert view. The static priority overview remains readable with JavaScript disabled.
+- `report.html`: self-contained offline reader report organized as **1. Composition; 2. Analysis; 3. What is missing**. System/project/language composition and LOC percentages appear before five-point metric priorities. Grades 1–3 show the observed problem, next action and drilldown; grades 4–5 and supporting technical records start collapsed; information gaps are collected in the third section. Metric details include conditional improvement targets, five criteria, coverage and at most ten path/measurement/package examples. There is no blended score. The main page keeps selected component datasets and nearby metric/finding detail. Its top navigation uses existing five-point rating colors for the most urgent rated metric in each supported section; descriptive/unrated sections are grey. Complete data exploration is on the linked evidence page. The static priority overview remains readable with JavaScript disabled.
+- `evidence.html`: self-contained offline complete evidence browser, embedding the exact normalized JSON with search, filters, paging, structured details, local JSON loading/reset and downloads. Main-report dataset links can select a section/filter through a safe encoded URL fragment. No sibling JSON fetch or external assets are required; Assessment and Action plan links return to the report bundle.
 - `report.md`: text presentation of the same three-part flow, with system/project/language composition first, priorities and language-specific metric rows second, and missing evidence third; supporting findings, scope/profile, per-artifact coverage, dependency/advisory/license summaries, analyzer outcomes and limitations follow. It preserves grade labels and ungraded evidence gaps without deriving a separate score.
 - `files.csv`: original columns `path`, `language`, `loc`, `blank_lines`, `bytes`, and `is_binary`, followed by additive `file_format`, `file_category`, `file_category_label` and `classification_basis`, sorted by relative path.
 - `results.json`: normalized evidence with outer `schema_version: "1.0"`, scan ID/version, UTC timestamps, root label, scope/profile, analyzer statuses, findings, dependency/advisory/license records, application-layer classifications and file inventory. It retains legacy score-free `metric_assessments` plus their independent `metric_assessment_contract_version: "1.0"`, and adds `priority_assessments` with separate `priority_assessment_contract_version: "1.0"`. It also adds `project_structure_contract_version: "1.0"`, `project_structure` and `repository_activity`. These independently scoped priority, project/activity and language contracts are described below. Application-layer records retain relative paths, classifier/rule IDs, confidence and basis. Scope records user excludes, in-root output exclusion and sensitive developer-mapping exclusion. Vulnerabilities preserve supplied affected-range events, fixed versions and advisory timestamps, and expose validated CVE IDs and canonical overview links as described below.
@@ -10,13 +11,48 @@ An overall scan writes four UTF-8 files. A scan with developer identity encrypti
 
 LOC currently means nonblank physical lines. It is not comment-aware and does not measure executable statements. A NUL byte marks a file as binary; binary files remain in inventory with their byte count and extension-derived language, but line counts are zero and `is_binary` is true. Invalid UTF-8 without NUL is decoded with replacement for line counting. Language is inferred only from filename extension; unknown extensions remain `unknown`. Unreadable discovered files are excluded from CSV and totals and named in a finding with partial inventory status. Absolute scan paths and file contents are not written to these artifacts.
 
-Project-controlled strings are HTML-escaped in `report.html` and Markdown-escaped in `report.md`; invalid Unicode and HTML-forbidden C0/C1 control characters are normalized in the HTML presentation. Normalized evidence values remain unchanged in `results.json`. The HTML bundles its CSS and evidence-browser JavaScript and loads no remote scripts, fonts, analytics or other assets. Complete normalized evidence is embedded as inert escaped JSON so the browser does not depend on fetching a sibling JSON file. Direct `file://` browser/platform acceptance remains a separate verification gate; no sibling JSON is fetched automatically. Explicit CVE/advisory links navigate to external overviews only when a reader opens them. The sibling `files.csv` and `results.json` remain available independently.
+Project-controlled strings are HTML-escaped in `report.html` and Markdown-escaped in `report.md`; invalid Unicode and HTML-forbidden C0/C1 control characters are normalized in the HTML presentation. Normalized evidence values remain unchanged in `results.json`. The HTML bundles its CSS and evidence-browser JavaScript and loads no remote scripts, fonts, analytics or other assets. Complete normalized evidence is embedded in evidence.html as inert escaped JSON so the browser does not depend on fetching a sibling JSON file. Direct `file://` browser/platform acceptance remains a separate verification gate; no sibling JSON is fetched automatically. Explicit CVE/advisory links navigate to external overviews only when a reader opens them. The sibling `files.csv` and `results.json` remain available independently.
 
-The static summary clips individual dynamic text values above 2,000 characters and limits long evidence tables to 100 records; priority examples remain bounded at ten. These are summary display limits, not limits on collected evidence. In-report evidence navigation exposes complete matching records through pagination and readable record details. Raw JSON remains an expert alternative. Embedded data preserves the full normalized result; values are rendered as text, and characters that could terminate the inert JSON payload are escaped without changing their parsed values.
+The static summary clips individual dynamic text values above 2,000 characters and limits long evidence tables to 100 records; priority examples remain bounded at ten. These are summary display limits, not limits on collected evidence. Routine metric/finding/advisory/analyzer links open nearby bounded panels using the original detail nodes; closing or pressing Escape restores their order and focus. Dataset links open evidence.html with matching filters; individual record details open near their rows on that page. Top-level navigation remains navigational, and no-JavaScript links retain canonical anchors. In-report evidence navigation exposes complete matching records through pagination and readable record details. Raw JSON remains an expert alternative. Embedded data preserves the full normalized result; values are rendered as text, and characters that could terminate the inert JSON payload are escaped without changing their parsed values.
 
 Vulnerability results are absent when scanning is disabled or incomplete; check analyzer status to distinguish those cases from a completed scan with no findings. Online OSV and package-license checks are enabled by default for the standard CLI profile; use `--minimal` to omit them.
 
 Dependency records include `source_path` for a primary manifest and `source_paths` for all manifests that contributed the same ecosystem/package/version/version-kind record.
+
+## Run contact metadata
+
+Optional top-level `run_contact` contains exactly `name`, `email`, and `phone`
+(string or null for the optional phone). New interactive runs collect name/email
+before analysis; unattended callers can provide flags or a typed RunContact.
+The field is omitted for legacy/no-contact runs rather than invented from Git,
+account profiles or private identity decoders. The same validated contact flows
+to overall and child report bundles and is listed in Markdown.
+
+Assessment and Complete evidence share a header component/style with the same
+project/source UTC scan date/contact, differing in page title/active marker.
+Email is a safely encoded mailbox-only mailto link; phone is optional text.
+Header links are same-folder relative `report.html` and `evidence.html`. Invalid
+legacy contact values are omitted from the header safely; complete raw evidence
+remains available. Re-rendering does not replace the source date with today's.
+
+Name/email/phone are intentionally present in these local artifacts; they are
+not developer aliases and are excluded from all benchmark preview profiles.
+Contact values are never saved in setup preferences or looked up online.
+
+## Scan timing contract 1.0
+
+New scans add `scan_timing.version: "1.0"` with monotonic elapsed seconds:
+`collection_seconds`, `local_analysis_seconds`, `advisory_license_seconds` and
+`optional_static_tools_seconds`. The last three components reconcile to the
+collection total within floating-point rounding. Disabled tool blocks are zero.
+Local analysis includes built-in analyzers, Git history, ratings and code map;
+collection excludes setup, installation, pre-scan scope selection, rendering and
+artifact writes. `project_discovery` distinguishes reuse from timed discovery.
+Coarse environment fields contain OS, architecture and logical CPU count only.
+This is elapsed scan time, not controlled throughput. Old or renderer-only
+reports omit the object rather than invent a base runtime. See the
+[public benchmark proposal](PUBLIC_BENCHMARKS_PROPOSAL.md) for comparability,
+privacy and future public-data decisions. No benchmark data is uploaded.
 
 ## External tool contract 1.0
 
@@ -45,7 +81,37 @@ Monthly rows group repository × developer × UTC committer month. Repository
 rows retain individual coverage; unknown totals stay null. Changed areas use
 directory-path proxies and include commits, repeated file-change entries,
 numeric text additions/deletions and binary-entry counts. Area commit totals
-overlap. See [definitions, private decoder and limits](DEVELOPER_ACTIVITY.md).
+overlap. Additive `language_activity` rows contain `repository`, `developer_id`,
+`language`, integer UTC committer `year`, `additions`, `deletions`,
+`file_change_entries` and `binary_file_entries`. `language_activity_coverage`
+records path-only classification, unknown formats, history status, row limits
+and omitted counters. Binary entries have unknown line changes and contribute
+no numeric text counts; zero text counts do not mean unchanged binary content.
+The collection contract remains 1.0 with additive fields; older evidence may
+omit them. See [definitions, private decoder and limits](DEVELOPER_ACTIVITY.md).
+
+The additive AI co-author revision adds `contribution_kind` to language/year
+rows (`no_ai_coauthor_recorded`, `ai_coauthored`, `unknown`), first/last UTC
+`first_commit_at` / `last_commit_at` bounds to those rows and
+`repository_developers`, and up to twelve `monthly_changes` entries per annual
+row. Each month has `month` (`YYYY-MM`) and the same four text/binary counters;
+monthly counts reconcile to the annual row. Coverage includes a versioned
+`coauthor_classifier` and `contribution_kind_counts` (commit counts, including
+empty commits). Only final trailers and exact published identities classify AI;
+no collected trailer identities or bodies are serialized. Absence is not proof
+of no AI. See [rate formulas and interpretation](DEVELOPER_ACTIVITY.md).
+
+## Local benchmark preview contract 1.0
+
+`codescan benchmarks preview` creates a separate JSON envelope and HTML field
+preview. It never uploads. The envelope contains `version`,
+`publication_enabled: false`, `outgoing_payload`, `field_manifest` and
+`local_only`. Only the allowlisted `outgoing_payload` is candidate future
+submission data; the HTML download contains that payload alone. Default core
+statistics use coarse bands/known definitions and exclude all contributor rows,
+paths, names and source evidence. Catalog-asserted public libraries, exact
+versions, dated references and existing critical/high CVE matches require a
+separate explicit selection. See the [complete field contract and exclusions](BENCHMARK_PREVIEW.md).
 
 ## File classification contract 1.0
 
@@ -82,7 +148,7 @@ classification labels rather than being reclassified as genuine unknowns.
 
 ## Nested project artifacts
 
-An `overall` report contains the standard four artifacts. `subprojects` writes a top-level `report.html` collection index, `collection.json` and reconciled `files.csv`, plus child report bundles at `subprojects/<project-id>/`. A shared/root scope uses `subprojects/root/` when it has files. A subproject-only index is not an overall scan result and does not imply a top-level `results.json` or Markdown report. `both` retains the standard overall bundle and adds `collection.json` plus children.
+An `overall` report contains the standard four artifacts, plus `remediation.html` when critical advisory matches exist. `subprojects` writes a top-level `report.html` collection index, `collection.json` and reconciled `files.csv`, plus child report bundles at `subprojects/<project-id>/`. A shared/root scope uses `subprojects/root/` when it has files. A subproject-only index is not an overall scan result and does not imply a top-level `results.json` or Markdown report. `both` retains the standard overall bundle and adds `collection.json` plus children.
 
 Each child bundle has its own normal report/CSV/JSON outputs and optional encrypted identity map. File/evidence paths are relative to that child scan; collection references retain the child's relative path from the original root. Deeper boundaries are excluded from a parent scope. Root collection `files.csv` and composition assign each file once, avoiding duplicate inventory totals. Shared dependency coordinates can still appear in several independent child results; do not sum those records into a supposedly deduplicated system inventory.
 
@@ -180,7 +246,7 @@ CVE recognition uses an exact, case-insensitive ASCII `CVE-[0-9]{4}-[0-9]{4,}` m
 
 ## Embedded evidence browser
 
-The embedded browser reads the same normalized result used for the static report. Friendly dataset views, search/filter counts, pagination and record details let readers inspect every supplied record without parsing JSON syntax. The raw JSON view is secondary. Complete nested structures remain accessible even when no specialized table covers a field.
+The separate evidence.html browser reads the same normalized result used for the static report. Friendly dataset views, search/filter counts, pagination and record details let readers inspect every supplied record without parsing JSON syntax. The raw JSON view is secondary. Complete nested structures remain accessible even when no specialized table covers a field.
 
 An optional file picker can read a reader-selected local CodeScan `results.json` of up to 100 MiB into the browser. This is a local display operation: it performs no upload, modifies no scan artifact and triggers no new analysis. Invalid or unsupported result files are rejected without discarding the current evidence. Loading another result identifies its project/scan and explains that the static priority overview still belongs to the original report. A reset returns to embedded evidence; opening a static overview evidence link also restores that report’s original dataset before filtering. The report and JSON carry the same full evidence exposure; see [privacy and sharing](PRIVACY.md).
 
@@ -211,3 +277,58 @@ Each metric is `{metric_id,status,value,unit,reason,line}`. Status is completed/
 Summary rows add capabilities, per-metric summaries and `files_completed` alongside parsed `files_analyzed`. Per-metric counts aggregate by sum; callable complexity/span/nesting by labeled max. Every metric has `files_measured`, `files_applicable`, `files_total`; N/A files are excluded from applicability, partial numbers describe measured subsets only, and absent input has `not_assessed` state with null values. Scope adds `sql_dialect`, ordered `sql_dialect_overrides` and `c_header_language`. [The current contract](CAPABILITY_PROFILES.md) defines the exact states and formulas.
 
 Source origin is a path-based classification (`project`, `generated` or `vendor`); `project` means no reviewed generated/vendor rule matched, not verified authorship. The block declares `raw_metrics_include_generated_vendor: true`, `priority_source_origins: ["project"]` and an explanatory `source_origin_project_meaning`. Raw per-file measurements and summaries retain generated/vendor files. Modern source-function/security priorities use only explicit project-origin files; dependency advisory/license evidence remains in scope regardless of third-party origin.
+
+
+## Critical-match action plan
+
+When critical advisory matches exist, `remediation_plan_contract_version: "1.0"`
+and `remediation_plan` preserve a separate action/review layer without changing
+original severity, counts or scan evidence. `remediation.html` is linked from both
+HTML and Markdown. The automatic plan is explicitly unreviewed; validated
+scan-bound conclusions can add confidence, app ownership, exposure conditions,
+false-match/copy explanations, primary references and verification steps. A full
+review needs explicit dated conclusions for every finding group. Original
+credential match counts remain distinct from grouped locations or distinct values.
+See [the contract and review workflow](REMEDIATION.md).
+
+## Display units and contributor timeline
+
+Human-facing LOC and added/removed text-line counts/rates use rounded thousands
+(k): nearest whole thousand, <1k for positive smaller values and 0k for measured
+zero. Unknown remains Not measured. Raw JSON/CSV, plotting/sorting math, source
+line coordinates and declared scoring-rule cutoffs remain exact. This changes
+presentation, not the result contracts or metric grades.
+
+Contributor rows show green/red monthly line sparklines under their names over
+one shared 24-month axis, ending at collection month or an earlier requested
+until month. The signed totals beside the contributor name cover that same 24-month window; separate
+Average/Detail columns retain full-period measurements. Routine no-AI labels are
+omitted. Unknown monthly data and language-row cap omissions never become quiet
+zero months. Single-page pagination is hidden; real page boundaries disable the
+unavailable direction.
+
+For direct renderer compatibility, render_html_report defaults to its legacy
+inline browser unless separate_evidence_page=True is selected. New CLI/wizard
+scans always select the separate page and emit both artifacts.
+
+## Independent website assessments
+
+`codescan-web` writes a separate `results.json` with `schema_version: "1.0"`,
+`target.url`, UTC `started_at`/`finished_at`, optional validated `run_contact`,
+`device`, overall `status`, selected-tool `runs` and explicit `limitations`.
+This is a website artifact, separate from the repository result contract.
+
+Each run has a stable `tool_id` (`lighthouse`, `axe`, `pagespeed`), label, version,
+status/reason, environment, scores, metrics, findings, manual checks and coverage
+when available. Lighthouse/PageSpeed category scores use upstream 0–100 values;
+axe has no invented numeric score. Local and hosted observations remain separate.
+Axe findings keep the engine's impact; Lighthouse findings retain an individual
+`audit_score` (0–1 or null) with severity unknown rather than inferring business
+risk from audit scores. PageSpeed can retain separate scoped `field_data` and
+query time; missing field observations are unavailable, never zero.
+
+`report.html` embeds that exact normalized JSON as inert data and provides a
+readable nested inspector and a relative sibling JSON download. Prepared tool
+metadata and public-proxy exclusions remain inspectable; reports do not include
+page source, screenshots, raw provider responses or API keys. See
+[Website assessment](WEBSITE_ASSESSMENT.md) for source/coverage and sharing limits.

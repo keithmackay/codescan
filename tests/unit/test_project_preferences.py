@@ -186,7 +186,17 @@ def _mock_nested_scan(tmp_path, monkeypatch, *, nested=True):
 
 
 def _arguments(root, output):
-    return ["scan", str(root), "--minimal", "--output", str(output)]
+    return [
+        "scan",
+        str(root),
+        "--minimal",
+        "--output",
+        str(output),
+        "--contact-name",
+        "Report Contact",
+        "--contact-email",
+        "contact@example.com",
+    ]
 
 
 def test_nested_noninteractive_scan_requires_choices_before_scanning(tmp_path, monkeypatch, capsys):

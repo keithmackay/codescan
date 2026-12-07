@@ -16,6 +16,7 @@ from typing import Any
 from codescan.analyzers.inventory import FileInventory
 from codescan.discovery import is_excluded_path
 from codescan.renderers.csv import render_inventory_csv
+from codescan.renderers.line_units import format_kloc
 from codescan.subprojects import (
     Subproject,
     SubprojectDiscovery,
@@ -27,6 +28,7 @@ MAX_COLLECTION_PROJECTS = 100
 MAX_INDEX_RESULT_BYTES = 128 * 1024 * 1024
 _ARTIFACT_NAMES = (
     "report.html",
+    "evidence.html",
     "report.md",
     "files.csv",
     "results.json",
@@ -271,13 +273,13 @@ def _index_html(payload: dict[str, Any]) -> str:
         f"<h1>{_text(payload['root_label'])} · project reports</h1>",
         '<nav aria-label="Collection navigation"><a href="#what-it-is">Composition</a> · <a href="#how-it-scored">Analysis</a> · <a href="#what-is-missing">What is missing</a> · <a href="collection.json">Collection summary JSON</a> · <a href="files.csv">File inventory</a></nav>',
         '<section id="what-it-is"><h2>1. Composition</h2>',
-        f"<p>{composition['files']:,} files · {composition['loc']:,} nonblank lines · {len(reports)} project reports.</p>",
+        f"<p>{composition['files']:,} files · {_text(format_kloc(composition['loc']))} nonblank lines · {len(reports)} project reports.</p>",
         '<p class="muted">Each file belongs to its deepest detected project boundary. Shared/root files have their own report. Boundaries describe checkout/package structure, not verified deployed applications.</p>',
         '<div class="tables" role="group" aria-label="System language composition" tabindex="0"><table><thead><tr><th scope="col">Language</th><th scope="col">Files</th><th scope="col">Lines</th><th scope="col">% of system</th></tr></thead><tbody>',
     ]
     for row in composition["languages"]:
         out.append(
-            f'<tr><th scope="row">{_text(row["language"])}</th><td>{row["files"]:,}</td><td>{row["loc"]:,}</td><td>{row["percentage_of_system"]:.2f}%</td></tr>'
+            f'<tr><th scope="row">{_text(row["language"])}</th><td>{row["files"]:,}</td><td>{_text(format_kloc(row["loc"]))}</td><td>{row["percentage_of_system"]:.2f}%</td></tr>'
         )
     out.extend(
         [
@@ -288,11 +290,11 @@ def _index_html(payload: dict[str, Any]) -> str:
     )
     for project in composition["projects"]:
         language_text = "; ".join(
-            f"{row['language']}: {row['loc']:,} ({row['percentage']:.2f}%)"
+            f"{row['language']}: {format_kloc(row['loc'])} ({row['percentage']:.2f}%)"
             for row in project["languages"]
         )
         out.append(
-            f'<tr><th scope="row">{_text(project["name"])}</th><td>{project["files"]:,} / {project["loc"]:,}</td><td>{_text(language_text)}</td><td>{project["percentage_of_system"]:.2f}%</td></tr>'
+            f'<tr><th scope="row">{_text(project["name"])}</th><td>{project["files"]:,} / {_text(format_kloc(project["loc"]))}</td><td>{_text(language_text)}</td><td>{project["percentage_of_system"]:.2f}%</td></tr>'
         )
     out.extend(
         [

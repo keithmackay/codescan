@@ -54,7 +54,7 @@ def test_layer_summary_and_report_disclose_denominator_and_unknown(tmp_path):
     assert summary["frontend"] == {"files": 1, "loc": 20}
     assert summary["unknown"] == {"files": 1, "loc": 8}
     assert "Classified **1/2** inventoried files" in report
-    assert "| unknown | 1 | 8 |" in report
+    assert "| unknown | 1 | &lt;1k |" in report
     assert output["application_layers"][0] == {
         "path": "ui/Panel.tsx",
         "layer": "frontend",

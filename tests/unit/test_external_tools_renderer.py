@@ -80,6 +80,13 @@ def test_attribution_scope_rule_location_and_original_severity_without_grade():
         assert value in rendered
     assert "CodeScan’s five-point metric ratings" in rendered
     assert "no additional grade is assigned" in rendered
+    assert "Tool version" in rendered
+    assert "Original tool severity" in rendered
+    assert "What was covered and remaining limits" in rendered
+    assert "Browse complete tool evidence" in rendered
+    assert "not prevented from accessing the network" in rendered
+    assert "upstream" not in rendered.casefold()
+    assert "normalized" not in rendered.casefold()
     assert 'class="priority-level' not in rendered and 'class="rating-' not in rendered
     parsed = _Links()
     parsed.feed(rendered)
@@ -155,7 +162,7 @@ def test_preview_bounds_preserve_input_and_link_to_complete_normalized_evidence(
     runs = [_run(findings=findings)]
     original = copy.deepcopy(runs)
     rendered = render_external_tool_results(runs, escape=_escape)
-    assert "Upstream findings (105)" in rendered
+    assert "Tool findings (105)" in rendered
     assert "RULE-099" in rendered and "RULE-100" not in rendered
     assert "Preview shows up to 100 findings" in rendered
     assert 'data-explorer-section="other"' in rendered
@@ -196,7 +203,7 @@ def test_descriptive_measurements_preserve_definitions_and_ignore_raw_fields():
         _run()["findings"][0] | {"snippet": "PRIVATE SNIPPET", "secret": "PRIVATE SECRET"}
     ]
     rendered = render_external_tool_results([run], escape=_escape)
-    assert "1,234" in rendered and "scc code-line classification" in rendered
+    assert ">1k<" in rendered and "scc code-line classification" in rendered
     assert "not CodeScan ratings" in rendered
     assert "Its line definitions can differ" in rendered
     for raw in [
@@ -253,3 +260,21 @@ def test_unavailable_or_oversized_numbers_cannot_break_the_whole_report():
     )
     assert "Outside the numeric preview range" in rendered
     assert "Not supplied" in rendered
+
+
+def test_line_units_change_display_without_changing_file_counts_or_source_coordinates():
+    run = _run(
+        tool_id="scc",
+        label="scc",
+        metrics=[
+            {"name": "Code size", "value": 1234, "unit": "lines", "basis": "Own code definition"},
+            {"name": "File count", "value": 1234, "unit": "files", "basis": "Files supplied"},
+            {"name": "Unknown unit", "value": 1234, "unit": {}, "basis": "No unit supplied"},
+        ],
+    )
+    run["findings"][0]["line"] = 1234
+    rendered = render_external_tool_results([run], escape=_escape)
+    assert "<td>Code size</td><td>1k</td><td>lines</td>" in rendered
+    assert "<td>File count</td><td>1,234</td><td>files</td>" in rendered
+    assert "<td>Unknown unit</td><td>1,234</td>" in rendered
+    assert ":1234" in rendered

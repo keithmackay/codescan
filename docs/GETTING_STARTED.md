@@ -83,15 +83,66 @@ The wizard keeps settings, tools and reports outside your code folder.
 | macOS | `~/Library/Application Support/CodeScan/reports` |
 | Linux | `~/.config/codescan/reports` (or your XDG configuration location) |
 
-Each report contains **report.html**, **report.md**, **files.csv** and
-**results.json**. The HTML is the easiest starting point. Extra-tool evidence
+Each report contains **report.html**, **evidence.html**, **report.md**, **files.csv** and
+**results.json**. Keep these files together when sharing the report. Critical advisory matches also create **remediation.html**, linked
+as **Action plan**. It groups the review and fixes by app/project, with clear
+review status and checks for each proposed fix. The HTML is the easiest starting point. Extra-tool evidence
 names its tool/version, original rule/severity and coverage; it does not silently
 change CodeScan’s metric ratings. A partial or skipped check is not a clean result.
+
+Click a metric or finding link to expand its details beside the link.
+**Close panel** or Escape returns focus to where you were. The top navigation
+still moves between report sections. Complete evidence opens a separate searchable
+page; dataset links carry matching filters there. Action-plan finding links work the same
+way, and links retain their normal destinations with JavaScript disabled.
 
 Generic contributor names work without an encryption seed in the wizard. A
 private identity decoder is a separate explicit advanced export; it is never
 embedded in the shared HTML. See [developer reporting](DEVELOPER_ACTIVITY.md).
+Displayed line counts use thousands (k). Section buttons show the most urgent
+existing rating; grey means not graded.
+
+Contributor charts come first, followed by the line-change table. All
+contributors are selected, but the table initially previews three contributors
+in the current sort order, keeping all their matching AI/language rows. Use
+**Show all** to see the remaining contributors or **Show top 3** to return to the
+preview. Filters and sorting apply to the full matching set.
+
+The table starts with **Average** annualized additions/removals. Switch to
+**Annual detail**, filter contributors and multiple languages, or show languages
+separately. Hover over, focus or tap **all** to see a row's included languages;
+do the same on the observed span for dates and rate details.
+
+Signed green/red totals sit beside each contributor name, with a small line
+chart below. These totals cover the displayed 24 months; other totals/rates keep
+their labelled full period. Green additions stay above red removals where the
+paths overlap. Partial years use the observed contribution period, with visible
+short-history labels; exact data remains available. Click a column heading to
+sort and again to reverse it. These are recorded changes, including repeated
+edits, rather than a standalone productivity measure. Recognized AI co-author
+trailers produce separate rows.
 Review reports before sharing; filenames, structure and findings can be sensitive.
+
+## Who to contact about a run
+
+Before analysis, guided setup and interactive scan ask for the contact name,
+email and optional phone. These details appear in the shared header on both
+Assessment and Complete evidence, with a clickable email address. The header
+links use `report.html` and `evidence.html`, so keep both pages in the same folder.
+The date remains the source scan date when saved results are re-rendered.
+
+Contacts are supplied anew for each human run, rather than silently copied from
+preferences. For unattended use, provide the details explicitly:
+
+```shell
+codescan scan PATH --output REPORT_DIR --contact-name "Example Owner" --contact-email owner@example.invalid --contact-phone "+1 (555) 123-4567"
+```
+
+Phone is optional. Unattended scans without any contact flags and older saved
+results remain supported without a contact; partial or invalid supplied contact
+is rejected. The contact is stored in local JSON/Markdown and HTML, separately
+from generic developer identities. It is excluded from benchmark-sharing
+previews, and CodeScan does not send email.
 
 ## Later runs, updates and removal
 
@@ -140,3 +191,12 @@ See [CLI reference](CLI.md) and [reviewed native tool profiles](NATIVE_TOOLS.md)
 for installation paths, profile limits and contributor maintenance. Managed
 runtime behavior follows uv’s [locked project workflow](https://docs.astral.sh/uv/concepts/projects/sync/)
 and [managed Python installation](https://docs.astral.sh/uv/guides/install-python/).
+
+## Preview possible benchmark sharing
+
+`codescan benchmarks preview REPORT_DIR/results.json --output PRIVATE_DIR/benchmark-preview.json`
+creates a local HTML/JSON field-by-field preview. It uploads nothing. Library/version/advisory data requires a separate explicit selection and reviewed public catalog. See [exact fields and exclusions](BENCHMARK_PREVIEW.md) and [Cloudflare capacity](CLOUDFLARE_BENCHMARK_CAPACITY.md).
+
+## Optional public website checks
+
+Use the same launcher with `web` to assess a public website independently of the code scan. Install Node.js 22.19 or newer, run `bash codescan.sh web tools prepare` once, then `bash codescan.sh web --interactive --open`. Windows uses `CodeScan.cmd web` with the same arguments. The guided website run asks for the report contact and URL, offers hosted PageSpeed separately, and writes its own HTML/JSON. [Website assessment instructions](WEBSITE_ASSESSMENT.md) cover selected checks, data handling, browser setup and licenses.
