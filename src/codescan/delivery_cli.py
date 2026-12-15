@@ -10,9 +10,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
 
+from codescan.delivery_evidence import DeliveryEvidenceError, parse_evidence_pack
 from codescan.delivery_git import DeliveryHistory, collect_delivery_history
 from codescan.delivery_report import render_delivery_report
-from codescan.delivery_evidence import DeliveryEvidenceError, parse_evidence_pack
 from codescan.delivery_work import (
     ClassificationEvent,
     DeliveryWorkError,

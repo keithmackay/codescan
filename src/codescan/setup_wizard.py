@@ -34,7 +34,6 @@ from codescan.sections import (
     SectionSelectionCancelled,
     choose_sections,
     needs_repository,
-    needs_repository_scan,
 )
 from codescan.setup_preferences import (
     SetupPreferences,

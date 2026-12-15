@@ -87,7 +87,7 @@ def _timestamp(value: object, label: str) -> str:
     if not isinstance(value, str) or len(value) > 40:
         raise DeliveryEvidenceError(f"{label} must be a UTC timestamp.")
     try:
-        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        parsed = datetime.fromisoformat(value)
     except ValueError:
         raise DeliveryEvidenceError(f"{label} must be a UTC timestamp.") from None
     if parsed.tzinfo is None or parsed.utcoffset() != UTC.utcoffset(parsed):
