@@ -134,13 +134,15 @@
               "documentation",
               "architecture",
               "repository",
+              "delivery-work",
+              "issue-tracker",
               "developers",
               "website",
               "extras"
             ]
           },
           "uniqueItems": true,
-          "maxItems": 12,
+          "maxItems": 14,
           "minItems": 1
         },
         "selected_tools": {
@@ -451,6 +453,8 @@
                         "documentation",
                         "architecture",
                         "repository",
+                        "delivery-work",
+                        "issue-tracker",
                         "developers",
                         "extras"
                       ]

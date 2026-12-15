@@ -16,7 +16,7 @@ from codescan.project_preferences import (
     save_project_preferences,
 )
 from codescan.run_contact import RunContact
-from codescan.sections import DEFAULT_SECTIONS
+from codescan.sections import DEFAULT_SECTIONS, REPOSITORY_SECTIONS
 from codescan.setup_preferences import (
     SetupPreferences,
     load_setup_preferences,
@@ -608,7 +608,10 @@ def test_saved_profile_supplies_online_default_but_user_section_choice_wins(sess
     )
     status, prompts, _, _ = _run([*CONTACT, ""], initial=root, sections="code")
     assert status == 0 and len(calls) == 1
-    assert calls[0]["report_sections"] == DEFAULT_SECTIONS
+    # The wizard forwards only scan sections; delivery-work attaches separately.
+    assert calls[0]["report_sections"] == tuple(
+        section for section in DEFAULT_SECTIONS if section in REPOSITORY_SECTIONS
+    )
     assert calls[0]["vulnerability_mode"] == "online"
     assert (
         calls[0]["external_tools"] == ()
