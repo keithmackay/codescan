@@ -58,7 +58,9 @@ def _open_windows_file(path: Path) -> int:
     # GENERIC_READ, share read/write/delete, OPEN_EXISTING, OPEN_REPARSE_POINT.
     handle = create(_extended_path(str(path)), 0x80000000, 7, None, 3, 0x00200000, None)
     if handle is None or handle == ctypes.c_void_p(-1).value:
-        raise OSError("Source handle could not be opened safely")
+        # Keep the Windows error code: a missing file maps to FileNotFoundError,
+        # which callers treat as "absent" rather than as an unsafe read.
+        raise ctypes.WinError(ctypes.get_last_error())
     try:
         descriptor = msvcrt.open_osfhandle(int(handle), os.O_RDONLY | os.O_BINARY | os.O_NOINHERIT)
     except BaseException:

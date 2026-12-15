@@ -1,6 +1,7 @@
 """Artifact construction and extraction cannot copy target data or escape staging."""
 
 import hashlib
+import os
 import stat
 import zipfile
 from contextlib import nullcontext
@@ -72,7 +73,8 @@ def test_development_bundle_is_deterministic_and_not_a_production_release(source
     )
     assert "codescan.sh" in files
     assert (installed / "codescan.sh").read_bytes() == (source / "codescan.sh").read_bytes()
-    assert stat.S_IMODE((installed / "codescan.sh").stat().st_mode) & 0o100
+    if os.name != "nt":  # Windows has no POSIX execute bit.
+        assert stat.S_IMODE((installed / "codescan.sh").stat().st_mode) & 0o100
 
 
 def test_builder_rejects_symlinked_runtime_source(source, tmp_path):
@@ -117,7 +119,11 @@ def test_archive_paths_cannot_escape_or_collide(names, tmp_path):
     )
     with warning, zipfile.ZipFile(archive, "w") as stream:
         for name in names:
-            stream.writestr(name, b"inert")
+            # ZipInfo turns os.sep into "/" on Windows; keep the name literal.
+            info = zipfile.ZipInfo(name)
+            info.filename = name
+            info.external_attr = 0o600 << 16
+            stream.writestr(info, b"inert")
     with pytest.raises(ReleaseError):
         extract_verified_zip(
             archive,
