@@ -4,7 +4,7 @@ import { writeFile, stat, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { browserOptions, CHROMIUM, ConfigError, LIMITS, normalizeAxe, normalizeLighthouse, resourceUrlAllowed, runAudit, selectorHint, serializeReport, validateConfig, VERSIONS } from '../runner.mjs';
+import { browserOptions, CHROMIUM, ConfigError, diagnoseNavigationFailure, LIMITS, normalizeAxe, normalizeLighthouse, resourceUrlAllowed, runAudit, selectorHint, serializeReport, validateConfig, VERSIONS } from '../runner.mjs';
 
 const config = {url:'https://example.com/page',tools:['axe','lighthouse'],device:'desktop',proxy_server:'http://127.0.0.1:49152'};
 const axe = {violations:[{id:'image-alt',help:'Images must have text alternatives',description:'Add useful alternative text.',impact:'critical',helpUrl:'https://dequeuniversity.com/rules/axe/4.14/image-alt?application=tool',node_count:23,nodes:[{target:['html > body > img#private-user[data-name="Private Person"]'],html:'PRIVATE_FULL_HTML',failureSummary:'PRIVATE_PAGE_CONTENT'}]}],incomplete:[{id:'color-contrast',help:'Check contrast',impact:'serious',nodes:[{target:['p.some-person']}]}]};
@@ -32,6 +32,7 @@ test('sandbox and request containment settings remain enabled for both profiles'
     assert.equal(options.chromiumSandbox,true);assert.equal(options.acceptDownloads,false);assert.equal(options.serviceWorkers,'block');
     assert.deepEqual(options.proxy,{server:config.proxy_server,bypass:'<-loopback>'});
     assert.equal(options.args.some(arg=>arg.includes('no-sandbox') || arg.includes('disable-setuid-sandbox')),false);
+    assert.equal(options.ignoreHTTPSErrors,undefined);assert.equal(options.args.some(arg=>arg.includes('ignore-certificate-errors') || arg.includes('allow-insecure')),false);
     assert(options.args.includes('--disable-quic'));assert(options.args.includes('--force-webrtc-ip-handling-policy=disable_non_proxied_udp'));
     assert(options.args.includes('--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'));
     assert.equal(options.isMobile,device==='mobile');
@@ -67,11 +68,11 @@ test('UTF-8-heavy reports fit the byte limit with explicit extra omissions and n
   for(const result of bounded.tools){assert.equal(result.coverage.violation_rules,result.findings.length+result.coverage.findings_omitted);assert.equal(result.coverage.incomplete_rules,result.manual_checks.length+result.coverage.manual_checks_omitted);}
 });
 
-function adapters({fail=false,requests=[],browserVersion=CHROMIUM.version}={}){
+function adapters({fail=false,navigationError=null,evaluationError=null,lighthouseResult=lighthouse,requests=[],browserVersion=CHROMIUM.version}={}){
   const observed={profiles:[],options:[],closed:0,routed:[],websocket:false};let routeHandler;
-  const page={goto:async()=>{for(const [url,method] of requests){const entry={url,method};await routeHandler({request:()=>({url:()=>url,method:()=>method}),abort:async()=>{entry.action='abort';},continue:async()=>{entry.action='continue';}});observed.routed.push(entry);}if(fail)throw new Error('PRIVATE_TOOL_ERROR https://target/?token=secret');},evaluate:async source=>typeof source==='string'?null:axe};
+  const page={goto:async()=>{for(const [url,method] of requests){const entry={url,method};await routeHandler({request:()=>({url:()=>url,method:()=>method}),abort:async()=>{entry.action='abort';},continue:async()=>{entry.action='continue';}});observed.routed.push(entry);}if(navigationError)throw navigationError;if(fail)throw new Error('PRIVATE_TOOL_ERROR https://target/?token=secret');},evaluate:async source=>{if(evaluationError)throw evaluationError;return typeof source==='string'?null:axe;}};
   const context={browser:()=>({version:()=>browserVersion}),route:async(pattern,handler)=>{assert.equal(pattern,'**/*');routeHandler=handler;},routeWebSocket:async(pattern,handler)=>{observed.websocket=typeof handler==='function';},on:()=>{},newPage:async()=>page,close:async()=>{observed.closed++;}};
-  return {observed,deps:{chromium:{launchPersistentContext:async(profile,options)=>{observed.profiles.push(profile);observed.options.push(options);await writeFile(join(profile,'DevToolsActivePort'),'49153\n/browser/local\n');return context;}},axe:{source:'trusted axe source'},lighthouse:async(url,options)=>{assert.equal(url,config.url);assert.equal(options.port,49153);assert.equal(options.hostname,'127.0.0.1');return lighthouse;}}};
+  return {observed,deps:{chromium:{launchPersistentContext:async(profile,options)=>{observed.profiles.push(profile);observed.options.push(options);await writeFile(join(profile,'DevToolsActivePort'),'49153\n/browser/local\n');return context;}},axe:{source:'trusted axe source'},lighthouse:async(url,options)=>{assert.equal(url,config.url);assert.equal(options.port,49153);assert.equal(options.hostname,'127.0.0.1');return lighthouseResult;}}};
 }
 test('each selected tool uses and cleans a separate fresh sandboxed profile',async()=>{
   const {observed,deps}=adapters(),result=await runAudit(config,deps);
@@ -85,6 +86,7 @@ test('each selected tool uses and cleans a separate fresh sandboxed profile',asy
 test('unexpected default browser is rejected; explicitly provided browser records actual version',async()=>{
   const rejected=adapters({browserVersion:'148.0.7778.96'}),result=await runAudit({...config,tools:['axe']},rejected.deps);
   assert.equal(result.status,'failed');assert.equal(rejected.observed.closed,1);
+  assert.equal(result.tools[0].failure_reason_code,'BROWSER_VERSION_MISMATCH');
   const alternate=adapters({browserVersion:'148.0.7778.96'}),accepted=await runAudit({...config,tools:['axe'],browser_executable_path:process.execPath},alternate.deps);
   assert.equal(accepted.status,'completed');assert.equal(accepted.tools[0].browser.version,'148.0.7778.96');assert.equal(accepted.tools[0].browser.source,'provided_executable');
   assert(accepted.tools[0].limitations.some(note=>note.includes('separately supplied browser')));
@@ -98,6 +100,70 @@ test('page/tool failures are sanitized and still close browsers and remove profi
   const {observed,deps}=adapters({fail:true}),result=await runAudit({...config,tools:['axe']},deps);
   assert.equal(result.status,'failed');assert.equal(observed.closed,1);assert(!JSON.stringify(result).includes('PRIVATE_TOOL_ERROR'));assert(!JSON.stringify(result).includes('token=secret'));
   await assert.rejects(stat(observed.profiles[0]),{code:'ENOENT'});
+});
+
+for(const code of ['ERR_CERT_AUTHORITY_INVALID','ERR_CERT_COMMON_NAME_INVALID','ERR_CERT_DATE_INVALID','ERR_NAME_NOT_RESOLVED','ERR_CONNECTION_REFUSED','ERR_CONNECTION_RESET','ERR_CONNECTION_CLOSED','ERR_CONNECTION_TIMED_OUT','ERR_TUNNEL_CONNECTION_FAILED','ERR_PROXY_CONNECTION_FAILED','ERR_TIMED_OUT']){
+  test(`navigation diagnostic retains only allowlisted code ${code}`,()=>{
+    const result=diagnoseNavigationFailure(new Error(`page.goto: net::${code} at https://PRIVATE_HOST/?key=PRIVATE_KEY\n/private/PRIVATE_PATH`));
+    assert.equal(result.failure_reason_code,code);assert(result.reason.length>30);
+    assert(!JSON.stringify(result).includes('PRIVATE_'));assert.deepEqual(result,diagnoseNavigationFailure({code}));
+  });
+}
+test('navigation timeout is distinct; unknown, URL-embedded and overlong error text stays generic',()=>{
+  assert.equal(diagnoseNavigationFailure({name:'TimeoutError',message:'PRIVATE_SECRET'}).failure_reason_code,'NAVIGATION_TIMEOUT');
+  for(const message of ['net::ERR_PRIVATE_SECRET','net::ERR_CERT_AUTHORITY_INVALID_PRIVATE','https://PRIVATE_HOST/net::ERR_CERT_AUTHORITY_INVALID','https://PRIVATE_HOST/?code=net::ERR_CERT_AUTHORITY_INVALID','x'.repeat(4096)+' net::ERR_CERT_AUTHORITY_INVALID']){
+    const result=diagnoseNavigationFailure({message});assert.equal(result.failure_reason_code,'PAGE_NAVIGATION_FAILED');assert(!JSON.stringify(result).includes('PRIVATE_'));
+  }
+});
+test('Lighthouse page load certificate cause survives even when all audits error and runtimeError is absent',()=>{
+  const raw={lhr:{categories:{performance:{score:null}},audits:Object.fromEntries(Array.from({length:155},(_,index)=>[`audit-${index}`,{id:`audit-${index}`,score:null,scoreDisplayMode:'error',errorMessage:'PRIVATE_SOURCE_ERROR'}]))},artifacts:{PageLoadError:{code:'INSECURE_DOCUMENT_REQUEST',securityMessages:'net::ERR_CERT_AUTHORITY_INVALID',message:'PRIVATE_HOST PRIVATE_PATH'}}};
+  const result=normalizeLighthouse(raw),serialized=JSON.stringify(result);
+  assert.equal(result.status,'failed');assert.equal(result.coverage.error_audits,155);assert.equal(result.failure_reason_code,'ERR_CERT_AUTHORITY_INVALID');assert.equal(result.lighthouse_page_load_error_code,'INSECURE_DOCUMENT_REQUEST');assert.equal(result.lighthouse_runtime_error_code,null);assert.match(result.reason,/certificate issuer/);assert(!serialized.includes('PRIVATE_'));
+});
+test('Lighthouse runtime codes, page load causes and all-error fallbacks have static explanations',()=>{
+  const noScores={categories:{},audits:{a:{id:'a',scoreDisplayMode:'error'}}};
+  for(const code of ['NO_FCP','DNS_FAILURE','FAILED_DOCUMENT_REQUEST','ERRORED_DOCUMENT_REQUEST','PROTOCOL_TIMEOUT']){
+    const result=normalizeLighthouse({lhr:{...noScores,runtimeError:{code,message:'PRIVATE_MESSAGE https://PRIVATE_HOST/?key=PRIVATE_KEY'}}});
+    assert.equal(result.failure_reason_code,code);assert.equal(result.lighthouse_runtime_error_code,code);assert(result.reason);assert(!JSON.stringify(result).includes('PRIVATE_'));
+  }
+  assert.equal(normalizeLighthouse({lhr:noScores}).failure_reason_code,'LIGHTHOUSE_AUDIT_ERRORS');
+  assert.equal(normalizeLighthouse({}).failure_reason_code,'LIGHTHOUSE_NO_MEASUREMENTS');
+  const unknown=normalizeLighthouse({lhr:{...noScores,runtimeError:{code:'PRIVATE_UNKNOWN',message:'PRIVATE_MESSAGE'}}});
+  assert.equal(unknown.failure_reason_code,'LIGHTHOUSE_RUNTIME_ERROR');assert.equal(unknown.lighthouse_runtime_error_code,null);assert(!JSON.stringify(unknown).includes('PRIVATE_'));
+  const partial=normalizeLighthouse({lhr:{...lighthouse.lhr,runtimeError:{code:'NO_FCP'}}});assert.equal(partial.status,'partial');assert.equal(partial.failure_reason_code,'NO_FCP');
+});
+test('Lighthouse navigation logs distinguish the top document from failed subresources and child frames',()=>{
+  const request=(requestId,type,url,frameId)=>({method:'Network.requestWillBeSent',params:{requestId,type,frameId,request:{url}}});
+  const failure=(requestId,errorText)=>({method:'Network.loadingFailed',params:{requestId,errorText}});
+  const page=(id,parentId)=>({method:'Page.frameNavigated',params:{frame:{id,...(parentId?{parentId}:{})}}});
+  const prefix=[page('PRIVATE_TOP'),page('PRIVATE_CHILD','PRIVATE_TOP'),request('PRIVATE_IMAGE','Image','https://PRIVATE_HOST/image','PRIVATE_TOP'),failure('PRIVATE_IMAGE','net::ERR_CONNECTION_RESET'),request('PRIVATE_FRAME','Document','https://PRIVATE_HOST/frame','PRIVATE_CHILD'),failure('PRIVATE_FRAME','net::ERR_NAME_NOT_RESOLVED')];
+  const clean=normalizeLighthouse({...lighthouse,artifacts:{DevtoolsLog:prefix}});assert.equal(clean.failure_reason_code,null);assert.equal(clean.status,'completed');
+  const failed=normalizeLighthouse({lhr:{categories:{},audits:{}},artifacts:{DevtoolsLogError:[...prefix,request('PRIVATE_MAIN','Document','https://PRIVATE_HOST/','PRIVATE_TOP'),failure('PRIVATE_MAIN','net::ERR_CERT_COMMON_NAME_INVALID')]}});
+  assert.equal(failed.failure_reason_code,'ERR_CERT_COMMON_NAME_INVALID');assert(!JSON.stringify(failed).includes('PRIVATE_'));
+});
+test('Lighthouse document-log fallback requires an exact requested URL if the top frame is not recorded',()=>{
+  const events=[{method:'Network.requestWillBeSent',params:{requestId:'PRIVATE_MAIN',type:'Document',request:{url:'https://PRIVATE_HOST/page'}}},{method:'Network.loadingFailed',params:{requestId:'PRIVATE_MAIN',errorText:'net::ERR_CONNECTION_REFUSED'}}];
+  assert.equal(normalizeLighthouse({lhr:{requestedUrl:'https://PRIVATE_HOST/page'},artifacts:{DevtoolsLogError:events}}).failure_reason_code,'ERR_CONNECTION_REFUSED');
+  assert.equal(normalizeLighthouse({lhr:{requestedUrl:'https://PRIVATE_HOST/other'},artifacts:{DevtoolsLogError:events}}).failure_reason_code,'LIGHTHOUSE_NO_MEASUREMENTS');
+});
+test('Lighthouse artifacts and error strings are bounded and unknown codes never leak',()=>{
+  const events=Array.from({length:20000},()=>({method:'Other.event'}));
+  events.push({method:'Network.requestWillBeSent',params:{requestId:'PRIVATE_MAIN',type:'Document',request:{url:'https://PRIVATE_HOST/'}}},{method:'Network.loadingFailed',params:{requestId:'PRIVATE_MAIN',errorText:'net::ERR_CONNECTION_RESET'}});
+  const result=normalizeLighthouse({lhr:{requestedUrl:'https://PRIVATE_HOST/'},artifacts:{PageLoadError:{code:'PRIVATE_ERROR',errorDetails:'PRIVATE_DETAILS'},DevtoolsLogError:events}});
+  assert.equal(result.failure_reason_code,'LIGHTHOUSE_RUNTIME_ERROR');assert.equal(result.lighthouse_page_load_error_code,null);assert(!JSON.stringify(result).includes('PRIVATE_'));
+});
+test('failed axe navigation retains actual browser and blocked-request evidence without becoming partial',async()=>{
+  const {observed,deps}=adapters({navigationError:new Error('page.goto: net::ERR_CERT_AUTHORITY_INVALID at https://PRIVATE_HOST/?token=PRIVATE_TOKEN'),requests:[['https://127.0.0.1/PRIVATE_PATH','GET']]}),result=await runAudit({...config,tools:['axe']},deps),tool=result.tools[0];
+  assert.equal(result.status,'failed');assert.equal(tool.status,'failed');assert.equal(tool.failure_reason_code,'ERR_CERT_AUTHORITY_INVALID');assert.equal(tool.coverage.blocked_browser_requests,1);assert.equal(tool.browser.version,CHROMIUM.version);assert.equal(observed.closed,1);assert(!JSON.stringify(result).includes('PRIVATE_'));
+  await assert.rejects(stat(observed.profiles[0]),{code:'ENOENT'});
+});
+test('axe evaluation failures cannot masquerade as navigation diagnostics',async()=>{
+  const {deps}=adapters({evaluationError:new Error('page content net::ERR_CERT_AUTHORITY_INVALID PRIVATE_TOKEN')}),result=await runAudit({...config,tools:['axe']},deps);
+  assert.equal(result.tools[0].failure_reason_code,'TOOL_EXECUTION_FAILED');assert(!JSON.stringify(result).includes('PRIVATE_TOKEN'));
+});
+test('completed tool rows have no failure reason and malformed axe results have an explicit reason',()=>{
+  for(const result of [normalizeAxe(axe),normalizeLighthouse(lighthouse)]){assert.equal(result.failure_reason_code,null);assert.equal(result.reason,null);}
+  const invalid=normalizeAxe({});assert.equal(invalid.failure_reason_code,'AXE_NO_MEASUREMENTS');assert(invalid.reason);
 });
 test('CLI invalid/oversized input emits only a bounded sanitized JSON failure',()=>{
   const runner=fileURLToPath(new URL('../runner.mjs',import.meta.url));

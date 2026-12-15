@@ -7,7 +7,7 @@ import os
 import platform
 import uuid
 from collections.abc import Callable
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from time import perf_counter
@@ -46,7 +46,14 @@ from codescan.languages.runner import (
     analyze_language_bundle,
     analyzer_statuses,
 )
-from codescan.models import AnalyzerState, AnalyzerStatus, Evidence, Finding, ScanScope
+from codescan.models import (
+    AnalyzerState,
+    AnalyzerStatus,
+    Evidence,
+    Finding,
+    MetricCoverage,
+    ScanScope,
+)
 from codescan.priorities import build_priority_assessments
 from codescan.renderers.csv import render_inventory_csv
 from codescan.renderers.evidence_explorer import render_evidence_report
@@ -55,7 +62,11 @@ from codescan.renderers.json import render_results
 from codescan.renderers.markdown import render_report
 from codescan.renderers.remediation import render_remediation_report
 from codescan.report_context import build_report_context
-from codescan.repository_activity import ActivityMode, collect_repository_activity
+from codescan.repository_activity import (
+    ActivityMode,
+    RepositoryActivityReport,
+    collect_repository_activity,
+)
 from codescan.run_contact import RunContact
 from codescan.subprojects import SubprojectDiscovery, discover_subprojects
 
@@ -175,7 +186,96 @@ def write_scan(
     external_tools: tuple[str, ...] = (),
     external_tool_preparations: tuple[dict[str, Any], ...] = (),
     run_contact: RunContact | None = None,
+    report_sections: tuple[str, ...] | None = None,
 ) -> None:
+    from codescan.sections import normalize_sections
+
+    selected_sections = None if report_sections is None else normalize_sections(report_sections)
+
+    def wanted(*section_ids: str) -> bool:
+        return selected_sections is None or any(
+            section in selected_sections for section in section_ids
+        )
+
+    def metric_wanted(metric_id: str) -> bool:
+        if metric_id.startswith(("maintainability.", "code.complexity.")):
+            return wanted("quality")
+        if metric_id.startswith(("security.source_", "code.security.", "infrastructure.")):
+            return wanted("security")
+        if metric_id == "dependencies.license_visibility":
+            return wanted("licenses")
+        if metric_id.startswith("dependencies."):
+            return wanted("dependencies")
+        if metric_id.startswith("testing."):
+            return wanted("tests")
+        if metric_id.startswith("documentation."):
+            return wanted("documentation")
+        if metric_id.startswith(("data.", "frontend.", "accessibility.")):
+            return wanted("architecture")
+        if metric_id in {"delivery.ci_evidence", "security.secret_files", "context.activity"}:
+            return wanted("repository")
+        if metric_id == "context.inventory":
+            return wanted("composition")
+        if metric_id == "analysis.source_coverage":
+            return wanted("quality", "security", "architecture")
+        return True
+
+    analyzer_sections = {
+        "language_packs": ("composition", "quality", "security", "architecture"),
+        "application_layer_context": ("architecture",),
+        "repository_hygiene": ("repository",),
+        "complexity": ("quality",),
+        "source_security": ("security",),
+        "project_license_files": ("licenses",),
+        "tests_docs_discovery": ("tests", "documentation"),
+        "git_history": ("repository",),
+        "process_artifacts": ("repository",),
+        "dependency_inventory": ("dependencies", "licenses", "architecture"),
+        "declared_package_licenses": ("licenses",),
+        "observability_standards": ("architecture",),
+        "data_layer": ("architecture",),
+        "frontend_accessibility": ("architecture",),
+        "developer_activity": ("developers",),
+        "vulnerability_lookup": ("dependencies", "licenses"),
+        "composition_graph": ("composition", "architecture"),
+        "external_tools": ("extras",),
+    }
+    not_requested: set[str] = set()
+
+    def run_selected(
+        name: str, analyzer: Callable[[], T], fallback: T
+    ) -> tuple[T, AnalyzerStatus | None, Finding | None]:
+        if name in analyzer_sections and not wanted(*analyzer_sections[name]):
+            not_requested.add(name)
+            return fallback, AnalyzerStatus(name, "skipped", "Not requested for this scan."), None
+        return _run_isolated(name, analyzer, fallback)
+
+    if not wanted("developers"):
+        identity_seed = identity_mapping = identity_mapping_path = None
+        developer_pseudonyms = False
+        developer_decoder_path = developer_handle_mapping_path = None
+        resolve_github_handles = False
+        not_requested.add("developer_activity")
+    if not wanted("extras"):
+        external_tools = ()
+        external_tool_preparations = ()
+        not_requested.add("external_tools")
+    if not wanted("licenses"):
+        include_package_licenses = False
+        not_requested.add("package_license_lookup")
+    if not wanted("dependencies"):
+        not_requested.add("vulnerability_lookup")
+        if not (wanted("licenses") and include_package_licenses):
+            vulnerability_mode = None
+    language_options = (
+        {}
+        if selected_sections is None
+        else {
+            "include_quality": wanted("quality"),
+            "include_security": wanted("security"),
+            "include_structure": wanted("architecture"),
+        }
+    )
     if run_contact is not None and not isinstance(run_contact, RunContact):
         raise ValueError("run_contact must be a validated RunContact")
     root = root.resolve(strict=True)
@@ -254,6 +354,7 @@ def write_scan(
                 "external_tools": external_tools,
                 "external_tool_preparations": external_tool_preparations,
                 "run_contact": run_contact,
+                **({"report_sections": selected_sections} if selected_sections is not None else {}),
             },
         )
         return
@@ -302,15 +403,29 @@ def write_scan(
     ]
     if discovered_projects.root_is_git:
         repo_paths.insert(0, ".")
-    nested_activity = collect_repository_activity(
-        root,
-        repo_paths,
-        since=git_since,
-        until=git_until,
-        mode=cast(ActivityMode, activity_view),
+    nested_activity = (
+        collect_repository_activity(
+            root,
+            repo_paths,
+            since=git_since,
+            until=git_until,
+            mode=cast(ActivityMode, activity_view),
+        )
+        if wanted("repository")
+        else RepositoryActivityReport(
+            cast(ActivityMode, activity_view),
+            "skipped",
+            [],
+            None,
+            since=git_since,
+            until=git_until,
+            limitations=["Not requested for this scan."],
+        )
     )
+    if not wanted("repository"):
+        not_requested.add("repository_activity")
     repository_activity = asdict(nested_activity)
-    inventory_result, inventory_error, inventory_failure = _run_isolated(
+    inventory_result, inventory_error, inventory_failure = run_selected(
         "inventory",
         lambda: collect_inventory(
             root,
@@ -321,7 +436,7 @@ def write_scan(
         cast(tuple[list[FileInventory], list[str]], ([], [])),
     )
     items, unreadable_files = inventory_result
-    language_bundle, language_error, language_failure = _run_isolated(
+    language_bundle, language_error, language_failure = run_selected(
         "language_packs",
         lambda: analyze_language_bundle(
             root,
@@ -329,11 +444,12 @@ def write_scan(
             sql_dialect=sql_dialect,
             sql_dialect_overrides=sql_dialect_overrides,
             c_header_language=c_header_language,
+            **language_options,
         ),
         cast(tuple[list[SourceAnalysis], list[Finding]], ([], [])),
     )
     language_results, language_findings = language_bundle
-    application_layers, layer_error, layer_failure = _run_isolated(
+    application_layers, layer_error, layer_failure = run_selected(
         "application_layer_context",
         lambda: classify_application_layers(items),
         cast(
@@ -358,12 +474,12 @@ def write_scan(
             )
         )
     root_label = _report_label or root.name or root.anchor
-    repository_findings, repository_error, repository_failure = _run_isolated(
+    repository_findings, repository_error, repository_failure = run_selected(
         "repository_hygiene",
         lambda: analyze_repository(root, excludes=excludes, exclude_paths=analyzer_excluded_paths),
         cast(list[Finding], []),
     )
-    complexity_result, complexity_error, complexity_failure = _run_isolated(
+    complexity_result, complexity_error, complexity_failure = run_selected(
         "complexity",
         lambda: analyze_python_complexity(
             root,
@@ -374,7 +490,7 @@ def write_scan(
         cast(tuple[list[Finding], AnalyzerState, str], ([], "failed", "Analyzer failed.")),
     )
     complexity_findings, complexity_status, complexity_message = complexity_result
-    security_result, security_error, security_failure = _run_isolated(
+    security_result, security_error, security_failure = run_selected(
         "source_security",
         lambda: analyze_python_security(
             root,
@@ -385,20 +501,38 @@ def write_scan(
         cast(tuple[list[Finding], AnalyzerState, str], ([], "failed", "Analyzer failed.")),
     )
     security_findings, security_status, security_message = security_result
-    license_findings, license_error, license_failure = _run_isolated(
+    license_findings, license_error, license_failure = run_selected(
         "project_license_files",
         lambda: analyze_license_files(
             root, excludes=excludes, exclude_paths=analyzer_excluded_paths
         ),
         cast(list[Finding], []),
     )
-    tests_docs_result, tests_docs_error, tests_docs_failure = _run_isolated(
+    tests_docs_result, tests_docs_error, tests_docs_failure = run_selected(
         "tests_docs_discovery",
-        lambda: analyze_tests_docs(root, excludes=excludes, exclude_paths=analyzer_excluded_paths),
+        lambda: analyze_tests_docs(
+            root,
+            excludes=excludes,
+            exclude_paths=analyzer_excluded_paths,
+            **(
+                {}
+                if selected_sections is None
+                else {
+                    "include_tests": wanted("tests"),
+                    "include_documentation": wanted("documentation"),
+                }
+            ),
+        ),
         cast(tuple[list[Finding], AnalyzerState], ([], "failed")),
     )
     tests_docs_findings, tests_docs_status = tests_docs_result
-    git_result, git_error, git_failure = _run_isolated(
+    if selected_sections is not None:
+        tests_docs_findings = [
+            finding
+            for finding in tests_docs_findings
+            if wanted("tests" if finding.category == "testing" else "documentation")
+        ]
+    git_result, git_error, git_failure = run_selected(
         "git_history",
         lambda: (
             analyze_git_history(root, since=git_since, until=git_until)
@@ -408,14 +542,14 @@ def write_scan(
         cast(tuple[list[Finding], AnalyzerState], ([], "partial")),
     )
     git_findings, git_status = git_result
-    process_findings, process_error, process_failure = _run_isolated(
+    process_findings, process_error, process_failure = run_selected(
         "process_artifacts",
         lambda: analyze_process_artifacts(
             root, excludes=excludes, exclude_paths=analyzer_excluded_paths
         ),
         cast(list[Finding], []),
     )
-    dependency_result, dependency_failure_status, dependency_failure = _run_isolated(
+    dependency_result, dependency_failure_status, dependency_failure = run_selected(
         "dependency_inventory",
         lambda: (
             cast(
@@ -456,7 +590,7 @@ def write_scan(
                 ],
             )
         )
-    declared_license_result, declared_license_error, declared_license_failure = _run_isolated(
+    declared_license_result, declared_license_error, declared_license_failure = run_selected(
         "declared_package_licenses",
         lambda: discover_declared_package_licenses(
             root,
@@ -482,7 +616,7 @@ def write_scan(
                 ],
             )
         )
-    observability_result, observability_error, observability_failure = _run_isolated(
+    observability_result, observability_error, observability_failure = run_selected(
         "observability_standards",
         lambda: analyze_observability_standards(
             root,
@@ -493,7 +627,7 @@ def write_scan(
         cast(tuple[list[Finding], AnalyzerState, str], ([], "failed", "Analyzer failed.")),
     )
     observability_findings, observability_status, observability_message = observability_result
-    data_layer_result, data_layer_error, data_layer_failure = _run_isolated(
+    data_layer_result, data_layer_error, data_layer_failure = run_selected(
         "data_layer",
         lambda: analyze_data_layer(
             root,
@@ -504,7 +638,7 @@ def write_scan(
         cast(tuple[list[Finding], AnalyzerState, str], ([], "failed", "Analyzer failed.")),
     )
     data_layer_findings, data_layer_status, data_layer_message = data_layer_result
-    accessibility_result, accessibility_error, accessibility_failure = _run_isolated(
+    accessibility_result, accessibility_error, accessibility_failure = run_selected(
         "frontend_accessibility",
         lambda: analyze_frontend_accessibility(
             root,
@@ -520,7 +654,7 @@ def write_scan(
     developer_data: dict[str, Any] | None = None
     developer_collection: DeveloperCollection | None = None
     if identity_seed is not None or developer_pseudonyms or developer_decoder_path is not None:
-        developer_result, developer_error, developer_failure = _run_isolated(
+        developer_result, developer_error, developer_failure = run_selected(
             "developer_activity",
             lambda: collect_developer_report(
                 root,
@@ -570,7 +704,7 @@ def write_scan(
         developer_error = developer_failure = None
     lookup_started = perf_counter()
     vulnerability_run = (
-        _run_isolated(
+        run_selected(
             "vulnerability_lookup",
             lambda: run_osv_scanner(
                 root,
@@ -578,6 +712,11 @@ def write_scan(
                 mode=vulnerability_mode,
                 include_licenses=include_package_licenses,
                 dependencies=dependencies,
+                **(
+                    {"include_vulnerabilities": wanted("dependencies")}
+                    if selected_sections is not None
+                    else {}
+                ),
             ),
             OsvScanResult("partial", vulnerability_mode, message="OSV analyzer failed."),
         )
@@ -798,8 +937,23 @@ def write_scan(
         subproject_boundaries=tuple(project.path for project in discovered_projects.projects),
     )
     analyzers.extend(analyzer_statuses(language_results))
+    if "language_packs" in not_requested:
+        not_requested.update(
+            analyzer.name for analyzer in analyzers if analyzer.name.startswith("language.")
+        )
     if language_error is not None:
         analyzers.append(language_error)
+    present_statuses = {analyzer.name for analyzer in analyzers}
+    analyzers = [
+        AnalyzerStatus(analyzer.name, "skipped", "Not requested for this scan.")
+        if analyzer.name in not_requested
+        else analyzer
+        for analyzer in analyzers
+    ]
+    analyzers.extend(
+        AnalyzerStatus(name, "skipped", "Not requested for this scan.")
+        for name in sorted(not_requested - present_statuses)
+    )
     metric_assessments = build_metric_assessments(
         findings,
         analyzers,
@@ -815,6 +969,38 @@ def write_scan(
         declared_package_licenses=declared_package_licenses,
         language_analysis=language_results,
     )
+    if selected_sections is not None:
+        metric_assessments = [
+            assessment
+            if metric_wanted(assessment.metric_id)
+            else replace(
+                assessment,
+                status="not_assessed",
+                confidence="unknown",
+                coverage=MetricCoverage("unknown", reason="Not requested for this scan."),
+                evidence_refs=[],
+                interpretation="Not requested for this scan.",
+                recommendation=None,
+            )
+            for assessment in metric_assessments
+        ]
+        priority_assessments = [
+            assessment
+            if metric_wanted(assessment.metric_id)
+            else replace(
+                assessment,
+                level=None,
+                summary="Not requested for this scan.",
+                action="Select this report section to collect its evidence.",
+                next_target="No assessment was requested.",
+                target_level=None,
+                evidence_refs=[],
+                coverage="Not requested for this scan.",
+                confidence="unknown",
+                examples=[],
+            )
+            for assessment in priority_assessments
+        ]
     project_structure = build_report_context(
         items,
         language_results,
@@ -826,7 +1012,30 @@ def write_scan(
     )
     project_structure["report_layout"] = report_layout
     project_structure["subproject_reports"] = list(_subproject_reports)
-    composition_graph, graph_error, graph_failure = _run_isolated(
+    if selected_sections is not None:
+        language_rows = [
+            *project_structure.get("language_metrics", []),
+            *(
+                row
+                for project in project_structure.get("projects", [])
+                for row in project.get("language_metrics", [])
+            ),
+        ]
+        for row in language_rows:
+            for assessment in row.get("priority_assessments", []):
+                if not metric_wanted(assessment.get("metric_id", "")):
+                    assessment.update(
+                        level=None,
+                        summary="Not requested for this scan.",
+                        action="Select this report section to collect its evidence.",
+                        next_target="No assessment was requested.",
+                        target_level=None,
+                        evidence_refs=[],
+                        coverage="Not requested for this scan.",
+                        confidence="unknown",
+                        examples=[],
+                    )
+    composition_graph, graph_error, graph_failure = run_selected(
         "composition_graph",
         lambda: build_composition_graph(root, items, language_results, project_structure),
         cast(
@@ -850,7 +1059,12 @@ def write_scan(
         ),
     )
     if graph_error is not None:
-        composition_graph["inventory_files"] = build_inventory_tree_files(items, project_structure)
+        if graph_error.status == "skipped":
+            composition_graph["limitations"] = ["Not requested for this scan."]
+        else:
+            composition_graph["inventory_files"] = build_inventory_tree_files(
+                items, project_structure
+            )
         analyzers.append(graph_error)
     else:
         graph_status: AnalyzerState = (
@@ -872,7 +1086,7 @@ def write_scan(
     if external_tools:
         from codescan.optional_tools import run_optional_tools
 
-        external_runs, external_error, external_failure = _run_isolated(
+        external_runs, external_error, external_failure = run_selected(
             "external_tools",
             lambda: run_optional_tools(
                 root,

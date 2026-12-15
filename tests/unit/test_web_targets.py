@@ -133,10 +133,53 @@ def test_connector_pins_numeric_address_after_dns_and_verifies_tls_hostname(monk
             names.append(server_hostname)
             return value
 
-    monkeypatch.setattr(web.ssl, "create_default_context", lambda: TLS())
+    monkeypatch.setattr(web, "client_tls_context", lambda: TLS())
     assert web._connect_pinned(target, time.monotonic() + 1, tls=True) is connection
     assert connection.address == ("8.8.8.8", 443)
     assert names == ["example.com"]
+
+
+@pytest.mark.parametrize(
+    "failure,code",
+    [
+        (
+            web.ssl.SSLCertVerificationError(1, "PRIVATE diagnostic"),
+            "tls_certificate_verification_failed",
+        ),
+        (web.ssl.SSLError(1, "PRIVATE diagnostic"), "tls_handshake_failed"),
+    ],
+)
+def test_tls_failures_close_peer_and_have_static_reasons(monkeypatch, failure, code):
+    closed = []
+
+    class Connection:
+        def settimeout(self, value):
+            pass
+
+        def connect(self, value):
+            pass
+
+        def getpeername(self):
+            return ("8.8.8.8", 443)
+
+        def shutdown(self, *args):
+            pass
+
+        def close(self):
+            closed.append(True)
+
+    class TLS:
+        def wrap_socket(self, value, server_hostname):
+            raise failure
+
+    monkeypatch.setattr(socket, "socket", lambda *a: Connection())
+    monkeypatch.setattr(web, "client_tls_context", lambda: TLS())
+    target = web.ResolvedTarget("https://example.com/", "https", "example.com", 443, ("8.8.8.8",))
+    with pytest.raises(web.PublicURLRejected) as captured:
+        web._connect_pinned(target, time.monotonic() + 1, tls=True)
+    assert captured.value.code == code
+    assert "PRIVATE" not in str(captured.value)
+    assert closed == [True]
 
 
 def test_connector_rejects_mismatched_opened_peer_and_closes_it(monkeypatch):

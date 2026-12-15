@@ -22,7 +22,23 @@ Allow a few minutes for first-time downloads. If your organization blocks
 downloaded scripts or software downloads, use its approved installation process;
 CodeScan does not change global operating-system security settings.
 
-## 2. Choose the working folder
+## 2. Choose report sections, then the working folder
+
+The guided launcher first asks which report sections to run: Composition, Code
+quality, Source security, Dependencies and advisories, Licenses, Testing,
+Documentation, Architecture and operations, Repository activity, Contributors,
+Website experience, and Additional static checks. Press Enter for the recommended
+code assessment, enter section IDs separated by commas, or enter **all**.
+Unselected repository analysis does not run. For Website experience, the wizard
+asks for a public URL, whether to use Google PageSpeed (which shares the URL with
+Google), and whether CodeScan may download the pinned local browser tools. You
+can select website checks alone or combine them with repository sections; their
+results appear together in the assessment index while the original detailed
+reports remain available by link.
+
+The current guided flow uses CodeScan's existing platform launchers. A signed,
+standalone download that installs everything without first obtaining this
+project folder remains in development; see the [guided assessment plan](plans/GUIDED_ASSESSMENT_PLAN.md).
 
 At **Project folder**, paste or drag in the folder containing your code. Enter
 **b** for a native Browse dialog when available. If Browse is unavailable, paste
@@ -40,8 +56,8 @@ computer, outside the scanned checkout.
 
 ## 3. Choose extra checks, then read the report
 
-Built-in CodeScan analysis always runs. The wizard offers only matching reviewed
-extra tools. Press Enter for its displayed selection, enter tool IDs to choose a
+The selected built-in CodeScan sections run. The wizard offers only matching reviewed
+extra tools when Additional static checks is selected. Press Enter for its displayed selection, enter tool IDs to choose a
 subset, or enter **skip**. Selected tools download once into CodeScan’s cache;
 CodeScan never installs the target project’s packages or runs its tests/builds.
 
@@ -90,6 +106,27 @@ review status and checks for each proposed fix. The HTML is the easiest starting
 names its tool/version, original rule/severity and coverage; it does not silently
 change CodeScan’s metric ratings. A partial or skipped check is not a clean result.
 
+If a guided run stops after creating its private run journal, the wizard prints
+a run reference. Preview the exact deidentified diagnostic fields with:
+
+```shell
+codescan support preview RUN_ID
+```
+
+To save the same preview as local JSON, HTML and ZIP files in a new folder
+outside the project, use:
+
+```shell
+codescan support export RUN_ID --output /absolute/path/to/new-support-folder
+```
+
+The command shows the preview before prompting; `--yes` explicitly confirms
+local package creation without a prompt. Nothing is sent automatically. The
+package includes only CodeScan version, OS/architecture, component identifiers,
+stage states/durations and fixed error codes. It excludes project paths, contact
+details, website URLs, source, findings, artifact paths and input digests. Review
+the preview and files before choosing how to share them.
+
 Click a metric or finding link to expand its details beside the link.
 **Close panel** or Escape returns focus to where you were. The top navigation
 still moves between report sections. Complete evidence opens a separate searchable
@@ -131,18 +168,39 @@ Assessment and Complete evidence, with a clickable email address. The header
 links use `report.html` and `evidence.html`, so keep both pages in the same folder.
 The date remains the source scan date when saved results are re-rendered.
 
-Contacts are supplied anew for each human run, rather than silently copied from
-preferences. For unattended use, provide the details explicitly:
+The first interactive entry is saved on this computer. Later guided repository
+and website runs show the saved name, email and phone and ask whether to use
+them. Choose No to enter and save a replacement; leaving the replacement phone
+blank removes the previous phone. Cancelling contact entry keeps the previous
+saved details. Explicit contact flags take precedence over the saved contact.
+
+For unattended use, provide the details explicitly:
 
 ```shell
 codescan scan PATH --output REPORT_DIR --contact-name "Example Owner" --contact-email owner@example.invalid --contact-phone "+1 (555) 123-4567"
 ```
 
-Phone is optional. Unattended scans without any contact flags and older saved
-results remain supported without a contact; partial or invalid supplied contact
-is rejected. The contact is stored in local JSON/Markdown and HTML, separately
-from generic developer identities. It is excluded from benchmark-sharing
-previews, and CodeScan does not send email.
+Or add `--use-saved-contact` to deliberately reuse this computer's saved contact
+without a prompt. It cannot be combined with individual contact flags. Missing
+or invalid saved details produce a clear error when this flag is used.
+Unattended runs without contact flags remain supported without a contact and do
+not silently read or update the saved profile. Supplying complete unattended
+contact flags affects that report only. Phone is optional; partial or invalid
+supplied contact is rejected.
+
+Saved details live in `contact/contact.json` under the local CodeScan settings
+folder: `~/Library/Application Support/CodeScan` on macOS,
+`%APPDATA%\\CodeScan` on Windows, or `${XDG_CONFIG_HOME:-~/.config}/codescan` on
+Linux. `CODESCAN_CONFIG_DIR` can select a different settings folder outside the
+scanned project. This file contains personal contact information in plain JSON;
+CodeScan restricts its permissions on macOS/Linux and uses the Windows user
+configuration folder and its inherited permissions. Delete the file to forget
+the saved contact. An unreadable or unsafe file is not silently accepted;
+interactive runs let you enter details for the current report.
+
+The contact also appears in local report JSON/Markdown and HTML, separately from
+generic developer identities. Older saved results can omit it. It is excluded
+from benchmark-sharing previews, and CodeScan does not send email.
 
 ## Later runs, updates and removal
 

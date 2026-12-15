@@ -235,7 +235,11 @@ def _report_summary(plan: _Plan, output: Path) -> dict[str, Any]:
             analysis_coverage="partial",
             message="Collection and child inventories differ; files may have changed or scan scopes differ.",
         )
-    priorities = [item for item in data.get("priority_assessments", []) if isinstance(item, dict)]
+    priorities = [
+        item
+        for item in data.get("priority_assessments", [])
+        if isinstance(item, dict) and item.get("summary") != "Not requested for this scan."
+    ]
     counts = Counter(
         str(item.get("level")) if item.get("level") in (1, 2, 3, 4, 5) else "ungraded"
         for item in priorities
@@ -258,7 +262,12 @@ def _report_summary(plan: _Plan, output: Path) -> dict[str, Any]:
         for item in data.get("analyzers", [])
         if isinstance(item, dict) and item.get("status") in {"partial", "failed"}
     ]
-    if record["missing_metrics"] or record["coverage_gaps"] or not priorities:
+    has_only_unrequested_priorities = bool(data.get("priority_assessments")) and not priorities
+    if (
+        record["missing_metrics"]
+        or record["coverage_gaps"]
+        or (not priorities and not has_only_unrequested_priorities)
+    ):
         record["analysis_coverage"] = "partial"
     return record
 

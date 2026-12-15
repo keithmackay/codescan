@@ -166,7 +166,7 @@ def test_run_uses_fixed_verified_endpoint_no_redirects_and_private_key_not_in_ou
     row = psi.run_pagespeed("https://example.com/#section", device="mobile", api_key=TOKEN)
     target = urlsplit(calls[1][0])
     query = parse_qs(target.query)
-    assert target.scheme == "https" and target.hostname == "www.googleapis.com"
+    assert target.scheme == "https" and target.hostname == "pagespeedonline.googleapis.com"
     assert query["url"] == ["https://example.com/"]
     assert query["key"] == [TOKEN] and query["category"] == list(psi._CATEGORIES)
     assert calls[1][1]["max_redirects"] == 0
@@ -221,4 +221,182 @@ def test_invalid_json_constants_encoding_and_incomplete_json_remain_unavailable(
     monkeypatch.setattr(psi, "fetch_public_url", lambda *a, **kw: PublicResponse("", 200, {}, body))
     result = psi.run_pagespeed("https://example.com/", api_key=TOKEN)
     assert result["status"] == "unavailable" and result["scores"] == {}
+    assert TOKEN not in json.dumps(result)
+
+
+def _error_payload(reason="RATE_LIMIT_EXCEEDED", limit="defaultPerDayPerProject", amount="0"):
+    return {
+        "error": {
+            "status": "RESOURCE_EXHAUSTED",
+            "message": TOKEN,
+            "details": [
+                {
+                    "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+                    "reason": reason,
+                    "metadata": {
+                        "service": "pagespeedonline.googleapis.com",
+                        "quota_metric": "pagespeedonline.googleapis.com/default",
+                        "quota_limit": limit,
+                        "quota_limit_value": amount,
+                        "quota_location": "global",
+                        "consumer": "projects/123456789",
+                        "api_key": TOKEN,
+                        "nested": {"secret": TOKEN},
+                    },
+                }
+            ],
+        }
+    }
+
+
+def test_zero_daily_quota_explains_real_cause_without_project_or_raw_error_leaks(monkeypatch):
+    _mock_gateway(monkeypatch, 429, _error_payload())
+    result = psi.run_pagespeed("https://example.com/", api_key=None)
+    assert result["status"] == "unavailable" and result["scores"] == {}
+    assert result["error_code"] == "zero_daily_quota"
+    assert "daily request quota of zero" in result["reason"]
+    assert "No PageSpeed API key was configured" in result["next_step"]
+    assert result["provider_error"] == {
+        "http_status": 429,
+        "status": "RESOURCE_EXHAUSTED",
+        "reasons": ["RATE_LIMIT_EXCEEDED"],
+        "api_key_configured": False,
+        "service": "pagespeedonline.googleapis.com",
+        "quota_metric": "pagespeedonline.googleapis.com/default",
+        "quota_limit": "defaultPerDayPerProject",
+        "quota_limit_value": 0,
+        "quota_location": "global",
+    }
+    serialized = json.dumps(result)
+    for secret in (TOKEN, "123456789", "consumer", "nested", "secret"):
+        assert secret not in serialized
+    assert result["help_url"] == "https://developers.google.com/speed/docs/insights/v5/get-started"
+
+
+@pytest.mark.parametrize(
+    "status,payload,code",
+    [
+        (429, _error_payload(limit="defaultPerMinutePerProject", amount="100"), "rate_limited"),
+        (429, _error_payload(amount="25000"), "daily_quota_exhausted"),
+        (403, _error_payload(reason="SERVICE_DISABLED"), "api_not_enabled"),
+        (400, _error_payload(reason="API_KEY_INVALID"), "api_key_invalid"),
+        (403, _error_payload(reason="API_KEY_HTTP_REFERRER_BLOCKED"), "api_key_restricted"),
+        (503, {"error": {"message": TOKEN}}, "service_unavailable"),
+    ],
+)
+def test_actionable_error_categories_preserve_which_remedy_is_required(
+    monkeypatch, status, payload, code
+):
+    _mock_gateway(monkeypatch, status, payload)
+    result = psi.run_pagespeed("https://example.com/", api_key=TOKEN)
+    assert result["error_code"] == code
+    assert result["provider_error"]["api_key_configured"]
+    assert "No PageSpeed API key" not in result["next_step"]
+    assert TOKEN not in json.dumps(result)
+
+
+def test_error_whitelist_omits_malformed_fields_and_nested_secrets(monkeypatch):
+    payload = {
+        "error": {
+            "status": [TOKEN],
+            "details": [
+                None,
+                {
+                    "reason": TOKEN,
+                    "metadata": {
+                        "service": TOKEN,
+                        "quota_metric": TOKEN,
+                        "quota_limit": TOKEN,
+                        "quota_limit_value": TOKEN,
+                        "quota_location": TOKEN,
+                        "consumer": TOKEN,
+                        "password": TOKEN,
+                        "nested": {"secret": TOKEN},
+                    },
+                },
+            ],
+        }
+    }
+    _mock_gateway(monkeypatch, 429, payload)
+    result = psi.run_pagespeed("https://example.com/", api_key=TOKEN)
+    assert result["error_code"] == "rate_limited"
+    assert result["provider_error"] == {
+        "http_status": 429,
+        "status": None,
+        "reasons": [],
+        "api_key_configured": True,
+    }
+    assert TOKEN not in json.dumps(result)
+
+
+def test_non_json_quota_response_keeps_http_classification_without_raw_text(monkeypatch):
+    monkeypatch.setattr(psi, "resolve_public_target", lambda *a, **kw: None)
+    monkeypatch.setattr(
+        psi, "fetch_public_url", lambda *a, **kw: PublicResponse("", 429, {}, TOKEN.encode())
+    )
+    result = psi.run_pagespeed("https://example.com/", api_key=TOKEN)
+    assert result["error_code"] == "rate_limited" and TOKEN not in json.dumps(result)
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "tls_certificate_verification_failed",
+        "tls_handshake_failed",
+        "dns_timeout",
+        "dns_unavailable",
+        "deadline_reached",
+        "response_limit",
+        "peer_address_mismatch",
+    ],
+)
+def test_known_transport_failures_preserve_static_code_and_action_without_exception_text(
+    monkeypatch, code
+):
+    _mock_gateway(monkeypatch)
+
+    def failed(*args, **kwargs):
+        raise PublicURLRejected(code)
+
+    monkeypatch.setattr(psi, "fetch_public_url", failed)
+    result = psi.run_pagespeed("https://example.com/", api_key=TOKEN)
+    assert result["status"] == "unavailable" and result["scores"] == {}
+    assert result["error_code"] == code
+    assert result["transport_error"] == {"code": code, "stage": "pagespeed_api_request"}
+    assert result["next_step"] and TOKEN not in json.dumps(result)
+
+
+def test_target_dns_failure_stage_is_distinct_from_google_api_connection(monkeypatch):
+    def failed(*args, **kwargs):
+        raise PublicURLRejected("dns_unavailable")
+
+    monkeypatch.setattr(psi, "resolve_public_target", failed)
+    monkeypatch.setattr(
+        psi,
+        "fetch_public_url",
+        lambda *a, **kw: pytest.fail("Failed target validation must not contact Google"),
+    )
+    result = psi.run_pagespeed("https://example.com/", api_key=TOKEN)
+    assert result["transport_error"]["stage"] == "target_validation"
+
+
+def test_unrecognized_transport_exception_code_cannot_copy_a_secret(monkeypatch):
+    _mock_gateway(monkeypatch)
+
+    def failed(*args, **kwargs):
+        raise PublicURLRejected(TOKEN)
+
+    monkeypatch.setattr(psi, "fetch_public_url", failed)
+    result = psi.run_pagespeed("https://example.com/", api_key=TOKEN)
+    assert result["error_code"] == "network_unavailable" and TOKEN not in json.dumps(result)
+
+
+def test_invalid_success_json_is_a_parse_failure_without_response_text(monkeypatch):
+    monkeypatch.setattr(psi, "resolve_public_target", lambda *a, **kw: None)
+    monkeypatch.setattr(
+        psi, "fetch_public_url", lambda *a, **kw: PublicResponse("", 200, {}, TOKEN.encode())
+    )
+    result = psi.run_pagespeed("https://example.com/", api_key=TOKEN)
+    assert result["error_code"] == "response_parse_unavailable"
+    assert result["transport_error"]["stage"] == "response_parse"
     assert TOKEN not in json.dumps(result)

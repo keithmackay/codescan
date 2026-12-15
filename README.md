@@ -8,7 +8,7 @@ CodeScan assesses a software project from a working folder and opens an offline 
 
 1. Download this repository as a ZIP and extract it into a folder you will keep.
 2. Open **CodeScan.cmd** on Windows or **CodeScan.command** on macOS; on Linux run **bash codescan.sh**.
-3. Choose the working folder, select optional matching checks and let CodeScan open the report.
+3. Choose report sections first, then the working folder and any optional checks; CodeScan opens the report when complete.
 
 The launchers install a verified, pinned runtime and locked dependencies into your
 user cache. No Python setup, manual virtual environment, Docker, Git or admin
@@ -16,11 +16,24 @@ access is needed for baseline scanning. The CodeScan application folder and the
 code folder you analyze are separate.
 
 **[End-user installation and scanning guide](docs/GETTING_STARTED.md)** covers
-first use, folder selection, extra tools, offline operation and troubleshooting.
+first use, section selection, folder selection, extra tools, offline operation and troubleshooting.
+
+For agent-assisted setup, use the [pull, install and assess prompt](docs/agents/INSTALL_AND_ASSESS_PROMPT.md).
+
+The guided flow can combine selected repository and public website checks in one
+assessment index. Remaining work is tracked in the [guided assessment
+specification](docs/specs/GUIDED_ASSESSMENT_SPEC.md) and [implementation
+plan](docs/plans/GUIDED_ASSESSMENT_PLAN.md), including standalone signed release
+packaging and clean-machine acceptance. Current local bootstrap prototypes and
+open acceptance gates are documented in [Development releases](docs/DEVELOPMENT_RELEASES.md).
+
+A later phase is specified in the [delivery evidence and quarterly work classification specification](docs/specs/DELIVERY_WORK_CLASSIFICATION_SPEC.md) and [plan](docs/plans/DELIVERY_WORK_CLASSIFICATION_PLAN.md). The local quarterly work-mix report and classification overlay are implemented. The versioned tracker evidence contract and offline contributor validator are also available; authenticated provider history, estimate/actual comparisons, and guided-report attachment remain in progress.
 
 ## Assess a public website
 
-Website checks run separately from a code scan and need no source code or website login. Install Node.js 22.19 or newer, then prepare the optional tools once:
+For direct website-only CLI runs (outside the guided combined flow), no source
+code or website login is needed. Install Node.js 22.19 or newer, then prepare
+the optional tools once:
 
 ```bash
 bash codescan.sh web tools prepare
@@ -68,7 +81,7 @@ Advanced `codescan scan` defaults enable online OSV vulnerability lookup, packag
 
 Guided setup offers reviewed optional checks matched to the folder: Gitleaks and scc for general code, Ruff/Bandit for Python, Hadolint for Dockerfiles and managed OSV dependency checks. Tools are explicitly prepared with pinned hashes. Static extras run on bounded owned copies, while OSV uses the existing advisory adapter; project packages, builds, tests and plugins are not executed. Upstream findings remain attributed separately from CodeScan ratings. See [native tool profiles](docs/NATIVE_TOOLS.md).
 
-Interactive runs ask for a run contact before analysis: name and email are required; phone is optional. The assessment and complete evidence pages share the same project/date/contact header, including a mailto email link and relative links to each other. Unattended scans can supply `--contact-name`, `--contact-email` and optional `--contact-phone`; legacy unattended omission remains supported. Contacts are not reused from preferences or included in benchmark previews.
+Interactive runs ask for a run contact before analysis: name and email are required; phone is optional. The assessment and complete evidence pages share the same project/date/contact header, including a mailto email link and relative links to each other. Unattended scans can supply `--contact-name`, `--contact-email` and optional `--contact-phone`; legacy unattended omission remains supported. Interactive runs save the contact locally and ask whether to use it next time; choosing No replaces it with newly entered details. Unattended runs can explicitly select `--use-saved-contact`. Contact configuration stays outside the scanned project and is excluded from benchmark previews.
 
 An overall scan writes `report.html`, the separate complete browser `evidence.html`, `report.md`, `files.csv`, and normalized `results.json`. Keep the bundle together when sharing. Critical advisory matches also produce a linked `remediation.html` action plan, grouped by app/project with explicit review status; see [review and sharing standards](docs/REMEDIATION.md). Nested scans offer `overall`, `subprojects` or `both` layouts and separate or aggregate repository activity. Interactive choices are remembered outside the target checkout; unattended scans use explicit flags or saved preferences. Separate layouts add a collection index and independent child report bundles. See [nested projects and saved preferences](docs/NESTED_PROJECTS.md). Review the [artifact-by-artifact privacy and sharing guidance](docs/PRIVACY.md) before emailing or uploading reports; paths, dependency versions, findings, and repository structure can be sensitive.
 
@@ -85,6 +98,17 @@ across nested repositories. Use `--developer-pseudonyms`
 for seed-free report-local labels and `--developer-decoder PRIVATE.csv` for an
 explicit separate identity decoder. GitHub handles require a verified commit
 association or an exact private Git identity mapping; no handles are guessed.
+
+For a reviewed quarterly work-purpose mix, the separate `codescan delivery`
+commands keep **Innovation**, **KTLO**, **Maintenance**, and **Unknown** labels
+in a private append-only overlay without changing Git history. Unknown remains
+in the denominator and weak commit-message signals are not auto-classified.
+See [quarterly delivery-work classification](docs/DELIVERY_WORK_CLASSIFICATION.md)
+for commands, the static stacked chart, privacy handling and current scope. To
+validate a normalized tracker evidence contribution before submitting it, run
+`codescan delivery validate /path/to/evidence.json`; the validator is local
+only. The schema and [minimal valid example](examples/delivery-tracker/minimal-snapshot.json)
+are available for contributors.
 
 The [public benchmark proposal](docs/PUBLIC_BENCHMARKS_PROPOSAL.md) describes
 opt-in aggregate comparisons of size, languages, quality, coverage and scan

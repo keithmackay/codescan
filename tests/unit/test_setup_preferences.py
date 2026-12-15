@@ -8,6 +8,7 @@ from codescan.setup_preferences import (
     SetupPreferences,
     SetupPreferencesError,
     create_report_directory,
+    create_standalone_report_directory,
     load_setup_preferences,
     save_setup_preferences,
     setup_preferences_path,
@@ -172,3 +173,13 @@ def test_relative_storage_override_is_rejected(monkeypatch):
     monkeypatch.setenv("CODESCAN_CONFIG_DIR", "relative")
     with pytest.raises(SetupPreferencesError, match="absolute"):
         load_setup_preferences()
+
+
+def test_standalone_assessment_reports_are_private_and_under_user_reports(config_home):
+    first = create_standalone_report_directory()
+    second = create_standalone_report_directory()
+    assert first != second and first.is_dir() and second.is_dir()
+    assert first.name.startswith("website-assessment-")
+    assert first.parent == config_home / "reports"
+    if os.name != "nt":
+        assert stat.S_IMODE(first.stat().st_mode) == 0o700

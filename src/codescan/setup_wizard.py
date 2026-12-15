@@ -11,6 +11,12 @@ from pathlib import Path
 from typing import Any, cast
 
 from codescan.analyzers.inventory import FileInventory
+from codescan.assessment_models import ProjectAssessmentProfile, WebsiteTarget
+from codescan.assessment_store import (
+    AssessmentStoreError,
+    load_assessment_profile,
+    save_assessment_profile,
+)
 from codescan.contact_prompt import ContactPromptCancelled, collect_run_contact
 from codescan.discovery import DiscoveredFile, detect_language, discover_files
 from codescan.file_classification import classify_file
@@ -23,10 +29,18 @@ from codescan.project_preferences import (
     save_project_preferences,
 )
 from codescan.scan import write_scan
+from codescan.sections import (
+    REPOSITORY_SECTIONS,
+    SectionSelectionCancelled,
+    choose_sections,
+    needs_repository,
+    needs_repository_scan,
+)
 from codescan.setup_preferences import (
     SetupPreferences,
     SetupPreferencesError,
     create_report_directory,
+    create_standalone_report_directory,
     load_setup_preferences,
     save_setup_preferences,
     setup_preferences_path,
@@ -85,6 +99,51 @@ def _browse_folder() -> str | None:
                 window.destroy()
             except tkinter.TclError:
                 pass
+
+
+def _choose_website_targets(
+    saved_profile: ProjectAssessmentProfile | None, ask: Input, tell: Output
+) -> tuple[WebsiteTarget, ...]:
+    saved_sites = saved_profile.websites if saved_profile is not None else ()
+    if saved_sites:
+        tell("Saved public website targets for this project:")
+        for site in saved_sites:
+            tell(f"  {site.id}: {site.url}")
+        if _yes_no(ask, tell, "Use these website targets?", True):
+            return tuple(
+                WebsiteTarget(
+                    site.id, site.url, site.devices, ("lighthouse", "axe"), site.application_paths
+                )
+                for site in saved_sites
+            )
+    while True:
+        url = _answer(ask, "Public website URL (https://...), or q to cancel: ")
+        try:
+            return (WebsiteTarget("website-01", url),)
+        except ValueError:
+            tell("That URL is not an eligible public website. Check it and try again.")
+
+
+def _with_pagespeed(
+    sites: tuple[WebsiteTarget, ...], ask: Input, tell: Output
+) -> tuple[WebsiteTarget, ...]:
+    if not _yes_no(
+        ask,
+        tell,
+        "Also send each selected public URL to Google PageSpeed Insights? This shares those URLs with Google.",
+        False,
+    ):
+        return sites
+    return tuple(
+        WebsiteTarget(
+            site.id,
+            site.url,
+            site.devices,
+            (*site.tools, "pagespeed"),
+            site.application_paths,
+        )
+        for site in sites
+    )
 
 
 def _choose_folder(
@@ -264,6 +323,72 @@ def _recommend(root: Path) -> list[dict[str, Any]]:
     return recommend_tools(root)
 
 
+def _run_website_only(
+    ask: Input,
+    tell: Output,
+    open_fn: Callable[[str], bool] | None,
+) -> int:
+    from codescan.assessment_models import AssessmentPlan
+    from codescan.assessment_runner import run_composed_assessment
+
+    contact = collect_run_contact(ask, tell)
+    sites = _choose_website_targets(None, ask, tell)
+    sites = _with_pagespeed(sites, ask, tell)
+    allow_downloads = _yes_no(
+        ask,
+        tell,
+        "May CodeScan download the selected pinned website tools and browser if they are missing?",
+        False,
+    )
+    output = create_standalone_report_directory()
+    profile = ProjectAssessmentProfile(sections=("website",), websites=sites, online_metadata=False)
+    plan = AssessmentPlan(
+        root=None,
+        output=output,
+        profile=profile,
+        contact=contact,
+        allow_downloads=allow_downloads,
+    )
+    try:
+        report = run_composed_assessment(
+            plan,
+            prepare_website_tools=allow_downloads,
+            pagespeed_key=os.environ.get("PAGESPEED_API_KEY"),
+        )
+    except ValueError as exc:
+        from codescan.assessment_runner import AssessmentRunnerError
+
+        if isinstance(exc, AssessmentRunnerError):
+            return _runner_failure(tell, plan, exc)
+        raise
+    tell(f"Report: {report}")
+    try:
+        opened = (open_fn or webbrowser.open)(report.resolve().as_uri())
+    except (OSError, webbrowser.Error):
+        opened = False
+    if not opened:
+        tell("Open the report path above in your browser.")
+    return 0
+
+
+def _runner_failure(tell: Output, plan: Any, error: ValueError) -> int:
+    from codescan.assessment_sessions import AssessmentSessionError, load_session
+
+    try:
+        load_session(plan.run_id)
+    except AssessmentSessionError:
+        tell(f"CodeScan could not finish: {error}")
+        return 1
+    tell(f"CodeScan could not finish: {error}")
+    tell(f"Run reference: {plan.run_id}")
+    tell(f"Preview deidentified support details: codescan support preview {plan.run_id}")
+    tell(
+        "To create a local package for you to review and share manually: codescan support export "
+        f"{plan.run_id} --output /absolute/path/to/new-support-folder"
+    )
+    return 1
+
+
 def run_setup_wizard(
     initial_path: Path | None = None,
     *,
@@ -274,15 +399,42 @@ def run_setup_wizard(
 ) -> int:
     """Run the same short setup on every platform; return a normal CLI exit code."""
     ask, tell = input_fn or input, output_fn or print
-    tell("CodeScan — choose a project, run analysis, and open the report. Enter q to cancel.")
+    tell(
+        "CodeScan — choose report sections, then run analysis and open the report. Enter q to cancel."
+    )
     try:
+        sections = choose_sections(ask, tell)
+        if "website" in sections and not needs_repository(sections):
+            return _run_website_only(ask, tell, open_fn)
+        if not needs_repository(sections):
+            tell("Choose at least one repository section, or use codescan web --interactive.")
+            return 2
         try:
             saved = load_setup_preferences()
         except SetupPreferencesError:
             tell("Saved setup choices could not be read; starting with fresh choices.")
             saved = SetupPreferences()
         root = _choose_folder(initial_path, saved, ask, tell, browse_fn or _browse_folder)
-        contact = collect_run_contact(ask, tell)
+        try:
+            saved_profile = load_assessment_profile(root)
+        except AssessmentStoreError:
+            tell("Saved project assessment choices could not be read; using fresh defaults.")
+            saved_profile = None
+        if saved_profile is not None:
+            tell(
+                "Saved choices for this project will set defaults where applicable; the sections you selected above take precedence."
+            )
+            project_saved = SetupPreferences(
+                str(root), saved_profile.selected_tools, saved_profile.online_metadata
+            )
+        else:
+            project_saved = saved
+        websites = (
+            _choose_website_targets(saved_profile, ask, tell) if "website" in sections else ()
+        )
+        if websites:
+            websites = _with_pagespeed(websites, ask, tell)
+        contact = collect_run_contact(ask, tell, target_root=root)
         files = discover_files(root)
         discovery = discover_subprojects(root)
         formats = _file_types(files)
@@ -301,41 +453,90 @@ def run_setup_wizard(
                 + "."
             )
         reporting = _reporting(root, discovery, ask, tell)
-        try:
-            recommendations = _recommend(root)
-        except (OSError, ValueError, RuntimeError):
-            tell("Optional-tool suggestions are unavailable. Built-in analysis can continue.")
-            recommendations = []
-        selected = _choose_tools(recommendations, saved, ask, tell)
-        tell("OSV-Scanner adds vulnerability and package-license checks (download once).")
-        tell(
-            "Online checks share package names/versions with OSV.dev and deps.dev, not source files."
-        )
-        online = _yes_no(
-            ask,
-            tell,
-            "Include vulnerability and license checks?",
-            saved.online_metadata,
-        )
+        prepare_website_tools = False
+        if websites:
+            prepare_website_tools = _yes_no(
+                ask,
+                tell,
+                "May CodeScan download the selected pinned website tools and browser if they are missing?",
+                False,
+            )
+        if "extras" in sections:
+            try:
+                recommendations = _recommend(root)
+            except (OSError, ValueError, RuntimeError):
+                tell("Optional-tool suggestions are unavailable. Built-in analysis can continue.")
+                recommendations = []
+            selected = _choose_tools(recommendations, project_saved, ask, tell)
+        else:
+            recommendations, selected = [], ()
+        metadata_sections = {"dependencies", "licenses"} & set(sections)
+        online = False
+        if metadata_sections:
+            tell(
+                "OSV-Scanner adds the selected advisory and package-license checks (download once)."
+            )
+            tell(
+                "Online checks share package names/versions with OSV.dev and deps.dev, not source files."
+            )
+            online = _yes_no(
+                ask,
+                tell,
+                "Include selected online dependency and license checks?",
+                project_saved.online_metadata,
+            )
         dialect = _sql_choice(files, ask, tell)
         prepared: list[dict[str, Any]] = []
-        requested = (*selected, *(("osv",) if online else ()))
+        requested = (*selected, *(("osv",) if online and metadata_sections else ()))
         if requested:
-            tell("Preparing selected tools…")
+            from codescan.assessment_components import preflight_components
+
             try:
-                prepared = _prepare(requested, root)
+                readiness = preflight_components(requested, target_root=root)
             except (OSError, ValueError, RuntimeError):
-                prepared = [
+                readiness = []
+                tell(
+                    "Component readiness could not be checked safely; those checks remain unavailable."
+                )
+            runnable = tuple(
+                item.id for item in readiness if item.status in {"ready", "preparation_required"}
+            )
+            prepared.extend(
+                {
+                    "id": item.id,
+                    "status": "failed",
+                    "reason": "Component is not supported or requires a different verified installation.",
+                    "reason_code": item.reason_code,
+                    "action_code": item.action_code,
+                }
+                for item in readiness
+                if item.status not in {"ready", "preparation_required"}
+            )
+            if not readiness:
+                prepared.extend(
                     {
                         "id": tool_id,
                         "status": "failed",
-                        "reason": "Selected tool preparation failed.",
+                        "reason": "Component readiness could not be confirmed.",
                     }
                     for tool_id in requested
-                ]
-                tell(
-                    "Extra tools could not be prepared. Continuing with built-in analysis; missing checks remain visible."
                 )
+            if runnable:
+                tell("Preparing selected tools…")
+                try:
+                    prepared.extend(_prepare(runnable, root))
+                except (OSError, ValueError, RuntimeError):
+                    prepared.extend(
+                        {
+                            "id": tool_id,
+                            "status": "failed",
+                            "reason": "Selected tool preparation failed.",
+                        }
+                        for tool_id in runnable
+                    )
+                    tell(
+                        "Extra tools could not be prepared. Continuing with built-in analysis; missing checks remain visible."
+                    )
             for item in prepared:
                 if item.get("status") not in {"ready", "prepared", "completed"}:
                     tell(
@@ -351,41 +552,130 @@ def run_setup_wizard(
             ),
             None,
         )
-        if online and osv is None:
+        if metadata_sections and online and osv is None:
             tell(
                 "OSV-Scanner is unavailable. Vulnerability and package-license checks will be shown as not assessed."
             )
-        elif not online:
+        elif metadata_sections and not online:
             tell("Online vulnerability and package-license checks are off for this scan.")
+        effective_online = online if metadata_sections else project_saved.online_metadata
         applicable = {str(item["id"]) for item in recommendations if item.get("id") != "osv"}
         remembered = set(saved.selected_tools or ()) - applicable
-        preferences = SetupPreferences(str(root), tuple(sorted(remembered | set(selected))), online)
+        preferences = SetupPreferences(
+            str(root), tuple(sorted(remembered | set(selected))), effective_online
+        )
+        applicable_ids = {str(item["id"]) for item in recommendations if item.get("id") != "osv"}
+        previously_declined = set(saved_profile.declined_tools) if saved_profile else set()
+        declined = (previously_declined - applicable_ids) | (applicable_ids - set(selected))
+        saved_tool_preferences = (
+            tuple(selected)
+            if "extras" in sections
+            else saved_profile.selected_tools
+            if saved_profile is not None
+            else tuple(saved.selected_tools or ())
+        )
         try:
             save_setup_preferences(root, preferences)
             save_project_preferences(root, reporting)
-        except (SetupPreferencesError, ProjectPreferencesError):
+            save_assessment_profile(
+                root,
+                ProjectAssessmentProfile(
+                    sections=sections,
+                    selected_tools=saved_tool_preferences,
+                    declined_tools=tuple(sorted(declined)),
+                    websites=tuple(
+                        WebsiteTarget(
+                            site.id,
+                            site.url,
+                            site.devices,
+                            ("lighthouse", "axe"),
+                            site.application_paths,
+                        )
+                        for site in websites
+                    )
+                    if websites
+                    else saved_profile.websites
+                    if saved_profile
+                    else (),
+                    online_metadata=effective_online,
+                    report_layout=reporting.report_layout,
+                    activity_view=reporting.activity_view,
+                ),
+            )
+        except (SetupPreferencesError, ProjectPreferencesError, AssessmentStoreError):
             tell("Choices could not be saved. This scan can still continue.")
         output = create_report_directory(root)
         tell(f"Scanning… Reports will be saved in {output}")
-        write_scan(
-            root=root,
-            output=output,
-            developer_pseudonyms=True,
-            report_layout=reporting.report_layout,
-            activity_view=reporting.activity_view,
-            subproject_discovery=discovery,
-            vulnerability_mode="online" if osv else None,
-            osv_scanner=str(osv["executable"]) if osv else "osv-scanner",
-            include_package_licenses=bool(osv),
-            analysis_profile="custom",
-            sql_dialect=dialect,
-            external_tools=selected,
-            external_tool_preparations=tuple(prepared),
-            run_contact=contact,
-        )
-        report = output / "report.html"
-        if not report.is_file():
-            report = output / "index.html"
+        repository_options = {
+            "developer_pseudonyms": True,
+            "report_layout": reporting.report_layout,
+            "activity_view": reporting.activity_view,
+            "subproject_discovery": discovery,
+            "vulnerability_mode": "online" if osv and "dependencies" in sections else None,
+            "osv_scanner": str(osv["executable"]) if osv else "osv-scanner",
+            "include_package_licenses": bool(osv) and "licenses" in sections,
+            "analysis_profile": "custom",
+            "sql_dialect": dialect,
+            "external_tools": selected,
+            "external_tool_preparations": tuple(prepared),
+            "run_contact": contact,
+        }
+        if websites:
+            from codescan.assessment_models import AssessmentPlan
+            from codescan.assessment_runner import run_composed_assessment
+
+            plan = AssessmentPlan(
+                root=root,
+                output=output,
+                profile=ProjectAssessmentProfile(
+                    sections=sections,
+                    selected_tools=tuple(selected),
+                    declined_tools=tuple(sorted(declined)),
+                    websites=websites,
+                    online_metadata=effective_online,
+                    report_layout=reporting.report_layout,
+                    activity_view=reporting.activity_view,
+                ),
+                contact=contact,
+                allow_downloads=prepare_website_tools,
+                sql_dialect=dialect,
+            )
+            try:
+                report = run_composed_assessment(
+                    plan,
+                    repository_options=repository_options,
+                    prepare_website_tools=prepare_website_tools,
+                    pagespeed_key=os.environ.get("PAGESPEED_API_KEY"),
+                )
+            except ValueError as exc:
+                from codescan.assessment_runner import AssessmentRunnerError
+
+                if isinstance(exc, AssessmentRunnerError):
+                    return _runner_failure(tell, plan, exc)
+                raise
+        else:
+            write_scan(
+                root=root,
+                output=output,
+                report_sections=tuple(
+                    section for section in sections if section in REPOSITORY_SECTIONS
+                ),
+                developer_pseudonyms=True,
+                report_layout=reporting.report_layout,
+                activity_view=reporting.activity_view,
+                subproject_discovery=discovery,
+                vulnerability_mode=("online" if osv and "dependencies" in sections else None),
+                osv_scanner=str(osv["executable"]) if osv else "osv-scanner",
+                include_package_licenses=bool(osv) and "licenses" in sections,
+                analysis_profile="custom",
+                sql_dialect=dialect,
+                external_tools=tuple(selected),
+                external_tool_preparations=tuple(prepared),
+                run_contact=contact,
+            )
+            report = output / "report.html"
+            if not report.is_file():
+                report = output / "index.html"
         tell(f"Report: {report}")
         try:
             opened = (open_fn or webbrowser.open)(report.resolve().as_uri())
@@ -394,7 +684,13 @@ def run_setup_wizard(
         if not opened:
             tell("Open the report path above in your browser.")
         return 0
-    except (EOFError, KeyboardInterrupt, _Cancelled, ContactPromptCancelled):
+    except (
+        EOFError,
+        KeyboardInterrupt,
+        _Cancelled,
+        ContactPromptCancelled,
+        SectionSelectionCancelled,
+    ):
         tell("CodeScan cancelled.")
         return 0
     except (OSError, ValueError, RuntimeError) as exc:

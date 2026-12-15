@@ -516,12 +516,141 @@ def test_chart_top_contributors_plus_other_preserve_every_selected_commit():
     result = view(report, mode="developer")
     assert result["topContributors"] == 8 and result["otherContributors"] == 2
     assert len(result["series"]) == 9
+    assert [series["id"] for series in result["series"]] == [
+        *(f"dev{index:02}" for index in range(10, 2, -1)),
+        "activity-other",
+    ]
+    assert [segment["id"] for segment in result["monthly"][0]["segments"]] == [
+        series["id"] for series in result["series"]
+    ]
     other = next(
         segment for segment in result["monthly"][0]["segments"] if segment["id"] == "activity-other"
     )
     assert other["commits"] == 3
     assert sum(segment["commits"] for segment in result["monthly"][0]["segments"]) == 55
     assert sum(segment["commits"] for segment in result["repositoryBars"][0]["segments"]) == 55
+
+
+def test_contributor_commit_order_updates_with_scope_and_keeps_ties_aliases_and_counts():
+    report = sample()
+    report["developers"].append({"id": "dev03", "label": "dev 03", "commits": 9})
+    commits = {
+        "api": {"dev01": 1, "dev02": 8, "dev03": 8},
+        "web": {"dev01": 20, "dev02": 1, "dev03": 1},
+    }
+    report["repository_developers"] = [
+        {"repository": repository, "developer_id": developer, "commits": total}
+        for repository, contributors in commits.items()
+        for developer, total in contributors.items()
+    ]
+    report["timeline"] = [dict(row, month="2024-01") for row in report["repository_developers"]]
+    report["areas"] = [
+        {
+            "repository": "api",
+            "developer_id": developer,
+            "area": developer,
+            "file_change_entries": 1,
+        }
+        for developer in ("dev01", "dev02", "dev03")
+    ]
+    before = json.dumps(report, sort_keys=True)
+    overall = view(report, mode="developer")
+    scoped = view(report, product="api", selected=["dev03", "dev01", "dev02"], mode="developer")
+    assert overall["contributorOrder"] == ["dev01", "dev02", "dev03"]
+    assert scoped["contributorOrder"] == scoped["selected"] == ["dev02", "dev03", "dev01"]
+    assert [series["id"] for series in scoped["series"]] == ["dev02", "dev03", "dev01"]
+    assert [row["developer_id"] for row in scoped["areas"]] == ["dev02", "dev03", "dev01"]
+    assert scoped["totals"]["commits"] == sum(commits["api"].values()) == 17
+    assert sum(segment["commits"] for segment in scoped["monthly"][0]["segments"]) == 17
+    selected = view(report, product="api", selected=["dev01", "dev03"], mode="developer")
+    assert selected["selected"] == ["dev03", "dev01"]
+    assert selected["totals"]["commits"] == 9
+    for series in selected["series"]:
+        assert series == next(row for row in overall["series"] if row["id"] == series["id"])
+    assert json.dumps(report, sort_keys=True) == before
+
+
+def test_static_contributor_selector_and_roster_rank_commit_totals_without_relabeling():
+    report = sample()
+    report["developers"].extend(
+        [
+            {"id": "dev03", "label": "dev 03", "commits": 20},
+            {"id": "dev04", "label": "dev 04", "commits": 20},
+        ]
+    )
+    output = render(report)
+    selector = output.split('<select id="dev-contributors"', 1)[1].split("</select>", 1)[0]
+    assert re.findall(r'<option value="([^"]+)"', selector) == ["dev03", "dev04", "dev01", "dev02"]
+    roster = output.split("<caption>Contributor roster</caption>", 1)[1].split("</table>", 1)[0]
+    assert [label for label in re.findall(r"</span> (dev \d+)</td>", roster)] == [
+        "dev 03",
+        "dev 04",
+        "dev 01",
+        "dev 02",
+    ]
+    assert 'style="background:hsl(274, 62%, 36%)"></span> dev 03' in roster
+    audit = Audit()
+    audit.feed(output)
+    assert (
+        json.loads(
+            next(item["text"] for item in audit.scripts if item["id"] == "codescan-developer-data")
+        )
+        == report
+    )
+
+
+def test_roster_only_counts_order_the_list_without_inventing_scoped_chart_activity():
+    report = sample()
+    report["developers"][1]["commits"] = 20
+    report["repository_developers"] = []
+    report["timeline"] = []
+    overall = view(report, mode="developer")
+    assert overall["contributorOrder"] == ["dev02", "dev01"]
+    assert overall["series"] == []
+    scoped = view(report, product="api", mode="developer")
+    assert scoped["contributorOrder"] == ["dev01", "dev02"]
+    assert scoped["series"] == []
+
+
+def test_scope_ranking_reorders_existing_selector_options_without_changing_selection():
+    if not NODE:
+        pytest.skip("Node.js unavailable")
+    fragment = next(
+        line for line in _CONTROLLER.splitlines() if "view.contributorOrder.some" in line
+    )
+    script = (
+        _AGGREGATION
+        + """
+const report=JSON.parse(require('fs').readFileSync(0,'utf8'));
+const original=[{value:'dev01',selected:true},{value:'dev02',selected:false}];
+const selected={options:original.slice(),append(option){this.options.splice(this.options.indexOf(option),1);this.options.push(option);}};
+let view=buildDeveloperActivityView(report,'api',['dev01'],'developer');
+"""
+        + fragment
+        + "\nconst api=selected.options.map(option=>({...option}));\n"
+        + "view=buildDeveloperActivityView(report,'web',['dev01'],'developer');\n"
+        + fragment
+        + "\nprocess.stdout.write(JSON.stringify({api,web:selected.options,retained:selected.options.every(option=>original.includes(option))}));"
+    )
+    report = sample()
+    report["repository_developers"][0]["commits"] = 1
+    report["repository_developers"][1]["commits"] = 8
+    report["timeline"] = [dict(row, month="2024-01") for row in report["repository_developers"]]
+    completed = subprocess.run(
+        [NODE, "-e", script],
+        input=json.dumps(report),
+        text=True,
+        capture_output=True,
+        check=True,
+        timeout=10,
+    )
+    result = json.loads(completed.stdout)
+    assert result["api"] == [
+        {"value": "dev02", "selected": False},
+        {"value": "dev01", "selected": True},
+    ]
+    assert result["web"] == list(reversed(result["api"]))
+    assert result["retained"]
 
 
 def test_repository_chart_other_retains_full_repository_totals_and_records():

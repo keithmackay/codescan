@@ -65,9 +65,20 @@ For prompts, including run-contact collection, use:
 codescan-web --interactive --open
 ```
 
-Unattended runs do not prompt. Contact flags are optional as a group: supply a
-complete name/email and optionally phone, or omit them all. Contact details
-appear in local JSON and the report header; they are not sent to Google.
+Interactive runs save the validated contact on this computer. On later runs,
+they show the saved details and ask whether to use them. Choose No to enter and
+save a replacement; a blank replacement phone clears the previous number.
+Cancelling contact entry preserves the saved profile. Website and repository
+runs share this local contact file. [Contact storage and removal](GETTING_STARTED.md#who-to-contact-about-a-run)
+describes its location and permissions.
+
+Unattended runs do not prompt or silently reuse saved details. Supply a complete
+name/email and optionally phone, explicitly add `--use-saved-contact`, or omit
+all contact options. The saved-contact flag cannot be combined with individual
+contact fields, and it fails clearly if no valid profile is available. Complete
+unattended contact flags affect the current report without updating the saved
+profile. Contact details appear in local JSON and the report header; they are
+not sent to Google.
 
 ```shell
 codescan-web https://example.com --contact-name "Example Owner" --contact-email owner@example.invalid --output website-results
@@ -216,3 +227,36 @@ journeys, whole-site crawling, direct CrUX/history APIs, automatic historical
 comparison, Google Trends context, broader browser/platform acceptance and a
 whole-distribution review remain separate work. A useful diligence deliverable
 combines these automated leads with human accessibility review and user research.
+
+## When a check cannot run
+
+Unavailable evidence is kept separate from a poor website score. Each failed
+check includes a short explanation, a stable reason code and available next
+steps. Expand **Connection or service details** for sanitized service/quota
+metadata; the report never needs to display the provider’s raw error body.
+
+| Diagnostic | Next step |
+|---|---|
+| Browser certificate authority or hostname error | Confirm the intended URL, certificate chain and hostname binding with the site owner; if a network security proxy intervenes, compare its diagnosis with the network administrator. |
+| Python could not verify a certificate | CodeScan uses the existing operating-system trust store via a dedicated TLS context. Certificate and hostname verification stay required; no certificate is installed and no global trust setting is changed. Investigate a remaining certificate rejection rather than disabling verification. |
+| PageSpeed `zero_daily_quota` | Configure a PageSpeed API key for an authorized Google Cloud project with the API enabled and available nonzero quota. Repeating the unchanged request cannot overcome a zero daily allowance. |
+| PageSpeed `rate_limited` | Respect the applicable quota and retry after the limit resets. |
+| API disabled, invalid or restricted key | Review the named Google API/key configuration in the authorized project. Enable only the required service and restrict a dedicated key to PageSpeed; do not publish the key. |
+
+PageSpeed’s two documented Google API hostnames use the same service and quota;
+switching between them is not a quota remedy. Existing Google Cloud CLI access
+may require the account holder to reauthenticate before project/API/key settings
+can be inspected. CodeScan does not silently select a cloud project, create
+credentials, enable APIs or change billing. The normal public
+[PageSpeed web interface](https://pagespeed.web.dev/) is a separate user-facing
+workflow; manually exported evidence must retain that source and its actual
+settings rather than being relabeled as a successful API run.
+
+Native certificate validation uses the platform’s existing trust policy:
+[truststore documentation](https://truststore.readthedocs.io/en/latest/). The
+Google setup steps and quota/key choices are documented in the
+[PageSpeed guide](https://developers.google.com/speed/docs/insights/v5/get-started)
+and [current REST reference](https://developers.google.com/speed/docs/insights/rest).
+For an Azure default-hostname certificate or 404 response, the site owner should
+review the custom hostname and certificate binding using
+[Azure’s troubleshooting guide](https://learn.microsoft.com/en-us/troubleshoot/azure/app-service/connection-issues-with-ssl-or-tls/troubleshoot-custom-domain-issues-azure-app-service).

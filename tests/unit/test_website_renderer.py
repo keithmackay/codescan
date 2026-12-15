@@ -341,3 +341,28 @@ def test_untrusted_or_credential_bearing_help_urls_are_never_clickable(url):
     payload["runs"][1]["findings"][0]["help_url"] = url
     _, audit = _audit(payload)
     assert url not in audit.links
+
+
+def test_unavailable_check_explains_next_step_and_safe_service_diagnostics():
+    payload = _payload()
+    run = payload["runs"][2]
+    run.update(
+        error_code="zero_daily_quota",
+        next_step="Configure a project key with available PageSpeed quota.",
+        help_url="https://developers.google.com/speed/docs/insights/v5/get-started",
+        provider_error={"quota_limit": "defaultPerDayPerProject", "quota_limit_value": 0},
+    )
+    rendered = render_website_report(payload)
+    assert "Next step:</strong> Configure a project key" in rendered
+    assert "Connection or service details" in rendered
+    assert "defaultPerDayPerProject" in rendered
+    audit = Audit()
+    audit.feed(rendered)
+    assert run["help_url"] in audit.links
+    run["help_url"] = "https://attacker.invalid/setup"
+    run["next_step"] = '<img src=x onerror="bad()">'
+    rendered = render_website_report(payload)
+    audit = Audit()
+    audit.feed(rendered)
+    assert run["help_url"] not in audit.links
+    assert '<img src=x onerror="bad()">' not in rendered

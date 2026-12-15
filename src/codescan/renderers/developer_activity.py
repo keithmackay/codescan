@@ -52,19 +52,24 @@ function buildDeveloperActivityView(report, product = '', selectedIds = null, mo
   const measuredRepositories = scopedRepositories.filter(repository => Number.isFinite(repository.commits)).length;
   const measurementAvailable = Boolean(report.totals && Number.isFinite(report.totals.commits) && measuredRepositories);
   const unavailableRepositories = scopedRepositories.filter(repository => !Number.isFinite(repository.commits)).map(repository => ({path:repository.path,status:repository.status,reason:repository.reason || 'Repository history was not measured.'}));
-  const repositoryRecords = list(report.repository_developers).filter(record => matches(record) && selected.has(record.developer_id));
+  const scopedRepositoryRecords = list(report.repository_developers).filter(matches);
+  const repositoryRecords = scopedRepositoryRecords.filter(record => selected.has(record.developer_id));
   const productTimeline = list(report.timeline).filter(matches);
   const timeline = productTimeline.filter(record => selected.has(record.developer_id));
   const totals = {commits:0,file_change_entries:0,additions:0,deletions:0,binary_file_entries:0};
-  const perDeveloper = new Map([...selected].map(id => [id,0]));
-  repositoryRecords.forEach(record => { for (const key of Object.keys(totals)) totals[key] += count(record[key]); perDeveloper.set(record.developer_id,(perDeveloper.get(record.developer_id) || 0) + count(record.commits)); });
+  const perDeveloper = new Map(developers.map(developer => [developer.id,0]));
+  repositoryRecords.forEach(record => { for (const key of Object.keys(totals)) totals[key] += count(record[key]); });
+  scopedRepositoryRecords.forEach(record => perDeveloper.set(record.developer_id,(perDeveloper.get(record.developer_id) || 0) + count(record.commits)));
   if (!measurementAvailable) for (const key of Object.keys(totals)) totals[key] = null;
-  const monthlyPerDeveloper = new Map(); timeline.forEach(record => monthlyPerDeveloper.set(record.developer_id,(monthlyPerDeveloper.get(record.developer_id) || 0) + count(record.commits)));
+  const monthlyPerDeveloper = new Map(); productTimeline.forEach(record => monthlyPerDeveloper.set(record.developer_id,(monthlyPerDeveloper.get(record.developer_id) || 0) + count(record.commits)));
   const activityCount = id => Math.max(perDeveloper.get(id) || 0,monthlyPerDeveloper.get(id) || 0);
-  const active = [...selected].filter(id => activityCount(id) > 0).sort((a,b) => activityCount(b) - activityCount(a) || known.get(a).index - known.get(b).index);
+  const recorded = new Set([...scopedRepositoryRecords,...productTimeline].map(record => record.developer_id));
+  const rankingCount = id => !product && !recorded.has(id) ? count(known.get(id).commits) : activityCount(id);
+  const contributorOrder = developers.map(developer => developer.id).sort((a,b) => rankingCount(b) - rankingCount(a) || known.get(a).index - known.get(b).index);
+  const active = contributorOrder.filter(id => selected.has(id) && activityCount(id) > 0);
   const top = new Set(active.slice(0,8)), remainder = active.filter(id => !top.has(id));
   const series = mode === 'developer'
-    ? developers.filter(developer => top.has(developer.id)).map(developer => ({id:developer.id,label:developer.label || developer.id,color:known.get(developer.id).color,ids:[developer.id]})).concat(remainder.length ? [{id:'activity-other',label:`Other ${remainder.length} contributors`,color:'#64748b',ids:remainder}] : [])
+    ? active.slice(0,8).map(id => ({id,label:known.get(id).label || id,color:known.get(id).color,ids:[id]})).concat(remainder.length ? [{id:'activity-other',label:`Other ${remainder.length} contributors`,color:'#64748b',ids:remainder}] : [])
     : [{id:'activity-aggregate',label:'Selected contributors',color:'#075985',ids:[...selected]}];
   const segments = counts => series.map(group => ({id:group.id,label:group.label,color:group.color,commits:group.ids.reduce((total,id) => total + (counts.get(id) || 0),0)}));
   const monthIndex = value => { const match = /^(\d{4})-(0[1-9]|1[0-2])$/.exec(String(value || '').slice(0,7)); return match ? Number(match[1]) * 12 + Number(match[2]) - 1 : null; };
@@ -88,8 +93,8 @@ function buildDeveloperActivityView(report, product = '', selectedIds = null, mo
   const areasByDeveloper = new Map();
   list(report.areas).filter(record => matches(record) && selected.has(record.developer_id)).forEach(record => { if (!areasByDeveloper.has(record.developer_id)) areasByDeveloper.set(record.developer_id,[]); areasByDeveloper.get(record.developer_id).push(record); });
   const areas = [];
-  developers.filter(developer => selected.has(developer.id)).forEach(developer => { const entries = (areasByDeveloper.get(developer.id) || []).slice().sort((a,b) => count(b.file_change_entries) - count(a.file_change_entries) || count(b.additions) + count(b.deletions) - count(a.additions) - count(a.deletions) || compare(String(a.repository),String(b.repository)) || compare(String(a.area),String(b.area))); areas.push(...entries.slice(0,5)); });
-  return {selected:[...selected],series,totals,monthly,repositories,repositoryBars,measurementAvailable,measuredRepositories,repositoriesTotal:scopedRepositories.length,unavailableRepositories,areas:areas.slice(0,1000),areasOmitted:Math.max(0,areas.length-1000),topContributors:top.size,otherContributors:remainder.length,range:{start:originalStart === null ? null : monthName(originalStart),end:end === null ? null : monthName(end),limited:start !== originalStart,requested:requestedStart !== null || requestedEnd !== null}};
+  contributorOrder.filter(id => selected.has(id)).forEach(id => { const entries = (areasByDeveloper.get(id) || []).slice().sort((a,b) => count(b.file_change_entries) - count(a.file_change_entries) || count(b.additions) + count(b.deletions) - count(a.additions) - count(a.deletions) || compare(String(a.repository),String(b.repository)) || compare(String(a.area),String(b.area))); areas.push(...entries.slice(0,5)); });
+  return {selected:contributorOrder.filter(id => selected.has(id)),contributorOrder,series,totals,monthly,repositories,repositoryBars,measurementAvailable,measuredRepositories,repositoriesTotal:scopedRepositories.length,unavailableRepositories,areas:areas.slice(0,1000),areasOmitted:Math.max(0,areas.length-1000),topContributors:top.size,otherContributors:remainder.length,range:{start:originalStart === null ? null : monthName(originalStart),end:end === null ? null : monthName(end),limited:start !== originalStart,requested:requestedStart !== null || requestedEnd !== null}};
 }
 """
 
@@ -443,6 +448,7 @@ _CONTROLLER = (
     };
     const render = () => {
       const chosen = Array.from(selected.options).filter(option=>option.selected).map(option=>option.value), view=buildDeveloperActivityView(report,product.value,chosen,mode.value);
+      if(view.contributorOrder.some((id,index)=>selected.options[index]?.value!==id)){const options=new Map(Array.from(selected.options).map(option=>[option.value,option]));view.contributorOrder.forEach(id=>selected.append(options.get(id)));}
       get('dev-filtered-commits').textContent=number(view.totals.commits); get('dev-filtered-touches').textContent=view.totals.commits===null?'Not measured':number(view.totals.file_change_entries);
       const legend=get('dev-chart-legend'); legend.replaceChildren(); view.series.forEach(series=>{ const item=text('span',''), swatch=text('i',''); swatch.className='dev-swatch'; swatch.style.backgroundColor=series.color; swatch.setAttribute('aria-hidden','true'); item.append(swatch,document.createTextNode(series.label)); legend.append(item); });
       get('dev-status').textContent =  `Contributors selected: ${number(view.selected.length)}. Repository history measured: ${view.measuredRepositories}/${view.repositoriesTotal}. ${!view.measurementAvailable?'Contributor totals are not measured for this selection. ':''}${view.unavailableRepositories.slice(0,3).map(repository=>repository.path+': '+repository.reason).join(' ')} ${view.range.start?`Monthly range ${view.range.start} to ${view.range.end} (${view.range.requested?'requested bounds where supplied; otherwise observed history':'observed history'}). `:'No dated monthly range was collected. '}${mode.value==='developer'&&view.otherContributors?`Charts show the ${number(view.topContributors)} highest-commit selected contributors separately and combine ${number(view.otherContributors)} into Other; counts are preserved. `:''}${view.range.limited?'Earlier months are combined into the Earlier bar; the remaining bars show the last 1,199 months. Complete evidence below retains every original month. ':''}${view.measurementAvailable?'Zero means no collected commits for that month, not verified inactivity when history is partial.':'Unavailable history is kept separate from measured zero activity.'}`;
@@ -450,7 +456,7 @@ _CONTROLLER = (
       table('dev-month-table','Monthly totals for these filters',[['display_month','Month / period (UTC)'],['total','Observed commits']],view.monthly);
       table('dev-repo-table','Repository totals for these filters',[['label','Repository / product'],['total','Observed commits'],['status','History coverage']],view.repositories);
       table('dev-area-table','Top five changed areas per selected contributor',[['developer_id','Contributor'],['repository','Repository / product'],['area','Code area'],['commits','Observed commits'],['file_change_entries','File touches'],['additions','Text lines added'],['deletions','Text lines removed']],view.areas);
-      get('dev-area-count').textContent=view.areasOmitted?`${number(view.areasOmitted)} additional top-area rows are outside this preview; complete area evidence is below.`:'Areas are folder/path groupings. File touches may count repeated changes to the same file; line counts exclude binary changes.';
+      get('dev-area-count').textContent=(view.areasOmitted?`${number(view.areasOmitted)} additional top-area rows are outside this preview; complete area evidence is below. `:'')+'Contributor groups follow observed commit totals, highest first. Each contributor’s areas are ranked by file touches. Areas are folder/path groupings; repeated changes can count again, and line counts exclude binary changes.';
       renderLanguageTable();
     };
     product.addEventListener('change',render); selected.addEventListener('change',render); mode.addEventListener('change',render);
@@ -657,6 +663,16 @@ def render_developer_activity(
         str(record.get("id")): str(record.get("label") or record.get("id")) for record in developers
     }
     colors = {str(record.get("id")): _color(index) for index, record in enumerate(developers)}
+    ranked_developers = sorted(
+        developers,
+        key=lambda record: (
+            -(
+                record["commits"]
+                if type(record.get("commits")) is int and record["commits"] >= 0
+                else 0
+            )
+        ),
+    )
     raw_totals = report.get("totals")
     totals = raw_totals if isinstance(raw_totals, dict) else {}
     if report.get("collected_at"):
@@ -685,14 +701,14 @@ def render_developer_activity(
     out.append(
         '</select></label><label for="dev-contributors">Contributors (select one or more)<select id="dev-contributors" multiple size="4" aria-describedby="dev-selection-help">'
     )
-    for developer in developers:
+    for developer in ranked_developers:
         out.append(
             f'<option value="{escape(developer.get("id", ""))}" selected>{escape(developer.get("label") or developer.get("id", "Contributor"))}</option>'
         )
     out.extend(
         [
             '</select></label><label for="dev-mode">Chart display<select id="dev-mode"><option value="aggregate">Aggregate selected contributors</option><option value="developer">By contributor</option></select></label><button type="button" id="dev-all">Select all contributors</button><button type="button" id="dev-clear">Clear contributor selection</button></div>',
-            '<p id="dev-selection-help" class="dev-help">Use the contributor list to select several aliases; your device may use Control/Command or Shift for multiple selections. Select all or clear the selection to start again. Filters keep each alias and color unchanged.</p>',
+            '<p id="dev-selection-help" class="dev-help">Contributors are ordered by observed commits, highest first, for the selected product / repository. Ties keep the original alias order. The line-change table keeps its own column sort. Use Control/Command or Shift to select several aliases; select all or clear to start again. Filters keep each alias and color unchanged.</p>',
             '<noscript><p class="dev-help">Interactive charts need JavaScript. Every collected record remains readable in the complete native evidence disclosures below.</p></noscript>',
             '<p id="dev-status" class="dev-status" role="status" aria-live="polite"></p>',
             '<p class="dev-help">Filtered totals: <strong id="dev-filtered-commits">Not selected</strong> observed commits · <strong id="dev-filtered-touches">Not selected</strong> file touches.</p>',
@@ -715,7 +731,7 @@ def render_developer_activity(
         ("last_commit_at", "Last observed commit (UTC)"),
     ]
     datasets = [
-        ("Contributor roster", roster_columns, developers),
+        ("Contributor roster", roster_columns, ranked_developers),
         (
             "Repository collection coverage",
             [

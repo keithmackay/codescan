@@ -84,7 +84,15 @@ def rules(language_id: str) -> tuple[SecurityRule, ...]:
 
 
 def analyze_source(
-    language_id: str, source: bytes, suffix: str = "", path: str = "", *, dialect: str | None = None
+    language_id: str,
+    source: bytes,
+    suffix: str = "",
+    path: str = "",
+    *,
+    dialect: str | None = None,
+    include_quality: bool = True,
+    include_security: bool = True,
+    include_structure: bool = True,
 ) -> SourceAnalysis:
     config = manifest(language_id)
     parser_name = config["parser"]["name"]
@@ -188,25 +196,45 @@ def analyze_source(
         functions: list[FunctionMetric] | None = None
         signals: list[SecuritySignal] | None = None
         measured: list[MetricValue] = []
-        if profile == "syntax-decisions-v1" and any(
-            supported(config, key)
-            for key in (
-                "complexity.functions.count",
-                "complexity.cyclomatic.syntax",
-                "complexity.function.physical_lines",
-                "complexity.nesting.syntax",
+        if (
+            include_quality
+            and profile == "syntax-decisions-v1"
+            and any(
+                supported(config, key)
+                for key in (
+                    "complexity.functions.count",
+                    "complexity.cyclomatic.syntax",
+                    "complexity.function.physical_lines",
+                    "complexity.nesting.syntax",
+                )
             )
         ):
             complexity = import_module(f"codescan.languages.{language_id}.complexity")
             functions = cast(list[FunctionMetric], complexity.measure_functions(tree, source))
-        if profile != "syntax-decisions-v1":
+        if include_structure and profile != "syntax-decisions-v1":
             measurements = import_module(f"codescan.languages.{language_id}.metrics")
             measured = cast(list[MetricValue], measurements.measure(tree, source))
-        if supported(config, "security.code.candidates"):
+        if include_security and supported(config, "security.code.candidates"):
             security = import_module(f"codescan.languages.{language_id}.security")
             signals = cast(list[SecuritySignal], security.find_signals(tree, source))
             signals = sorted(signals, key=lambda item: (item.line, item.rule_id))
         values = normalize_metrics(config, measured, functions, signals)
+
+        def requested(metric_id: str) -> bool:
+            if metric_id == "security.code.candidates":
+                return include_security
+            if metric_id.startswith("complexity."):
+                return include_quality
+            return include_structure
+
+        values = [
+            value
+            if requested(value.metric_id) or not supported(config, value.metric_id)
+            else MetricValue(
+                value.metric_id, "partial", None, reason="Not requested for this scan."
+            )
+            for value in values
+        ]
         if not all(
             supported(config, metric_id)
             for metric_id in (
@@ -217,7 +245,9 @@ def analyze_source(
             )
         ):
             functions = None  # Legacy callable records cannot encode per-field unavailability.
-        partial = any(value.status in {"partial", "failed"} for value in values)
+        partial = any(
+            value.status in {"partial", "failed"} and requested(value.metric_id) for value in values
+        )
         security_value = next(
             (value for value in values if value.metric_id == "security.code.candidates"), None
         )
@@ -287,6 +317,9 @@ def analyze_languages(
     sql_dialect: str | None = None,
     sql_dialect_overrides: tuple[tuple[str, str], ...] = (),
     c_header_language: str | None = None,
+    include_quality: bool = True,
+    include_security: bool = True,
+    include_structure: bool = True,
 ) -> list[SourceAnalysis]:
     results = []
     chart_roots = [Path(item.path).parent for item in items if Path(item.path).name == "Chart.yaml"]
@@ -328,6 +361,19 @@ def analyze_languages(
             or Path(item.path).name == "Chart.lock"
         )
         if language_id is None and not artifact_candidate:
+            continue
+        if (
+            not include_security
+            and not include_structure
+            and (
+                language_id == "sql"
+                or language_id in INFRASTRUCTURE_PACK_IDS
+                or language_id is None
+                and artifact_candidate
+            )
+        ):
+            # Composition's call map and callable quality use imperative sources.
+            # SQL/IaC parsers are not prerequisites for those selected pieces.
             continue
         selected_dialect = sql_dialect
         if language_id == "sql":
@@ -375,6 +421,15 @@ def analyze_languages(
                 suffix.lower(),
                 item.path,
                 dialect=selected_dialect if language_id == "sql" else None,
+                **(
+                    {}
+                    if include_quality and include_security and include_structure
+                    else {
+                        "include_quality": include_quality,
+                        "include_security": include_security,
+                        "include_structure": include_structure,
+                    }
+                ),
             )
         )
     return results
@@ -387,6 +442,9 @@ def analyze_language_bundle(
     sql_dialect: str | None = None,
     sql_dialect_overrides: tuple[tuple[str, str], ...] = (),
     c_header_language: str | None = None,
+    include_quality: bool = True,
+    include_security: bool = True,
+    include_structure: bool = True,
 ) -> tuple[list[SourceAnalysis], list[Finding]]:
     results = analyze_languages(
         root,
@@ -394,8 +452,20 @@ def analyze_language_bundle(
         sql_dialect=sql_dialect,
         sql_dialect_overrides=sql_dialect_overrides,
         c_header_language=c_header_language,
+        **(
+            {}
+            if include_quality and include_security and include_structure
+            else {
+                "include_quality": include_quality,
+                "include_security": include_security,
+                "include_structure": include_structure,
+            }
+        ),
     )
-    return results, pack_findings(results)
+    findings = pack_findings(results, **({} if include_security else {"include_security": False}))
+    if not include_quality:
+        findings = [finding for finding in findings if finding.category != "code_quality"]
+    return results, findings
 
 
 def summaries(results: Sequence[SourceAnalysis]) -> list[PackSummary]:
@@ -459,7 +529,9 @@ def analyzer_statuses(results: Sequence[SourceAnalysis]) -> list[AnalyzerStatus]
     ]
 
 
-def pack_findings(results: Sequence[SourceAnalysis]) -> list[Finding]:
+def pack_findings(
+    results: Sequence[SourceAnalysis], *, include_security: bool = True
+) -> list[Finding]:
     findings = []
     for language_id in PACK_IDS:
         files = [item for item in results if item.language == language_id]
@@ -504,6 +576,8 @@ def pack_findings(results: Sequence[SourceAnalysis]) -> list[Finding]:
                     limitations=[LIMITATIONS],
                 )
             )
+        if not include_security:
+            continue
         by_rule: dict[str, list[Evidence]] = defaultdict(list)
         for item in files:
             for signal in item.security or []:

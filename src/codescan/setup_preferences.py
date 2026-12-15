@@ -148,3 +148,21 @@ def create_report_directory(target: Path) -> Path:
         return Path(tempfile.mkdtemp(prefix=f"{label}-{stamp}-", dir=base))
     except OSError as exc:
         raise SetupPreferencesError("the CodeScan reports folder could not be created") from exc
+
+
+def create_standalone_report_directory() -> Path:
+    """Reserve an assessment directory for public-website-only runs."""
+    override = os.environ.get("CODESCAN_REPORTS_DIR")
+    if override:
+        base = Path(override).expanduser()
+        if not base.is_absolute():
+            raise SetupPreferencesError("CODESCAN_REPORTS_DIR must be an absolute directory")
+    else:
+        base = setup_preferences_path().parent / "reports"
+    _outside_target(base, None)
+    try:
+        base.mkdir(mode=0o700, parents=True, exist_ok=True)
+        _outside_target(base, None)
+        return Path(tempfile.mkdtemp(prefix="website-assessment-", dir=base))
+    except OSError as exc:
+        raise SetupPreferencesError("the CodeScan reports folder could not be created") from exc

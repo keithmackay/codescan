@@ -1,0 +1,145 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://codescan.invalid/schemas/component-spec-v1.schema.json",
+  "title": "CodeScan ComponentSpec 1.0",
+  "description": "Public reviewed component metadata. No arbitrary commands. Artifact authenticity requires verified release metadata; structural validation alone does not establish trust.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": "1.0"
+    },
+    "id": {
+      "enum": [
+        "bandit",
+        "chromium",
+        "core",
+        "git",
+        "gitleaks",
+        "hadolint",
+        "node",
+        "osv",
+        "python",
+        "ruff",
+        "scc",
+        "uv",
+        "website-tools"
+      ]
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._+\\-]{0,95}$"
+    },
+    "platform": {
+      "enum": [
+        "any",
+        "linux-aarch64",
+        "linux-musl-aarch64",
+        "linux-musl-x86_64",
+        "linux-x86_64",
+        "macos-aarch64",
+        "macos-x86_64",
+        "windows-aarch64",
+        "windows-x86_64"
+      ]
+    },
+    "kind": {
+      "enum": [
+        "application",
+        "browser",
+        "package_lock",
+        "runtime",
+        "tool"
+      ]
+    },
+    "archive_format": {
+      "enum": [
+        "zip",
+        "tar.gz",
+        "file",
+        "wheel"
+      ]
+    },
+    "download_url": {
+      "type": "string",
+      "format": "uri",
+      "maxLength": 2048,
+      "pattern": "^https://[^/?#@\\s]+/[^?#\\s]*$"
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "size_bytes": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2147483648
+    },
+    "entrypoint": {
+      "type": "string",
+      "maxLength": 240,
+      "pattern": "^(?!.*(?:^|/)\\.{1,2}(?:/|$))[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*$"
+    },
+    "license": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._+\\-]{0,95}$"
+    },
+    "dependencies": {
+      "type": "array",
+      "maxItems": 16,
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "bandit",
+          "chromium",
+          "core",
+          "git",
+          "gitleaks",
+          "hadolint",
+          "node",
+          "osv",
+          "python",
+          "ruff",
+          "scc",
+          "uv",
+          "website-tools"
+        ]
+      }
+    },
+    "network_mode": {
+      "enum": [
+        "none",
+        "prepare_only",
+        "analysis_opt_in"
+      ]
+    },
+    "readiness_probe": {
+      "enum": [
+        "chromium_version",
+        "codescan_version",
+        "git_version",
+        "native_tool_version",
+        "node_version",
+        "python_version",
+        "uv_version",
+        "website_runtime"
+      ]
+    }
+  },
+  "required": [
+    "schema_version",
+    "id",
+    "version",
+    "platform",
+    "kind",
+    "archive_format",
+    "download_url",
+    "sha256",
+    "size_bytes",
+    "entrypoint",
+    "license",
+    "dependencies",
+    "network_mode",
+    "readiness_probe"
+  ]
+}

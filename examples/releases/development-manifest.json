@@ -1,0 +1,66 @@
+{
+  "schema_version": "1.0",
+  "release_id": "0.1.0-dev.20261210",
+  "channel": "development",
+  "sequence": 1,
+  "created_at": "2026-12-10T00:00:00Z",
+  "expires_at": "2027-01-10T00:00:00Z",
+  "source_revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "source_tree_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "platforms": [
+    {
+      "id": "windows-x86_64",
+      "status": "candidate",
+      "profiles": [
+        "core",
+        "static",
+        "website"
+      ]
+    },
+    {
+      "id": "macos-aarch64",
+      "status": "candidate",
+      "profiles": [
+        "core",
+        "static",
+        "website"
+      ]
+    },
+    {
+      "id": "macos-x86_64",
+      "status": "candidate",
+      "profiles": [
+        "core",
+        "static",
+        "website"
+      ]
+    },
+    {
+      "id": "linux-x86_64",
+      "status": "candidate",
+      "profiles": [
+        "core",
+        "static",
+        "website"
+      ]
+    }
+  ],
+  "components": [
+    {
+      "schema_version": "1.0",
+      "id": "core",
+      "version": "0.1.0-dev.20261210",
+      "platform": "any",
+      "kind": "application",
+      "archive_format": "zip",
+      "download_url": "https://github.com/keithmackay/codescan/releases/download/0.1.0-dev.20261210/core.zip",
+      "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "size_bytes": 12345,
+      "entrypoint": "codescan.sh",
+      "license": "LicenseRef-CodeScan-Proprietary",
+      "dependencies": [],
+      "network_mode": "prepare_only",
+      "readiness_probe": "codescan_version"
+    }
+  ]
+}

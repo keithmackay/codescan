@@ -5,12 +5,18 @@ import shlex
 import pytest
 
 from codescan import setup_wizard as wizard
+from codescan.assessment_models import AssessmentPlan, ProjectAssessmentProfile
+from codescan.assessment_runner import AssessmentRunnerError
+from codescan.assessment_sessions import create_session
+from codescan.assessment_store import load_assessment_profile, save_assessment_profile
+from codescan.contact_config import contact_config_path, load_saved_contact
 from codescan.project_preferences import (
     ProjectPreferences,
     load_project_preferences,
     save_project_preferences,
 )
 from codescan.run_contact import RunContact
+from codescan.sections import DEFAULT_SECTIONS
 from codescan.setup_preferences import (
     SetupPreferences,
     load_setup_preferences,
@@ -39,9 +45,14 @@ def session(tmp_path, monkeypatch):
     return root, calls
 
 
-def _run(answers, *, initial=None, **kwargs):
+def _run(answers, *, initial=None, sections=None, **kwargs):
     prompts, output, opened = [], [], []
-    iterator = iter(answers)
+    default_sections = (
+        "composition,quality,security,dependencies,licenses,tests,documentation,architecture,repository,developers,extras"
+        if sections is None
+        else sections
+    )
+    iterator = iter([default_sections, *answers])
 
     def ask(prompt):
         prompts.append(prompt)
@@ -83,7 +94,21 @@ def test_folder_choice_scans_with_plain_defaults_and_opens_report(session):
     assert sorted(path.name for path in root.iterdir()) == before
     assert load_setup_preferences() == SetupPreferences(str(root), (), False)
     assert load_project_preferences(root) == ProjectPreferences("overall", "aggregate")
-    assert len(prompts) == 5
+    assert len(prompts) == 6
+    assert "Report sections" in prompts[0]
+    assert calls[0]["report_sections"] == (
+        "composition",
+        "quality",
+        "security",
+        "dependencies",
+        "licenses",
+        "tests",
+        "documentation",
+        "architecture",
+        "repository",
+        "developers",
+        "extras",
+    )
 
 
 def test_initial_folder_and_saved_folder_avoid_retyping(session):
@@ -91,21 +116,25 @@ def test_initial_folder_and_saved_folder_avoid_retyping(session):
     status, prompts, _, _ = _run([*CONTACT, "n"], initial=root)
     assert status == 0
     assert not any(prompt.startswith("Project folder") for prompt in prompts)
-    assert _run(["", *CONTACT, ""])[0] == 0
+    assert _run(["", "y", ""])[0] == 0
     assert len(calls) == 2
     assert calls[0]["output"] != calls[1]["output"]
 
 
-def test_contact_is_requested_again_and_not_saved_as_a_preference(session):
+def test_contact_is_confirmed_or_replaced_and_kept_separate_from_setup_preferences(session):
     root, calls = session
     assert _run([*CONTACT, "n"], initial=root)[0] == 0
-    assert _run(["", "Second Contact", "second@example.com", "+44 20 1234 5678", ""])[0] == 0
+    assert _run(["", "n", "Second Contact", "second@example.com", "+44 20 1234 5678", ""])[0] == 0
     assert calls[0]["run_contact"] == RunContact("Report Contact", "contact@example.com")
     assert calls[1]["run_contact"] == RunContact(
         "Second Contact", "second@example.com", "+44 20 1234 5678"
     )
+    assert load_saved_contact() == calls[1]["run_contact"]
     for path in (root.parent / "settings").rglob("*.json"):
-        if "reports" not in path.relative_to(root.parent / "settings").parts:
+        if (
+            path != contact_config_path()
+            and "reports" not in path.relative_to(root.parent / "settings").parts
+        ):
             text = path.read_text()
             assert "Contact" not in text
             assert "example.com" not in text
@@ -121,7 +150,17 @@ def test_contact_entry_and_retry_precede_project_discovery(session, monkeypatch)
         return discover(folder)
 
     monkeypatch.setattr(wizard, "discover_files", record_discovery)
-    answers = iter(["", "Report Contact", "invalid", "contact@example.com", "", "n"])
+    answers = iter(
+        [
+            "composition,quality,security,dependencies,licenses,tests,documentation,architecture,repository,developers,extras",
+            "",
+            "Report Contact",
+            "invalid",
+            "contact@example.com",
+            "",
+            "n",
+        ]
+    )
 
     def ask(prompt):
         events.append("contact" if prompt.startswith("Contact") else "setup")
@@ -133,7 +172,7 @@ def test_contact_entry_and_retry_precede_project_discovery(session, monkeypatch)
         )
         == 0
     )
-    assert events[:6] == ["contact"] * 5 + ["discovery"]
+    assert events[:7] == ["setup"] + ["contact"] * 5 + ["discovery"]
     assert calls[0]["run_contact"] == RunContact("Report Contact", "contact@example.com")
 
 
@@ -173,7 +212,7 @@ def test_drag_and_drop_quoted_path_is_not_executed(session):
     # Shell syntax stays literal. A real directory containing it is accepted.
     special = root.parent / "$(touch should-not-exist)"
     special.mkdir()
-    assert _run([str(special), *CONTACT, "n"])[0] == 0
+    assert _run([str(special), "y", "n"])[0] == 0
     assert calls[1]["root"] == special
     assert not (root.parent / "should-not-exist").exists()
 
@@ -339,7 +378,7 @@ def test_sql_dialect_is_explicit_and_defaults_to_unassessed(session):
     (root / "query.sql").write_text("SELECT 1;")
     assert _run([*CONTACT, "n", "not-real", ""], initial=root)[0] == 0
     assert calls[0]["sql_dialect"] is None
-    assert _run([*CONTACT, "n", "postgres"], initial=root)[0] == 0
+    assert _run(["y", "n", "postgres"], initial=root)[0] == 0
     assert calls[1]["sql_dialect"] == "postgres"
 
 
@@ -375,13 +414,36 @@ def test_scan_failure_is_reported_without_opening_report(session, monkeypatch):
     assert any("could not finish" in line for line in output)
 
 
+def test_composed_run_failure_prints_safe_support_commands(session):
+    root, _ = session
+    plan = AssessmentPlan(
+        root,
+        root.parent / "reports",
+        ProjectAssessmentProfile(sections=("composition",)),
+    )
+    create_session(plan)
+    output = []
+    assert wizard._runner_failure(output.append, plan, AssessmentRunnerError("run_failed")) == 1
+    joined = "\n".join(output)
+    assert plan.run_id in joined
+    assert f"codescan support preview {plan.run_id}" in joined
+    assert f"codescan support export {plan.run_id}" in joined
+    assert str(root) not in joined
+
+
 def test_invalid_storage_inside_target_fails_once_without_installing_or_writing(
     session, monkeypatch
 ):
     root, calls = session
     monkeypatch.setenv("CODESCAN_CONFIG_DIR", str(root / "settings"))
     status, prompts, output, opened = _run([], initial=root)
-    assert status == 1 and not prompts and not calls and not opened
+    assert (
+        status == 1
+        and len(prompts) == 1
+        and "Report sections" in prompts[0]
+        and not calls
+        and not opened
+    )
     assert not (root / "settings").exists()
     assert any("outside the scan folder" in line for line in output)
 
@@ -439,7 +501,8 @@ def test_actual_offline_wizard_browse_cancel_unicode_paths_and_native_evidence(
     assert "Composition" in html and "Analysis" in html
     assert "Vulnerability scanning was not enabled." in html
     assert "Package-license lookup was omitted" in html
-    assert len(prompts) == 7
+    assert len(prompts) == 8
+    assert "Report sections" in prompts[0]
     assert any("Online vulnerability and package-license checks are off" in line for line in output)
 
 
@@ -488,3 +551,106 @@ def test_any_native_browse_failure_falls_back_to_plain_path_input(session):
     status, _, output, _ = _run(["b", str(root), *CONTACT, "n"], browse_fn=broken_gui)
     assert status == 0 and len(calls) == 1
     assert any("Paste the folder path instead" in line for line in output)
+
+
+def test_section_question_is_first_and_can_cancel_before_reading_project(tmp_path, monkeypatch):
+    root = tmp_path / "target"
+    root.mkdir()
+    monkeypatch.setenv("CODESCAN_CONFIG_DIR", str(tmp_path / "settings"))
+    prompts = []
+    status = wizard.run_setup_wizard(
+        root,
+        input_fn=lambda prompt: prompts.append(prompt) or "q",
+        output_fn=lambda line: None,
+    )
+    assert status == 0
+    assert len(prompts) == 1 and "Report sections" in prompts[0]
+    assert not list(root.iterdir())
+    assert not (tmp_path / "settings").exists()
+
+
+def test_recommended_sections_skip_optional_tool_discovery(session, monkeypatch):
+    root, calls = session
+    suggestions = []
+    monkeypatch.setattr(wizard, "_recommend", lambda folder: suggestions.append(folder) or [])
+    status, prompts, _, _ = _run([*CONTACT, "n"], initial=root, sections="code")
+    assert status == 0 and len(calls) == 1
+    assert suggestions == []
+    assert calls[0]["report_sections"][-1] == "developers"
+    assert "extras" not in calls[0]["report_sections"]
+    assert not any("extra tool" in prompt.lower() for prompt in prompts)
+
+
+def test_guided_run_saves_private_per_project_assessment_profile(session):
+    root, calls = session
+    status, _, _, _ = _run([*CONTACT, "n"], initial=root)
+    assert status == 0 and len(calls) == 1
+    profile = load_assessment_profile(root)
+    assert profile is not None
+    assert profile.sections == calls[0]["report_sections"]
+    assert profile.selected_tools == ()
+    assert profile.online_metadata is False
+    assert not (root / "assessment-profiles").exists()
+
+
+def test_saved_profile_supplies_online_default_but_user_section_choice_wins(session, monkeypatch):
+    root, calls = session
+    monkeypatch.setattr(
+        wizard,
+        "_prepare",
+        lambda ids, root: [{"id": "osv", "status": "ready", "executable": "osv"}],
+    )
+    save_assessment_profile(
+        root,
+        ProjectAssessmentProfile(
+            sections=DEFAULT_SECTIONS, selected_tools=("ruff",), online_metadata=True
+        ),
+    )
+    status, prompts, _, _ = _run([*CONTACT, ""], initial=root, sections="code")
+    assert status == 0 and len(calls) == 1
+    assert calls[0]["report_sections"] == DEFAULT_SECTIONS
+    assert calls[0]["vulnerability_mode"] == "online"
+    assert (
+        calls[0]["external_tools"] == ()
+    )  # Saved preference does not authorize an unselected section.
+    assert any("selected online" in prompt.lower() for prompt in prompts)
+    updated = load_assessment_profile(root)
+    assert updated.online_metadata is True and updated.selected_tools == ("ruff",)
+
+
+def test_website_only_section_routes_to_composed_report_flow(monkeypatch):
+    prompts = []
+    invoked = []
+    monkeypatch.setattr(
+        wizard,
+        "_run_website_only",
+        lambda ask, tell, open_fn: invoked.append(open_fn) or 0,
+    )
+    status = wizard.run_setup_wizard(
+        input_fn=lambda prompt: prompts.append(prompt) or "website",
+        output_fn=lambda line: None,
+    )
+    assert status == 0
+    assert len(prompts) == 1 and "Report sections" in prompts[0]
+    assert invoked == [None]
+
+
+def test_website_targets_validate_public_url_and_use_local_defaults():
+    answers = iter(["https://example.com/app"])
+    target = wizard._choose_website_targets(None, lambda prompt: next(answers), lambda line: None)[
+        0
+    ]
+    assert target.id == "website-01"
+    assert target.url == "https://example.com/app"
+    assert target.devices == ("mobile", "desktop")
+    assert target.tools == ("lighthouse", "axe")
+
+
+def test_pagespeed_is_added_only_after_explicit_per_run_consent():
+    from codescan.assessment_models import WebsiteTarget
+
+    site = WebsiteTarget("website-01", "https://example.com/")
+    no = wizard._with_pagespeed((site,), lambda prompt: "n", lambda line: None)
+    yes = wizard._with_pagespeed((site,), lambda prompt: "y", lambda line: None)
+    assert no[0].tools == ("lighthouse", "axe")
+    assert yes[0].tools == ("lighthouse", "axe", "pagespeed")

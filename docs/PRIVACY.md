@@ -16,8 +16,15 @@ use exact author pairs, so aliases from different reports cannot silently rebind
 A separately supplied **run contact** is intentionally visible: name, email and
 optional phone appear in the assessment/evidence headers and local JSON/Markdown.
 It is not inferred from Git identities, account profiles or private decoders and
-is not linked to generic contributor IDs. Human runs ask anew; setup preferences
-do not retain it. Benchmark previews exclude contact fields in every profile.
+is not linked to generic contributor IDs. Interactive runs save validated details
+in a separate local `contact/contact.json` under CodeScan's user configuration
+and ask whether to use them on later runs. Choosing No collects and saves a
+replacement; cancellation preserves the previous profile. Unattended runs do not
+silently reuse or update it: saved-contact use requires `--use-saved-contact`.
+The file contains personal details in plain JSON, outside the scanned project,
+with private POSIX permissions or inherited Windows user-folder access controls.
+See [contact storage and removal](GETTING_STARTED.md#who-to-contact-about-a-run).
+Benchmark previews exclude contact fields in every profile.
 Email is a mailto link only; CodeScan performs no contact lookup or email send.
 Include these supplied personal details in your artifact-sharing review.
 
@@ -75,9 +82,24 @@ The 2026-11-19 first-pass artifact check looked for email-like strings, home-dir
 The launcher installs a pinned managed runtime and locked dependencies into
 CodeScan-owned user locations. The wizard remembers the last selected working
 folder as an absolute path in its private local setup preferences, alongside
-selected tool IDs and the metadata choice. Per-project reporting preferences
-remain separately keyed as before. Neither setup preferences nor cache paths are
-added to shared reports. Default reports are outside the target checkout.
+selected tool IDs and the metadata choice. The guided setup also stores the
+selected report sections, selected/declined tool preferences, public website
+associations, online-metadata choice and report/activity layout in a private
+per-project profile. The settings filename uses a one-way digest of the canonical
+project path; the path itself is not written to that profile. Profiles remain
+on the local computer and are never added to assessment or support exports.
+Per-project reporting preferences remain separately keyed as before. Neither
+setup preferences nor cache paths are added to shared reports. Default reports
+are outside the target checkout.
+
+The guided runner keeps a private, local journal for each run. It records the
+selected plan (including the local project/output paths, contact, and any public
+website URLs), stage states, and verified artifact references. Repository input
+verification adds an aggregate digest and byte/file counts; it does not store
+source contents or individual filenames in the journal. These records stay on
+the computer and are excluded from support bundles. Deleting CodeScan's local
+assessment-session data removes unfinished run history; keep completed report
+folders separately if they are needed.
 
 Optional tool preparation is explicit and verifies release hashes or full wheel
 locks. Scans never auto-fetch missing extra tools. Reviewed static profiles see

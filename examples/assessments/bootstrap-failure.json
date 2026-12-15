@@ -1,0 +1,40 @@
+{
+  "scenario": "bootstrap-failure",
+  "plan": {
+    "schema_version": "1.0",
+    "run_id": "00000000-0000-4000-8000-000000000005",
+    "created_at": "2026-12-10T12:00:00+00:00",
+    "root": null,
+    "output": "/workspace/reports/bootstrap-failure",
+    "profile": {
+      "schema_version": "1.0",
+      "sections": [
+        "website"
+      ],
+      "selected_tools": [],
+      "declined_tools": [],
+      "websites": [],
+      "online_metadata": false,
+      "report_layout": "overall",
+      "activity_view": "aggregate"
+    },
+    "run_contact": null,
+    "allow_downloads": false,
+    "include_hidden": false,
+    "excludes": [],
+    "sql_dialect": null
+  },
+  "stages": [
+    {
+      "id": "bootstrap",
+      "state": "failed",
+      "started_at": "2026-12-10T12:00:01+00:00",
+      "finished_at": "2026-12-10T12:00:02+00:00",
+      "attempt": 1,
+      "error_code": "preparation_failed",
+      "artifact": null,
+      "artifact_sha256": null,
+      "input_sha256": null
+    }
+  ]
+}

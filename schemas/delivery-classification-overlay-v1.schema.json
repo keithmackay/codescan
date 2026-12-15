@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://codescan.local/schemas/delivery-classification-overlay-v1.schema.json",
+  "title": "CodeScan delivery-work classification overlay",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "events"],
+  "properties": {
+    "schema_version": {"const": "1.0"},
+    "events": {
+      "type": "array",
+      "maxItems": 100000,
+      "items": {"$ref": "#/$defs/classificationEvent"}
+    }
+  },
+  "$defs": {
+    "classificationEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "event_id", "repository_id", "object_format", "commit_oid", "category",
+        "reviewer", "rationale", "decided_at", "supersedes", "taxonomy_version", "confidence"
+      ],
+      "properties": {
+        "event_id": {"type": "string", "pattern": "^[a-f0-9]{32}$"},
+        "repository_id": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+        "object_format": {"enum": ["sha1", "sha256"]},
+        "commit_oid": {"type": "string", "pattern": "^([a-f0-9]{40}|[a-f0-9]{64})$"},
+        "category": {"enum": ["Innovation", "KTLO", "Maintenance", "Unknown"]},
+        "reviewer": {"type": "string", "minLength": 1, "maxLength": 120},
+        "rationale": {"type": "string", "minLength": 8, "maxLength": 1000},
+        "decided_at": {"type": "string", "format": "date-time"},
+        "supersedes": {"type": ["string", "null"], "pattern": "^[a-f0-9]{32}$"},
+        "taxonomy_version": {"const": "1.0"},
+        "confidence": {"const": "reviewed"}
+      }
+    }
+  }
+}

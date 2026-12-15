@@ -49,6 +49,15 @@ into explicitly labeled Other segments; monthly range limits preserve older
 counts in an Earlier aggregate. Complete records remain in native tables or a
 compact text table and in `results.json`, including without JavaScript.
 
+Contributor lists, chart segments and their legend follow observed commit
+totals, highest first, for the selected product/repository scope. Ties retain
+the original alias order; changing the selection never reassigns aliases or
+colors. The complete native roster uses whole-report commit totals. Contributor
+groups in the changed-area preview follow the same commit ranking; each group's
+areas remain ranked by file touches. These display orders do not change the
+underlying evidence or private decoder. The line-change table retains its own
+default added-lines-per-year ranking and any column sort selected by the reader.
+
 Commits are attributed to the recorded Git author. Dates use the committer
 timestamp converted to UTC, matching repository activity. The default window is
 all locally available history for each selected HEAD; `--since` and `--until`

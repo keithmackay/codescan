@@ -1,0 +1,97 @@
+# Quarterly delivery-work mix
+
+CodeScan can create a local, read-only quarterly mix of commits classified as
+**Innovation**, **KTLO**, **Maintenance**, or **Unknown**. A commit is Unknown
+until a reviewer assigns a category in the private classification overlay.
+CodeScan does not infer purpose from `feat:`/`fix:` prefixes, file paths, commit
+titles, line counts, or author activity.
+
+## Run a report
+
+List eligible commits and their current labels:
+
+```text
+codescan delivery commits /absolute/path/to/repository
+```
+
+Append a reviewed decision:
+
+```text
+codescan delivery classify /absolute/path/to/repository \
+  --commit FULL_COMMIT_OBJECT_ID \
+  --category Innovation \
+  --reviewer reviewer-01 \
+  --rationale "Approved product capability work."
+```
+
+Run the report for one or more explicitly selected local repositories:
+
+```text
+codescan delivery report /absolute/path/to/repository \
+  --repository /absolute/path/to/another-repository \
+  --output /absolute/path/to/delivery-report
+```
+
+The output contains `delivery.html` and `delivery.json`. It shows twelve
+completed UTC calendar quarters and the current quarter separately. Unknown
+stays in each denominator; empty, fully observed quarters show zero activity,
+while capped, shallow, or unavailable history is labeled partial/unavailable.
+The stacked chart and exact-count table do not estimate hours, effort, value,
+productivity, capitalization, or innovation quality.
+
+## Validate a tracker evidence contribution
+
+Contributor packs use the versioned, normalized format in
+`schemas/delivery-tracker-evidence-v1.schema.json`. Validate a pack before
+submitting it:
+
+```text
+codescan delivery validate /absolute/path/to/tracker-evidence.json
+```
+
+This command reads one local regular file and makes no network requests or
+credential lookups. It checks record shapes, units, timestamps, references,
+duplicate IDs, bounded input size, and whether the pack labels snapshot versus
+historical coverage honestly. The pack must contain normalized identifiers and
+values only; do not include titles, comments, work-log prose, credentials, or
+raw provider responses. This validates the evidence contract, not a live
+provider adapter or the correctness of a provider's completeness claim.
+
+## How commit labels are stored
+
+The first classification creates a versioned JSON overlay under
+`<CodeScan user config>/delivery-work/<repository-id>.json`; an explicit
+`--overlay` path can select a different private overlay. On POSIX, the overlay
+and its newly created directories are owner-only. On Windows, it inherits the
+user configuration folder's account ACL. Each event records the repository
+identity digest, Git object format/OID, category, reviewer, rationale, UTC
+decision time, taxonomy version, confidence, and the preceding event ID. Later
+decisions append to that history; choosing Unknown withdraws an earlier label.
+
+CodeScan never creates Git tags or notes, checks out refs, fetches, or writes to
+the assessed repository. The aggregate HTML/JSON omits repository IDs, commit
+OIDs, author identities, subjects, paths, reviewer names, and rationales. Keep
+the overlay private: it contains commit identifiers and reviewer-entered text.
+Moving or recloning a repository can create a new repository identity, so
+review the overlay path before treating it as a persistent cross-checkout map.
+
+The default census follows the selected local HEAD, counts non-merge commits
+with at least one changed path, and deduplicates exact Git object-format/OID
+pairs across selected repositories. It excludes merges and empty/out-of-scope
+commits from the denominator and records those exclusions. Shared objects with
+conflicting repository-level reviews count once as Unknown in the aggregate.
+Shallow history, collection caps, malformed data, and interrupted collection
+remain visible as partial coverage. The local commit census is evidence of
+recorded activity, not a complete account of work.
+
+## Scope still open
+
+This first offline slice does not collect issue tracker data, infer verified
+commit-to-ticket links, reconstruct historical estimates or work logs, compare
+estimates with actuals, or provide application-level tracker breakdowns. The
+offline evidence-pack contract and validator do not perform those integrations;
+they remain separate D0–D8 gates in the [implementation plan](plans/DELIVERY_WORK_CLASSIFICATION_PLAN.md).
+Current-only issue labels and unreviewed suggestions are not evidence for the
+primary chart. See the [specification](specs/DELIVERY_WORK_CLASSIFICATION_SPEC.md)
+for provider capabilities, provenance, limitations, and future acceptance
+criteria.

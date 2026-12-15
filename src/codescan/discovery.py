@@ -29,6 +29,12 @@ IGNORED_DIRECTORIES = {
     ".tox",
     ".nox",
 }
+
+
+class DiscoveryLimitExceeded(ValueError):
+    """File discovery stopped at a caller-supplied result limit."""
+
+
 LANGUAGE_EXTENSIONS = {
     ".cs": "C#",
     ".java": "Java",
@@ -114,8 +120,12 @@ def discover_files(
     excludes: tuple[str, ...] = (),
     include_hidden: bool = False,
     exclude_paths: tuple[Path, ...] = (),
+    *,
+    max_files: int | None = None,
 ) -> list[DiscoveredFile]:
     root = root.resolve(strict=True)
+    if max_files is not None and (type(max_files) is not int or max_files < 1):
+        raise ValueError("max_files must be a positive integer")
     excluded_relative_paths: set[str] = set()
     for excluded_path in exclude_paths:
         try:
@@ -168,4 +178,6 @@ def discover_files(
             if path.is_symlink() or not path.is_file():
                 continue
             found.append(DiscoveredFile(path=path, relative_path=relative))
+            if max_files is not None and len(found) > max_files:
+                raise DiscoveryLimitExceeded
     return sorted(found, key=lambda item: item.relative_path.casefold())

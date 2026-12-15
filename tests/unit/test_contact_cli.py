@@ -5,6 +5,7 @@ import io
 import pytest
 
 from codescan import cli
+from codescan.contact_config import contact_config_path, load_saved_contact, save_saved_contact
 from codescan.run_contact import RunContact
 
 
@@ -59,6 +60,7 @@ def test_unattended_contact_is_validated_and_forwarded(scan):
         == 0
     )
     assert calls[0]["run_contact"] == RunContact("Ada", "ada@example.com", "+44 20 1234 5678")
+    assert not contact_config_path().exists()
 
 
 @pytest.mark.parametrize(
@@ -138,4 +140,65 @@ def test_scan_help_groups_contact_flags_and_explains_unattended_use(capsys):
     help_text = capsys.readouterr().out
     assert "report contact:" in help_text
     assert "--contact-name" in help_text and "--contact-email" in help_text
-    assert "For unattended scans" in help_text
+    assert "--use-saved-contact" in help_text
+    assert "For unattended scans" in " ".join(help_text.split())
+
+
+def test_saved_profile_is_used_only_when_explicitly_requested_unattended(scan, monkeypatch):
+    arguments, calls, _ = scan
+    saved = RunContact("Saved Owner", "owner@example.com", "+1 202 555 0123")
+    save_saved_contact(saved)
+    before = contact_config_path().read_bytes()
+    monkeypatch.setattr("builtins.input", lambda: pytest.fail("Unattended reuse must not prompt"))
+    assert cli.main(arguments) == 0
+    assert calls[-1]["run_contact"] is None
+    assert cli.main(arguments + ["--use-saved-contact"]) == 0
+    assert calls[-1]["run_contact"] == saved
+    assert contact_config_path().read_bytes() == before
+
+
+def test_explicit_unattended_contact_does_not_replace_saved_profile(scan):
+    arguments, calls, _ = scan
+    saved = RunContact("Saved Owner", "owner@example.com")
+    save_saved_contact(saved)
+    assert (
+        cli.main(arguments + ["--contact-name", "New Owner", "--contact-email", "new@example.com"])
+        == 0
+    )
+    assert calls[-1]["run_contact"] == RunContact("New Owner", "new@example.com")
+    assert load_saved_contact() == saved
+
+
+@pytest.mark.parametrize("extra", [[], ["--contact-name", "PRIVATE_NAME"]])
+def test_invalid_explicit_reuse_starts_no_discovery(scan, extra, capsys):
+    arguments, calls, events = scan
+    assert cli.main(arguments + ["--use-saved-contact", *extra]) == 2
+    assert calls == events == []
+    assert "PRIVATE_NAME" not in capsys.readouterr().err
+
+
+def test_interactive_saved_profile_is_confirmed_before_discovery(scan, monkeypatch):
+    arguments, calls, events = scan
+    saved = RunContact("Saved Owner", "owner@example.com")
+    save_saved_contact(saved)
+    monkeypatch.setattr(cli.sys, "stdin", _InteractiveInput())
+
+    def ask():
+        events.append("confirmation")
+        return "y"
+
+    monkeypatch.setattr("builtins.input", ask)
+    assert cli.main(arguments + ["--use-saved-contact"]) == 0
+    assert calls[-1]["run_contact"] == saved
+    assert events == ["confirmation", "discovery", "scan"]
+
+
+def test_interactive_saved_profile_cancellation_starts_no_scan_and_keeps_file(scan, monkeypatch):
+    arguments, calls, events = scan
+    save_saved_contact(RunContact("Saved Owner", "owner@example.com"))
+    before = contact_config_path().read_bytes()
+    monkeypatch.setattr(cli.sys, "stdin", _InteractiveInput())
+    monkeypatch.setattr("builtins.input", lambda: "q")
+    assert cli.main(arguments) == 2
+    assert calls == events == []
+    assert contact_config_path().read_bytes() == before

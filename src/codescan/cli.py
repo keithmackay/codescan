@@ -16,7 +16,11 @@ from typing import Literal, cast
 from codescan import __version__
 from codescan.agent_bundle import AgentBundleError, create_agent_bundle
 from codescan.agent_commentary import AgentCommentaryError, create_agent_commentary
-from codescan.contact_prompt import ContactPromptCancelled, collect_run_contact
+from codescan.contact_prompt import (
+    ContactPromptCancelled,
+    collect_run_contact,
+    require_saved_run_contact,
+)
 from codescan.container_runtime import check_container_runtimes, render_preflight_text
 from codescan.identity_crypto import decrypt_identity_map, encrypt_identity_map
 from codescan.identity_mapping import load_identity_mapping
@@ -42,6 +46,7 @@ from codescan.project_preferences import (
 )
 from codescan.run_contact import RunContact
 from codescan.scan import _atomic_write_artifacts, write_scan
+from codescan.sections import SECTION_IDS
 from codescan.subprojects import SubprojectDiscovery, discover_subprojects
 from codescan.tool_catalog import ToolCatalogError, create_tool_list, render_tool_list_text
 from codescan.tool_recommendations import RecommendationError, create_recommendation_plan
@@ -57,22 +62,46 @@ def _iso_date(value: str) -> str:
     return value
 
 
+def _iso_datetime(value: str) -> datetime:
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("timestamp must be ISO 8601 with a timezone") from exc
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        raise argparse.ArgumentTypeError("timestamp must include a timezone")
+    return parsed
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="codescan", description="Assess a software project.")
     parser.add_argument("--version", action="version", version=f"codescan {__version__}")
     commands = parser.add_subparsers(dest="command")
     commands.add_parser("web", help="assess a public website; use codescan web --help")
+    from codescan.support_cli import add_support_commands
+
+    add_support_commands(commands)
     start = commands.add_parser("start", help="choose a working folder and run the guided setup")
     start.add_argument("path", metavar="PATH", type=Path, nargs="?", help="optional working folder")
     scan = commands.add_parser("scan", help="scan a local project folder")
     scan.add_argument("path", metavar="PATH", type=Path, help="project folder to scan")
+    scan.add_argument(
+        "--section",
+        action="append",
+        choices=tuple(section for section in SECTION_IDS if section != "website"),
+        help="include only this report section; repeat for a composed repository report (default: all legacy sections)",
+    )
     contact = scan.add_argument_group(
         "report contact",
-        "Interactive scans ask for a contact. For unattended scans, provide name and email to include one in the report.",
+        "Interactive scans confirm saved contact details or ask for a contact. For unattended scans, provide name and email or explicitly use the saved contact.",
     )
     contact.add_argument("--contact-name", help="contact name for this report")
     contact.add_argument("--contact-email", help="contact email for this report")
     contact.add_argument("--contact-phone", help="optional contact phone for this report")
+    contact.add_argument(
+        "--use-saved-contact",
+        action="store_true",
+        help="use the locally saved contact; unattended runs do not prompt",
+    )
     scan.add_argument(
         "--extra-tool",
         action="append",
@@ -433,6 +462,65 @@ def build_parser() -> argparse.ArgumentParser:
             action="store_true",
             help="replace hosted reviewer/author names with seed-scoped IDs and write an encrypted identity map",
         )
+    delivery = commands.add_parser(
+        "delivery", help="classify committed work into quarterly purpose categories"
+    )
+    delivery_commands = delivery.add_subparsers(dest="delivery_command")
+    delivery_commits = delivery_commands.add_parser(
+        "commits", help="list local eligible commits by object ID for review"
+    )
+    delivery_commits.add_argument("path", type=Path, help="exact local Git worktree root")
+    delivery_commits.add_argument(
+        "--overlay", type=Path, help="use a separate private overlay file"
+    )
+    delivery_classify = delivery_commands.add_parser(
+        "classify", help="append a reviewed work-purpose decision for one commit"
+    )
+    delivery_classify.add_argument("path", type=Path, help="exact local Git worktree root")
+    delivery_classify.add_argument("--commit", required=True, help="full Git commit object ID")
+    delivery_classify.add_argument(
+        "--category",
+        required=True,
+        choices=("Innovation", "KTLO", "Maintenance", "Unknown"),
+        help="reviewed category; Unknown withdraws a previous classification",
+    )
+    delivery_classify.add_argument("--reviewer", required=True, help="reviewer name or ID")
+    delivery_classify.add_argument("--rationale", required=True, help="short decision rationale")
+    delivery_classify.add_argument(
+        "--overlay", type=Path, help="use a separate private overlay file"
+    )
+    delivery_report = delivery_commands.add_parser(
+        "report", help="create an offline quarterly stacked-bar report"
+    )
+    delivery_report.add_argument("path", type=Path, help="exact local Git worktree root")
+    delivery_report.add_argument(
+        "--repository",
+        type=Path,
+        action="append",
+        default=[],
+        help="include another explicitly selected local Git repository (repeatable)",
+    )
+    delivery_report.add_argument(
+        "--output", type=Path, required=True, help="separate output folder"
+    )
+    delivery_report.add_argument(
+        "--overlay",
+        type=Path,
+        action="append",
+        help="private classification overlay, in repository order; repeat for multi-repository reports",
+    )
+    delivery_report.add_argument(
+        "--as-of", type=_iso_datetime, help="fixed timezone-aware report cutoff"
+    )
+    delivery_report.add_argument(
+        "--force", action="store_true", help="replace existing report artifacts"
+    )
+    delivery_validate = delivery_commands.add_parser(
+        "validate", help="validate a normalized tracker evidence pack locally"
+    )
+    delivery_validate.add_argument(
+        "pack", type=Path, help="local delivery-tracker-evidence-v1 JSON pack"
+    )
     return parser
 
 
@@ -445,6 +533,10 @@ def _prompt_seed(prompt: str) -> str:
 def _scan_contact(args: argparse.Namespace) -> RunContact | None:
     """Collect once, before any discovery, without changing unattended defaults."""
     values = (args.contact_name, args.contact_email, args.contact_phone)
+    if args.use_saved_contact and any(value is not None for value in values):
+        raise ValueError(
+            "--use-saved-contact cannot be combined with --contact-name, --contact-email or --contact-phone"
+        )
     if sys.stdin.isatty():
 
         def ask(prompt: str) -> str:
@@ -457,7 +549,11 @@ def _scan_contact(args: argparse.Namespace) -> RunContact | None:
             name=args.contact_name,
             email=args.contact_email,
             phone=args.contact_phone,
+            require_saved=args.use_saved_contact,
+            target_root=args.path,
         )
+    if args.use_saved_contact:
+        return require_saved_run_contact(target_root=args.path)
     if all(value is None for value in values):
         return None
     if args.contact_name is None or args.contact_email is None:
@@ -612,6 +708,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         args = parser.parse_args(argv)
     except SystemExit as exc:
         return exc.code if isinstance(exc.code, int) else 1
+    if args.command == "support":
+        from codescan.support_cli import run_support
+
+        return run_support(args)
+    if args.command == "delivery":
+        from codescan.delivery_cli import run_delivery_command
+
+        return run_delivery_command(args)
     if args.command == "start" or (args.command is None and sys.stdin.isatty()):
         if not sys.stdin.isatty():
             print(
@@ -953,6 +1057,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 resolve_github_handles=args.resolve_github_handles,
                 external_tools=tuple(dict.fromkeys(args.extra_tool)),
                 run_contact=contact,
+                report_sections=tuple(args.section) if args.section else None,
             )
         except FileExistsError as exc:
             print(f"codescan: {exc}", file=sys.stderr)

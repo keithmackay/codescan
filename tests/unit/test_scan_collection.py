@@ -30,7 +30,7 @@ def _file(root, name, content="line\n"):
     return path
 
 
-def _recording_scan(calls, *, fail=None, drift=False, unknown=False):
+def _recording_scan(calls, *, fail=None, drift=False, unknown=False, not_requested=False):
     def scan(root, output, **kwargs):
         calls.append((root, output, kwargs))
         if fail and root.name == fail:
@@ -54,6 +54,7 @@ def _recording_scan(calls, *, fail=None, drift=False, unknown=False):
                     "level": None if unknown else 2,
                     "kind": "product",
                     "action": "Collect missing evidence",
+                    **({"summary": "Not requested for this scan."} if not_requested else {}),
                 }
             ],
             "analyzers": [{"name": "synthetic", "status": "completed"}],
@@ -123,6 +124,23 @@ def test_subprojects_index_assigns_every_file_once_and_shows_three_sections(tmp_
     assert "PRIVATE_SEED" not in (output / "collection.json").read_text() + html
     assert "PRIVATE_TARGET_CONTENT" not in html
     assert not (output / "results.json").exists()  # Collection catalog is a distinct contract.
+
+
+def test_unrequested_metrics_are_not_reported_as_nested_coverage_gaps(tmp_path):
+    root, output = tmp_path / "system", tmp_path / "reports"
+    _file(root, "app/main.py")
+    calls = []
+    payload = _run(
+        root,
+        output,
+        _discovery("app"),
+        calls,
+        scan=_recording_scan(calls, not_requested=True),
+    )
+    child = next(item for item in payload["reports"] if item["path"] == "app")
+    assert child["missing_metrics"] == []
+    assert child["priority_counts"]["ungraded"] == 0
+    assert child["analysis_coverage"] == "completed"
 
 
 def test_both_generates_children_before_root_and_supplies_relative_links(tmp_path):

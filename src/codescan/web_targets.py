@@ -24,6 +24,8 @@ from dataclasses import dataclass, field
 from typing import Any, BinaryIO, Self, cast
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
+from codescan.network_tls import client_tls_context
+
 POLICY_VERSION = "1.0"
 MAX_URL_CHARS = 8_192
 MAX_HEADER_BYTES = 16_384
@@ -268,13 +270,19 @@ def _connect_pinned(target: ResolvedTarget, deadline: float, *, tls: bool = Fals
                 raise PublicURLRejected("peer_address_mismatch")
             if tls:
                 connection.settimeout(min(10.0, _remaining(deadline)))
-                connection = ssl.create_default_context().wrap_socket(
+                connection = client_tls_context().wrap_socket(
                     connection, server_hostname=target.hostname
                 )
             return connection
         except PublicURLRejected:
             _close_socket(connection)
             raise
+        except ssl.SSLCertVerificationError:
+            _close_socket(connection)
+            raise PublicURLRejected("tls_certificate_verification_failed") from None
+        except ssl.SSLError:
+            _close_socket(connection)
+            raise PublicURLRejected("tls_handshake_failed") from None
         except OSError:
             _close_socket(connection)
     raise PublicURLRejected("connection_unavailable")

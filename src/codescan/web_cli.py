@@ -10,7 +10,11 @@ import webbrowser
 from datetime import datetime
 from pathlib import Path
 
-from codescan.contact_prompt import ContactPromptCancelled, collect_run_contact
+from codescan.contact_prompt import (
+    ContactPromptCancelled,
+    collect_run_contact,
+    require_saved_run_contact,
+)
 from codescan.run_contact import RunContact, RunContactError
 from codescan.web_assessment import assess_website, write_website_report
 from codescan.web_runtime import WebRuntimeError, prepare_runtime, runtime_status
@@ -67,6 +71,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--contact-email")
     parser.add_argument("--contact-phone")
     parser.add_argument(
+        "--use-saved-contact",
+        action="store_true",
+        help="use the locally saved contact; unattended runs do not prompt",
+    )
+    parser.add_argument(
         "--browser",
         type=Path,
         help="Explicit alternate Chromium executable; its actual version and comparison limits are recorded.",
@@ -75,6 +84,14 @@ def main(argv: list[str] | None = None) -> int:
     options = parser.parse_args(arguments)
     try:
         contact = None
+        supplied_contact = any(
+            value is not None
+            for value in (options.contact_name, options.contact_email, options.contact_phone)
+        )
+        if options.use_saved_contact and supplied_contact:
+            raise ValueError(
+                "--use-saved-contact cannot be combined with --contact-name, --contact-email or --contact-phone"
+            )
         if options.interactive:
             contact = collect_run_contact(
                 input,
@@ -82,6 +99,7 @@ def main(argv: list[str] | None = None) -> int:
                 name=options.contact_name,
                 email=options.contact_email,
                 phone=options.contact_phone,
+                require_saved=options.use_saved_contact,
             )
             if not options.url:
                 options.url = input("Public website URL (https://...): ").strip()
@@ -90,10 +108,9 @@ def main(argv: list[str] | None = None) -> int:
                 options.pagespeed = input(
                     "Also send this public URL to Google PageSpeed Insights? [y/N]: "
                 ).strip().lower() in {"y", "yes"}
-        elif any(
-            value is not None
-            for value in (options.contact_name, options.contact_email, options.contact_phone)
-        ):
+        elif options.use_saved_contact:
+            contact = require_saved_run_contact()
+        elif supplied_contact:
             contact = RunContact(options.contact_name, options.contact_email, options.contact_phone)
         if not options.url:
             parser.error("Provide a public URL or use --interactive.")

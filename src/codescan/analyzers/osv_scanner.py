@@ -513,12 +513,29 @@ def run_osv_scanner(
     timeout_seconds: int = 120,
     include_licenses: bool = False,
     dependencies: Sequence[Dependency] = (),
+    include_vulnerabilities: bool = True,
 ) -> OsvScanResult:
     """Run OSV-Scanner without remediation, returning sanitized result state."""
     if mode not in {"offline", "online"}:
         raise ValueError("OSV scan mode must be offline or online")
     if include_licenses and mode != "online":
         raise ValueError("license scanning currently requires explicit online mode")
+    if not include_vulnerabilities:
+        if not include_licenses:
+            return OsvScanResult("skipped", mode, message="No dependency lookups were requested.")
+        metadata_licenses, metadata_status, metadata_message = _deps_dev_http_batch_fallback(
+            dependencies, timeout_seconds=timeout_seconds
+        )
+        return OsvScanResult(
+            "skipped",
+            mode,
+            message="Advisory lookup was not requested; only license metadata was queried.",
+            licenses=metadata_licenses,
+            license_status=metadata_status,
+            license_message=metadata_message.replace("gRPC license lookup failed and ", "")
+            .replace("HTTP batch fallback", "HTTP license lookup")
+            .replace("HTTP fallback", "HTTP license lookup"),
+        )
     try:
         version_result = subprocess.run(
             [executable, "--version"], capture_output=True, text=True, timeout=10, check=False

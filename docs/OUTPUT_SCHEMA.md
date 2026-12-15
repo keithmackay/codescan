@@ -332,3 +332,13 @@ readable nested inspector and a relative sibling JSON download. Prepared tool
 metadata and public-proxy exclusions remain inspectable; reports do not include
 page source, screenshots, raw provider responses or API keys. See
 [Website assessment](WEBSITE_ASSESSMENT.md) for source/coverage and sharing limits.
+
+Website failures additionally retain stable `failure_reason_code` (local browser)
+or `error_code` (hosted service), a plain-language `reason`, and optional
+`next_step`/official `help_url`. Lighthouse can retain allowlisted
+`lighthouse_runtime_error_code` and `lighthouse_page_load_error_code` separately.
+Hosted `provider_error` contains only allowlisted status/reason/service/quota
+fields and whether a key was configured; consumer/project IDs, key values and raw
+provider messages are excluded. Browser source errors are never copied verbatim.
+Hosted transport failures may include allowlisted `transport_error` stage/reason
+metadata, without raw exceptions or URLs.

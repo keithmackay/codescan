@@ -372,6 +372,29 @@ def render_website_report(payload: dict[str, Any]) -> str:
         )
         if run.get("reason"):
             out.append('<p class="note">' + _e(run["reason"]) + "</p>")
+        if run.get("next_step"):
+            out.append("<p><strong>Next step:</strong> " + _e(run["next_step"]) + "</p>")
+        setup_help = _safe_url(run.get("help_url"), help_link=True)
+        if setup_help:
+            out.append(
+                '<p><a href="' + _e(setup_help) + '">Setup and troubleshooting guidance</a></p>'
+            )
+        if run.get("failure_reason_code") or run.get("error_code") or run.get("provider_error"):
+            out.append(
+                "<details><summary>Connection or service details</summary>"
+                + _structured(
+                    {
+                        "reason_code": run.get("failure_reason_code", run.get("error_code")),
+                        "lighthouse_runtime_error_code": run.get("lighthouse_runtime_error_code"),
+                        "lighthouse_page_load_error_code": run.get(
+                            "lighthouse_page_load_error_code"
+                        ),
+                        "service_response": run.get("provider_error"),
+                        "transport_error": run.get("transport_error"),
+                    }
+                )
+                + "</details>"
+            )
         scores = _object(run.get("scores"))
         score_cards = []
         for category, category_label in _CATEGORIES.items():

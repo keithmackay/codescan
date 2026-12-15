@@ -1,0 +1,32 @@
+{
+  "schema_version": "1.0",
+  "provider": "jira_cloud",
+  "collection_id": "example-jira-snapshot-v1",
+  "captured_at": "2026-12-14T12:00:00Z",
+  "completeness": "current_snapshot",
+  "window_start": null,
+  "window_end": null,
+  "items": [
+    {
+      "provider": "jira_cloud",
+      "item_id": "EXAMPLE-42",
+      "project_id": "EXAMPLE",
+      "item_type": "Story",
+      "created_at": "2026-11-03T15:00:00Z",
+      "updated_at": "2026-12-10T09:30:00Z"
+    }
+  ],
+  "fields": [
+    {
+      "provider": "jira_cloud",
+      "field_id": "customfield_10016",
+      "semantic": "estimate",
+      "unit": "story_points",
+      "history_supported": false,
+      "mapping_version": "example-v1"
+    }
+  ],
+  "events": [],
+  "effort": [],
+  "links": []
+}

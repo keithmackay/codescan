@@ -1,0 +1,84 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://codescan.local/schemas/delivery-work-mix-v1.schema.json",
+  "title": "CodeScan quarterly delivery-work mix",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version", "taxonomy_version", "collected_at", "period_policy", "scope", "status",
+    "coverage", "quarters", "quarter_to_date", "totals", "limitations"
+  ],
+  "properties": {
+    "schema_version": {"const": "1.0"},
+    "taxonomy_version": {"const": "1.0"},
+    "collected_at": {"type": "string", "format": "date-time"},
+    "period_policy": {"type": "string", "maxLength": 160},
+    "scope": {
+      "type": "object", "additionalProperties": false, "required": ["repositories", "basis"],
+      "properties": {
+        "repositories": {"type": "integer", "minimum": 0, "maximum": 100},
+        "basis": {"type": "string", "maxLength": 160}
+      }
+    },
+    "status": {"enum": ["completed", "partial", "unavailable"]},
+    "coverage": {"$ref": "#/$defs/coverage"},
+    "quarters": {"type": "array", "minItems": 12, "maxItems": 12, "items": {"$ref": "#/$defs/period"}},
+    "quarter_to_date": {"$ref": "#/$defs/period"},
+    "totals": {"$ref": "#/$defs/categoryCounts"},
+    "limitations": {"type": "array", "maxItems": 100, "items": {"type": "string", "maxLength": 1000}}
+  },
+  "$defs": {
+    "categoryCounts": {
+      "type": "object", "additionalProperties": false,
+      "required": ["Innovation", "KTLO", "Maintenance", "Unknown"],
+      "properties": {
+        "Innovation": {"type": "integer", "minimum": 0},
+        "KTLO": {"type": "integer", "minimum": 0},
+        "Maintenance": {"type": "integer", "minimum": 0},
+        "Unknown": {"type": "integer", "minimum": 0}
+      }
+    },
+    "categoryShares": {
+      "type": "object", "additionalProperties": false,
+      "required": ["Innovation", "KTLO", "Maintenance", "Unknown"],
+      "properties": {
+        "Innovation": {"type": ["number", "null"], "minimum": 0, "maximum": 1},
+        "KTLO": {"type": ["number", "null"], "minimum": 0, "maximum": 1},
+        "Maintenance": {"type": ["number", "null"], "minimum": 0, "maximum": 1},
+        "Unknown": {"type": ["number", "null"], "minimum": 0, "maximum": 1}
+      }
+    },
+    "period": {
+      "type": "object", "additionalProperties": false,
+      "required": ["period", "start_utc", "end_utc", "status", "eligible_commits", "counts", "shares"],
+      "properties": {
+        "period": {"type": "string", "maxLength": 32},
+        "start_utc": {"type": "string", "format": "date-time"},
+        "end_utc": {"type": "string", "format": "date-time"},
+        "status": {"enum": ["completed", "partial", "unavailable"]},
+        "eligible_commits": {"type": "integer", "minimum": 0},
+        "counts": {"$ref": "#/$defs/categoryCounts"},
+        "shares": {"$ref": "#/$defs/categoryShares"}
+      }
+    },
+    "coverage": {
+      "type": "object", "additionalProperties": false,
+      "required": [
+        "eligible_commits", "classified_commits", "classification_share", "linked_commits",
+        "linkage_coverage", "excluded_merge_commits", "excluded_empty_or_out_of_scope_commits",
+        "omitted_commits", "unmatched_overlay_events"
+      ],
+      "properties": {
+        "eligible_commits": {"type": "integer", "minimum": 0},
+        "classified_commits": {"type": "integer", "minimum": 0},
+        "classification_share": {"type": ["number", "null"], "minimum": 0, "maximum": 1},
+        "linked_commits": {"type": ["integer", "null"], "minimum": 0},
+        "linkage_coverage": {"type": ["number", "null"], "minimum": 0, "maximum": 1},
+        "excluded_merge_commits": {"type": "integer", "minimum": 0},
+        "excluded_empty_or_out_of_scope_commits": {"type": "integer", "minimum": 0},
+        "omitted_commits": {"type": "integer", "minimum": 0},
+        "unmatched_overlay_events": {"type": "integer", "minimum": 0}
+      }
+    }
+  }
+}

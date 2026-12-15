@@ -23,7 +23,9 @@ from codescan.web_targets import (
     safe_url_label,
 )
 
-_ENDPOINT = "https://www.googleapis.com/pagespeedonline/v5/runPagespeed"
+# Current service endpoint: https://developers.google.com/speed/docs/insights/rest
+_ENDPOINT = "https://pagespeedonline.googleapis.com/pagespeedonline/v5/runPagespeed"
+_SETUP_HELP = "https://developers.google.com/speed/docs/insights/v5/get-started"
 _CATEGORIES = ("performance", "accessibility", "best-practices", "seo")
 _METRICS = (
     "first-contentful-paint",
@@ -245,6 +247,219 @@ def normalize_pagespeed(
     return row
 
 
+def _provider_failure(
+    status: int, payload: object, *, device: str, api_key: str | None
+) -> dict[str, Any]:
+    """Expose actionable classifications without copying provider error text.
+
+    Google consumer/project identifiers, free-form messages, links and arbitrary
+    metadata are intentionally omitted, including in malformed/hostile bodies.
+    """
+    error = payload.get("error") if isinstance(payload, dict) else None
+    error = error if isinstance(error, dict) else {}
+    provider_status = error.get("status")
+    if not isinstance(provider_status, str) or provider_status not in {
+        "RESOURCE_EXHAUSTED",
+        "PERMISSION_DENIED",
+        "INVALID_ARGUMENT",
+        "UNAUTHENTICATED",
+        "UNAVAILABLE",
+        "INTERNAL",
+        "DEADLINE_EXCEEDED",
+    }:
+        provider_status = None
+    known_reasons = {
+        "RATE_LIMIT_EXCEEDED",
+        "QUOTA_EXCEEDED",
+        "SERVICE_DISABLED",
+        "API_KEY_INVALID",
+        "API_KEY_EXPIRED",
+        "API_KEY_SERVICE_BLOCKED",
+        "API_KEY_HTTP_REFERRER_BLOCKED",
+        "API_KEY_IP_ADDRESS_BLOCKED",
+    }
+    reasons: list[str] = []
+    metadata: dict[str, Any] = {}
+    details = error.get("details")
+    for detail in details[:20] if isinstance(details, list) else []:
+        if not isinstance(detail, dict):
+            continue
+        reason = detail.get("reason")
+        if isinstance(reason, str) and reason in known_reasons and reason not in reasons:
+            reasons.append(reason)
+        raw = detail.get("metadata")
+        if not isinstance(raw, dict):
+            continue
+        if raw.get("service") == "pagespeedonline.googleapis.com":
+            metadata["service"] = "pagespeedonline.googleapis.com"
+        if raw.get("quota_metric") == "pagespeedonline.googleapis.com/default":
+            metadata["quota_metric"] = "pagespeedonline.googleapis.com/default"
+        limit = raw.get("quota_limit")
+        if isinstance(limit, str) and limit in {
+            "defaultPerDayPerProject",
+            "defaultPerMinutePerProject",
+            "defaultPerMinutePerUser",
+            "defaultPerDayPerUser",
+        }:
+            metadata["quota_limit"] = limit
+        amount = raw.get("quota_limit_value")
+        if isinstance(amount, str) and re.fullmatch(r"[0-9]{1,12}", amount) and amount != api_key:
+            metadata["quota_limit_value"] = int(amount)
+        if raw.get("quota_location") == "global":
+            metadata["quota_location"] = "global"
+    code = "request_rejected"
+    reason_text = "Google PageSpeed rejected the request; no hosted measurement was returned."
+    action = "Review the PageSpeed API setup and service response category, then retry after correcting the cause."
+    if status == 429:
+        code = "rate_limited"
+        reason_text = "Google PageSpeed quota or rate limit prevented measurement."
+        action = "Check the Google Cloud project's PageSpeed quota and wait for the applicable limit to reset before retrying."
+        if metadata.get("quota_limit") in {"defaultPerDayPerProject", "defaultPerDayPerUser"}:
+            code = "daily_quota_exhausted"
+            reason_text = (
+                "Google PageSpeed rejected the request because its daily quota was exhausted."
+            )
+            if metadata.get("quota_limit_value") == 0:
+                code = "zero_daily_quota"
+                reason_text = "Google PageSpeed reports a daily request quota of zero; this is not a temporary per-minute rate limit."
+                action = "Use a PageSpeed API key for a Google Cloud project with the API enabled and an available nonzero daily quota. Repeating the unchanged request cannot provide a measurement."
+    elif "SERVICE_DISABLED" in reasons:
+        code = "api_not_enabled"
+        reason_text = "The PageSpeed API is not enabled for the request's Google Cloud project."
+        action = (
+            "Have the project owner enable the PageSpeed API for the existing project, then retry."
+        )
+    elif any(item in reasons for item in ("API_KEY_INVALID", "API_KEY_EXPIRED")):
+        code = "api_key_invalid"
+        reason_text = "Google rejected the PageSpeed API key as invalid or expired."
+        action = "Configure a valid existing PageSpeed API key privately through PAGESPEED_API_KEY."
+    elif any(item.startswith("API_KEY_") for item in reasons):
+        code = "api_key_restricted"
+        reason_text = (
+            "The PageSpeed API key's service, origin or address restrictions rejected this request."
+        )
+        action = "Have the project owner review the existing key's PageSpeed restrictions for this authorized caller."
+    elif status in {401, 403}:
+        code = "authorization_unavailable"
+        reason_text = "Google PageSpeed authorization or service access prevented measurement."
+        action = "Review the existing project's API enablement, key validity and permitted caller restrictions."
+    elif status >= 500:
+        code = "service_unavailable"
+        reason_text = "Google PageSpeed service availability prevented measurement."
+        action = "Retry later; local Lighthouse and axe results remain separate usable checks."
+    if not api_key:
+        action += " No PageSpeed API key was configured for this request."
+    row = _empty(device, reason_text)
+    row["error_code"] = code
+    row["provider_error"] = {
+        "http_status": status,
+        "status": provider_status,
+        "reasons": reasons,
+        "api_key_configured": bool(api_key),
+        **metadata,
+    }
+    row["next_step"] = action
+    row["help_url"] = _SETUP_HELP
+    row["queried_at"] = datetime.now(UTC).isoformat()
+    return row
+
+
+def _transport_failure(code: str, *, device: str, stage: str) -> dict[str, Any]:
+    messages = {
+        "tls_certificate_verification_failed": (
+            "CodeScan could not verify the PageSpeed API's HTTPS certificate.",
+            "Check the operating system's certificate trust and any enterprise HTTPS inspection. Keep certificate and hostname verification enabled.",
+        ),
+        "tls_handshake_failed": (
+            "The HTTPS handshake with the PageSpeed API did not complete.",
+            "Check the network's supported TLS configuration and any enterprise HTTPS inspection, then retry after the connection is repaired.",
+        ),
+        "dns_timeout": (
+            "The required public DNS lookup timed out.",
+            "Check public DNS availability, then retry within the bounded request limits.",
+        ),
+        "dns_unavailable": (
+            "The required public DNS lookup was unavailable.",
+            "Check public DNS records and resolver availability; a hosted measurement was not returned.",
+        ),
+        "dns_capacity": (
+            "The bounded DNS resolver was at capacity.",
+            "Allow outstanding lookups to finish before retrying.",
+        ),
+        "deadline_reached": (
+            "The public request exceeded its time limit.",
+            "Retry after checking the site's DNS/network responsiveness; request limits remain enforced.",
+        ),
+        "stream_timeout": (
+            "The public response stopped within the allowed network timeout.",
+            "Check the connection and service responsiveness before retrying.",
+        ),
+        "non_public_address": (
+            "Public-target controls rejected a non-public DNS address.",
+            "Use a globally routable public target and investigate mixed public/private DNS answers; private-target access remains blocked.",
+        ),
+        "invalid_address": (
+            "Public-target controls could not validate a resolved address.",
+            "Check the public DNS records; malformed or scoped addresses are not accepted.",
+        ),
+        "peer_address_mismatch": (
+            "The opened connection did not match its validated public address.",
+            "Investigate DNS/network redirection before retrying; the mismatched connection was rejected.",
+        ),
+        "connection_unavailable": (
+            "The public HTTPS connection was unavailable.",
+            "Check network reachability to Google PageSpeed and retry after the connection is restored.",
+        ),
+        "header_limit": (
+            "The response exceeded the allowed header size.",
+            "Review the service/network response; the bounded response was not accepted.",
+        ),
+        "response_limit": (
+            "The response exceeded the allowed data size.",
+            "Review the service response size; the bounded response was not accepted.",
+        ),
+        "redirect_limit": (
+            "The PageSpeed API redirected instead of returning the expected response.",
+            "Check the API endpoint or network redirect. API-key-bearing requests are never forwarded to another endpoint.",
+        ),
+        "incomplete_response": (
+            "The PageSpeed API response was incomplete.",
+            "Retry after checking the network or service response; truncated data was not treated as a measurement.",
+        ),
+        "response_unavailable": (
+            "The PageSpeed API response could not be read.",
+            "Check service/network availability and retry; no score was inferred.",
+        ),
+        "response_parse_unavailable": (
+            "The PageSpeed API did not return a readable supported JSON response.",
+            "Check the service response and network inspection settings before retrying.",
+        ),
+    }
+    url_codes = {
+        "invalid_url",
+        "unsupported_scheme",
+        "credentials_not_supported",
+        "invalid_host",
+        "query_not_supported",
+        "unsupported_port",
+        "ambiguous_address",
+    }
+    if code in url_codes:
+        reason = "The URL does not meet the public website request policy."
+        action = "Use a public HTTP(S) URL without credentials, a query or a nonstandard port."
+    elif code in messages:
+        reason, action = messages[code]
+    else:
+        code = "network_unavailable"
+        reason = (
+            "PageSpeed network access or response parsing was unavailable; no score was invented."
+        )
+        action = "Check public DNS, verified HTTPS connectivity and service availability before retrying."
+    row = _empty(device, reason)
+    row.update(error_code=code, transport_error={"code": code, "stage": stage}, next_step=action)
+    return row
+
+
 def run_pagespeed(
     url: str, *, device: str = "mobile", api_key: str | None = None
 ) -> dict[str, Any]:
@@ -256,6 +471,7 @@ def run_pagespeed(
         not isinstance(key, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,200}", key)
     ):
         return _empty(device, "The PageSpeed API key is invalid; configure a valid key privately.")
+    stage = "target_validation"
     try:
         target = normalize_public_url(url)
         resolve_public_target(target)
@@ -264,6 +480,7 @@ def run_pagespeed(
         ]
         if key:
             query.append(("key", key))
+        stage = "pagespeed_api_request"
         # A key is sent only to this fixed Google endpoint. Never follow a
         # redirect that might carry a key to a different host or URL.
         response = fetch_public_url(
@@ -273,23 +490,28 @@ def run_pagespeed(
             max_bytes=4 * 1024 * 1024,
             max_redirects=0,
         )
-        if response.status != 200:
-            reason = (
-                "PageSpeed quota or rate limit prevented measurement."
-                if response.status == 429
-                else "PageSpeed authorization or service availability prevented measurement."
+        if response.status == 200:
+            stage = "response_parse"
+        try:
+            payload = json.loads(
+                response.body,
+                parse_constant=lambda _: (_ for _ in ()).throw(ValueError("Invalid JSON constant")),
             )
-            return _empty(device, reason)
-        payload = json.loads(
-            response.body,
-            parse_constant=lambda _: (_ for _ in ()).throw(ValueError("Invalid JSON constant")),
-        )
+        except (ValueError, RecursionError):
+            if response.status == 200:
+                raise
+            payload = None
+        if response.status != 200:
+            return _provider_failure(response.status, payload, device=device, api_key=key)
         row = normalize_pagespeed(payload, device=device, api_key=key)
         row["queried_at"] = datetime.now(UTC).isoformat()
         row["target_url"] = safe_url_label(target)
         return row
-    except (PublicURLRejected, OSError, ValueError, RecursionError, TypeError):
-        return _empty(
-            device,
-            "PageSpeed network access or response parsing was unavailable; no score was invented.",
+    except PublicURLRejected as error:
+        return _transport_failure(error.code, device=device, stage=stage)
+    except (OSError, ValueError, RecursionError, TypeError):
+        return _transport_failure(
+            "response_parse_unavailable" if stage == "response_parse" else "network_unavailable",
+            device=device,
+            stage=stage,
         )

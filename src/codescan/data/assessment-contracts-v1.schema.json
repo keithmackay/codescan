@@ -1,0 +1,805 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://codescan.local/schemas/assessment-contracts-v1.schema.json",
+  "title": "CodeScan guided assessment contracts v1",
+  "$comment": "Private Plan/Profile/StageResult data is not a support export. Runtime models also enforce public URL policy, safe path relationships, distinct website IDs, chronology and normalized contact syntax. SupportBundle is a separate closed allowlist. This file is canonical and packaged in the wheel.",
+  "anyOf": [
+    {
+      "$ref": "#/$defs/Profile"
+    },
+    {
+      "$ref": "#/$defs/Plan"
+    },
+    {
+      "$ref": "#/$defs/WebsiteTarget"
+    },
+    {
+      "$ref": "#/$defs/StageResult"
+    },
+    {
+      "$ref": "#/$defs/SupportBundle"
+    },
+    {
+      "$ref": "#/$defs/AssessmentExample"
+    }
+  ],
+  "$defs": {
+    "RunContact": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 254
+        },
+        "phone": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 64
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "email"
+      ]
+    },
+    "WebsiteTarget": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_-]{0,79}$"
+        },
+        "url": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https?://[^/@\\s]+(?:[/?#]|$)"
+        },
+        "devices": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "mobile",
+              "desktop"
+            ]
+          },
+          "uniqueItems": true,
+          "maxItems": 2,
+          "minItems": 1
+        },
+        "tools": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "lighthouse",
+              "axe",
+              "pagespeed"
+            ]
+          },
+          "uniqueItems": true,
+          "maxItems": 3,
+          "minItems": 1
+        },
+        "application_paths": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000,
+            "pattern": "^(?![/\\\\])(?!.*(?:^|[/\\\\])\\.\\.(?:[/\\\\]|$))(?!.*:)[^\\x00-\\x1f\\x7f]+$"
+          },
+          "maxItems": 100,
+          "uniqueItems": true,
+          "minItems": 1
+        }
+      },
+      "required": [
+        "id",
+        "url",
+        "devices",
+        "tools",
+        "application_paths"
+      ]
+    },
+    "Profile": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "schema_version": {
+          "const": "1.0"
+        },
+        "sections": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "composition",
+              "quality",
+              "security",
+              "dependencies",
+              "licenses",
+              "tests",
+              "documentation",
+              "architecture",
+              "repository",
+              "developers",
+              "website",
+              "extras"
+            ]
+          },
+          "uniqueItems": true,
+          "maxItems": 12,
+          "minItems": 1
+        },
+        "selected_tools": {
+          "type": "array",
+          "description": "Remembered native-tool preferences. These do not authorize preparation, downloads or execution unless extras is selected in this run's sections.",
+          "items": {
+            "enum": [
+              "scc",
+              "gitleaks",
+              "ruff",
+              "bandit",
+              "hadolint",
+              "osv"
+            ]
+          },
+          "uniqueItems": true,
+          "maxItems": 6,
+          "minItems": 0
+        },
+        "declined_tools": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "scc",
+              "gitleaks",
+              "ruff",
+              "bandit",
+              "hadolint",
+              "osv"
+            ]
+          },
+          "uniqueItems": true,
+          "maxItems": 6,
+          "minItems": 0
+        },
+        "websites": {
+          "type": "array",
+          "description": "Remembered public-site preferences. Only a current website section selection authorizes their preparation or assessment.",
+          "items": {
+            "$ref": "#/$defs/WebsiteTarget"
+          },
+          "maxItems": 20
+        },
+        "online_metadata": {
+          "type": "boolean"
+        },
+        "report_layout": {
+          "enum": [
+            "overall",
+            "subprojects",
+            "both"
+          ]
+        },
+        "activity_view": {
+          "enum": [
+            "aggregate",
+            "separate"
+          ]
+        }
+      },
+      "required": [
+        "schema_version",
+        "sections",
+        "selected_tools",
+        "declined_tools",
+        "websites",
+        "online_metadata",
+        "report_layout",
+        "activity_view"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "selected_tools": {
+                "contains": {
+                  "const": "scc"
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "declined_tools": {
+                "not": {
+                  "contains": {
+                    "const": "scc"
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "selected_tools": {
+                "contains": {
+                  "const": "gitleaks"
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "declined_tools": {
+                "not": {
+                  "contains": {
+                    "const": "gitleaks"
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "selected_tools": {
+                "contains": {
+                  "const": "ruff"
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "declined_tools": {
+                "not": {
+                  "contains": {
+                    "const": "ruff"
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "selected_tools": {
+                "contains": {
+                  "const": "bandit"
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "declined_tools": {
+                "not": {
+                  "contains": {
+                    "const": "bandit"
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "selected_tools": {
+                "contains": {
+                  "const": "hadolint"
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "declined_tools": {
+                "not": {
+                  "contains": {
+                    "const": "hadolint"
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "selected_tools": {
+                "contains": {
+                  "const": "osv"
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "declined_tools": {
+                "not": {
+                  "contains": {
+                    "const": "osv"
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "Plan": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "schema_version": {
+          "const": "1.0"
+        },
+        "run_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 40
+        },
+        "root": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^(?:/|[A-Za-z]:[/\\\\]|\\\\\\\\)"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "output": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^(?:/|[A-Za-z]:[/\\\\]|\\\\\\\\)"
+        },
+        "profile": {
+          "$ref": "#/$defs/Profile"
+        },
+        "run_contact": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RunContact"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "allow_downloads": {
+          "type": "boolean"
+        },
+        "include_hidden": {
+          "type": "boolean"
+        },
+        "excludes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000
+          },
+          "maxItems": 100,
+          "uniqueItems": true
+        },
+        "sql_dialect": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_-]{0,79}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "schema_version",
+        "run_id",
+        "created_at",
+        "root",
+        "output",
+        "profile",
+        "run_contact",
+        "allow_downloads",
+        "include_hidden",
+        "excludes",
+        "sql_dialect"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "profile": {
+                "properties": {
+                  "sections": {
+                    "contains": {
+                      "enum": [
+                        "composition",
+                        "quality",
+                        "security",
+                        "dependencies",
+                        "licenses",
+                        "tests",
+                        "documentation",
+                        "architecture",
+                        "repository",
+                        "developers",
+                        "extras"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "root": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^(?:/|[A-Za-z]:[/\\\\]|\\\\\\\\)"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "StageResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_-]{0,79}$"
+        },
+        "state": {
+          "enum": [
+            "pending",
+            "running",
+            "succeeded",
+            "partial",
+            "blocked",
+            "failed",
+            "skipped",
+            "cancelled"
+          ]
+        },
+        "started_at": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 40
+        },
+        "finished_at": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 40
+        },
+        "attempt": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "error_code": {
+          "anyOf": [
+            {
+              "enum": [
+                "invalid_input",
+                "component_unavailable",
+                "preparation_failed",
+                "interrupted",
+                "input_changed",
+                "credentials_required",
+                "quota_unavailable",
+                "network_unavailable",
+                "tls_invalid",
+                "timeout",
+                "resource_limit",
+                "stage_failed",
+                "report_failed",
+                "cancelled"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "artifact": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000,
+              "pattern": "^(?![/\\\\])(?!.*(?:^|[/\\\\])\\.\\.(?:[/\\\\]|$))(?!.*:)[^\\x00-\\x1f\\x7f]+$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "artifact_sha256": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "input_sha256": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "state",
+        "started_at",
+        "finished_at",
+        "attempt",
+        "error_code",
+        "artifact",
+        "artifact_sha256",
+        "input_sha256"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "enum": [
+                  "succeeded",
+                  "partial"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "artifact": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1000,
+                "pattern": "^(?![/\\\\])(?!.*(?:^|[/\\\\])\\.\\.(?:[/\\\\]|$))(?!.*:)[^\\x00-\\x1f\\x7f]+$"
+              },
+              "artifact_sha256": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "SupportStage": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "enum": [
+            "repository",
+            "native",
+            "website",
+            "prepare",
+            "publication",
+            "bootstrap",
+            "other"
+          ]
+        },
+        "state": {
+          "enum": [
+            "pending",
+            "running",
+            "succeeded",
+            "partial",
+            "blocked",
+            "failed",
+            "skipped",
+            "cancelled"
+          ]
+        },
+        "attempt": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "duration_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 31622400000
+        },
+        "error_code": {
+          "anyOf": [
+            {
+              "enum": [
+                "invalid_input",
+                "component_unavailable",
+                "preparation_failed",
+                "interrupted",
+                "input_changed",
+                "credentials_required",
+                "quota_unavailable",
+                "network_unavailable",
+                "tls_invalid",
+                "timeout",
+                "resource_limit",
+                "stage_failed",
+                "report_failed",
+                "cancelled"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "kind",
+        "state",
+        "attempt",
+        "duration_ms",
+        "error_code"
+      ]
+    },
+    "SupportBundle": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "schema_version": {
+          "const": "1.0"
+        },
+        "package_id": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 40
+        },
+        "codescan_version": {
+          "const": "0.1.0"
+        },
+        "assessment_schema_version": {
+          "const": "1.0"
+        },
+        "environment": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "os_family": {
+              "enum": [
+                "windows",
+                "macos",
+                "linux",
+                "other"
+              ]
+            },
+            "architecture": {
+              "enum": [
+                "x86_64",
+                "arm64",
+                "x86",
+                "arm",
+                "other"
+              ]
+            }
+          },
+          "required": [
+            "os_family",
+            "architecture"
+          ]
+        },
+        "component_ids": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "codescan",
+              "scc",
+              "gitleaks",
+              "ruff",
+              "bandit",
+              "hadolint",
+              "osv",
+              "lighthouse",
+              "axe",
+              "pagespeed"
+            ]
+          },
+          "uniqueItems": true,
+          "maxItems": 10,
+          "minItems": 1,
+          "contains": {
+            "const": "codescan"
+          }
+        },
+        "stages": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SupportStage"
+          },
+          "maxItems": 1000
+        }
+      },
+      "required": [
+        "schema_version",
+        "package_id",
+        "created_at",
+        "codescan_version",
+        "assessment_schema_version",
+        "environment",
+        "component_ids",
+        "stages"
+      ]
+    },
+    "AssessmentExample": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "scenario": {
+          "enum": [
+            "success",
+            "partial",
+            "cancelled",
+            "input-change",
+            "bootstrap-failure"
+          ]
+        },
+        "plan": {
+          "$ref": "#/$defs/Plan"
+        },
+        "stages": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/StageResult"
+          },
+          "maxItems": 1000
+        }
+      },
+      "required": [
+        "scenario",
+        "plan",
+        "stages"
+      ]
+    }
+  }
+}

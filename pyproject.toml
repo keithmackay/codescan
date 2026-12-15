@@ -32,6 +32,7 @@ dependencies = [
     "tree-sitter-bicep==1.1.0",
     "sqlfluff==4.5.0",
     "PyYAML==6.0.4",
+    "truststore==0.10.5",
 ]
 
 [project.optional-dependencies]

@@ -1,0 +1,64 @@
+{
+  "scenario": "cancelled",
+  "plan": {
+    "schema_version": "1.0",
+    "run_id": "00000000-0000-4000-8000-000000000003",
+    "created_at": "2026-12-10T12:00:00+00:00",
+    "root": "/workspace/project",
+    "output": "/workspace/reports/cancelled",
+    "profile": {
+      "schema_version": "1.0",
+      "sections": [
+        "composition",
+        "website",
+        "extras"
+      ],
+      "selected_tools": [
+        "ruff"
+      ],
+      "declined_tools": [],
+      "websites": [
+        {
+          "id": "public-site",
+          "url": "https://example.com/",
+          "devices": [
+            "mobile",
+            "desktop"
+          ],
+          "tools": [
+            "lighthouse",
+            "axe"
+          ],
+          "application_paths": [
+            "."
+          ]
+        }
+      ],
+      "online_metadata": false,
+      "report_layout": "overall",
+      "activity_view": "aggregate"
+    },
+    "run_contact": {
+      "name": "Example Reviewer",
+      "email": "reviewer@example.test",
+      "phone": null
+    },
+    "allow_downloads": false,
+    "include_hidden": false,
+    "excludes": [],
+    "sql_dialect": null
+  },
+  "stages": [
+    {
+      "id": "repository",
+      "state": "cancelled",
+      "started_at": "2026-12-10T12:00:01+00:00",
+      "finished_at": "2026-12-10T12:00:02+00:00",
+      "attempt": 1,
+      "error_code": "cancelled",
+      "artifact": null,
+      "artifact_sha256": null,
+      "input_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    }
+  ]
+}

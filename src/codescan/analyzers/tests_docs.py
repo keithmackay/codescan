@@ -45,7 +45,12 @@ def _coverage_totals(path: Path) -> tuple[int, int] | None:
 
 
 def analyze_tests_docs(
-    root: Path, excludes: tuple[str, ...] = (), exclude_paths: tuple[Path, ...] = ()
+    root: Path,
+    excludes: tuple[str, ...] = (),
+    exclude_paths: tuple[Path, ...] = (),
+    *,
+    include_tests: bool = True,
+    include_documentation: bool = True,
 ) -> tuple[list[Finding], Literal["completed", "partial"]]:
     findings: list[Finding] = []
     entries = discover_files(
@@ -61,15 +66,15 @@ def analyze_tests_docs(
         parts = Path(entry.relative_path).parts
         lower_parts = {part.lower() for part in parts}
         stem = Path(parts[-1]).stem.lower()
-        if (
+        if include_tests and (
             lower_parts & TEST_DIRECTORY_NAMES
             or stem.startswith(("test_", "test.", "spec_", "spec."))
             or stem.endswith(("_test", ".test", "_spec", ".spec"))
         ):
             test_evidence.append(Evidence(kind="test_file", path=entry.relative_path))
-        if lower_parts & DOC_DIRECTORY_NAMES or stem in DOC_FILENAMES:
+        if include_documentation and (lower_parts & DOC_DIRECTORY_NAMES or stem in DOC_FILENAMES):
             doc_evidence.append(Evidence(kind="documentation_file", path=entry.relative_path))
-        if Path(parts[-1]).name.lower() in COVERAGE_FILENAMES:
+        if include_tests and Path(parts[-1]).name.lower() in COVERAGE_FILENAMES:
             try:
                 if entry.path.stat().st_size > MAX_COVERAGE_ARTIFACT_BYTES:
                     raise ValueError("artifact exceeds size limit")
@@ -104,50 +109,52 @@ def analyze_tests_docs(
                 )
                 coverage_errors = True
 
-    if test_evidence:
-        findings.append(
-            Finding(
-                id="TESTS-DISCOVERED-001",
-                category="testing",
-                title="Tests detected",
-                summary=f"Detected {len(test_evidence)} file(s) or path(s) matching common test naming conventions; execution and coverage were not measured.",
-                evidence=test_evidence,
-                limitations=["Naming conventions may miss tests or include non-test files."],
+    if include_tests:
+        if test_evidence:
+            findings.append(
+                Finding(
+                    id="TESTS-DISCOVERED-001",
+                    category="testing",
+                    title="Tests detected",
+                    summary=f"Detected {len(test_evidence)} file(s) or path(s) matching common test naming conventions; execution and coverage were not measured.",
+                    evidence=test_evidence,
+                    limitations=["Naming conventions may miss tests or include non-test files."],
+                )
             )
-        )
-    else:
-        findings.append(
-            Finding(
-                id="TESTS-NOTDETECTED-001",
-                category="testing",
-                title="Tests not detected",
-                summary="Tests were not detected from common file and directory naming conventions; this is not evidence that tests do not exist.",
-                limitations=[
-                    "Only conventional local paths and filenames are checked; test discovery varies by language and build system."
-                ],
+        else:
+            findings.append(
+                Finding(
+                    id="TESTS-NOTDETECTED-001",
+                    category="testing",
+                    title="Tests not detected",
+                    summary="Tests were not detected from common file and directory naming conventions; this is not evidence that tests do not exist.",
+                    limitations=[
+                        "Only conventional local paths and filenames are checked; test discovery varies by language and build system."
+                    ],
+                )
             )
-        )
-    if doc_evidence:
-        findings.append(
-            Finding(
-                id="DOCS-DISCOVERED-001",
-                category="documentation",
-                title="Project documentation detected",
-                summary=f"Detected {len(doc_evidence)} documentation file(s) or paths by common naming conventions.",
-                evidence=doc_evidence,
-                limitations=["Presence does not measure completeness, accuracy, or freshness."],
+    if include_documentation:
+        if doc_evidence:
+            findings.append(
+                Finding(
+                    id="DOCS-DISCOVERED-001",
+                    category="documentation",
+                    title="Project documentation detected",
+                    summary=f"Detected {len(doc_evidence)} documentation file(s) or paths by common naming conventions.",
+                    evidence=doc_evidence,
+                    limitations=["Presence does not measure completeness, accuracy, or freshness."],
+                )
             )
-        )
-    else:
-        findings.append(
-            Finding(
-                id="DOCS-NOTDETECTED-001",
-                category="documentation",
-                title="Project documentation not detected",
-                summary="Common documentation files and directories were not detected; documentation may exist elsewhere.",
-                limitations=["Only conventional local names and paths are checked."],
+        else:
+            findings.append(
+                Finding(
+                    id="DOCS-NOTDETECTED-001",
+                    category="documentation",
+                    title="Project documentation not detected",
+                    summary="Common documentation files and directories were not detected; documentation may exist elsewhere.",
+                    limitations=["Only conventional local names and paths are checked."],
+                )
             )
-        )
     if coverage_evidence:
         findings.append(
             Finding(

@@ -1,0 +1,77 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://codescan.local/schemas/delivery-tracker-evidence-v1.schema.json",
+  "title": "CodeScan normalized tracker evidence pack",
+  "description": "Local normalized tracker history and effort evidence. Must not contain credentials, issue prose, comments, work-log descriptions, or raw provider payloads.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "provider", "collection_id", "captured_at", "completeness", "window_start", "window_end", "items", "fields", "events", "effort", "links"],
+  "properties": {
+    "schema_version": {"const": "1.0"},
+    "provider": {"enum": ["jira_cloud", "azure_boards", "youtrack", "github", "gitlab", "linear", "zendesk", "csv_import"]},
+    "collection_id": {"$ref": "#/$defs/id"},
+    "captured_at": {"type": "string", "format": "date-time"},
+    "completeness": {"enum": ["complete", "partial", "current_snapshot", "unavailable"]},
+    "window_start": {"type": ["string", "null"], "format": "date-time"},
+    "window_end": {"type": ["string", "null"], "format": "date-time"},
+    "items": {"type": "array", "maxItems": 250000, "items": {"$ref": "#/$defs/item"}},
+    "fields": {"type": "array", "maxItems": 10000, "items": {"$ref": "#/$defs/field"}},
+    "events": {"type": "array", "maxItems": 250000, "items": {"$ref": "#/$defs/event"}},
+    "effort": {"type": "array", "maxItems": 250000, "items": {"$ref": "#/$defs/effort"}},
+    "links": {"type": "array", "maxItems": 250000, "items": {"$ref": "#/$defs/link"}}
+  },
+  "$defs": {
+    "id": {"type": "string", "minLength": 1, "maxLength": 256, "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/#-]*$"},
+    "item": {
+      "type": "object", "additionalProperties": false,
+      "required": ["provider", "item_id", "project_id", "item_type", "created_at", "updated_at"],
+      "properties": {
+        "provider": {"enum": ["jira_cloud", "azure_boards", "youtrack", "github", "gitlab", "linear", "zendesk"]},
+        "item_id": {"$ref": "#/$defs/id"}, "project_id": {"$ref": "#/$defs/id"}, "item_type": {"$ref": "#/$defs/id"},
+        "created_at": {"type": ["string", "null"], "format": "date-time"},
+        "updated_at": {"type": ["string", "null"], "format": "date-time"}
+      }
+    },
+    "field": {
+      "type": "object", "additionalProperties": false,
+      "required": ["provider", "field_id", "semantic", "unit", "history_supported", "mapping_version"],
+      "properties": {
+        "provider": {"enum": ["jira_cloud", "azure_boards", "youtrack", "github", "gitlab", "linear", "zendesk"]},
+        "field_id": {"$ref": "#/$defs/id"}, "semantic": {"enum": ["estimate", "actual", "status", "link"]},
+        "unit": {"enum": ["story_points", "seconds", "minutes", "hours", "days", "unknown", "state", "none"]},
+        "history_supported": {"type": "boolean"}, "mapping_version": {"$ref": "#/$defs/id"}
+      }
+    },
+    "event": {
+      "type": "object", "additionalProperties": false,
+      "required": ["event_id", "item_id", "field_id", "event_kind", "effective_at", "recorded_at", "before", "after"],
+      "properties": {
+        "event_id": {"$ref": "#/$defs/id"}, "item_id": {"$ref": "#/$defs/id"}, "field_id": {"$ref": "#/$defs/id"},
+        "event_kind": {"enum": ["created", "changed", "completed", "reopened", "deleted"]},
+        "effective_at": {"type": "string", "format": "date-time"}, "recorded_at": {"type": "string", "format": "date-time"},
+        "before": {"type": ["string", "null"], "maxLength": 80}, "after": {"type": ["string", "null"], "maxLength": 80}
+      }
+    },
+    "effort": {
+      "type": "object", "additionalProperties": false,
+      "required": ["observation_id", "item_id", "source_field_id", "duration_seconds", "worked_at", "recorded_at", "basis"],
+      "properties": {
+        "observation_id": {"$ref": "#/$defs/id"}, "item_id": {"$ref": "#/$defs/id"}, "source_field_id": {"$ref": "#/$defs/id"},
+        "duration_seconds": {"type": "integer", "minimum": 0, "maximum": 31536000},
+        "worked_at": {"type": "string", "format": "date-time"}, "recorded_at": {"type": "string", "format": "date-time"},
+        "basis": {"enum": ["work_log", "completed_work", "import"]}
+      }
+    },
+    "link": {
+      "type": "object", "additionalProperties": false,
+      "required": ["repository_id", "object_format", "commit_oid", "item_id", "method", "confidence", "linked_at"],
+      "properties": {
+        "repository_id": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+        "object_format": {"enum": ["sha1", "sha256"]},
+        "commit_oid": {"type": "string", "pattern": "^(?:[a-f0-9]{40}|[a-f0-9]{64})$"},
+        "item_id": {"$ref": "#/$defs/id"}, "method": {"enum": ["provider_relation", "commit_reference", "reviewed_manual"]},
+        "confidence": {"enum": ["verified", "reviewed"]}, "linked_at": {"type": "string", "format": "date-time"}
+      }
+    }
+  }
+}
