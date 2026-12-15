@@ -248,6 +248,10 @@ def extract_verified_zip(
             if len(entries) > MAX_PAYLOAD_FILES:
                 raise ReleaseError("Release archive exceeds its entry budget.")
             for info in entries:
+                # On Windows, zipfile turns "\\" in stored names into "/";
+                # validate the name as stored so both platforms reject it.
+                if info.orig_filename != info.filename:
+                    raise ReleaseError("Release archive contains an unsafe path.")
                 name = _safe_name(info.filename.removesuffix("/"))
                 if name.casefold() in seen:
                     raise ReleaseError("Release archive paths collide.")
