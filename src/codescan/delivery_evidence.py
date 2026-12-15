@@ -240,11 +240,17 @@ class WorkItemEvent:
             raise DeliveryEvidenceError("Work-item event type is unsupported.")
         object.__setattr__(self, "effective_at", _timestamp(self.effective_at, "Effective time"))
         object.__setattr__(self, "recorded_at", _timestamp(self.recorded_at, "Recorded time"))
-        for value in (self.before, self.after):
-            if value is not None:
-                if not isinstance(value, str) or len(value) > 80 or not value.isprintable():
+        for field_value in (self.before, self.after):
+            if field_value is not None:
+                if (
+                    not isinstance(field_value, str)
+                    or len(field_value) > 80
+                    or not field_value.isprintable()
+                ):
                     raise DeliveryEvidenceError("Normalized field value is invalid.")
-                if value and not (_DECIMAL.fullmatch(value) or _SAFE_ID.fullmatch(value)):
+                if field_value and not (
+                    _DECIMAL.fullmatch(field_value) or _SAFE_ID.fullmatch(field_value)
+                ):
                     raise DeliveryEvidenceError("Field values must be normalized numbers or IDs.")
 
     @classmethod
