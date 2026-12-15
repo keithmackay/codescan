@@ -257,6 +257,25 @@ def _close_socket(connection: socket.socket) -> None:
     connection.close()
 
 
+def _finish_rejected_client(connection: socket.socket, deadline: float) -> None:
+    """Send FIN, then briefly read and discard unread request bytes.
+
+    Closing a socket with unread input sends a reset, and macOS then drops the
+    403 the client has not read yet. The drain is capped in time and bytes.
+    """
+    connection.shutdown(socket.SHUT_WR)
+    wait = min(1.0, deadline - time.monotonic())
+    if wait <= 0:
+        return
+    connection.settimeout(wait)
+    remaining = 65_536
+    while remaining > 0:
+        block = connection.recv(remaining)
+        if not block:
+            return
+        remaining -= len(block)
+
+
 def _connect_pinned(target: ResolvedTarget, deadline: float, *, tls: bool = False) -> socket.socket:
     for address in target.addresses:
         numeric = _public_address(address)
@@ -633,6 +652,7 @@ class _ProxyHandler(socketserver.BaseRequestHandler):
                     client.sendall(
                         b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
                     )
+                    _finish_rejected_client(client, budget.deadline)
                 except OSError:
                     pass
         except (OSError, ValueError):
