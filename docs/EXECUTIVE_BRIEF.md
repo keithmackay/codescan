@@ -11,7 +11,8 @@ there, collapsed under **Show the full assessment**.
 1. **Overall grade and one-line verdict**, A (healthy) to E (critical).
 2. **Scorecard** for eight areas: security, testing, code health, architecture, delivery process,
    team and knowledge, dependencies, documentation. An area with no evidence shows `?` and is left
-   out of the overall grade; it is never assumed healthy.
+   out of the overall grade; it is never assumed healthy. Each tile below A opens to show
+   **To reach A** (see [Path to A](#path-to-a)).
 3. **What is good** and **Biggest risks**.
 4. **Fix in this order**: a numbered list ordered by severity, then area. Each item opens to show
    why it matters, how to fix it, where to start and a link to the evidence.
@@ -20,6 +21,8 @@ there, collapsed under **Show the full assessment**.
 6. **How the modules connect**: a module dependency map.
 7. **Where change and risk meet**: complex files that change often, single-author modules, and
    files that change together without an import link.
+
+The report ends, after the full assessment, with **Thresholds used in this report**.
 
 The website report (`codescan-web`) opens the same way: upstream scores as tiles, what is good,
 biggest risks, and findings in fix order. It still shows no combined score.
@@ -36,11 +39,19 @@ codescan scan PATH --output OUT
 # Add pull-request and issue flow from GitHub (opt-in, network)
 codescan scan PATH --output OUT --hosted github
 
-# Add AI interpretation through the signed-in Claude Code CLI (opt-in, sends excerpts)
+# Add AI interpretation through the signed-in Claude Code CLI (opt-in; sends file paths,
+# measured values and commit subjects, but no source text)
 codescan scan PATH --output OUT --llm claude-cli [--llm-model sonnet]
+
+# Also let the model see bounded, credential-masked source excerpts (separate opt-in,
+# requires --llm; enables security triage and code-aware summaries)
+codescan scan PATH --output OUT --llm claude-cli --llm-excerpts
 
 # Leave out the Git working-practice insights
 codescan scan PATH --output OUT --no-insights
+
+# Change the thresholds behind grades and signals
+codescan scan PATH --output OUT --thresholds my-thresholds.json
 ```
 
 `--minimal` also omits the Git working-practice insights. The brief and module map are still
@@ -54,16 +65,23 @@ produced because they read only files already in scope.
 | Git working-practice insights | on (off with `--minimal` or `--no-insights`) | local `git log`, refs and tags | nothing | counts, shares and durations only |
 | Module map | on | import statements in source files | nothing | module names, relative paths, counts |
 | Pull requests and issues | off (`--hosted github`) | GitHub GraphQL API | owner/repository name and a read token (`GITHUB_TOKEN`, `GH_TOKEN` or the `gh` login) to `api.github.com` | counts and durations only |
-| AI review | off (`--llm claude-cli`) | bounded source excerpts | relative file paths, measured values, up to 200 recent commit subjects and excerpts from a few dozen files, to the model provider | model text, labelled AI-written |
+| AI review | off (`--llm claude-cli`) | file names, measured values and commit subjects; no source text | relative file paths, module names, sizes, dependency edges, measured values and up to 200 recent commit subjects, to the model provider | model text, labelled AI-written; `files_excerpted` is 0 |
+| AI review with excerpts | off (`--llm claude-cli --llm-excerpts`) | the above plus bounded source excerpts | the above plus excerpts from a few dozen files, with likely credentials masked | model text, labelled AI-written |
 
 Author e-mail addresses are used in memory to count accounts and concentration. No name, e-mail,
 login, branch name, tag name, commit subject, pull-request title or issue title is written to any
 report artifact. Only GitHub is collected for pull requests and issues; repositories on other
 hosts are reported as unavailable with the reason.
 
+Without `--llm-excerpts` no source text is sent. Commit subjects are not source code but are still
+sent, and can contain names or ticket text. The stored `llm` block records `excerpts_sent`, a
+`data_transfer` sentence for the mode used and a `task_status` per task (`completed`, `partial`,
+`failed`, `no_input` for "nothing to analyse", `skipped_needs_excerpts`), so a skipped step is
+never mistaken for "no issues found".
+
 Before an excerpt is sent to a model, values that look like credentials and long opaque literals
 are masked. This is pattern-based and cannot guarantee that nothing sensitive is included, so
-do not use `--llm` on code you may not share with the provider. The `claude` CLI runs with tools
+do not use `--llm-excerpts` on code you may not share with the provider. The `claude` CLI runs with tools
 disabled, without user or project settings, from an empty directory. Model replies are parsed as
 JSON, reduced to expected fields, length-limited and HTML-escaped. Replies are cached under
 `~/.cache/codescan/llm` (or `XDG_CACHE_HOME`) by prompt hash, so an unchanged scan makes no new
@@ -115,27 +133,79 @@ edge does not prove independence.
 
 The model always supplements deterministic output; it never replaces a measured value.
 
-| Step | Deterministic today | Added with `--llm` | Status |
-|---|---|---|---|
-| Module map | directory name, size, imports | one-sentence purpose, architectural role and main concern per module | implemented |
-| Complex functions | decision score, length, nesting | what the function does, why it is risky, a first refactoring step and effort | implemented |
-| Security candidates | pattern match and line | triage: likely real, likely benign, needs review, with a reason | implemented |
-| Commit history | subject keywords | work-type classification and themes of recent work | implemented |
-| Executive brief | templated verdict | headline, summary, questions to ask, 30/90-day plan | implemented |
-| Module boundaries | directories | propose boundaries by responsibility, and name the service or domain | idea |
-| Hidden coupling | co-change counts | explain what the two files share (duplicated logic, schema, flag) | idea |
-| Dependency cycles | cut-candidate edges | propose which type or function to move, and where | idea |
-| Tests | test-path clues | judge whether tests assert behaviour or only execute code | idea |
-| Documentation | entry-point presence | check that setup and architecture documents match the code | idea |
-| Issues and pull requests | counts and durations | cluster issue themes, summarize review quality (needs titles and bodies sent) | idea |
-| Data layer | field-name clues | identify personal or regulated data and where it flows | idea |
+| Step | Deterministic today | Added with `--llm` | Without `--llm-excerpts` | Status |
+|---|---|---|---|---|
+| Module map | directory name, size, imports | one-sentence purpose, architectural role and main concern per module | runs from module id, file names, sizes and dependency edges; purposes are inferred from names and marked lower confidence | implemented |
+| Complex functions | decision score, length, nesting | what the function does, why it is risky, a first refactoring step and effort | runs from path, line, score, length and nesting only; advice is generic to the measurements and does not say what the function does | implemented |
+| Security candidates | pattern match and line | triage: likely real, likely benign, needs review, with a reason | skipped and recorded as `skipped_needs_excerpts`; the report says how to enable it | implemented |
+| Commit history | subject keywords | work-type classification and themes of recent work | runs as normal (commit subjects are sent) | implemented |
+| Executive brief | templated verdict | headline, summary, questions to ask, 30/90-day plan | runs as normal, from measured facts only | implemented |
+| Module boundaries | directories | propose boundaries by responsibility, and name the service or domain | needs excerpts | idea |
+| Hidden coupling | co-change counts | explain what the two files share (duplicated logic, schema, flag) | needs excerpts | idea |
+| Dependency cycles | cut-candidate edges | propose which type or function to move, and where | needs excerpts | idea |
+| Tests | test-path clues | judge whether tests assert behaviour or only execute code | needs excerpts | idea |
+| Documentation | entry-point presence | check that setup and architecture documents match the code | needs excerpts | idea |
+| Issues and pull requests | counts and durations | cluster issue themes, summarize review quality (needs titles and bodies sent) | needs excerpts | idea |
+| Data layer | field-name clues | identify personal or regulated data and where it flows | needs excerpts | idea |
+
+## Path to A
+
+Every area graded below A, and the overall grade when it is below A, says what would have to
+change to reach A. Open an area tile in the scorecard to see each signal below best practice, its
+current state and the A-level target.
+
+- Signals from rated metrics use the metric's level-5 criterion as the target, the same text
+  shown in the metric's criteria in the full assessment.
+- Signals inferred from Git history, pull requests or the module map use a target written from
+  the configured thresholds, for example "At least 90% of merged pull requests have a review from
+  someone other than the author".
+- An area with no evidence says what must be measured before it can be graded.
+- The overall target restates the roll-up rule and lists the areas to raise, marking those that
+  hold the overall grade down on their own.
+
+The same data is in `results.json` under `insights.brief.areas[].to_reach_a` (`status`,
+`measure`, and `steps` with `title`, `current`, `grade`, `basis` and `target`) and
+`insights.brief.overall.to_reach_a`. It is `null` for an area already at A.
+
+## Thresholds
+
+Every number that turns a measurement into a grade, signal or tile colour is listed in
+`src/codescan/data/insight-thresholds-v1.json`, with an id, default, unit, plain-language
+description and the grade, signal or tile it drives. The grade roll-up parameters are included.
+Collection limits (commit caps, time-outs, response sizes) are not thresholds and are not
+configurable here.
+
+To see the values used for a report, open **Thresholds used in this report** at the end of
+`report.html`, or read `insights.thresholds` in `results.json`. Each entry has `id`, `value`,
+`default`, `modified`, `unit`, `description` and `drives`; `overrides_applied` says whether any
+value was changed.
+
+To change values, write a JSON object of ids and values and pass it with `--thresholds`:
+
+```json
+{
+  "review.independent_share_best": 0.8,
+  "branches.long_tail_p90_days": 14,
+  "history.recent_days": 180
+}
+```
+
+Shares are fractions (0.8 means 80%). Unknown ids, wrong types, whole-number thresholds given a
+fraction, non-finite numbers, out-of-range values and out-of-order tiers (for example a "low"
+review share above the "best" one) are rejected before the scan starts, and nothing is written.
+Error messages name the threshold but never repeat the file's contents. Changed values are
+flagged in the report with their defaults. Text that quotes a threshold, such as "no commit for
+more than 90 days", uses the configured value. A few `results.json` field names still carry the
+default number (`over_1000_lines_share`, `unmerged_over_90_days`, `over_500_lines_share`,
+`active_last_90_days`) for compatibility; their values follow the configured threshold.
 
 ## Limits
 
 - Grades are a heuristic roll-up for orientation. Each area takes its worst graded signal; the
-  overall grade is the average of graded areas, held to within two steps of the weakest.
+  overall grade is the average of graded areas, held to within two steps of the weakest (by
+  default; see [Thresholds](#thresholds)).
 - Thresholds (for example, 20% independent review, 21-day branch tail) are review prompts chosen
-  for readability, not industry benchmarks.
+  for readability, not industry benchmarks. Change them with `--thresholds`.
 - Git signals describe history reachable from `HEAD` in this clone. Deleted branches, force-pushed
   history and work that never reached the clone are invisible. Author aliases are not merged.
 - Work-type, weekend and after-hours shares come from subjects and timestamps. They do not measure

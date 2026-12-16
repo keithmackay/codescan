@@ -17,11 +17,9 @@ from codescan.insights.delivery import (
 )
 from codescan.insights.hosted import collect_hosted_activity
 from codescan.insights.module_graph import assign_modules, build_module_graph
+from codescan.insights.thresholds import Thresholds, default_thresholds
 
 CONTRACT_VERSION = "1.0"
-HOTSPOT_MIN_COMMITS = 4
-HOTSPOT_MIN_SCORE = 15
-SINGLE_AUTHOR_SHARE = 0.8
 
 
 @dataclass(frozen=True)
@@ -32,6 +30,8 @@ class InsightOptions:
     hosted: bool = False
     llm_provider: str | None = None
     llm_model: str | None = None
+    llm_excerpts: bool = False
+    thresholds: Thresholds | None = None
 
 
 def _function_metrics(language_files: Sequence[Mapping[str, Any]]) -> dict[str, int]:
@@ -49,7 +49,11 @@ def _function_metrics(language_files: Sequence[Mapping[str, Any]]) -> dict[str, 
     return worst
 
 
-def _hotspots(metrics: Mapping[str, int], stats: Mapping[str, FileStat]) -> list[dict[str, Any]]:
+def _hotspots(
+    metrics: Mapping[str, int], stats: Mapping[str, FileStat], thresholds: Thresholds
+) -> list[dict[str, Any]]:
+    min_commits = thresholds.integer("hotspots.min_recent_commits")
+    min_score = thresholds.integer("hotspots.min_decision_score")
     rows: list[dict[str, Any]] = [
         {
             "path": path,
@@ -59,19 +63,22 @@ def _hotspots(metrics: Mapping[str, int], stats: Mapping[str, FileStat]) -> list
             "score": stat.recent_commits * metrics[path],
         }
         for path, stat in stats.items()
-        if stat.recent_commits >= HOTSPOT_MIN_COMMITS and metrics.get(path, 0) >= HOTSPOT_MIN_SCORE
+        if stat.recent_commits >= min_commits and metrics.get(path, 0) >= min_score
     ]
     return sorted(rows, key=lambda row: (-row["score"], row["path"]))[:12]
 
 
-def _knowledge(graph: Mapping[str, Any]) -> dict[str, Any]:
+def _knowledge(graph: Mapping[str, Any], thresholds: Thresholds) -> dict[str, Any]:
+    share = thresholds.number("knowledge.single_author_share")
+    min_lines = thresholds.integer("knowledge.module_min_lines")
+    min_share = thresholds.number("knowledge.module_min_share")
     modules = [m for m in graph.get("modules", []) if not m.get("is_test")]
     total = sum(int(m.get("loc") or 0) for m in modules)
     solo = [
         {key: module.get(key) for key in ("id", "loc", "top_author_share", "author_accounts")}
         for module in modules
-        if (module.get("top_author_share") or 0) >= SINGLE_AUTHOR_SHARE
-        and int(module.get("loc") or 0) >= max(300, total * 0.02)
+        if (module.get("top_author_share") or 0) >= share
+        and int(module.get("loc") or 0) >= max(min_lines, total * min_share)
     ]
     solo.sort(key=lambda row: -int(row["loc"] or 0))
     return {
@@ -79,7 +86,7 @@ def _knowledge(graph: Mapping[str, Any]) -> dict[str, Any]:
         "single_author_loc_share": round(sum(int(r["loc"] or 0) for r in solo) / total, 4)
         if total
         else None,
-        "basis": f"Modules where one author account made at least {SINGLE_AUTHOR_SHARE:.0%} of "
+        "basis": f"Modules where one author account made at least {share:.0%} of "
         "recorded line changes. Accounts are counted in memory and not identified.",
     }
 
@@ -121,13 +128,18 @@ def build_insights(
     )
     source = [row for row in files if row.get("file_category") == "source_code"]
     source_paths = [str(row["path"]) for row in source if not row.get("is_binary")]
+    thresholds = options.thresholds or default_thresholds()
 
     collection = (
-        collect_delivery_insights(root, repository_paths, source_paths, since=since, until=until)
+        collect_delivery_insights(
+            root, repository_paths, source_paths, since=since, until=until, thresholds=thresholds
+        )
         if options.delivery and repository_paths
         else DeliveryCollection({"status": "not_requested", "aggregate": None, "repositories": []})
     )
-    hosted = collect_hosted_activity(root, repository_paths, enabled=options.hosted)
+    hosted = collect_hosted_activity(
+        root, repository_paths, enabled=options.hosted, thresholds=thresholds
+    )
     metrics = _function_metrics(language_files)
     graph = build_module_graph(
         root,
@@ -143,8 +155,8 @@ def build_insights(
             [row for row in source if not row.get("is_binary")], structure
         ).items()
     }
-    hotspots = _hotspots(metrics, collection.file_stats)
-    knowledge = _knowledge(graph)
+    hotspots = _hotspots(metrics, collection.file_stats, thresholds)
+    knowledge = _knowledge(graph, thresholds)
     hidden = _hidden_coupling(collection.report.get("co_change") or [], assignments, graph)
     brief = build_brief(
         payload.get("priority_assessments") or [],
@@ -154,6 +166,7 @@ def build_insights(
         hotspots=hotspots,
         knowledge=knowledge,
         hidden_coupling=hidden,
+        thresholds=thresholds,
     )
     model = llm.not_requested()
     provider = llm_provider or (
@@ -195,6 +208,7 @@ def build_insights(
             commit_subjects=collection.recent_subjects,
             facts=facts,
             cache_dir=llm_cache_dir or llm.default_cache_dir(),
+            send_excerpts=options.llm_excerpts,
         )
         for module in graph["modules"]:
             summary = (model.get("modules") or {}).get(module["id"])
@@ -211,4 +225,5 @@ def build_insights(
         "knowledge": knowledge,
         "hidden_coupling": hidden,
         "llm": model,
+        "thresholds": thresholds.report(),
     }

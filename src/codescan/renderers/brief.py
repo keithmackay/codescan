@@ -61,7 +61,19 @@ BRIEF_STYLE = """
 .tag{display:inline-block;padding:.08rem .45rem;border-radius:999px;border:1px solid var(--line);background:var(--wash);color:var(--muted);font-size:.72rem;font-weight:600;white-space:nowrap;vertical-align:middle}
 .tag-model{background:#efe9fb;border-color:#cdbdf0;color:#4b3492}.tag-heuristic{background:var(--amberwash);border-color:#ecd49a;color:var(--amber)}
 .scorecard{list-style:none;margin:1rem 0 0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(11.5rem,1fr));gap:.6rem}
-.scorecard li{display:flex;gap:.65rem;align-items:center;padding:.6rem .7rem;background:var(--paper);border:1px solid var(--line);border-radius:10px}
+.scorecard>li{background:var(--paper);border:1px solid var(--line);border-radius:10px}
+.score-row{display:flex;gap:.65rem;align-items:center;padding:.6rem .7rem}
+.scorecard details,.brief details.to-a-overall{border:0;background:none;padding:0;margin:0;box-shadow:none}
+.scorecard summary{list-style:none;font-weight:400}.scorecard summary::-webkit-details-marker{display:none}
+.scorecard>li:has(details[open]){grid-column:1/-1}
+.score-text span.score-more{color:var(--blue);font-weight:600}
+.to-reach-a{padding:0 .8rem .75rem;font-size:.86rem}.to-reach-a p{margin:.3rem 0}
+.to-reach-a ul{margin:.3rem 0 0;padding:0;list-style:none}.to-reach-a li{padding:.4rem 0;border-top:1px solid var(--line)}
+.to-reach-a li span.now,.to-reach-a li span.goal{display:block;color:var(--muted)}.to-reach-a li span.goal{color:var(--ink)}
+.brief details.to-a-overall{margin-top:.6rem}.to-a-overall>summary{cursor:pointer;color:var(--blue);font-weight:600}
+.to-a-overall p,.to-a-overall ul{margin:.3rem 0;font-size:.88rem}
+.thresholds .table-wrap{margin-top:.5rem}.thresholds tr.modified td{background:var(--amberwash)}
+.thresholds td.value{white-space:nowrap;font-variant-numeric:tabular-nums}
 .score-letter{flex:0 0 auto;width:2.3rem;height:2.3rem;border-radius:8px;display:flex;align-items:center;justify-content:center;color:#fff;font-weight:700;font-size:1.2rem}
 .score-text strong{display:block;font-size:.92rem}.score-text span{display:block;color:var(--muted);font-size:.78rem;line-height:1.25}
 .brief-columns{display:grid;grid-template-columns:repeat(auto-fit,minmax(19rem,1fr));gap:1rem;margin-top:1rem}
@@ -217,16 +229,78 @@ def _hero(brief: Mapping[str, Any], narrative: Mapping[str, Any] | None) -> str:
     )
 
 
+def _path_to_a(path: Mapping[str, Any]) -> str:
+    steps = "".join(
+        f"<li><strong>{_e(step.get('title'))}</strong>"
+        + (
+            f' <span class="tag">Now {_e(step["grade"])}</span>'
+            if step.get("grade")
+            else ' <span class="tag">Not measured</span>'
+        )
+        + _basis_tag(step.get("basis"))
+        + f'<span class="now">Now: {_e(step.get("current"))}</span>'
+        f'<span class="goal">A-level: {_e(step.get("target"))}</span></li>'
+        for step in path.get("steps") or []
+    )
+    measure = (
+        f"<p><strong>Measure first:</strong> {_e(path['measure'])}</p>"
+        if path.get("measure")
+        else ""
+    )
+    return (
+        f'<div class="to-reach-a"><p><strong>To reach A</strong></p>{measure}'
+        + (f"<ul>{steps}</ul>" if steps else "")
+        + "</div>"
+    )
+
+
+def _overall_path_to_a(brief: Mapping[str, Any]) -> str:
+    path = (brief.get("overall") or {}).get("to_reach_a")
+    if not isinstance(path, Mapping):
+        return ""
+    rows = "".join(
+        f"<li>{_e(row.get('title'))}: now {_e(row.get('grade'))}"
+        + (" (holds the overall grade down)" if row.get("blocking") else "")
+        + "</li>"
+        for row in path.get("raise") or []
+    )
+    missing = path.get("unmeasured_areas") or []
+    return (
+        '<details class="to-a-overall"><summary>To reach A overall</summary>'
+        f"<p>{_e(path.get('summary'))} Open an area above for its own steps.</p>"
+        + (f"<p>Raise these areas to A:</p><ul>{rows}</ul>" if rows else "")
+        + (
+            f"<p>Not measured: {_e(', '.join(str(item) for item in missing))}. "
+            f"{_e(path.get('note') or '')}</p>"
+            if missing
+            else ""
+        )
+        + "</details>"
+    )
+
+
 def _scorecard(brief: Mapping[str, Any]) -> str:
     items = []
     for area in brief.get("areas") or []:
         grade = area.get("grade")
-        items.append(
-            f'<li><span class="score-letter {_grade_class(grade)}">{_e(grade or "?")}</span>'
+        path = area.get("to_reach_a")
+        row = (
+            f'<span class="score-letter {_grade_class(grade)}">{_e(grade or "?")}</span>'
             f'<span class="score-text"><strong>{_e(area.get("title"))}</strong>'
-            f"<span>{_e(area.get('headline'))}</span></span></li>"
+            f"<span>{_e(area.get('headline'))}</span>"
         )
-    return f'<ol class="scorecard" aria-label="Grades by area">{"".join(items)}</ol>'
+        if isinstance(path, Mapping):
+            items.append(
+                f'<li><details><summary class="score-row">{row}'
+                '<span class="score-more">To reach A</span></span></summary>'
+                f"{_path_to_a(path)}</details></li>"
+            )
+        else:
+            items.append(f'<li><div class="score-row">{row}</span></div></li>')
+    return (
+        f'<ol class="scorecard" aria-label="Grades by area">{"".join(items)}</ol>'
+        + _overall_path_to_a(brief)
+    )
 
 
 def _panel(kind: str, title: str, rows: Sequence[Mapping[str, Any]], empty: str) -> str:
@@ -513,7 +587,13 @@ def _module_map(graph: Mapping[str, Any]) -> str:
     )
     table_rows = "".join(
         f"<tr><td>{_e(m['id'])}</td><td>{_e((m.get('model_summary') or {}).get('purpose') or '')}"
-        f"</td><td class=num>{m.get('files')}</td>"
+        + (
+            " <em>(inferred from names)</em>"
+            if (m.get("model_summary") or {}).get("basis") == "names and structure"
+            else ""
+        )
+        + "</td>"
+        f"<td class=num>{m.get('files')}</td>"
         f"<td class=num>{int(m.get('loc') or 0):,}</td><td class=num>{m.get('fan_in')}</td>"
         f"<td class=num>{m.get('fan_out')}</td>"
         f"<td>{'yes' if m['id'] in {x for c in graph.get('cycles') or [] for x in c} else ''}</td>"
@@ -602,14 +682,34 @@ def _hotspots(insights: Mapping[str, Any]) -> str:
 def _model(model: Mapping[str, Any]) -> str:
     if model.get("status") in {None, "not_requested"}:
         return ""
+    # Reports from before the excerpt opt-in always sent excerpts.
+    excerpts = model.get("excerpts_sent", True) is not False
+    mode = (
+        "Mode: source excerpts included."
+        if excerpts
+        else "Mode: no source text sent; module purposes are inferred from names and "
+        "structure, and hotspot advice is generic to the measurements."
+    )
     out = [
         (
             '<section class="model-box" id="model-review"><h3>AI review '
             '<span class="tag tag-model">AI-written</span></h3>'
             f'<p class="brief-note">{_e(model.get("provider"))} · {_e(model.get("model"))}. '
-            f"{_e(model.get('data_transfer'))} Interpretation, not measurement.</p>"
+            f"{_e(mode)} {_e(model.get('data_transfer'))} Interpretation, not measurement.</p>"
         )
     ]
+    if (model.get("task_status") or {}).get("security_triage") == "skipped_needs_excerpts":
+        out.append(
+            "<p class=brief-note><strong>Security triage skipped:</strong> it needs source "
+            "excerpts, so this is not a finding of no issues. Re-run with "
+            "<code>--llm claude-cli --llm-excerpts</code> to enable it and send bounded, "
+            "credential-masked excerpts.</p>"
+        )
+    if not excerpts and model.get("modules"):
+        out.append(
+            "<p class=brief-note>Module purposes below were inferred from names and structure, "
+            "not from reading the code. Lower confidence.</p>"
+        )
     narrative = model.get("narrative") or {}
     if narrative.get("watch"):
         out.append(
@@ -628,13 +728,16 @@ def _model(model: Mapping[str, Any]) -> str:
         )
     if model.get("hotspots"):
         rows = "".join(
-            f"<tr><td><code>{_e(row['path'])}:{_e(row['line'])}</code><br>{_e(row['what_it_does'])}</td>"
+            f"<tr><td><code>{_e(row['path'])}:{_e(row['line'])}</code>"
+            + (f"<br>{_e(row['what_it_does'])}" if row.get("what_it_does") else "")
+            + "</td>"
             f"<td>{_e(row['why_risky'])}</td><td>{_e(row['refactor'])}</td>"
             f"<td>{_e(row.get('effort') or '')}</td></tr>"
             for row in model["hotspots"]
         )
         out.append(
-            "<details class=brief-more><summary>Most complex functions, explained "
+            "<details class=brief-more><summary>Most complex functions, "
+            f"{'explained' if excerpts else 'generic advice from measurements'} "
             f"({len(model['hotspots'])})</summary><table><thead><tr><th>Function</th>"
             f"<th>Why it is risky</th><th>First step</th><th>Effort</th></tr></thead>"
             f"<tbody>{rows}</tbody></table></details>"
@@ -728,6 +831,64 @@ def render_brief(insights: Mapping[str, Any]) -> str:
             else ""
         )
         + "</section>"
+    )
+
+
+def _threshold_value(value: object, unit: object) -> str:
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return _e(value)
+    if unit == "share":
+        return f"{round(value * 100, 2):g}%"
+    text = f"{value:,}" if isinstance(value, int) else f"{value:g}"
+    return f"{text} {_e(unit)}"
+
+
+def render_thresholds(insights: Mapping[str, Any]) -> str:
+    """The closing section listing every judgement threshold, flagging changed ones."""
+    block = insights.get("thresholds")
+    rows = block.get("thresholds") if isinstance(block, Mapping) else None
+    if not isinstance(rows, list) or not rows:
+        return ""
+    entries = [row for row in rows if isinstance(row, Mapping)]
+    changed = [row for row in entries if row.get("modified")]
+    body = "".join(
+        f"<tr{' class=modified' if row.get('modified') else ''}>"
+        f"<td><code>{_e(row.get('id'))}</code></td>"
+        f'<td class="value">{_threshold_value(row.get("value"), row.get("unit"))}</td>'
+        + (
+            f"<td><strong>Changed</strong> (default "
+            f"{_threshold_value(row.get('default'), row.get('unit'))})</td>"
+            if row.get("modified")
+            else "<td>Default</td>"
+        )
+        + f"<td>{_e(row.get('description'))}</td><td>{_e(row.get('drives'))}</td></tr>"
+        for row in entries
+    )
+    changed_note = (
+        "<p><strong>Changed for this report:</strong></p><ul>"
+        + "".join(
+            f"<li><code>{_e(row.get('id'))}</code>: "
+            f"{_threshold_value(row.get('value'), row.get('unit'))} (default "
+            f"{_threshold_value(row.get('default'), row.get('unit'))})</li>"
+            for row in changed
+        )
+        + "</ul>"
+        if changed
+        else "<p>Every threshold is at its default value.</p>"
+    )
+    return (
+        '<section class="section thresholds" id="thresholds" aria-labelledby="thresholds-heading">'
+        '<h2 id="thresholds-heading">Thresholds used in this report</h2>'
+        '<p class="section-intro">These values turn measurements into the grades, signals and '
+        "tile colours in the brief. They are review prompts chosen for readability, not industry "
+        "benchmarks. To change them, pass <code>--thresholds FILE</code> to "
+        "<code>codescan scan</code>, where FILE is a JSON object of threshold ids and values, "
+        'for example <code>{"review.independent_share_best": 0.8}</code>.</p>'
+        f"{changed_note}"
+        f"<details><summary>All {len(entries)} thresholds ({len(changed)} changed)</summary>"
+        '<div class="table-wrap"><table><thead><tr><th>Threshold</th><th>Value</th>'
+        "<th>Status</th><th>What it means</th><th>What it drives</th></tr></thead>"
+        f"<tbody>{body}</tbody></table></div></details></section>"
     )
 
 

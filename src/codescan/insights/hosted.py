@@ -22,6 +22,7 @@ from pathlib import Path
 from statistics import median
 from typing import Any
 
+from codescan.insights.thresholds import Thresholds, default_thresholds
 from codescan.repository_activity import _git
 
 CONTRACT_VERSION = "1.0"
@@ -30,7 +31,6 @@ TIMEOUT_SECONDS = 30
 MAX_RESPONSE_BYTES = 8 * 1024 * 1024
 MAX_PAGES = 20
 PAGE_SIZE = 50
-STALE_DAYS = 90
 
 _REMOTE = re.compile(
     r"^(?:https://(?:[^@/]+@)?github\.com/|git@github\.com:|ssh://git@github\.com/)"
@@ -204,8 +204,11 @@ def _share(part: int, whole: int) -> float | None:
     return round(part / whole, 4) if whole else None
 
 
-def summarize_pull_requests(nodes: Sequence[Mapping[str, Any]], now: datetime) -> dict[str, Any]:
+def summarize_pull_requests(
+    nodes: Sequence[Mapping[str, Any]], now: datetime, thresholds: Thresholds | None = None
+) -> dict[str, Any]:
     """Reduce pull-request records to aggregate flow and review metrics."""
+    large_lines = (thresholds or default_thresholds()).integer("pull_requests.large_lines")
     cycle: list[float] = []
     first_review: list[float] = []
     sizes: list[float] = []
@@ -245,7 +248,7 @@ def summarize_pull_requests(nodes: Sequence[Mapping[str, Any]], now: datetime) -
             if all(isinstance(value, int) for value in lines):
                 size = float(lines[0] + lines[1])
                 sizes.append(size)
-                large += size > 1000
+                large += size > large_lines
             reviewed += bool(independent)
             self_merged += not independent and _login(node.get("mergedBy")) == author
             stamps = [_time(review.get("submittedAt")) for review in independent]
@@ -269,7 +272,9 @@ def summarize_pull_requests(nodes: Sequence[Mapping[str, Any]], now: datetime) -
         "cycle_time_hours": _stats(cycle),
         "time_to_first_review_hours": _stats(first_review),
         "merged_size_lines": _stats(sizes, 0),
+        # Key name keeps its default-derived wording; the configured line count applies.
         "over_1000_lines_share": _share(large, len(sizes)),
+        "large_lines": large_lines,
         "independent_review_share": _share(reviewed, human_merged),
         "self_merged_without_review_share": _share(self_merged, human_merged),
         "linked_issue_share": _share(linked, human_merged),
@@ -285,8 +290,11 @@ def summarize_pull_requests(nodes: Sequence[Mapping[str, Any]], now: datetime) -
     }
 
 
-def summarize_issues(nodes: Sequence[Mapping[str, Any]], now: datetime) -> dict[str, Any]:
+def summarize_issues(
+    nodes: Sequence[Mapping[str, Any]], now: datetime, thresholds: Thresholds | None = None
+) -> dict[str, Any]:
     """Reduce issue records to aggregate backlog and resolution metrics."""
+    stale_days = (thresholds or default_thresholds()).integer("issues.stale_days")
     resolution: list[float] = []
     open_ages: list[float] = []
     months: dict[str, Counter[str]] = {}
@@ -324,7 +332,7 @@ def summarize_issues(nodes: Sequence[Mapping[str, Any]], now: datetime) -> dict[
         open_kinds[kind] += 1
         open_ages.append((now - created).total_seconds() / 86400)
         updated = _time(node.get("updatedAt")) or created
-        stale += (now - updated).total_seconds() / 86400 > STALE_DAYS
+        stale += (now - updated).total_seconds() / 86400 > stale_days
         comments = node.get("comments")
         unanswered += isinstance(comments, dict) and comments.get("totalCount") == 0
     total = sum(kinds.values())
@@ -343,7 +351,7 @@ def summarize_issues(nodes: Sequence[Mapping[str, Any]], now: datetime) -> dict[
             {"month": month, "opened": months[month]["opened"], "closed": months[month]["closed"]}
             for month in sorted(months)
         ],
-        "basis": f"Stale means open with no update for more than {STALE_DAYS} days. Kinds come "
+        "basis": f"Stale means open with no update for more than {stale_days} days. Kinds come "
         "from label names matching common bug and feature wording.",
     }
 
@@ -356,6 +364,7 @@ def collect_hosted_activity(
     token: str | None = None,
     transport: Transport = _post,
     now: datetime | None = None,
+    thresholds: Thresholds | None = None,
 ) -> dict[str, Any]:
     """Collect pull-request and issue flow for each GitHub-hosted repository."""
     moment = now or datetime.now(UTC)
@@ -413,8 +422,8 @@ def collect_hosted_activity(
                 entry.update(
                     status="completed" if complete else "partial",
                     reason=None if complete else "Only the newest records were collected.",
-                    pull_requests=summarize_pull_requests(pulls, moment),
-                    issues=summarize_issues(issues, moment),
+                    pull_requests=summarize_pull_requests(pulls, moment, thresholds),
+                    issues=summarize_issues(issues, moment, thresholds),
                 )
         states.append(entry["status"])
         report["repositories"].append(entry)

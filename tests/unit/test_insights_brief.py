@@ -177,7 +177,10 @@ def test_scan_report_opens_with_the_brief_and_keeps_full_detail_collapsed(tmp_pa
 
     assert report.index('id="brief"') < report.index('id="full-detail"')
     assert report.index('id="full-detail"') < report.index('id="what-it-is"')
-    assert report.count("</details></main>") == 1
+    # The thresholds section closes the report, outside the collapsed full detail.
+    assert report.count("</details></section></main>") == 1
+    assert report.index('id="full-detail"') < report.index('id="thresholds"')
+    assert report.index("</details>" + '<section class="section thresholds"') > 0
     assert results["insights"]["hosted"]["status"] == "not_requested"
     assert results["insights"]["llm"]["status"] == "not_requested"
     assert results["insights"]["delivery"]["status"] == "not_requested"  # minimal profile

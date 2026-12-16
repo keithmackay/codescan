@@ -2,8 +2,9 @@
 
 The brief is a roll-up of evidence that already exists elsewhere in the scan.
 Every statement carries a basis (`measured`, `heuristic` or `model`) so a
-reader can tell a count from an inference. Thresholds are review prompts
-chosen for readability, not industry benchmarks.
+reader can tell a count from an inference. Thresholds come from
+`codescan.insights.thresholds`; they are review prompts chosen for
+readability, not industry benchmarks.
 """
 
 from __future__ import annotations
@@ -11,6 +12,8 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from typing import Any
+
+from codescan.insights.thresholds import Thresholds, default_thresholds
 
 CONTRACT_VERSION = "1.0"
 GRADES = {1: "E", 2: "D", 3: "C", 4: "B", 5: "A"}
@@ -61,6 +64,24 @@ _ACTION_TITLES = {
     "dependencies.license_visibility": "Resolve unidentified dependency licenses",
     "infrastructure.configuration": "Fix flagged infrastructure settings",
 }
+# What has to be measured before an area with no evidence can be graded.
+_MEASURE_TO_GRADE = {
+    "security": "Run the secret-file, source-pattern and infrastructure checks over the project "
+    "source. A needs each check to complete with no candidates.",
+    "testing": "Supply a line-coverage report, or scan with Git history so the share of changes "
+    "that include tests can be measured. A needs coverage of at least 90% on every report.",
+    "code": "Scan project source in a supported language so function complexity, length and "
+    "nesting can be measured.",
+    "architecture": "Scan source in a language with import resolution so module dependencies "
+    "can be mapped. A needs one-way module dependencies with no cycles.",
+    "delivery": "Scan with Git history, or add pull-request data with --hosted github. A needs "
+    "independent review on most changes, short-lived branches and verified CI checks.",
+    "team": "Scan with Git history so author concentration and recent activity can be measured.",
+    "dependencies": "Run the dependency inventory with the online vulnerability and license "
+    "lookups. A needs no known advisories and identified licenses for every package.",
+    "docs": "Scan the full project, including its documentation folders. A needs README, "
+    "architecture, development and operations entry points.",
+}
 _EFFORT = {
     "maintainability.": "L",
     "security.secret_files": "S",
@@ -83,6 +104,7 @@ class Signal:
     effort: str = "M"
     anchor: str | None = None
     examples: list[dict[str, Any]] = field(default_factory=list)
+    target: str | None = None  # what the best-practice (level 5, grade A) state looks like
 
 
 def _pct(value: object) -> str:
@@ -99,6 +121,20 @@ def _days(value: object) -> str:
 
 def _hours(value: object) -> str:
     return _days(value / 24) if isinstance(value, (int, float)) else "unknown"
+
+
+def _num(value: float) -> str:
+    """A threshold as plain text: 1000 -> '1,000', 2.5 -> '2.5'."""
+    return f"{value:,.0f}" if float(value).is_integer() else f"{value:,.2f}".rstrip("0")
+
+
+def _share(value: float) -> str:
+    """A share threshold as a percentage without false rounding (0.025 -> '2.5%')."""
+    return f"{_num(round(value * 100, 2))}%"
+
+
+def _window(days: int) -> str:
+    return "the last year" if days == 365 else f"the last {days:,} days"
 
 
 def _area_for(metric_id: str) -> str | None:
@@ -119,8 +155,18 @@ def primary_hosted(hosted: Mapping[str, Any] | None) -> Mapping[str, Any] | None
 
 
 def delivery_signals(
-    delivery: Mapping[str, Any] | None, hosted: Mapping[str, Any] | None
+    delivery: Mapping[str, Any] | None,
+    hosted: Mapping[str, Any] | None,
+    thresholds: Thresholds | None = None,
 ) -> list[Signal]:
+    t = thresholds or default_thresholds()
+    review_low = t.number("review.independent_share_low")
+    review_ok = t.number("review.independent_share_consistent")
+    review_best = t.number("review.independent_share_best")
+    review_target = (
+        f"At least {_share(review_best)} of merged pull requests have a review from someone "
+        "other than the author."
+    )
     signals: list[Signal] = []
     aggregate = (delivery or {}).get("aggregate") or {}
     host = primary_hosted(hosted)
@@ -129,14 +175,14 @@ def delivery_signals(
     anchor = "shop-profile"
 
     merged = (pulls.get("cycle_time_hours") or {}).get("count") or 0
-    if merged >= 5:
+    if merged >= t.integer("review.min_merged_pull_requests"):
         reviewed = pulls.get("independent_review_share") or 0.0
         self_merged = pulls.get("self_merged_without_review_share") or 0.0
         detail = (
             f"{_pct(reviewed)} of {merged} merged pull requests had a review from someone other "
             f"than the author; {_pct(self_merged)} were merged by their author with no review."
         )
-        if reviewed < 0.2:
+        if reviewed < review_low:
             signals.append(
                 Signal(
                     "delivery",
@@ -148,9 +194,10 @@ def delivery_signals(
                     "approval, and route high-risk areas to a named reviewer.",
                     effort="S",
                     anchor=anchor,
+                    target=review_target,
                 )
             )
-        elif reviewed < 0.6:
+        elif reviewed < review_ok:
             signals.append(
                 Signal(
                     "delivery",
@@ -162,37 +209,48 @@ def delivery_signals(
                     "merges until it stays near zero.",
                     effort="S",
                     anchor=anchor,
+                    target=review_target,
                 )
             )
         else:
             signals.append(
                 Signal(
                     "delivery",
-                    5 if reviewed >= 0.9 else 4,
+                    5 if reviewed >= review_best else 4,
                     "Changes are independently reviewed",
                     detail,
                     anchor=anchor,
+                    target=review_target,
                 )
             )
         large = pulls.get("over_1000_lines_share") or 0.0
         size = (pulls.get("merged_size_lines") or {}).get("median")
-        if large > 0.25:
+        large_lines = _num(t.integer("pull_requests.large_lines"))
+        large_share = t.number("pull_requests.large_share_warn")
+        if large > large_share:
             signals.append(
                 Signal(
                     "delivery",
                     3,
                     "Pull requests are often very large",
-                    f"{_pct(large)} of merged pull requests change more than 1,000 lines "
-                    f"(median {size:,.0f}). Large changes are hard to review and risky to revert.",
+                    f"{_pct(large)} of merged pull requests change more than {large_lines} lines "
+                    f"(median {size or 0:,.0f}). Large changes are hard to review and risky to "
+                    "revert.",
                     action="Ship smaller pull requests",
                     how="Agree a soft size limit (for example 400 changed lines), split work "
                     "behind feature flags, and keep generated files out of review diffs.",
                     effort="M",
                     anchor=anchor,
+                    target=f"No more than {_share(large_share)} of merged pull requests change "
+                    f"more than {large_lines} lines.",
                 )
             )
         cycle = (pulls.get("cycle_time_hours") or {}).get("median")
-        if isinstance(cycle, (int, float)) and cycle <= 48 and reviewed >= 0.6:
+        if (
+            isinstance(cycle, (int, float))
+            and cycle <= t.number("pull_requests.fast_cycle_hours")
+            and reviewed >= review_ok
+        ):
             signals.append(
                 Signal(
                     "delivery",
@@ -202,26 +260,42 @@ def delivery_signals(
                     anchor=anchor,
                 )
             )
-    if issues.get("total", 0) >= 10:
+    if issues.get("total", 0) >= t.integer("issues.min_total"):
         stale = issues.get("open_stale_share")
         open_count = issues.get("open", 0)
         resolution = (issues.get("resolution_days") or {}).get("median")
-        if open_count >= 20 and isinstance(stale, (int, float)) and stale > 0.5:
+        stale_days = t.integer("issues.stale_days")
+        stale_share = t.number("issues.stale_share_warn")
+        prompt_days = t.number("issues.prompt_resolution_days")
+        prompt_open = t.integer("issues.prompt_max_open")
+        if (
+            open_count >= t.integer("issues.stale_backlog_min_open")
+            and isinstance(stale, (int, float))
+            and stale > stale_share
+        ):
             signals.append(
                 Signal(
                     "delivery",
                     3,
                     "The issue backlog is going stale",
-                    f"{open_count} issues are open and {_pct(stale)} have had no update in 90 "
-                    "days.",
+                    f"{open_count} issues are open and {_pct(stale)} have had no update in "
+                    f"{stale_days} days.",
                     action="Triage the stale issue backlog",
-                    how="Close or re-confirm every issue with no update in 90 days, label bugs "
-                    "separately from requests, and review the backlog on a fixed cadence.",
+                    how=f"Close or re-confirm every issue with no update in {stale_days} days, "
+                    "label bugs separately from requests, and review the backlog on a fixed "
+                    "cadence.",
                     effort="S",
                     anchor=anchor,
+                    target=f"No more than {_share(stale_share)} of open issues go {stale_days} "
+                    f"days without an update, with a median time to close of {_num(prompt_days)} "
+                    "days or less.",
                 )
             )
-        elif isinstance(resolution, (int, float)) and resolution <= 14 and open_count <= 20:
+        elif (
+            isinstance(resolution, (int, float))
+            and resolution <= prompt_days
+            and open_count <= prompt_open
+        ):
             signals.append(
                 Signal(
                     "delivery",
@@ -236,7 +310,11 @@ def delivery_signals(
         return signals
 
     integration = aggregate.get("integration") or {}
-    if merged < 5 and integration.get("style") == "direct" and aggregate.get("commits", 0) >= 30:
+    if (
+        merged < t.integer("review.min_merged_pull_requests")
+        and integration.get("style") == "direct"
+        and aggregate.get("commits", 0) >= t.integer("integration.direct_min_commits")
+    ):
         signals.append(
             Signal(
                 "delivery",
@@ -250,16 +328,20 @@ def delivery_signals(
                 "approval. Hosted pull-request data would confirm current practice.",
                 effort="S",
                 anchor=anchor,
+                target="Changes land through pull requests, and at least "
+                f"{_share(review_best)} of them have a review from someone other than the author.",
             )
         )
     lifetime = aggregate.get("branch_lifetime") or {}
-    if (lifetime.get("measured_branches") or 0) >= 10:
+    long_tail = t.number("branches.long_tail_p90_days")
+    short_median = t.number("branches.short_median_days")
+    if (lifetime.get("measured_branches") or 0) >= t.integer("branches.min_measured"):
         median_days, p90 = lifetime.get("median_days"), lifetime.get("p90_days")
         detail = (
             f"Across {lifetime['measured_branches']} merged branches the median lifetime is "
             f"{_days(median_days)} and 90% merge within {_days(p90)}."
         )
-        if isinstance(p90, (int, float)) and p90 > 21:
+        if isinstance(p90, (int, float)) and p90 > long_tail:
             signals.append(
                 Signal(
                     "delivery",
@@ -271,9 +353,11 @@ def delivery_signals(
                     "for unfinished work, so integration problems surface early.",
                     effort="M",
                     anchor=anchor,
+                    target=f"90% of branches merge within {_num(long_tail)} days and the median "
+                    f"branch lives {_num(short_median)} days or less.",
                 )
             )
-        elif isinstance(median_days, (int, float)) and median_days <= 3:
+        elif isinstance(median_days, (int, float)) and median_days <= short_median:
             signals.append(
                 Signal(
                     "delivery",
@@ -285,29 +369,37 @@ def delivery_signals(
             )
     branches = aggregate.get("open_branches") or {}
     stale_branches = branches.get("unmerged_over_90_days") or 0
-    if stale_branches >= 5:
+    branch_days = t.integer("branches.stale_days")
+    stale_warn = t.integer("branches.stale_count_warn")
+    if stale_branches >= stale_warn:
         signals.append(
             Signal(
                 "delivery",
-                3 if stale_branches >= 15 else 4,
+                3 if stale_branches >= t.integer("branches.stale_count_high") else 4,
                 "Stale unmerged branches are accumulating",
-                f"{stale_branches} unmerged branches have had no commit for more than 90 days "
-                f"(oldest {_days(branches.get('oldest_unmerged_days'))}).",
+                f"{stale_branches} unmerged branches have had no commit for more than "
+                f"{branch_days} days (oldest {_days(branches.get('oldest_unmerged_days'))}).",
                 action="Clean up stale branches",
-                how="Review each unmerged branch older than 90 days: merge, turn into an issue, "
-                "or delete. Enable automatic branch deletion after merge.",
+                how=f"Review each unmerged branch older than {branch_days} days: merge, turn into "
+                "an issue, or delete. Enable automatic branch deletion after merge.",
                 effort="S",
                 anchor=anchor,
+                target=f"Fewer than {stale_warn} unmerged branches have gone more than "
+                f"{branch_days} days without a commit.",
             )
         )
     tests = aggregate.get("test_discipline") or {}
-    if (tests.get("source_commits") or 0) >= 30:
+    tests_best = t.number("tests.share_best")
+    tests_target = (
+        f"At least {_share(tests_best)} of commits that change source code also change a test file."
+    )
+    if (tests.get("source_commits") or 0) >= t.integer("tests.min_source_commits"):
         share = tests.get("share") or 0.0
         detail = (
             f"{_pct(share)} of {tests['source_commits']} commits that change source code also "
             "change a test file."
         )
-        if share < 0.1:
+        if share < t.number("tests.share_rare"):
             signals.append(
                 Signal(
                     "testing",
@@ -320,9 +412,10 @@ def delivery_signals(
                     "request, and ask reviewers to check for tests.",
                     effort="L",
                     anchor=anchor,
+                    target=tests_target,
                 )
             )
-        elif share < 0.25:
+        elif share < t.number("tests.share_some"):
             signals.append(
                 Signal(
                     "testing",
@@ -335,21 +428,24 @@ def delivery_signals(
                     "each fix there.",
                     effort="M",
                     anchor=anchor,
+                    target=tests_target,
                 )
             )
-        elif share >= 0.4:
+        elif share >= t.number("tests.share_good"):
             signals.append(
                 Signal(
                     "testing",
-                    5 if share >= 0.6 else 4,
+                    5 if share >= tests_best else 4,
                     "Tests change alongside code",
                     detail,
                     basis="heuristic",
                     anchor=anchor,
+                    target=tests_target,
                 )
             )
     mix = aggregate.get("work_mix") or {}
-    if (mix.get("revert_share") or 0) > 0.03:
+    revert_share = t.number("work.revert_share_warn")
+    if (mix.get("revert_share") or 0) > revert_share:
         signals.append(
             Signal(
                 "delivery",
@@ -363,16 +459,23 @@ def delivery_signals(
                 "(test, review or staged rollout) to the merge path.",
                 effort="M",
                 anchor=anchor,
+                target=f"No more than {_share(revert_share)} of commits are reverts.",
             )
         )
     people = aggregate.get("people") or {}
     recent = people.get("recent") or {}
     accounts, bus_factor = recent.get("author_accounts"), recent.get("bus_factor")
+    window = _window(t.integer("history.recent_days"))
+    bus_best = t.integer("team.bus_factor_best")
+    team_target = (
+        f"At least {bus_best} author accounts are needed to cover half of the commits in {window}."
+    )
     if accounts:
         detail = (
-            f"In the last year {accounts} author account(s) committed; the top account wrote "
+            f"In {window} {accounts} author account(s) committed; the top account wrote "
             f"{_pct(recent.get('top_author_share'))} of commits, and "
-            f"{people.get('active_last_90_days', 0)} were active in the final 90 days."
+            f"{people.get('active_last_90_days', 0)} were active in the final "
+            f"{t.integer('team.active_days')} days."
         )
         if bus_factor == 1:
             signals.append(
@@ -389,6 +492,7 @@ def delivery_signals(
                     "one person holds.",
                     effort="L",
                     anchor=anchor,
+                    target=team_target,
                 )
             )
         elif bus_factor == 2:
@@ -403,34 +507,40 @@ def delivery_signals(
                     "the top two contributors dominate.",
                     effort="M",
                     anchor=anchor,
+                    target=team_target,
                 )
             )
         else:
             signals.append(
                 Signal(
                     "team",
-                    4 if (bus_factor or 0) < 4 else 5,
+                    4 if (bus_factor or 0) < bus_best else 5,
                     "Work is spread across several contributors",
                     detail,
                     anchor=anchor,
+                    target=team_target,
                 )
             )
     inactive = people.get("inactive_author_line_share")
-    if isinstance(inactive, (int, float)) and inactive >= 0.5:
+    inactive_share = t.number("team.inactive_line_share_warn")
+    inactive_days = t.integer("team.inactive_days")
+    if isinstance(inactive, (int, float)) and inactive >= inactive_share:
         signals.append(
             Signal(
                 "team",
                 2,
                 "Most of the code was written by people who are no longer active",
                 f"{_pct(inactive)} of changed lines came from accounts with no commit in the last "
-                "180 days of history. Aliases are not merged, so a changed e-mail can inflate "
-                "this.",
+                f"{inactive_days} days of history. Aliases are not merged, so a changed e-mail can "
+                "inflate this.",
                 basis="heuristic",
                 action="Recover knowledge of inherited code",
                 how="Identify the areas the current team has not touched, schedule walkthroughs "
                 "or characterization tests there, and document how they are deployed.",
                 effort="L",
                 anchor=anchor,
+                target=f"Less than {_share(inactive_share)} of changed lines come from accounts "
+                f"with no commit in the last {inactive_days} days.",
             )
         )
     return signals
@@ -441,7 +551,9 @@ def structure_signals(
     hotspots: Sequence[Mapping[str, Any]],
     knowledge: Mapping[str, Any] | None,
     hidden: Sequence[Mapping[str, Any]],
+    thresholds: Thresholds | None = None,
 ) -> list[Signal]:
+    t = thresholds or default_thresholds()
     signals: list[Signal] = []
     modules = (graph or {}).get("modules") or []
     edges = (graph or {}).get("edges") or []
@@ -453,7 +565,7 @@ def structure_signals(
             signals.append(
                 Signal(
                     "architecture",
-                    2 if len(largest) >= 6 else 3,
+                    2 if len(largest) >= t.integer("architecture.large_cycle_modules") else 3,
                     "Modules depend on each other in a cycle",
                     f"{involved} of {len(modules)} modules sit in {len(cycles)} dependency "
                     f"cycle(s); the largest links {len(largest)} modules "
@@ -481,6 +593,7 @@ def structure_signals(
                             key=lambda e: e["imports"] + e["calls"],
                         )[:4]
                     ],
+                    target="Module dependencies flow one way, with no dependency cycles.",
                 )
             )
         else:
@@ -494,15 +607,16 @@ def structure_signals(
                     anchor="module-map",
                 )
             )
+    window = _window(t.integer("history.recent_days"))
     if hotspots:
         worst = hotspots[0]
         signals.append(
             Signal(
                 "code",
-                2 if len(hotspots) >= 5 else 3,
+                2 if len(hotspots) >= t.integer("hotspots.many_files") else 3,
                 "Complex files are also the most frequently changed",
                 f"{len(hotspots)} file(s) combine high complexity with frequent change; "
-                f"{worst['path']} changed {worst['recent_commits']} times in the last year with "
+                f"{worst['path']} changed {worst['recent_commits']} times in {window} with "
                 f"a decision score of {worst['max_decision_score']}. This is where defects are "
                 "most likely.",
                 action="Stabilize the high-churn, high-complexity files first",
@@ -518,18 +632,23 @@ def structure_signals(
                     }
                     for row in hotspots[:3]
                 ],
+                target=f"No file combines {t.integer('hotspots.min_recent_commits')} or more "
+                f"changes in {window} with a decision score of "
+                f"{t.integer('hotspots.min_decision_score')} or more.",
             )
         )
     solo = (knowledge or {}).get("single_author_modules") or []
+    solo_share = t.number("knowledge.single_author_share")
     if solo:
         share = (knowledge or {}).get("single_author_loc_share") or 0.0
         signals.append(
             Signal(
                 "team",
-                2 if share >= 0.5 else 3,
+                2 if share >= t.number("knowledge.solo_line_share_high") else 3,
                 "Whole modules have effectively one author",
-                f"{len(solo)} module(s) holding {_pct(share)} of source lines have 80% or more of "
-                f"their changes from a single account (for example {solo[0]['id']}).",
+                f"{len(solo)} module(s) holding {_pct(share)} of source lines have "
+                f"{_share(solo_share)} or more of their changes from a single account (for "
+                f"example {solo[0]['id']}).",
                 action="Add a second maintainer to single-author modules",
                 how="For each listed module, assign a reviewer who then makes the next few "
                 "changes there.",
@@ -539,9 +658,12 @@ def structure_signals(
                     {"path": row["id"], "detail": f"{_pct(row['top_author_share'])} one author"}
                     for row in solo[:3]
                 ],
+                target=f"No listed module gets {_share(solo_share)} or more of its changes from a "
+                "single account.",
             )
         )
-    if len(hidden) >= 3:
+    hidden_pairs = t.integer("coupling.min_hidden_pairs")
+    if len(hidden) >= hidden_pairs:
         signals.append(
             Signal(
                 "architecture",
@@ -556,16 +678,29 @@ def structure_signals(
                 "being edited by hand in two places; extract it or add a contract test.",
                 effort="M",
                 anchor="hotspots",
+                target=f"Fewer than {hidden_pairs} file pairs in different modules change "
+                "together without an import link.",
             )
         )
     return signals
 
 
-def _priority_signals(priorities: Sequence[Mapping[str, Any]]) -> tuple[list[Signal], list[str]]:
+def _best_practice(item: Mapping[str, Any]) -> str | None:
+    """The level-5 rubric criterion, which is the metric's A-level definition."""
+    for row in item.get("criteria") or []:
+        if isinstance(row, Mapping) and row.get("level") == 5 and row.get("criterion"):
+            return str(row["criterion"])
+    return None
+
+
+def _priority_signals(
+    priorities: Sequence[Mapping[str, Any]],
+) -> tuple[list[Signal], list[str], list[dict[str, Any]]]:
     from codescan.renderers.priority_dashboard import priority_anchor
 
     signals: list[Signal] = []
     unmeasured: list[str] = []
+    unmeasured_by_area: list[dict[str, Any]] = []
     for item in priorities:
         metric_id = str(item.get("metric_id"))
         area = _area_for(metric_id)
@@ -574,6 +709,14 @@ def _priority_signals(priorities: Sequence[Mapping[str, Any]]) -> tuple[list[Sig
             continue
         if not isinstance(level, int):
             unmeasured.append(f"{item.get('title')}: {item.get('summary')}")
+            unmeasured_by_area.append(
+                {
+                    "area": area,
+                    "title": str(item.get("title")),
+                    "current": str(item.get("summary")),
+                    "target": _best_practice(item),
+                }
+            )
             continue
         effort = next((e for prefix, e in _EFFORT.items() if metric_id.startswith(prefix)), "M")
         signals.append(
@@ -591,9 +734,10 @@ def _priority_signals(priorities: Sequence[Mapping[str, Any]]) -> tuple[list[Sig
                     for example in (item.get("examples") or [])[:3]
                     if isinstance(example, dict)
                 ],
+                target=_best_practice(item),
             )
         )
-    return signals, unmeasured
+    return signals, unmeasured, unmeasured_by_area
 
 
 def _merge_duplicate_actions(signals: Sequence[Signal]) -> list[Signal]:
@@ -615,9 +759,12 @@ def _merge_duplicate_actions(signals: Sequence[Signal]) -> list[Signal]:
 
 
 def shop_profile(
-    delivery: Mapping[str, Any] | None, hosted: Mapping[str, Any] | None
+    delivery: Mapping[str, Any] | None,
+    hosted: Mapping[str, Any] | None,
+    thresholds: Thresholds | None = None,
 ) -> list[dict[str, Any]]:
     """Plain-language tiles describing how the team appears to work."""
+    t = thresholds or default_thresholds()
     aggregate = (delivery or {}).get("aggregate") or {}
     host = primary_hosted(hosted)
     pulls = (host or {}).get("pull_requests") or {}
@@ -664,8 +811,10 @@ def shop_profile(
     lifetime = aggregate.get("branch_lifetime") or {}
     if lifetime.get("measured_branches"):
         median_days, p90 = lifetime.get("median_days"), lifetime.get("p90_days")
-        short = isinstance(median_days, (int, float)) and median_days <= 3
-        long_tail = isinstance(p90, (int, float)) and p90 > 21
+        short = isinstance(median_days, (int, float)) and median_days <= t.number(
+            "branches.short_median_days"
+        )
+        long_tail = isinstance(p90, (int, float)) and p90 > t.number("branches.long_tail_p90_days")
         tile(
             "branch-lifetime",
             "Feature branch lifetime",
@@ -692,6 +841,8 @@ def shop_profile(
             "neutral",
         )
         reviewed = pulls.get("independent_review_share")
+        review_low = t.number("review.independent_share_low")
+        review_ok = t.number("review.independent_share_consistent")
         tile(
             "pr-review",
             "Independent review",
@@ -700,13 +851,13 @@ def shop_profile(
             "merged by their own author with no review. "
             + (
                 "Pull requests are used as a merge mechanism, not a review gate."
-                if isinstance(reviewed, (int, float)) and reviewed < 0.2
+                if isinstance(reviewed, (int, float)) and reviewed < review_low
                 else ""
             ),
             "bad"
-            if isinstance(reviewed, (int, float)) and reviewed < 0.2
+            if isinstance(reviewed, (int, float)) and reviewed < review_low
             else "warn"
-            if isinstance(reviewed, (int, float)) and reviewed < 0.6
+            if isinstance(reviewed, (int, float)) and reviewed < review_ok
             else "good",
         )
         size = pulls.get("merged_size_lines") or {}
@@ -715,8 +866,12 @@ def shop_profile(
             "pr-size",
             "Pull request size",
             f"{size.get('median') or 0:,.0f} lines median",
-            f"{_pct(large)} of merged pull requests change more than 1,000 lines.",
-            "warn" if isinstance(large, (int, float)) and large > 0.25 else "ok",
+            f"{_pct(large)} of merged pull requests change more than "
+            f"{_num(t.integer('pull_requests.large_lines'))} lines.",
+            "warn"
+            if isinstance(large, (int, float))
+            and large > t.number("pull_requests.large_share_warn")
+            else "ok",
         )
     if issues.get("total"):
         resolution = issues.get("resolution_days") or {}
@@ -737,20 +892,23 @@ def shop_profile(
     if cadence:
         weekend, late = cadence.get("weekend_share") or 0.0, cadence.get("after_hours_share") or 0.0
         off_hours = weekend + late
+        off_warn = t.number("cadence.off_hours_share_warn")
+        start = t.integer("cadence.workday_start_hour")
+        end = t.integer("cadence.workday_end_hour")
         tile(
             "cadence",
             "Working rhythm",
             f"{_pct(cadence.get('active_week_share'))} of weeks active",
             f"{cadence.get('commits_per_active_week')} commits per active week; longest quiet gap "
             f"{_days(cadence.get('longest_gap_days'))}. {_pct(weekend)} of commits are on weekends "
-            f"and {_pct(late)} outside 07:00–20:00. "
+            f"and {_pct(late)} outside {start:02d}:00–{end:02d}:00. "
             + (
                 "That much off-hours work suggests a side project, a distributed team or "
                 "sustained crunch."
-                if off_hours > 0.4
+                if off_hours > off_warn
                 else ""
             ),
-            "warn" if off_hours > 0.4 else "neutral",
+            "warn" if off_hours > off_warn else "neutral",
             "heuristic",
         )
     size = aggregate.get("commit_size") or {}
@@ -759,8 +917,11 @@ def shop_profile(
             "commit-size",
             "Commit size",
             f"{size['median_lines']:,.0f} lines median",
-            f"{_pct(size.get('over_500_lines_share'))} of commits change more than 500 lines.",
-            "warn" if (size.get("over_500_lines_share") or 0) > 0.25 else "ok",
+            f"{_pct(size.get('over_500_lines_share'))} of commits change more than "
+            f"{_num(t.integer('commits.large_lines'))} lines.",
+            "warn"
+            if (size.get("over_500_lines_share") or 0) > t.number("commits.large_share_warn")
+            else "ok",
         )
     mix = aggregate.get("work_mix") or {}
     if mix:
@@ -773,7 +934,7 @@ def shop_profile(
             f"reverts. {_pct(mix.get('conventional_subject_share'))} of subjects follow a "
             f"structured convention and {_pct(mix.get('issue_reference_share'))} reference an "
             "issue or pull request.",
-            "warn" if fix > 0.4 else "neutral",
+            "warn" if fix > t.number("work.fix_share_warn") else "neutral",
             "heuristic",
         )
     tests = aggregate.get("test_discipline") or {}
@@ -785,7 +946,13 @@ def shop_profile(
             _pct(share),
             f"Of {tests['source_commits']} commits that change source code, this share also "
             "changes a test file.",
-            "bad" if share < 0.1 else "warn" if share < 0.25 else "good" if share >= 0.4 else "ok",
+            "bad"
+            if share < t.number("tests.share_rare")
+            else "warn"
+            if share < t.number("tests.share_some")
+            else "good"
+            if share >= t.number("tests.share_good")
+            else "ok",
             "heuristic",
         )
     ai = aggregate.get("ai_assistance") or {}
@@ -806,8 +973,10 @@ def shop_profile(
             "people",
             "Who does the work",
             f"{bus} account(s) make half of commits" if bus else "Unknown",
-            f"{recent['author_accounts']} author accounts in the last year; "
-            f"{people.get('active_last_90_days', 0)} active in the final 90 days. Top account: "
+            f"{recent['author_accounts']} author accounts in "
+            f"{_window(t.integer('history.recent_days'))}; "
+            f"{people.get('active_last_90_days', 0)} active in the final "
+            f"{t.integer('team.active_days')} days. Top account: "
             f"{_pct(recent.get('top_author_share'))} of commits.",
             "bad" if bus == 1 else "warn" if bus == 2 else "good",
         )
@@ -835,10 +1004,81 @@ def shop_profile(
             "branches",
             "Unmerged branches",
             f"{branches.get('unmerged', 0)} unmerged",
-            f"{stale} have had no commit in over 90 days. Based on refs present in this clone.",
-            "warn" if stale >= 5 else "ok",
+            f"{stale} have had no commit in over {t.integer('branches.stale_days')} days. Based "
+            "on refs present in this clone.",
+            "warn" if stale >= t.integer("branches.stale_count_warn") else "ok",
         )
     return tiles
+
+
+def _area_path_to_a(
+    area: str, mine: Sequence[Signal], unmeasured: Sequence[Mapping[str, Any]]
+) -> dict[str, Any]:
+    """Each signal below best practice, its current state and the A-level target."""
+    steps: list[dict[str, Any]] = [
+        {
+            "title": signal.title,
+            "current": signal.detail,
+            "level": signal.level,
+            "grade": GRADES[signal.level],
+            "basis": signal.basis,
+            "target": signal.target
+            or "No A-level definition is recorded for this signal; resolve the finding so it no "
+            "longer applies.",
+            "anchor": signal.anchor,
+        }
+        for signal in mine
+        if signal.level < 5
+    ]
+    steps += [
+        {
+            "title": row["title"],
+            "current": row["current"],
+            "level": None,
+            "grade": None,
+            "basis": "unavailable",
+            "target": row["target"] or "Measure this check so it can be graded.",
+            "anchor": None,
+        }
+        for row in unmeasured
+        if row["area"] == area
+    ]
+    return {
+        "status": "graded" if mine else "not_measured",
+        "measure": None if mine else _MEASURE_TO_GRADE[area],
+        "steps": steps,
+    }
+
+
+def _overall_path_to_a(
+    areas: Sequence[Mapping[str, Any]], graded: bool, spread: int
+) -> dict[str, Any]:
+    floor = 5 - spread
+    rule = "Overall A needs the graded areas to average above 4.5 on the 1–5 scale (B is 4, A is 5)"
+    rule += f" and no graded area below {GRADES[floor]}." if floor > 1 else "."
+    below = sorted(
+        (area for area in areas if area["level"] is not None and area["level"] < 5),
+        key=lambda area: (area["level"], _AREA_ORDER[area["id"]]),
+    )
+    missing = [area["title"] for area in areas if area["level"] is None]
+    return {
+        "summary": rule
+        if graded
+        else "No area had enough evidence to grade. Measure at least one area first.",
+        "raise": [
+            {
+                "id": area["id"],
+                "title": area["title"],
+                "grade": area["grade"],
+                "blocking": area["level"] < floor,
+            }
+            for area in below
+        ],
+        "unmeasured_areas": missing,
+        "note": "Unmeasured areas are left out of the grade, so measuring them can change it."
+        if missing
+        else None,
+    }
 
 
 def build_brief(
@@ -850,14 +1090,19 @@ def build_brief(
     hotspots: Sequence[Mapping[str, Any]] = (),
     knowledge: Mapping[str, Any] | None = None,
     hidden_coupling: Sequence[Mapping[str, Any]] = (),
+    thresholds: Thresholds | None = None,
 ) -> dict[str, Any]:
     """Roll graded evidence up into areas, strengths, risks and ordered actions."""
-    metric_signals, unmeasured = _priority_signals(priorities)
+    t = thresholds or default_thresholds()
+    metric_signals, unmeasured, unmeasured_by_area = _priority_signals(priorities)
     signals = [
         *metric_signals,
-        *delivery_signals(delivery, hosted),
-        *structure_signals(module_graph, hotspots, knowledge, hidden_coupling),
+        *delivery_signals(delivery, hosted, t),
+        *structure_signals(module_graph, hotspots, knowledge, hidden_coupling, t),
     ]
+    credit_signals = t.integer("grade.credit_min_signals")
+    credit_share = t.number("grade.credit_healthy_share")
+    spread = t.integer("grade.overall_max_above_weakest")
     areas = []
     levels: list[int] = []
     for area, title in AREAS:
@@ -871,12 +1116,16 @@ def build_brief(
                     "level": None,
                     "headline": "Not measured in this scan",
                     "signals": 0,
+                    "to_reach_a": _area_path_to_a(area, mine, unmeasured_by_area),
                 }
             )
             continue
         # The worst signal sets the grade; one more level of credit if most others are healthy.
         level = mine[0].level
-        if len(mine) >= 3 and sum(s.level >= 4 for s in mine) / len(mine) >= 0.6:
+        if (
+            len(mine) >= credit_signals
+            and sum(s.level >= 4 for s in mine) / len(mine) >= credit_share
+        ):
             level = min(5, level + 1)
         levels.append(level)
         areas.append(
@@ -887,11 +1136,14 @@ def build_brief(
                 "level": level,
                 "headline": mine[0].title if mine[0].level <= 3 else mine[-1].title,
                 "signals": len(mine),
+                "to_reach_a": None
+                if level == 5
+                else _area_path_to_a(area, mine, unmeasured_by_area),
             }
         )
     overall = None
     if levels:
-        overall_level = max(1, min(round(sum(levels) / len(levels)), min(levels) + 2))
+        overall_level = max(1, min(round(sum(levels) / len(levels)), min(levels) + spread))
         overall = GRADES[overall_level]
 
     def order(signal: Signal) -> tuple[int, int, str]:
@@ -925,8 +1177,12 @@ def build_brief(
             "areas_graded": len(levels),
             "areas_total": len(AREAS),
             "basis": "Heuristic roll-up: each area takes its worst graded signal, and the overall "
-            "grade is the average of graded areas, held to within two steps of the weakest. "
+            "grade is the average of graded areas, held to within "
+            f"{spread} step{'' if spread == 1 else 's'} of the weakest. "
             "Unmeasured areas are excluded, not assumed healthy.",
+            "to_reach_a": None
+            if overall == "A"
+            else _overall_path_to_a(areas, bool(levels), spread),
         },
         "areas": areas,
         "strengths": [public(s) for s in strengths[:6]],
@@ -946,6 +1202,6 @@ def build_brief(
             }
             for rank, signal in enumerate(actions, 1)
         ],
-        "shop_profile": shop_profile(delivery, hosted),
+        "shop_profile": shop_profile(delivery, hosted, t),
         "unmeasured": unmeasured,
     }

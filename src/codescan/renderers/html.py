@@ -32,6 +32,7 @@ from codescan.renderers.brief import (
     FULL_DETAIL_CLOSE,
     FULL_DETAIL_OPEN,
     render_brief,
+    render_thresholds,
 )
 from codescan.renderers.composition_graph import GRAPH_STYLE
 from codescan.renderers.developer_activity import DEVELOPER_STYLE, render_developer_activity
@@ -1334,10 +1335,15 @@ def render_html_report(
             '<h2 id="scoring-heading">Rating guide</h2>',
             "<p>Each rated metric uses a five-point action scale. Open a metric to see its exact criteria and the evidence behind its rating.</p>",
             priority_legend(),
-            '<p class="muted">More information needed and context are kept separate from the scale. A best-practice rating applies only to that measured check. Improvement targets are conditional on meeting the stated criterion; no overall score or cost estimate is calculated.</p>',
+            (
+                '<p class="muted">More information needed and context are kept separate from the scale. A best-practice rating applies only to that measured check. Improvement targets are conditional on meeting the stated criterion; no overall score or cost estimate is calculated.</p>'
+                if not brief_markup
+                else '<p class="muted">More information needed and context are kept separate from the scale. A best-practice rating applies only to that measured check. The overall grade and area grades in the opening brief are a heuristic roll-up of these metric ratings: each area takes its worst graded signal, and the overall grade averages the graded areas, held within a configured number of steps of the weakest area (two by default; see the thresholds listed at the end of this report). Five-point levels map to letters: 1=E, 2=D, 3=C, 4=B, 5=A. Unmeasured areas are excluded rather than assumed healthy. Improvement targets are conditional on meeting the stated criterion; no cost estimate is calculated.</p>'
+            ),
             "</section>",
             '<footer>CodeScan is a decision-support tool. Review evidence, scope, and limitations before drawing conclusions. <a href="#top">Return to top</a></footer>',
-            (FULL_DETAIL_CLOSE if brief_markup else "") + "</main>",
+            (FULL_DETAIL_CLOSE + render_thresholds(insights or {}) if brief_markup else "")
+            + "</main>",
             render_sortable_tables_script() + (BRIEF_SCRIPT if brief_markup else ""),
             "</body>",
             "</html>",

@@ -35,8 +35,8 @@ A later phase is specified in the [delivery evidence and quarterly work classifi
 the biggest risks and a numbered fix list. The full assessment stays one click away. The brief
 adds local Git working-practice insights (branch lifetime, review flow, knowledge concentration,
 change hotspots) and a module dependency map. Two opt-in flags add more: `--hosted github` pulls
-pull-request and issue flow, and `--llm claude-cli` adds an AI review that sends bounded source
-excerpts to the model provider. See [executive brief, insights and AI review](docs/EXECUTIVE_BRIEF.md)
+pull-request and issue flow, and `--llm claude-cli` adds an AI review that sends file paths, measured
+values and commit subjects to the model provider (add `--llm-excerpts` to also send bounded source excerpts). See [executive brief, insights and AI review](docs/EXECUTIVE_BRIEF.md)
 for what each option reads, sends and stores.
 
 ## Assess a public website

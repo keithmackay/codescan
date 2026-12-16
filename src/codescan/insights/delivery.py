@@ -18,6 +18,7 @@ from statistics import median
 from typing import Any
 
 from codescan.developer_report import _AI_COAUTHOR_EMAILS
+from codescan.insights.thresholds import Thresholds, default_thresholds
 from codescan.repository_activity import _git
 
 CONTRACT_VERSION = "1.0"
@@ -27,8 +28,6 @@ MAX_LOG_BYTES = 96 * 1024 * 1024
 MAX_REF_BYTES = 4 * 1024 * 1024
 MAX_COUPLING_FILES_PER_COMMIT = 25
 MAX_COUPLING_PAIRS = 400_000
-RECENT_DAYS = 365
-STALE_BRANCH_DAYS = 90
 
 _LOG_FORMAT = (
     "%x1e%H%x1f%P%x1f%aI%x1f%ct%x1f%ae%x1f%s%x1f"
@@ -317,11 +316,11 @@ def _branch_tips(text: str) -> dict[str, int]:
     return tips
 
 
-def _integration_style(merge: int, squash: int, total: int) -> tuple[str, str]:
+def _integration_style(merge: int, squash: int, total: int, direct_share: float) -> tuple[str, str]:
     if not total:
         return "unknown", "No mainline commits were available."
     merge_share, squash_share = merge / total, squash / total
-    if merge_share + squash_share < 0.1:
+    if merge_share + squash_share < direct_share:
         return (
             "direct",
             (
@@ -339,7 +338,13 @@ def _integration_style(merge: int, squash: int, total: int) -> tuple[str, str]:
     return "mixed", "Merge commits, squash-style commits and direct commits are all in use."
 
 
-def _summarize(repos: Sequence[_Repo], now: int) -> dict[str, Any]:
+def _summarize(repos: Sequence[_Repo], now: int, thresholds: Thresholds) -> dict[str, Any]:
+    recent_days = thresholds.integer("history.recent_days")
+    start_hour = thresholds.integer("cadence.workday_start_hour")
+    end_hour = thresholds.integer("cadence.workday_end_hour")
+    large_lines = thresholds.integer("commits.large_lines")
+    active_days = thresholds.integer("team.active_days")
+    inactive_days = thresholds.integer("team.inactive_days")
     commits = [commit for repo in repos for commit in repo.commits]
     changes = [commit for commit in commits if len(commit.parents) < 2]
     mainline = [commit for repo in repos for commit in repo.mainline]
@@ -347,14 +352,19 @@ def _summarize(repos: Sequence[_Repo], now: int) -> dict[str, Any]:
         return {"status": "unavailable", "commits": 0}
     first = min(commit.committed for commit in commits)
     last = max(commit.committed for commit in commits)
-    recent_cutoff = last - RECENT_DAYS * 86400
+    recent_cutoff = last - recent_days * 86400
 
     merge_commits = sum(len(commit.parents) > 1 for commit in mainline)
     squash_commits = sum(
         len(commit.parents) < 2 and bool(_PR_REFERENCE.search(commit.subject))
         for commit in mainline
     )
-    style, style_detail = _integration_style(merge_commits, squash_commits, len(mainline))
+    style, style_detail = _integration_style(
+        merge_commits,
+        squash_commits,
+        len(mainline),
+        thresholds.number("integration.direct_marker_share"),
+    )
     lifetimes = [value for repo in repos for value in repo.branch_lifetimes]
     branch_sizes = [value for repo in repos for value in repo.branch_commit_counts]
 
@@ -367,13 +377,14 @@ def _summarize(repos: Sequence[_Repo], now: int) -> dict[str, Any]:
     )
     weekend = sum(commit.authored.weekday() >= 5 for commit in changes)
     after_hours = sum(
-        commit.authored.weekday() < 5 and (commit.authored.hour < 7 or commit.authored.hour >= 20)
+        commit.authored.weekday() < 5
+        and (commit.authored.hour < start_hour or commit.authored.hour >= end_hour)
         for commit in changes
     )
 
     sizes_files = [len(commit.files) for commit in changes if commit.files]
     sizes_lines = [sum(lines for _, lines in commit.files) for commit in changes if commit.files]
-    large = sum(lines > 500 for lines in sizes_lines)
+    large = sum(lines > large_lines for lines in sizes_lines)
 
     types = Counter(commit_type(commit.subject) for commit in changes)
     conventional = sum(bool(_CONVENTIONAL.match(commit.subject)) for commit in changes)
@@ -415,7 +426,7 @@ def _summarize(repos: Sequence[_Repo], now: int) -> dict[str, Any]:
     lines_by_author: Counter[str] = Counter()
     for commit in changes:
         lines_by_author[commit.author] += min(sum(lines for _, lines in commit.files), 5000)
-    inactive_cutoff = last - 180 * 86400
+    inactive_cutoff = last - inactive_days * 86400
     all_lines = sum(lines_by_author.values())
     inactive_lines = sum(
         lines for author, lines in lines_by_author.items() if last_seen[author] < inactive_cutoff
@@ -455,7 +466,10 @@ def _summarize(repos: Sequence[_Repo], now: int) -> dict[str, Any]:
             "total_branches": sum(branches_known) if branches_known else None,
             "unmerged": len(unmerged),
             "unmerged_over_30_days": sum(age > 30 for age in unmerged),
-            "unmerged_over_90_days": sum(age > STALE_BRANCH_DAYS for age in unmerged),
+            # Key names keep their default-derived wording; the configured value applies.
+            "unmerged_over_90_days": sum(
+                age > thresholds.integer("branches.stale_days") for age in unmerged
+            ),
             "oldest_unmerged_days": _round(max(unmerged) if unmerged else None, 0),
         },
         "cadence": {
@@ -493,13 +507,18 @@ def _summarize(repos: Sequence[_Repo], now: int) -> dict[str, Any]:
         "people": {
             "all_time": concentration(changes),
             "recent": concentration(recent),
-            "recent_window_days": RECENT_DAYS,
+            "recent_window_days": recent_days,
+            "active_window_days": active_days,
             "active_last_90_days": len(
-                {commit.author for commit in changes if commit.committed >= last - 90 * 86400}
+                {
+                    commit.author
+                    for commit in changes
+                    if commit.committed >= last - active_days * 86400
+                }
             ),
             "inactive_author_line_share": _share(inactive_lines, all_lines),
             "basis": "Author e-mail accounts, counted in memory only; aliases are not merged. "
-            "Inactive means no commit in the 180 days before the latest commit.",
+            f"Inactive means no commit in the {inactive_days} days before the latest commit.",
         },
         "releases": {
             "tags": len(tags),
@@ -510,15 +529,18 @@ def _summarize(repos: Sequence[_Repo], now: int) -> dict[str, Any]:
 
 
 def _file_stats(
-    repos: Sequence[_Repo], source_paths: frozenset[str]
+    repos: Sequence[_Repo], source_paths: frozenset[str], thresholds: Thresholds
 ) -> tuple[dict[str, FileStat], list[dict[str, Any]]]:
+    recent_days = thresholds.integer("history.recent_days")
+    min_together = thresholds.integer("coupling.min_commits_together")
+    min_strength = thresholds.number("coupling.min_strength")
     stats: dict[str, FileStat] = defaultdict(FileStat)
     pairs: Counter[tuple[str, str]] = Counter()
     for repo in repos:
         if not repo.commits:
             continue
         prefix = "" if repo.path == "." else repo.path.rstrip("/") + "/"
-        cutoff = max(commit.committed for commit in repo.commits) - RECENT_DAYS * 86400
+        cutoff = max(commit.committed for commit in repo.commits) - recent_days * 86400
         for commit in repo.commits:
             if len(commit.parents) > 1:
                 continue
@@ -541,10 +563,10 @@ def _file_stats(
                 pairs.update(combinations(sorted(touched), 2))
     couplings: list[dict[str, Any]] = []
     for (left, right), together in pairs.items():
-        if together < 5:
+        if together < min_together:
             continue
         strength = together / min(stats[left].commits, stats[right].commits)
-        if strength >= 0.6:
+        if strength >= min_strength:
             couplings.append(
                 {
                     "left": left,
@@ -565,12 +587,14 @@ def collect_delivery_insights(
     since: str | None = None,
     until: str | None = None,
     now: datetime | None = None,
+    thresholds: Thresholds | None = None,
 ) -> DeliveryCollection:
     """Collect aggregate working-practice signals for each repository and overall."""
+    limits = thresholds or default_thresholds()
     stamp = int((now or datetime.now(UTC)).timestamp())
     repos = [_collect_repo(root, path, since, until, stamp) for path in repository_paths]
     usable = [repo for repo in repos if repo.commits]
-    stats, couplings = _file_stats(usable, frozenset(source_paths))
+    stats, couplings = _file_stats(usable, frozenset(source_paths), limits)
     report: dict[str, Any] = {
         "version": CONTRACT_VERSION,
         "status": "unavailable"
@@ -578,13 +602,13 @@ def collect_delivery_insights(
         else ("completed" if all(repo.status == "completed" for repo in repos) else "partial"),
         "since": since,
         "until": until,
-        "aggregate": _summarize(usable, stamp) if usable else None,
+        "aggregate": _summarize(usable, stamp, limits) if usable else None,
         "repositories": [
             {
                 "path": repo.path,
                 "status": repo.status,
                 "reason": repo.reason,
-                "summary": _summarize([repo], stamp) if repo.commits else None,
+                "summary": _summarize([repo], stamp, limits) if repo.commits else None,
             }
             for repo in repos
         ],

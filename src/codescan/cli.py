@@ -26,6 +26,7 @@ from codescan.identity_crypto import decrypt_identity_map, encrypt_identity_map
 from codescan.identity_mapping import load_identity_mapping
 from codescan.insights.enrich import InsightOptions
 from codescan.insights.llm import PROVIDERS as LLM_PROVIDERS
+from codescan.insights.thresholds import ThresholdsError, load_thresholds
 from codescan.integrations.azure_boards import collect_azure_boards
 from codescan.integrations.azure_devops_git import collect_azure_devops_git
 from codescan.integrations.azure_devops_tfvc import collect_azure_devops_tfvc
@@ -146,8 +147,15 @@ def build_parser() -> argparse.ArgumentParser:
     scan.add_argument(
         "--llm",
         choices=list(LLM_PROVIDERS),
-        help="opt in to AI interpretation of modules, hotspots and findings; sends bounded "
-        "source excerpts, file paths and commit subjects to the selected provider",
+        help="opt in to AI interpretation of modules, hotspots and findings; sends file paths, "
+        "measured values and commit subjects to the selected provider (no source text unless "
+        "--llm-excerpts is also given)",
+    )
+    scan.add_argument(
+        "--llm-excerpts",
+        action="store_true",
+        help="with --llm, also send bounded, credential-masked source excerpts to the provider; "
+        "without it no source text is sent and security triage is skipped",
     )
     scan.add_argument(
         "--llm-model", help="model name or alias passed to the --llm provider (default: sonnet)"
@@ -156,6 +164,13 @@ def build_parser() -> argparse.ArgumentParser:
         "--no-insights",
         action="store_true",
         help="omit Git working-practice insights from the executive brief",
+    )
+    scan.add_argument(
+        "--thresholds",
+        type=Path,
+        metavar="FILE",
+        help="JSON object of {threshold id: value} overriding the executive-brief thresholds; "
+        "the report lists every threshold and flags changed ones",
     )
     scan.add_argument(
         "--minimal",
@@ -943,6 +958,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                 file=sys.stderr,
             )
             return 2
+        if args.llm_excerpts and not args.llm:
+            print("codescan: --llm-excerpts requires --llm", file=sys.stderr)
+            return 2
         if (
             args.resolve_github_handles or args.developer_handle_mapping
         ) and not args.developer_decoder:
@@ -964,6 +982,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 2
         if not args.path.is_dir():
             print(f"codescan: path is not a directory: {args.path}", file=sys.stderr)
+            return 2
+        try:
+            thresholds = load_thresholds(args.thresholds) if args.thresholds else None
+        except ThresholdsError as exc:
+            print(f"codescan: --thresholds: {exc}; no analysis was started", file=sys.stderr)
             return 2
         output = args.output or (args.path / "codescan-output")
         vulnerability_mode: Literal["disabled", "offline", "online"] = (
@@ -1085,6 +1108,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                     hosted=args.hosted == "github",
                     llm_provider=args.llm,
                     llm_model=args.llm_model,
+                    llm_excerpts=args.llm_excerpts,
+                    thresholds=thresholds,
                 ),
             )
         except FileExistsError as exc:
