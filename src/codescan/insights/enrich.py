@@ -1,0 +1,214 @@
+"""Assemble derived insights from a completed scan payload."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from codescan.insights import llm
+from codescan.insights.brief import build_brief
+from codescan.insights.delivery import (
+    _TEST_PATH,
+    DeliveryCollection,
+    FileStat,
+    collect_delivery_insights,
+)
+from codescan.insights.hosted import collect_hosted_activity
+from codescan.insights.module_graph import assign_modules, build_module_graph
+
+CONTRACT_VERSION = "1.0"
+HOTSPOT_MIN_COMMITS = 4
+HOTSPOT_MIN_SCORE = 15
+SINGLE_AUTHOR_SHARE = 0.8
+
+
+@dataclass(frozen=True)
+class InsightOptions:
+    """What the user selected; only `delivery` runs without an explicit opt-in."""
+
+    delivery: bool = True
+    hosted: bool = False
+    llm_provider: str | None = None
+    llm_model: str | None = None
+
+
+def _function_metrics(language_files: Sequence[Mapping[str, Any]]) -> dict[str, int]:
+    worst: dict[str, int] = {}
+    for row in language_files:
+        if row.get("source_origin") != "project":
+            continue
+        scores = [
+            int(function.get("cyclomatic") or 0)
+            for function in row.get("functions") or []
+            if isinstance(function, dict)
+        ]
+        if scores:
+            worst[str(row.get("path"))] = max(scores)
+    return worst
+
+
+def _hotspots(metrics: Mapping[str, int], stats: Mapping[str, FileStat]) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = [
+        {
+            "path": path,
+            "recent_commits": stat.recent_commits,
+            "max_decision_score": metrics[path],
+            "author_accounts": len(stat.author_lines),
+            "score": stat.recent_commits * metrics[path],
+        }
+        for path, stat in stats.items()
+        if stat.recent_commits >= HOTSPOT_MIN_COMMITS and metrics.get(path, 0) >= HOTSPOT_MIN_SCORE
+    ]
+    return sorted(rows, key=lambda row: (-row["score"], row["path"]))[:12]
+
+
+def _knowledge(graph: Mapping[str, Any]) -> dict[str, Any]:
+    modules = [m for m in graph.get("modules", []) if not m.get("is_test")]
+    total = sum(int(m.get("loc") or 0) for m in modules)
+    solo = [
+        {key: module.get(key) for key in ("id", "loc", "top_author_share", "author_accounts")}
+        for module in modules
+        if (module.get("top_author_share") or 0) >= SINGLE_AUTHOR_SHARE
+        and int(module.get("loc") or 0) >= max(300, total * 0.02)
+    ]
+    solo.sort(key=lambda row: -int(row["loc"] or 0))
+    return {
+        "single_author_modules": solo,
+        "single_author_loc_share": round(sum(int(r["loc"] or 0) for r in solo) / total, 4)
+        if total
+        else None,
+        "basis": f"Modules where one author account made at least {SINGLE_AUTHOR_SHARE:.0%} of "
+        "recorded line changes. Accounts are counted in memory and not identified.",
+    }
+
+
+def _hidden_coupling(
+    co_change: Sequence[Mapping[str, Any]],
+    assignments: Mapping[str, str],
+    graph: Mapping[str, Any],
+) -> list[dict[str, Any]]:
+    linked = {
+        frozenset((edge["source"], edge["target"])) for edge in graph.get("edges", [])
+    }  # either direction counts as a visible relationship
+    hidden = []
+    for pair in co_change:
+        left, right = assignments.get(pair["left"]), assignments.get(pair["right"])
+        if _TEST_PATH.search(pair["left"]) or _TEST_PATH.search(pair["right"]):
+            continue  # a test changing with its subject is expected, not hidden
+        if left and right and left != right and frozenset((left, right)) not in linked:
+            hidden.append(dict(pair))
+    return hidden[:10]
+
+
+def build_insights(
+    root: Path,
+    payload: Mapping[str, Any],
+    repository_paths: Sequence[str],
+    options: InsightOptions,
+    *,
+    since: str | None = None,
+    until: str | None = None,
+    llm_provider: llm.LlmProvider | None = None,
+    llm_cache_dir: Path | None = None,
+) -> dict[str, Any]:
+    """Build the insight block stored under `insights` in results.json."""
+    files: list[Mapping[str, Any]] = list(payload.get("files") or [])
+    structure: Mapping[str, Any] = payload.get("project_structure") or {}
+    language_files: list[Mapping[str, Any]] = list(
+        (payload.get("language_analysis") or {}).get("files") or []
+    )
+    source = [row for row in files if row.get("file_category") == "source_code"]
+    source_paths = [str(row["path"]) for row in source if not row.get("is_binary")]
+
+    collection = (
+        collect_delivery_insights(root, repository_paths, source_paths, since=since, until=until)
+        if options.delivery and repository_paths
+        else DeliveryCollection({"status": "not_requested", "aggregate": None, "repositories": []})
+    )
+    hosted = collect_hosted_activity(root, repository_paths, enabled=options.hosted)
+    metrics = _function_metrics(language_files)
+    graph = build_module_graph(
+        root,
+        files,
+        structure,
+        call_links=(payload.get("composition_graph") or {}).get("links") or (),
+        function_metrics=metrics,
+        file_stats=collection.file_stats if options.delivery and repository_paths else None,
+    )
+    assignments = {
+        path: module
+        for path, (module, _, _) in assign_modules(
+            [row for row in source if not row.get("is_binary")], structure
+        ).items()
+    }
+    hotspots = _hotspots(metrics, collection.file_stats)
+    knowledge = _knowledge(graph)
+    hidden = _hidden_coupling(collection.report.get("co_change") or [], assignments, graph)
+    brief = build_brief(
+        payload.get("priority_assessments") or [],
+        delivery=collection.report,
+        hosted=hosted,
+        module_graph=graph,
+        hotspots=hotspots,
+        knowledge=knowledge,
+        hidden_coupling=hidden,
+    )
+    model = llm.not_requested()
+    provider = llm_provider or (
+        llm.create_provider(options.llm_provider, options.llm_model)
+        if options.llm_provider
+        else None
+    )
+    if provider is not None:
+
+        def facts(partial: Mapping[str, Any]) -> Mapping[str, Any]:
+            return {
+                "project": payload.get("root_label"),
+                "size": {"files": len(files), "source_files": len(source)},
+                "overall": brief["overall"],
+                "areas": brief["areas"],
+                "strengths": brief["strengths"],
+                "risks": brief["risks"],
+                "actions": [
+                    {key: action[key] for key in ("rank", "title", "why", "effort")}
+                    for action in brief["actions"][:10]
+                ],
+                "how_the_team_works": [
+                    {key: tile[key] for key in ("title", "value", "detail")}
+                    for tile in brief["shop_profile"]
+                ],
+                "not_measured": brief["unmeasured"],
+                "module_summaries": partial.get("modules"),
+                "hotspot_reviews": partial.get("hotspots"),
+                "security_triage": partial.get("security_triage"),
+            }
+
+        model = llm.run_llm_analysis(
+            root,
+            provider,
+            module_graph=graph,
+            module_assignments=assignments,
+            files=files,
+            language_files=language_files,
+            commit_subjects=collection.recent_subjects,
+            facts=facts,
+            cache_dir=llm_cache_dir or llm.default_cache_dir(),
+        )
+        for module in graph["modules"]:
+            summary = (model.get("modules") or {}).get(module["id"])
+            if summary:
+                module["model_summary"] = summary
+    return {
+        "version": CONTRACT_VERSION,
+        "status": "completed",
+        "brief": brief,
+        "delivery": collection.report,
+        "hosted": hosted,
+        "module_graph": graph,
+        "hotspots": hotspots,
+        "knowledge": knowledge,
+        "hidden_coupling": hidden,
+        "llm": model,
+    }

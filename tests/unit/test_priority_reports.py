@@ -236,9 +236,12 @@ def test_scan_builds_priorities_once_and_supplies_same_records_to_all_renderers(
     assert len(received) == 3
     assert all(records is assessments for records in received)
     assert len(serialized) == 1
-    assert html_inputs == serialized
-    assert serialized[0] == (output / "results.json").read_text(encoding="utf-8")
-    payload = json.loads((output / "results.json").read_text(encoding="utf-8"))
+    written = (output / "results.json").read_text(encoding="utf-8")
+    assert html_inputs == [written]
+    payload = json.loads(written)
+    # The written results add only the derived insight block to the rendered records.
+    assert payload.pop("insights")["status"] == "completed"
+    assert payload == json.loads(serialized[0])
     assert payload["priority_assessments"] == [asdict(assessments[0])]
     assert assessments[0].summary in (output / "report.md").read_text(encoding="utf-8")
 

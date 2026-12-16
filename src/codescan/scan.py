@@ -41,6 +41,7 @@ from codescan.developer_report import DeveloperCollection, collect_developer_rep
 from codescan.discovery import IGNORED_DIRECTORIES, discover_files
 from codescan.identity_crypto import encrypt_identity_map
 from codescan.identity_mapping import IdentityMapping
+from codescan.insights.enrich import InsightOptions, build_insights
 from codescan.languages.runner import (
     SourceAnalysis,
     analyze_language_bundle,
@@ -100,6 +101,32 @@ def _run_isolated(
             limitations=["Other analyzer results may still be available in this scan."],
         )
         return fallback, status, finding
+
+
+def _build_insights(
+    root: Path,
+    serialized_results: str,
+    repository_paths: list[str],
+    options: InsightOptions,
+    since: str | None,
+    until: str | None,
+) -> dict[str, Any] | None:
+    """Derived insights never fail a scan; a failure is recorded and the report degrades."""
+    try:
+        return build_insights(
+            root,
+            json.loads(serialized_results),
+            repository_paths,
+            options,
+            since=since,
+            until=until,
+        )
+    except Exception as exc:  # noqa: BLE001 - isolate optional enrichment from the scan
+        return {
+            "version": "1.0",
+            "status": "failed",
+            "reason": f"Insight generation failed ({type(exc).__name__}).",
+        }
 
 
 def _stage_text(destination: Path, content: str, sensitive: bool = False) -> Path:
@@ -187,6 +214,7 @@ def write_scan(
     external_tool_preparations: tuple[dict[str, Any], ...] = (),
     run_contact: RunContact | None = None,
     report_sections: tuple[str, ...] | None = None,
+    insight_options: InsightOptions | None = None,
 ) -> None:
     from codescan.sections import normalize_sections
 
@@ -354,6 +382,7 @@ def write_scan(
                 "external_tools": external_tools,
                 "external_tool_preparations": external_tool_preparations,
                 "run_contact": run_contact,
+                "insight_options": insight_options,
                 **({"report_sections": selected_sections} if selected_sections is not None else {}),
             },
         )
@@ -1209,6 +1238,20 @@ def write_scan(
         scan_timing=scan_timing,
         run_contact=run_contact,
     )
+    insights = _build_insights(
+        root,
+        serialized_results,
+        repo_paths if wanted("repository") else [],
+        insight_options or InsightOptions(delivery=analysis_profile != "minimal"),
+        git_since,
+        git_until,
+    )
+    if insights is not None:
+        enriched = json.loads(serialized_results)
+        enriched["insights"] = insights
+        serialized_results = (
+            json.dumps(enriched, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
+        )
     artifacts: dict[Path, tuple[str, bool]] = {
         output / "report.html": (
             render_html_report(
@@ -1235,6 +1278,7 @@ def write_scan(
                 external_tool_runs=external_runs,
                 separate_evidence_page=True,
                 run_contact=run_contact,
+                insights=insights,
             ),
             False,
         ),

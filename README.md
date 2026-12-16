@@ -29,6 +29,16 @@ open acceptance gates are documented in [Development releases](docs/DEVELOPMENT_
 
 A later phase is specified in the [delivery evidence and quarterly work classification specification](docs/specs/DELIVERY_WORK_CLASSIFICATION_SPEC.md) and [plan](docs/plans/DELIVERY_WORK_CLASSIFICATION_PLAN.md). The local quarterly work-mix report and classification overlay are implemented. The versioned tracker evidence contract and offline contributor validator are also available; authenticated provider history, estimate/actual comparisons, and guided-report attachment remain in progress.
 
+## Executive brief (example branch)
+
+`report.html` opens with a one-screen brief: an overall grade, a scorecard by area, what is good,
+the biggest risks and a numbered fix list. The full assessment stays one click away. The brief
+adds local Git working-practice insights (branch lifetime, review flow, knowledge concentration,
+change hotspots) and a module dependency map. Two opt-in flags add more: `--hosted github` pulls
+pull-request and issue flow, and `--llm claude-cli` adds an AI review that sends bounded source
+excerpts to the model provider. See [executive brief, insights and AI review](docs/EXECUTIVE_BRIEF.md)
+for what each option reads, sends and stores.
+
 ## Assess a public website
 
 For direct website-only CLI runs (outside the guided combined flow), no source

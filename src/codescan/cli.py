@@ -24,6 +24,8 @@ from codescan.contact_prompt import (
 from codescan.container_runtime import check_container_runtimes, render_preflight_text
 from codescan.identity_crypto import decrypt_identity_map, encrypt_identity_map
 from codescan.identity_mapping import load_identity_mapping
+from codescan.insights.enrich import InsightOptions
+from codescan.insights.llm import PROVIDERS as LLM_PROVIDERS
 from codescan.integrations.azure_boards import collect_azure_boards
 from codescan.integrations.azure_devops_git import collect_azure_devops_git
 from codescan.integrations.azure_devops_tfvc import collect_azure_devops_tfvc
@@ -135,6 +137,26 @@ def build_parser() -> argparse.ArgumentParser:
         "--include-hidden", action="store_true", help="include files in hidden folders"
     )
     scan.add_argument("--force", action="store_true", help="overwrite existing CodeScan artifacts")
+    scan.add_argument(
+        "--hosted",
+        choices=["github"],
+        help="opt in to pull-request and issue flow metrics; sends the repository name and a "
+        "read token (GITHUB_TOKEN or the gh CLI login) to api.github.com",
+    )
+    scan.add_argument(
+        "--llm",
+        choices=list(LLM_PROVIDERS),
+        help="opt in to AI interpretation of modules, hotspots and findings; sends bounded "
+        "source excerpts, file paths and commit subjects to the selected provider",
+    )
+    scan.add_argument(
+        "--llm-model", help="model name or alias passed to the --llm provider (default: sonnet)"
+    )
+    scan.add_argument(
+        "--no-insights",
+        action="store_true",
+        help="omit Git working-practice insights from the executive brief",
+    )
     scan.add_argument(
         "--minimal",
         action="store_true",
@@ -1058,6 +1080,12 @@ def main(argv: Sequence[str] | None = None) -> int:
                 external_tools=tuple(dict.fromkeys(args.extra_tool)),
                 run_contact=contact,
                 report_sections=tuple(args.section) if args.section else None,
+                insight_options=InsightOptions(
+                    delivery=not (args.minimal or args.no_insights),
+                    hosted=args.hosted == "github",
+                    llm_provider=args.llm,
+                    llm_model=args.llm_model,
+                ),
             )
         except FileExistsError as exc:
             print(f"codescan: {exc}", file=sys.stderr)
