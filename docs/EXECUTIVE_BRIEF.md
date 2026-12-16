@@ -1,7 +1,10 @@
 # Executive brief, working-practice insights and optional AI review
 
-Status: example implementation on the `feature/executive-brief` branch. It is not part of
-`docs/plans/IMPLEMENTATION_PLAN.md` yet; scope and thresholds are open for review.
+Status: implemented on the `feature/executive-brief` branch, not merged to main and awaiting
+owner acceptance. Recorded as the interstitial Drop-in phase P37 in
+[`docs/plans/PHASES_SUMMARY.md`](plans/PHASES_SUMMARY.md) and
+[`docs/plans/IMPLEMENTATION_PLAN.md`](plans/IMPLEMENTATION_PLAN.md); requirements are in
+[`docs/specs/EXECUTIVE_BRIEF_SPEC.md`](specs/EXECUTIVE_BRIEF_SPEC.md). Thresholds are open for review.
 
 ## What a reader sees first
 
@@ -174,6 +177,9 @@ Every number that turns a measurement into a grade, signal or tile colour is lis
 description and the grade, signal or tile it drives. The grade roll-up parameters are included.
 Collection limits (commit caps, time-outs, response sizes) are not thresholds and are not
 configurable here.
+
+[GRADING_CRITERIA.md](GRADING_CRITERIA.md) states what an A to E grade means for every metric and
+language and for each derived signal. It is generated from the code and thresholds catalog.
 
 To see the values used for a report, open **Thresholds used in this report** at the end of
 `report.html`, or read `insights.thresholds` in `results.json`. Each entry has `id`, `value`,

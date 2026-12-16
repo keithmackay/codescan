@@ -881,7 +881,8 @@ def render_thresholds(insights: Mapping[str, Any]) -> str:
         '<h2 id="thresholds-heading">Thresholds used in this report</h2>'
         '<p class="section-intro">These values turn measurements into the grades, signals and '
         "tile colours in the brief. They are review prompts chosen for readability, not industry "
-        "benchmarks. To change them, pass <code>--thresholds FILE</code> to "
+        "benchmarks. The grade criteria for each metric and language are in "
+        "<code>GRADING_CRITERIA.md</code> in the CodeScan repository. To change them, pass <code>--thresholds FILE</code> to "
         "<code>codescan scan</code>, where FILE is a JSON object of threshold ids and values, "
         'for example <code>{"review.independent_share_best": 0.8}</code>.</p>'
         f"{changed_note}"

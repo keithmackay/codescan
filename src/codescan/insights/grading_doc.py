@@ -1,0 +1,715 @@
+"""Generate `docs/GRADING_CRITERIA.md`: what an A to E grade means for every metric.
+
+Metric criteria are read from `codescan.priorities.RUBRICS`, language facts from the
+bundle manifests and security rule sets, and derived-signal numbers from the
+thresholds catalog, so the document cannot drift from the code. A unit test fails
+when the committed file differs from this module's output.
+
+Regenerate with:
+
+    uv run python -m codescan.insights.grading_doc > docs/GRADING_CRITERIA.md
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from typing import Any
+
+from codescan.insights.brief import AREAS, GRADE_LABELS, GRADES, _area_for, _num, _share
+from codescan.insights.thresholds import Thresholds, default_thresholds
+from codescan.languages.profiles import (
+    CALLABLE_METRICS,
+    INFRASTRUCTURE_METRICS,
+    PROFILE_METRICS,
+    SQL_METRICS,
+)
+from codescan.languages.registry import (
+    INFRASTRUCTURE_PACK_IDS,
+    LANGUAGE_PACK_IDS,
+    manifest,
+)
+from codescan.languages.runner import rules
+from codescan.priorities import RUBRICS, build_priority_assessments
+
+REGENERATE = "uv run python -m codescan.insights.grading_doc > docs/GRADING_CRITERIA.md"
+# Metrics computed from per-language function measurements (syntax-decisions-v1 only).
+CODE_METRICS = (
+    "maintainability.branching",
+    "maintainability.function_length",
+    "maintainability.nesting",
+)
+SOURCE_PATTERNS = "security.source_patterns"
+INFRASTRUCTURE_CONFIGURATION = "infrastructure.configuration"
+_LANGUAGE_METRICS = (*CODE_METRICS, SOURCE_PATTERNS, INFRASTRUCTURE_CONFIGURATION)
+_CALLABLE_BY_RUBRIC = dict(zip(CODE_METRICS, CALLABLE_METRICS[1:], strict=True))
+_PROFILE_NOTES = {
+    "syntax-decisions-v1": (
+        "Each callable starts at a decision score of 1 and adds 1 for each supported branch, "
+        "loop, handler, conditional or short-circuit construct. Length is the inclusive "
+        "physical span of the callable, and nesting is the deepest level of control flow. "
+        "Nested callables do not inflate their parents. This is a syntax count, not a "
+        "control-flow graph."
+    ),
+    "sql-static-v1": (
+        "Counts statements, joins, subqueries, tables, constraints and routines. It does not "
+        "measure callable complexity, length or nesting."
+    ),
+    "infrastructure-static-v1": (
+        "Counts documents, resources, commands and dependencies in declarative configuration. "
+        "It does not measure callable complexity, length or nesting."
+    ),
+}
+_PROFILE_COUNTS = {
+    "sql-static-v1": SQL_METRICS,
+    "infrastructure-static-v1": INFRASTRUCTURE_METRICS,
+}
+
+
+def _letter(level: int) -> str:
+    return GRADES[level]
+
+
+def _cell(text: object) -> str:
+    return str(text).replace("|", "\\|").replace("\n", " ")
+
+
+def _table(header: Sequence[str], rows: Sequence[Sequence[object]]) -> list[str]:
+    lines = [
+        "| " + " | ".join(header) + " |",
+        "|" + "|".join("---" for _ in header) + "|",
+    ]
+    lines += ["| " + " | ".join(_cell(item) for item in row) + " |" for row in rows]
+    return [*lines, ""]
+
+
+def _titles() -> dict[str, str]:
+    return {item.metric_id: item.title for item in build_priority_assessments()}
+
+
+def _criteria(metric_id: str) -> dict[int, str]:
+    return {item.level: item.criterion for item in RUBRICS[metric_id]}
+
+
+def _rubric_table(metric_id: str, titles: dict[str, str], depth: str = "####") -> list[str]:
+    criteria = _criteria(metric_id)
+    return [
+        f"{depth} {titles[metric_id]} (`{metric_id}`)",
+        "",
+        *_table(
+            ["Grade", "Criterion"],
+            [[_letter(level), criteria[level]] for level in range(5, 0, -1)],
+        ),
+    ]
+
+
+def _combined_table(metric_ids: Sequence[str], titles: dict[str, str]) -> list[str]:
+    columns = [_criteria(metric_id) for metric_id in metric_ids]
+    return _table(
+        ["Grade", *(f"{titles[metric_id]} (`{metric_id}`)" for metric_id in metric_ids)],
+        [[_letter(level), *(column[level] for column in columns)] for level in range(5, 0, -1)],
+    )
+
+
+def _language_ids() -> list[str]:
+    def key(identifier: str) -> str:
+        return str(manifest(identifier)["name"]).casefold()
+
+    return [*sorted(LANGUAGE_PACK_IDS, key=key), *sorted(INFRASTRUCTURE_PACK_IDS, key=key)]
+
+
+def _statuses(config: dict[str, Any]) -> dict[str, str]:
+    return {item["id"]: item["status"] for item in config["metrics"]}
+
+
+def _code_metrics_apply(config: dict[str, Any]) -> bool:
+    status = _statuses(config)
+    return config["metric_profile"] == "syntax-decisions-v1" and all(
+        status.get(raw) == "supported" for raw in _CALLABLE_BY_RUBRIC.values()
+    )
+
+
+def _reason(config: dict[str, Any], metric_id: str) -> str:
+    for item in config["metrics"]:
+        if item["id"] == metric_id:
+            return str(item.get("reason") or item["status"])
+    return "not declared"
+
+
+def _security_outcome(language_rules: Sequence[Any]) -> str:
+    if all(rule.severity == "low" for rule in language_rules):
+        return (
+            "Every rule here is low severity, so a match alone gives B (low-severity review "
+            "candidates remain)."
+        )
+    return (
+        "A match on a medium-severity rule gives C (candidates need contextual review). "
+        "A syntax match cannot reach D or E on its own: those need concrete high-confidence "
+        "or validated evidence from a reviewer."
+    )
+
+
+def _language_section(identifier: str, titles: dict[str, str]) -> list[str]:
+    config = manifest(identifier)
+    infrastructure = identifier in INFRASTRUCTURE_PACK_IDS
+    profile = str(config["metric_profile"])
+    extensions = ", ".join(f"`{item}`" for item in config["extensions"]) or "none"
+    detection = (
+        "path context (the file name or location, not the extension alone)"
+        if config["detection"] == "path_context"
+        else "file extension"
+    )
+    lines = [
+        f"### {config['name']} (`{identifier}`)",
+        "",
+        f"- Detected by: {detection}. Extensions: {extensions}.",
+        f"- Parser: {config['parser']['name']}. Metric profile: `{profile}`.",
+        f"- Details and limits: `src/codescan/languages/{identifier}/README.md`.",
+    ]
+    counts = _PROFILE_COUNTS.get(profile)
+    if counts:
+        status = _statuses(config)
+        supported = [metric for metric in counts if status.get(metric) == "supported"]
+        lines.append(
+            "- Counted but not graded: " + (", ".join(f"`{m}`" for m in supported) or "none") + "."
+        )
+    unsupported = ", ".join(f"`{item}`" for item in config.get("unsupported_metrics", []))
+    lines += [f"- Not measured for this language: {unsupported or 'nothing declared'}.", ""]
+
+    lines += ["#### Graded metrics", ""]
+    if _code_metrics_apply(config):
+        lines += [
+            (
+                "Function metrics are graded from the highest value found in project source "
+                "(generated, vendored and unknown-origin files are excluded). A or B needs "
+                "complete parsing of every applicable file."
+            ),
+            "",
+            *_combined_table(CODE_METRICS, titles),
+        ]
+    else:
+        reason = _reason(config, "complexity.cyclomatic.syntax")
+        lines += [
+            (
+                "Complicated functions, Long functions and Deeply nested logic are not graded for "
+                f"this language. Reason declared by the bundle: {reason}"
+            ),
+            "",
+        ]
+
+    metric_id = INFRASTRUCTURE_CONFIGURATION if infrastructure else SOURCE_PATTERNS
+    language_rules = rules(identifier)
+    lines += [
+        *_rubric_table(metric_id, titles),
+        "Review rules that feed this metric:",
+        "",
+    ]
+    if language_rules:
+        lines += _table(
+            ["Rule", "Title", "Severity", "Confidence"],
+            [[f"`{r.id}`", r.title, r.severity, r.confidence] for r in language_rules],
+        )
+        lines += [_security_outcome(language_rules), ""]
+    else:
+        lines += ["No review rules are defined for this language, so none feed this metric.", ""]
+    return lines
+
+
+def _profile_section() -> list[str]:
+    lines = [
+        "### Metric profiles",
+        "",
+        *_table(
+            ["Profile", "Counts", "What it measures"],
+            [
+                [
+                    f"`{name}`",
+                    ", ".join(f"`{metric}`" for metric in metrics),
+                    _PROFILE_NOTES[name],
+                ]
+                for name, metrics in sorted(PROFILE_METRICS.items())
+            ],
+        ),
+    ]
+    return lines
+
+
+@dataclass(frozen=True)
+class SignalRule:
+    """One grade a derived signal can produce, with its condition."""
+
+    area: str
+    signal: str
+    level: int
+    condition: Callable[[Thresholds], str]
+    note: str = ""
+
+
+def _history(t: Thresholds) -> str:
+    days = t.integer("history.recent_days")
+    return "the last year" if days == 365 else f"the last {days:,} days"
+
+
+def _rules() -> list[SignalRule]:
+    review = "Needs at least {n} merged pull requests (hosted data)."
+    return [
+        SignalRule(
+            "delivery",
+            "Changes merge without independent review",
+            2,
+            lambda t: (
+                "Share of merged pull requests with an independent review is below "
+                f"{_share(t.number('review.independent_share_low'))}."
+            ),
+            review,
+        ),
+        SignalRule(
+            "delivery",
+            "Code review is inconsistent",
+            3,
+            lambda t: (
+                "Independent review share is at least "
+                f"{_share(t.number('review.independent_share_low'))} and below "
+                f"{_share(t.number('review.independent_share_consistent'))}."
+            ),
+            review,
+        ),
+        SignalRule(
+            "delivery",
+            "Changes are independently reviewed",
+            4,
+            lambda t: (
+                "Independent review share is at least "
+                f"{_share(t.number('review.independent_share_consistent'))} and below "
+                f"{_share(t.number('review.independent_share_best'))}."
+            ),
+            review,
+        ),
+        SignalRule(
+            "delivery",
+            "Changes are independently reviewed",
+            5,
+            lambda t: (
+                "Independent review share is at least "
+                f"{_share(t.number('review.independent_share_best'))}."
+            ),
+            review,
+        ),
+        SignalRule(
+            "delivery",
+            "Pull requests are often very large",
+            3,
+            lambda t: (
+                f"More than {_share(t.number('pull_requests.large_share_warn'))} of merged "
+                f"pull requests change more than {_num(t.integer('pull_requests.large_lines'))} "
+                "lines. No better grade is given for this signal."
+            ),
+            review,
+        ),
+        SignalRule(
+            "delivery",
+            "Reviewed changes merge quickly",
+            5,
+            lambda t: (
+                "Median open-to-merge time is at most "
+                f"{_num(t.number('pull_requests.fast_cycle_hours'))} hours and the independent "
+                f"review share is at least {_share(t.number('review.independent_share_consistent'))}."
+            ),
+            review,
+        ),
+        SignalRule(
+            "delivery",
+            "The issue backlog is going stale",
+            3,
+            lambda t: (
+                f"At least {_num(t.integer('issues.stale_backlog_min_open'))} issues are "
+                f"open and more than {_share(t.number('issues.stale_share_warn'))} of them have had "
+                f"no update for more than {_num(t.integer('issues.stale_days'))} days."
+            ),
+            "Needs at least the minimum issue count (`issues.min_total`) from hosted data.",
+        ),
+        SignalRule(
+            "delivery",
+            "Issues are tracked and closed promptly",
+            5,
+            lambda t: (
+                "The backlog is not stale, the median time to close is at most "
+                f"{_num(t.number('issues.prompt_resolution_days'))} days, and no more than "
+                f"{_num(t.integer('issues.prompt_max_open'))} issues are open."
+            ),
+            "Needs at least the minimum issue count (`issues.min_total`) from hosted data.",
+        ),
+        SignalRule(
+            "delivery",
+            "No visible review flow in Git history",
+            3,
+            lambda t: (
+                "Fewer than the minimum merged pull requests are known, Git history "
+                f"shows changes landing directly on the main branch (fewer than "
+                f"{_share(t.number('integration.direct_marker_share'))} of mainline commits carry "
+                f"a merge or pull-request marker), and there are at least "
+                f"{_num(t.integer('integration.direct_min_commits'))} commits."
+            ),
+            "Heuristic, from Git history.",
+        ),
+        SignalRule(
+            "delivery",
+            "Some branches live for weeks before merging",
+            3,
+            lambda t: (
+                "The 90th-percentile branch lifetime is above "
+                f"{_num(t.number('branches.long_tail_p90_days'))} days."
+            ),
+            "Needs `branches.min_measured` merged branches with a measurable lifetime.",
+        ),
+        SignalRule(
+            "delivery",
+            "Work is integrated in small, short-lived branches",
+            5,
+            lambda t: (
+                "The 90th-percentile lifetime is not above the long-tail limit and the "
+                f"median lifetime is at most {_num(t.number('branches.short_median_days'))} days."
+            ),
+            "Needs `branches.min_measured` merged branches with a measurable lifetime.",
+        ),
+        SignalRule(
+            "delivery",
+            "Stale unmerged branches are accumulating",
+            4,
+            lambda t: (
+                f"At least {t.integer('branches.stale_count_warn')} unmerged branches "
+                f"have had no commit for more than {t.integer('branches.stale_days')} days, and "
+                f"fewer than {t.integer('branches.stale_count_high')}."
+            ),
+        ),
+        SignalRule(
+            "delivery",
+            "Stale unmerged branches are accumulating",
+            3,
+            lambda t: (
+                f"At least {t.integer('branches.stale_count_high')} unmerged branches "
+                f"have had no commit for more than {t.integer('branches.stale_days')} days."
+            ),
+        ),
+        SignalRule(
+            "delivery",
+            "Changes are reverted unusually often",
+            3,
+            lambda t: (
+                f"More than {_share(t.number('work.revert_share_warn'))} of commits are reverts."
+            ),
+            "Heuristic, from Git history.",
+        ),
+        SignalRule(
+            "testing",
+            "Code changes rarely come with tests",
+            2,
+            lambda t: (
+                "Share of source-changing commits that also change a test is below "
+                f"{_share(t.number('tests.share_rare'))}."
+            ),
+            "Heuristic. Needs `tests.min_source_commits` source-changing commits.",
+        ),
+        SignalRule(
+            "testing",
+            "Tests accompany only some changes",
+            3,
+            lambda t: (
+                f"Share is at least {_share(t.number('tests.share_rare'))} and below "
+                f"{_share(t.number('tests.share_some'))}."
+            ),
+            "Heuristic. Needs `tests.min_source_commits` source-changing commits.",
+        ),
+        SignalRule(
+            "testing",
+            "Tests change alongside code",
+            4,
+            lambda t: (
+                f"Share is at least {_share(t.number('tests.share_good'))} and below "
+                f"{_share(t.number('tests.share_best'))}. Shares between the 'some' and 'good' "
+                "limits produce no signal."
+            ),
+            "Heuristic. Needs `tests.min_source_commits` source-changing commits.",
+        ),
+        SignalRule(
+            "testing",
+            "Tests change alongside code",
+            5,
+            lambda t: f"Share is at least {_share(t.number('tests.share_best'))}.",
+            "Heuristic. Needs `tests.min_source_commits` source-changing commits.",
+        ),
+        SignalRule(
+            "team",
+            "One person carries most of the work",
+            2,
+            lambda t: f"One account covers half of the commits in {_history(t)} (bus factor 1).",
+            "Shown as 'A single maintainer carries all of the work' when only one account "
+            "committed.",
+        ),
+        SignalRule(
+            "team",
+            "Knowledge is concentrated in two people",
+            3,
+            lambda t: f"Two accounts cover half of the commits in {_history(t)}.",
+        ),
+        SignalRule(
+            "team",
+            "Work is spread across several contributors",
+            4,
+            lambda t: (
+                f"At least 3 and fewer than {t.integer('team.bus_factor_best')} accounts are "
+                f"needed to cover half of the commits in {_history(t)}."
+            ),
+        ),
+        SignalRule(
+            "team",
+            "Work is spread across several contributors",
+            5,
+            lambda t: (
+                f"At least {t.integer('team.bus_factor_best')} accounts are needed to "
+                f"cover half of the commits in {_history(t)}."
+            ),
+        ),
+        SignalRule(
+            "team",
+            "Most of the code was written by people who are no longer active",
+            2,
+            lambda t: (
+                f"At least {_share(t.number('team.inactive_line_share_warn'))} of "
+                f"changed lines came from accounts with no commit in the last "
+                f"{t.integer('team.inactive_days')} days of history."
+            ),
+            "Heuristic. Aliases are not merged.",
+        ),
+        SignalRule(
+            "team",
+            "Whole modules have effectively one author",
+            3,
+            lambda t: (
+                "At least one module is single-author (one account made "
+                f"{_share(t.number('knowledge.single_author_share'))} or more of its changes; "
+                f"at least {_num(t.integer('knowledge.module_min_lines'))} lines and "
+                f"{_share(t.number('knowledge.module_min_share'))} of source lines), and those "
+                "modules hold less than "
+                f"{_share(t.number('knowledge.solo_line_share_high'))} of source lines."
+            ),
+        ),
+        SignalRule(
+            "team",
+            "Whole modules have effectively one author",
+            2,
+            lambda t: (
+                "Single-author modules hold at least "
+                f"{_share(t.number('knowledge.solo_line_share_high'))} of source lines."
+            ),
+        ),
+        SignalRule(
+            "architecture",
+            "Modules depend on each other in a cycle",
+            3,
+            lambda t: (
+                "A dependency cycle exists and the largest links fewer than "
+                f"{t.integer('architecture.large_cycle_modules')} modules."
+            ),
+            "Needs at least one import relationship between modules.",
+        ),
+        SignalRule(
+            "architecture",
+            "Modules depend on each other in a cycle",
+            2,
+            lambda t: (
+                "The largest dependency cycle links at least "
+                f"{t.integer('architecture.large_cycle_modules')} modules."
+            ),
+            "Needs at least one import relationship between modules.",
+        ),
+        SignalRule(
+            "architecture",
+            "Module dependencies flow one way",
+            5,
+            lambda t: "Import relationships exist between modules and contain no cycles.",
+        ),
+        SignalRule(
+            "architecture",
+            "Files in separate modules always change together",
+            3,
+            lambda t: (
+                f"At least {t.integer('coupling.min_hidden_pairs')} file pairs in "
+                "different modules without an import link change together in at least "
+                f"{t.integer('coupling.min_commits_together')} commits and "
+                f"{_share(t.number('coupling.min_strength'))} of the less-changed file's commits."
+            ),
+            "Heuristic, from Git history.",
+        ),
+        SignalRule(
+            "code",
+            "Complex files are also the most frequently changed",
+            3,
+            lambda t: (
+                "At least one hotspot file: "
+                f"{t.integer('hotspots.min_recent_commits')} or more commits in {_history(t)} "
+                f"and a function decision score of {t.integer('hotspots.min_decision_score')} or "
+                f"more. Fewer than {t.integer('hotspots.many_files')} such files."
+            ),
+        ),
+        SignalRule(
+            "code",
+            "Complex files are also the most frequently changed",
+            2,
+            lambda t: f"{t.integer('hotspots.many_files')} or more hotspot files.",
+        ),
+    ]
+
+
+def _derived_section(t: Thresholds) -> list[str]:
+    areas = dict(AREAS)
+    lines = [
+        "## Derived signals in the executive brief",
+        "",
+        (
+            "These signals come from Git history, hosted pull-request and issue data, and the "
+            "module map, not from the metric rubrics above. Numbers are the defaults from "
+            "`src/codescan/data/insight-thresholds-v1.json`. Any of them can be changed with "
+            "`--thresholds FILE`; the report lists the values it used. A signal that does not "
+            "meet any row below produces no grade."
+        ),
+        "",
+    ]
+    by_area: dict[str, list[SignalRule]] = {}
+    for item in _rules():
+        by_area.setdefault(item.area, []).append(item)
+    for area, _ in AREAS:
+        rows = by_area.get(area)
+        if not rows:
+            continue
+        lines += [f"### {areas[area]}", ""]
+        lines += _table(
+            ["Signal", "Grade", "Condition", "Notes"],
+            [
+                [row.signal, _letter(row.level), row.condition(t), _signal_note(row, t)]
+                for row in rows
+            ],
+        )
+    return lines
+
+
+def _signal_note(row: SignalRule, t: Thresholds) -> str:
+    return row.note.replace("{n}", str(t.integer("review.min_merged_pull_requests")))
+
+
+def _rollup_section(t: Thresholds) -> list[str]:
+    areas = []
+    for area, title in AREAS:
+        metrics = [metric for metric in RUBRICS if _area_for(metric) == area]
+        derived = sorted({row.signal for row in _rules() if row.area == area})
+        areas.append(
+            [
+                title,
+                ", ".join(f"`{metric}`" for metric in metrics) or "none",
+                "; ".join(derived) or "none",
+            ]
+        )
+    spread = t.integer("grade.overall_max_above_weakest")
+    return [
+        "## How grades roll up",
+        "",
+        (
+            "Each signal has a level from 1 (E) to 5 (A). An area takes the level of its worst "
+            "signal. If the area has at least "
+            f"{t.integer('grade.credit_min_signals')} graded signals and at least "
+            f"{_share(t.number('grade.credit_healthy_share'))} of them are level 4 or 5, it earns "
+            "one level above its worst signal, up to A. An area with no graded signal shows `?` "
+            "and is left out, never assumed healthy."
+        ),
+        "",
+        (
+            "The overall grade is the average level of the graded areas, rounded to the nearest "
+            f"level and held to at most {spread} level{'' if spread == 1 else 's'} above the "
+            "weakest graded area."
+        ),
+        "",
+        *_table(["Area", "Metric rubrics that feed it", "Derived signals that feed it"], areas),
+    ]
+
+
+def _intro(t: Thresholds) -> list[str]:
+    del t
+    mapping = ", ".join(f"{GRADES[level]} = {level}" for level in range(5, 0, -1))
+    labels = _table(
+        ["Grade", "Level", "Meaning"],
+        [[GRADES[level], level, GRADE_LABELS[GRADES[level]]] for level in range(5, 0, -1)],
+    )
+    return [
+        "# Grading criteria",
+        "",
+        (
+            "Generated file. Do not edit by hand; a test fails if it differs from the code. "
+            "Regenerate with:"
+        ),
+        "",
+        "```shell",
+        REGENERATE,
+        "```",
+        "",
+        (
+            "Every metric is graded on a five-point level, 1 (worst) to 5 (best), shown as a "
+            f"letter ({mapping})."
+        ),
+        "",
+        *labels,
+        (
+            "The criteria are review prompts with stated limits, not industry benchmarks or "
+            "proof of quality. A syntax match is a candidate for review, not a confirmed "
+            "defect. Missing or partial evidence never earns a green grade: the metric is "
+            "left ungraded or capped."
+        ),
+        "",
+        (
+            "Sections: [metrics graded the same way for every language]"
+            "(#metrics-graded-the-same-way-for-every-language), [by language](#by-language), "
+            "[derived signals](#derived-signals-in-the-executive-brief) and "
+            "[how grades roll up](#how-grades-roll-up)."
+        ),
+        "",
+    ]
+
+
+def render_grading_criteria(thresholds: Thresholds | None = None) -> str:
+    t = thresholds or default_thresholds()
+    titles = _titles()
+    shared = [metric for metric in RUBRICS if metric not in _LANGUAGE_METRICS]
+    lines = [
+        *_intro(t),
+        "## Metrics graded the same way for every language",
+        "",
+        (
+            "These grade repository-level evidence (dependencies, tests, CI, documentation, "
+            "secrets, data types, accessibility and analysis coverage). The criteria do not "
+            "depend on the language."
+        ),
+        "",
+    ]
+    for metric_id in shared:
+        lines += _rubric_table(metric_id, titles, "###")
+    lines += [
+        "## By language",
+        "",
+        (
+            "Four metrics depend on the language: complicated functions, long functions and "
+            "deeply nested logic (from function measurements), and the review rules that feed "
+            "risky source patterns (or infrastructure settings for declarative configuration). "
+            "The numbers in each table come from the same rubric for every language that "
+            "supports the metric. Every other metric above applies to every language."
+        ),
+        "",
+        *_profile_section(),
+    ]
+    for identifier in _language_ids():
+        lines += _language_section(identifier, titles)
+    lines += _derived_section(t)
+    lines += _rollup_section(t)
+    return "\n".join(lines).rstrip("\n") + "\n"
+
+
+if __name__ == "__main__":
+    print(render_grading_criteria(), end="")

@@ -1,0 +1,108 @@
+# Executive brief and working-practice insights specification
+
+Status: implemented on branch `feature/executive-brief` (commits 8dcfa3e and 7de4c4f plus later commits), 16 December 2026; not merged to main and not yet accepted by the owner. Recorded as the interstitial Drop-in phase P37 in [PHASES_SUMMARY.md](../plans/PHASES_SUMMARY.md) and [IMPLEMENTATION_PLAN.md](../plans/IMPLEMENTATION_PLAN.md#executive-brief-and-working-practice-insights-drop-in--p37-2026-12-16). Unlike a proposal, this describes behavior that exists on the branch; section 9 lists what does not. User guide: [EXECUTIVE_BRIEF.md](../EXECUTIVE_BRIEF.md). Per-language grading reference: `docs/GRADING_CRITERIA.md` (in progress on this branch).
+
+## 1. Purpose and users
+
+Give a non-specialist reader (an executive, investor or engineering lead) a one-screen answer to "how healthy is this code base and what should we fix first", without removing any evidence from the full report. Engineers use the same page to see the evidence behind each grade, what would move an area to A, and the thresholds applied.
+
+The grades are a heuristic orientation aid. They are not a benchmark, audit result or assessment of any individual.
+
+## 2. Report structure
+
+`report.html` opens with the brief. The previous report is kept, unchanged in content, under **Show the full assessment**. The brief contains, in order:
+
+1. Overall grade A (healthy) to E (critical) with a one-line verdict.
+2. Scorecard of eight areas: security, testing, code health, architecture, delivery process, team and knowledge, dependencies, documentation. An area with no evidence shows `?`, is excluded from the overall grade and is never assumed healthy. Each area below A opens to show **To reach A**.
+3. What is good and biggest risks.
+4. Fix list ordered by severity, then area; each item gives why it matters, how to fix, where to start and a link to evidence.
+5. How the team works: tiles from Git history and, when selected, pull requests and issues.
+6. Module dependency map.
+7. Where change and risk meet: frequently changed complex files, single-author modules, files that change together without an import link.
+
+After the full assessment the report ends with **Thresholds used in this report**.
+
+The website report (`codescan-web`) opens with the same pattern: upstream scores as tiles, what is good, biggest risks and findings in fix order. It shows no combined score.
+
+Every statement is labelled by basis: unlabelled is a measured count, **Inferred** is a heuristic, **AI-written** is model output.
+
+## 3. Grading
+
+- Each area takes its worst graded signal. The overall grade is the average of graded areas, held to at most `grade.overall_max_above_weakest` levels (default 2) above the weakest graded area.
+- Signals from rated metrics use the metric's level-5 criterion as the A target. Signals inferred from Git, pull requests or the module map use a target written from the configured thresholds. An area with no evidence states what must be measured before it can be graded. The overall target lists the areas to raise.
+- `results.json` carries this under `insights.brief.areas[].to_reach_a` and `insights.brief.overall.to_reach_a` (`null` for an area at A).
+- The rating guide wording describes the overall grade as a heuristic.
+
+## 4. Thresholds
+
+Every number that turns a measurement into a grade, signal or tile colour is an entry in `src/codescan/data/insight-thresholds-v1.json` with id, default, unit, description and what it drives. Collection limits (commit caps, time-outs, response sizes) are not thresholds.
+
+- `--thresholds FILE` takes a JSON object of id to value. Unknown ids, wrong types, whole-number thresholds given fractions, non-finite or out-of-range numbers and out-of-order tiers are rejected before analysis starts; nothing is written and error messages do not repeat the file contents.
+- `insights.thresholds` in `results.json` records `id`, `value`, `default`, `modified`, `unit`, `description` and `drives`, plus `overrides_applied`. The closing report section shows the same, flagging changed values.
+- Text that quotes a threshold uses the configured value. A few `results.json` field names keep the default number for compatibility (`over_1000_lines_share`, `unmerged_over_90_days`, `over_500_lines_share`, `active_last_90_days`); their values follow the configured threshold.
+- Thresholds are review prompts chosen for readability, not benchmarks.
+
+## 5. Evidence sources, data handling and opt-ins
+
+| Feature | Default | Network | Stored in results |
+|---|---|---|---|
+| Brief and grades | on | none | grades, ordered actions |
+| Git working-practice insights | on; off with `--no-insights` or `--minimal` | none; local `git log`, refs and tags | counts, shares, durations |
+| Module map | on (also with `--minimal`) | none; reads import statements of files already in scope | module names, relative paths, counts |
+| Pull-request and issue flow | off; `--hosted github` | GitHub GraphQL API at `api.github.com`; sends owner/repository name and a read token (`GITHUB_TOKEN`, `GH_TOKEN` or the `gh` login) | counts and durations |
+| AI review | off; `--llm claude-cli` (`--llm-model` optional) | model provider via the signed-in `claude` CLI | model text labelled AI-written |
+| AI review with excerpts | off; `--llm claude-cli --llm-excerpts` | as above plus bounded excerpts | as above |
+
+Requirements:
+
+- No scanned-project code is executed. Git is read through argument-array subprocesses with time-outs and output limits.
+- Author e-mail addresses are used in memory only, to count accounts and concentration. No name, e-mail, login, branch name, tag name, commit subject, pull-request title or issue title is written to any report artifact.
+- `--llm-excerpts` without `--llm` is rejected. Without `--llm-excerpts` no source text is sent; the model receives relative file paths, module names, sizes, dependency edges, measured values and up to 200 recent commit subjects. Commit subjects are not source but may contain names or ticket text, and the documentation says so.
+- Excerpts come from a few dozen files with likely credentials and long opaque literals masked by pattern. Masking is best effort, not a guarantee, and the documentation says not to use excerpts on code that may not be shared with the provider.
+- The `claude` CLI runs with tools disabled, without user or project settings, from an empty directory. Replies are parsed as JSON, reduced to expected fields, length-limited and HTML-escaped. Replies are cached under `~/.cache/codescan/llm` (or `XDG_CACHE_HOME`) by prompt hash. In a nested scan the model runs once, on the overall report.
+- The stored `llm` block records `excerpts_sent`, a `data_transfer` sentence for the mode used and a `task_status` per task.
+
+## 6. Working-practice signals and module map
+
+Git signals describe history reachable from `HEAD` in the clone: how changes land (merge/squash/direct), feature branch lifetime, unmerged and stale branches, working rhythm (active weeks, longest gap, weekend and after-hours share in author-local time), commit size, fix and revert share, tests changing with code, AI co-authored commit share (allowlisted trailers), contributor concentration and inactive-account line share, release cadence, change hotspots, single-author modules (one account at 80% or more of a module's line changes, by default) and hidden coupling (files in different modules that change together with no import link). The full definitions are in the [user guide](../EXECUTIVE_BRIEF.md#working-practice-signals-from-git). With `--hosted github`: pull-request cycle time, time to first review, independent-review share, self-merged share, size, linked issues, open age; issue resolution time, backlog age, stale share, bug/feature mix from labels. Squash-merged branches leave no lifetime in Git, so hosted data is the only source for that signal.
+
+The module map groups source files into directory modules (largest module split repeatedly to about 40), links modules by resolved imports (Rust, Python, JavaScript/TypeScript, C#, Java/Kotlin/Scala, PHP, Go), marks cycles and suggests cut-candidate edges. Cut candidates are a greedy suggestion, not a proven minimum. Dynamic imports, injection, reflection and network calls are invisible, so a missing edge does not prove independence.
+
+## 7. LLM modes
+
+The model supplements deterministic output and never replaces a measured value.
+
+| Task | Without `--llm-excerpts` | With `--llm-excerpts` |
+|---|---|---|
+| Module purposes | from module id, file names, sizes, edges; marked lower confidence | adds code-aware summaries |
+| Complex functions | from path, line, score, length, nesting only; advice stays generic | adds what the function does |
+| Security candidates | skipped, recorded as `skipped_needs_excerpts`, report says how to enable | triage: likely real, likely benign, needs review |
+| Commit history | classification and themes from subjects | same |
+| Executive brief | headline, summary, questions, 30/90-day plan from measured facts | same |
+
+## 8. Failure and degraded states
+
+- Any area or tile without evidence shows `?` or an explicit unavailable reason, never a healthy grade.
+- Git history that cannot be read, or exceeds bounds (20,000 commits, log size limits), is reported `unavailable` or `partial` with a reason; limits are named, not hidden.
+- `--hosted github`: no remote, a non-GitHub remote (including Azure DevOps, GitLab, Bitbucket), a missing token or an API error gives `unavailable` with a reason per repository; capped collection gives `partial` ("only the newest records were collected"). Aggregate status is `unavailable`, `partial` or `completed`; `not_requested` when the flag is absent.
+- LLM: a missing `claude` executable, failed or unparsable calls and no-input tasks are recorded per task (`completed`, `partial`, `failed`, `no_input`, `skipped_needs_excerpts`, `not_run`); overall `unavailable`, `partial` or `completed`, and `not_requested` without `--llm`. A skipped step is never presented as "no issues found".
+- Invalid `--thresholds` or `--llm-excerpts` without `--llm` stops the run before analysis with a sanitized message.
+
+## 9. Non-goals and open questions
+
+Non-goals: assessing or ranking individuals; measuring effort, hours, cost or quality from commit timestamps and subjects; claiming benchmark validity for grades; executing scanned code; any network or model call without an explicit flag; replacing measured values with model text.
+
+Open and not delivered (tracked in the ledger, P37 items 9-15):
+
+- Azure DevOps pull-request and work-item collection for the insights (standalone adapters exist under `src/codescan/integrations/` but are not wired in).
+- The plain CLI does not use the prepared OSV binary automatically, and CodeScan's own dependency inventory has no Cargo.lock, yarn.lock or uv.lock parsers.
+- Threshold values are not validated against benchmarks; whether defaults suit different team sizes is open.
+- The module map uses line-anchored import patterns, not full parsing.
+- Only `claude-cli` exists; API and local model providers are not implemented.
+- The Markdown report (`report.md`) does not include the brief.
+- Merge to main and owner acceptance are pending, including acceptance of the opt-in wording and the commit-subject disclosure.
+- Ideas not implemented: model-proposed module boundaries, cycle-breaking suggestions, hidden-coupling explanations, test-quality and documentation-accuracy judgements, issue/pull-request theme clustering, data-layer privacy review. These all need excerpts or titles and bodies to be sent.
+
+## 10. Verification evidence
+
+On the branch, 2,722 unit tests pass; the only two failures (`test_assessment_contracts::test_packaged_schema_matches_model_fields_and_public_registries`, `test_setup_wizard::test_saved_profile_supplies_online_default_but_user_section_choice_wins`) also fail on main and are unrelated. Focused tests: `tests/unit/test_insights_brief.py`, `_delivery.py`, `_hosted.py`, `_llm.py`, `_module_graph.py`, `_thresholds.py` and `tests/unit/test_rating_guide_wording.py`. Ruff and mypy are clean for the new files. Example scans ran on a Rust service with GitHub pull requests and issues and on a multi-repository TypeScript/C#/Python project on Azure DevOps (Git-only inference); the website brief was rendered from the unit-test fixture. This is verification, not owner acceptance.
