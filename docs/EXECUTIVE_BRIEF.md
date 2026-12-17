@@ -18,7 +18,12 @@ there, collapsed under **Show the full assessment**.
    **To reach A** (see [Path to A](#path-to-a)).
 3. **What is good** and **Biggest risks**.
 4. **Fix in this order**: a numbered list ordered by severity, then area. Each item opens to show
-   why it matters, how to fix it, where to start and a link to the evidence.
+   why it matters, how to fix it, where to start and a link to the evidence. Findings that ask for
+   the same fix become one item: a missing review requirement, missing required checks on the
+   default branch and merged pull requests without passing checks are one "Require passing checks
+   and an approving review before merge" item that lists each finding's numbers, takes the worst
+   level and asks only for the parts that are missing. Grades, risks' underlying signals and
+   **To reach A** steps keep each finding separate; **Biggest risks** shows the combined line once.
 5. **How the team works**: tiles inferred from Git history and, when selected, pull requests and
    issues.
 6. **How the modules connect**: a module dependency map.
@@ -410,12 +415,12 @@ signals and thresholds; only the wording differs where the facts differ. Reposit
 | `approvals` | Actions (Read) | `GET /environments`, `GET /actions/runs?status=waiting` | environments by protection rule type; runs waiting for approval and their age | "Deployment approvals hold releases for days" (shared); Deployment approvals tile when environments exist |
 | `deploys` | Deployments (Read), Contents (Read) | `GET /deployments` (at most 300), `GET /releases` (at most 200) | deployment records and days in 30/90/365 days, environment count, production-like share; published releases | Deploy and release cadence tile only |
 | `advanced-security` | Dependabot, Code scanning and Secret scanning alerts (Read) | `GET /dependabot/alerts?state=open`, `GET /code-scanning/alerts?state=open`, `GET /secret-scanning/alerts?state=open`; push protection and security updates from the repository object (admin only) | each scanner's state (enabled, not enabled, not set up, not permitted); open alerts by severity; open secret-scanning alerts; oldest open high or secret alert | Security-alert signal (shared, only where enabled); "Free GitHub security features are on/off"; GitHub security features tile |
-| `projects` | Issues (Read); `read:project` for boards | GraphQL: milestones and the newest 100 issues' project membership; linked projects' items and Status values | issues in a project and with a milestone; milestones open, overdue and closed on time; board items by status group (to do, in progress, done, other, none) and stale open items | Projects and milestones tile only |
+| `projects` | Issues (Read); `read:project` for boards | GraphQL: milestones and the newest 100 issues' (and newest 100 open issues') project membership; up to 10 linked projects, up to 500 items each (paged by cursor), with Status value, item type, dates and content state | issues and open issues in a project, issues with a milestone; milestones open, overdue and closed on time; board items by status group (to do, in progress, done, other, none) and type, share without a status, oldest not-done item, done in the last 90 days, stale not-done items | Projects and milestones tile only |
 | `governance` | Metadata (Read) | `GET /community/profile`, `GET /codeowners/errors`, GraphQL `isSecurityPolicyEnabled` | merge methods, auto-merge, branch deletion, discussions, community files present, CODEOWNERS present, security policy | Repository governance tile only |
 
 **Probe and verification (2026-12-17).** A read-only probe of one public, user-owned Rust
 repository with the owner's classic `gh` token (`repo`, `read:org`, `gist`, `delete_repo`; no
-`read:project`) established the endpoints and quirks above, then a full scan matched every
+`read:project`; the scope was added later the same day, see the project-board paragraph below) established the endpoints and quirks above, then a full scan matched every
 aggregate: 2 workflow files and 1 GitHub-managed workflow, 91 runs since the repository was created
 (48 for pull requests); 35 default-branch runs, 1 failed (3%) and recovered in about 2 hours; 66
 pull requests merged into the default branch in 90 days, 30 with passing checks at merge, 35 with
@@ -438,6 +443,13 @@ request titles, branch, workflow and label names found none introduced by this e
   404 "no analysis found": these are feature states, kept apart from 403/404 refusals (not
   permitted). GraphQL `vulnerabilityAlerts{totalCount}` returned 0 while Dependabot alerts were
   disabled, so it is not used.
+- With `read:project` (verified live 2026-12-17): `repository.projectsV2` returns only projects linked
+  to the repository; the owner's other user-owned projects are not returned (3 user-level boards, 1
+  linked). Items carry `type` (issue, pull request or draft), `isArchived`, dates and `content`
+  state. The single-select `Status` field is read with `fieldValueByName`; its option names are
+  user-authored, so CodeScan maps them to to do, in progress, done, other or none in memory and
+  stores counts only. Cost: 1 GraphQL point per query; 2 requests for the group. Items page by
+  cursor (100 per page, at most 5 pages per board); a board larger than that reports the shortfall.
 - Without `read:project`, GraphQL answers HTTP 200 with an `INSUFFICIENT_SCOPES` error naming the
   scope; issue `projectItems{totalCount}` is still readable. Classic projects are sunset.
 - The community profile and GraphQL `issueTemplates` count Markdown issue templates only; the
@@ -469,15 +481,15 @@ as stopped.
 | **Secret scanning alerts (Read)** | `repo` or `security_events` | Optional | whether secret scanning is on, and the open alert count (never the secret) | repository admin or security manager; private repositories need GitHub Secret Protection | yes |
 | **Deployments (Read)** | `repo` or `repo_deployment` | Optional | deployment records per day and environment count, as a cadence estimate | none noted | yes |
 | **Administration (Read)** | `repo` plus the repository admin role | Optional | classic branch-protection details (admin bypass, required reviews), log retention, push protection and Dependabot security updates settings | repository admin; without it CodeScan still reads rulesets and required checks | yes |
-| **Projects (Read)** | `read:project` (add with `gh auth refresh -s read:project`) | Optional | linked project boards: item counts by status group and stale open items | not in the GitHub CLI's default scopes; fine-grained tokens list Projects for organizations only, so user-owned projects need a classic token | yes |
+| **Projects (Read)** | `read:project` (add with `gh auth refresh -s read:project`) | Optional | linked project boards: item counts by status group and type, items without a status, oldest not-done item, done items in 90 days, stale not-done items, open issues on a board | not in the GitHub CLI's default scopes (verified live 2026-12-17 on a classic token with `read:project`, user-owned project); fine-grained tokens list Projects for organizations only, so user-owned projects need a classic token | yes |
 <!-- github-permissions:end -->
 
 Never needed: any write permission, `workflow`, `admin:org`, `delete_repo` or `write:discussion`. CodeScan sends GET requests and read-only GraphQL queries only.
 
 **Not exercised or not built.** Organization-owned and private repositories, non-admin and
 fine-grained tokens, GitHub Enterprise Server, repositories with environments, deployments, open
-alerts or rulesets, and project boards (no `read:project` on the probed token) were not seen
-live; their handling is unit-tested on synthetic responses. Ruleset bypass lists, deployment
+alerts or rulesets, and organization-owned project boards were not seen
+live (user-owned project boards were, 2026-12-17); their handling is unit-tested on synthetic responses. Ruleset bypass lists, deployment
 status outcomes, past approval waits, flaky tests and coverage values are not collected.
 
 ## Working-practice signals from Git

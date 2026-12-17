@@ -63,8 +63,9 @@ and label names, and alert details are never stored. `--hosted-signals` limits t
 example `--hosted-signals pr-checks,pipelines`, or `none`).
 
 The GitHub CLI's default token covers everything except project boards. To add those, run
-`gh auth refresh -s read:project` (optional; without it the report says project boards were not
-read and still counts issues in projects and milestones). A fine-grained token needs the read
+`gh auth refresh -s read:project` (optional; verified live: with it CodeScan reads the repository's
+linked Projects boards, counting items by status group; without it the report says project boards
+were not read and still counts issues in projects and milestones). A fine-grained token needs the read
 permissions below on the repository.
 
 <!-- github-permissions:start (generated from GITHUB_PERMISSIONS in src/codescan/integrations/github_token.py) -->
@@ -81,7 +82,7 @@ permissions below on the repository.
 | **Secret scanning alerts (Read)** | `repo` or `security_events` | Optional | whether secret scanning is on, and the open alert count (never the secret) | repository admin or security manager; private repositories need GitHub Secret Protection | yes |
 | **Deployments (Read)** | `repo` or `repo_deployment` | Optional | deployment records per day and environment count, as a cadence estimate | none noted | yes |
 | **Administration (Read)** | `repo` plus the repository admin role | Optional | classic branch-protection details (admin bypass, required reviews), log retention, push protection and Dependabot security updates settings | repository admin; without it CodeScan still reads rulesets and required checks | yes |
-| **Projects (Read)** | `read:project` (add with `gh auth refresh -s read:project`) | Optional | linked project boards: item counts by status group and stale open items | not in the GitHub CLI's default scopes; fine-grained tokens list Projects for organizations only, so user-owned projects need a classic token | yes |
+| **Projects (Read)** | `read:project` (add with `gh auth refresh -s read:project`) | Optional | linked project boards: item counts by status group and type, items without a status, oldest not-done item, done items in 90 days, stale not-done items, open issues on a board | not in the GitHub CLI's default scopes (verified live 2026-12-17 on a classic token with `read:project`, user-owned project); fine-grained tokens list Projects for organizations only, so user-owned projects need a classic token | yes |
 <!-- github-permissions:end -->
 
 Never needed: any write permission, `workflow`, `admin:org`, `delete_repo` or `write:discussion`. CodeScan sends GET requests and read-only GraphQL queries only. On 2026-12-17 this was checked against one public, user-owned repository with

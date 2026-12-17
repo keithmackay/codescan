@@ -134,9 +134,23 @@ KNOWN_APPS = frozenset({
 })  # fmt: skip
 _COVERAGE_APPS = frozenset({"codecov", "coveralls", "sonarqubecloud", "sonarcloud", "codeclimate"})
 _STATUS_KINDS = (
-    ("done", re.compile(r"done|complete|closed|shipped|released|resolved", re.IGNORECASE)),
-    ("in_progress", re.compile(r"progress|doing|review|active|started|testing", re.IGNORECASE)),
-    ("to_do", re.compile(r"to ?do|backlog|ready|new|triage|planned|icebox", re.IGNORECASE)),
+    (
+        "done",
+        re.compile(r"\b(done|complete[d]?|closed|shipped|released|resolved)\b", re.IGNORECASE),
+    ),
+    (
+        "in_progress",
+        re.compile(
+            r"\b(in progress|progress|doing|in review|review|active|started|testing)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "to_do",
+        re.compile(
+            r"\b(to ?do|backlog|ready|new|to triage|triage|planned|icebox)\b", re.IGNORECASE
+        ),
+    ),
 )
 _SEVERITIES = ("critical", "high", "medium", "low")
 
@@ -1243,14 +1257,33 @@ query($owner:String!,$name:String!){ rateLimit{cost remaining}
 repository(owner:$owner,name:$name){ hasProjectsEnabled
 milestones(first:100,states:[OPEN,CLOSED]){totalCount nodes{state dueOn closedAt}}
 issues(first:100,orderBy:{field:CREATED_AT,direction:DESC}){totalCount
-nodes{ projectItems{totalCount} milestone{state} }}}}
+nodes{ projectItems{totalCount} milestone{state} }}
+openIssues:issues(first:100,states:OPEN,orderBy:{field:CREATED_AT,direction:DESC}){totalCount
+nodes{ projectItems{totalCount} }}}}
 """
-_BOARDS_QUERY = """
+_ITEM_FIELDS = """isArchived type createdAt updatedAt
+fieldValueByName(name:"Status"){ __typename ... on ProjectV2ItemFieldSingleSelectValue{name} }
+content{ __typename ... on Issue{state closedAt} ... on PullRequest{state closedAt} }"""
+_BOARDS_QUERY = (
+    """
 query($owner:String!,$name:String!){ rateLimit{cost remaining}
-repository(owner:$owner,name:$name){ projectsV2(first:10){ totalCount nodes{ closed
-items(first:100){ totalCount nodes{ isArchived updatedAt
-fieldValueByName(name:"Status"){ __typename ... on ProjectV2ItemFieldSingleSelectValue{name} }}}}}}}
+repository(owner:$owner,name:$name){ projectsV2(first:10){ totalCount nodes{ id closed
+items(first:100){ totalCount pageInfo{hasNextPage endCursor} nodes{ """
+    + _ITEM_FIELDS
+    + """ }}}}}}
 """
+)
+_ITEMS_PAGE_QUERY = (
+    """
+query($board:ID!,$after:String){ rateLimit{cost remaining}
+node(id:$board){ ... on ProjectV2{ items(first:100,after:$after){
+pageInfo{hasNextPage endCursor} nodes{ """
+    + _ITEM_FIELDS
+    + """ }}}}}
+"""
+)
+_BOARD_ITEM_PAGES = 5
+_ITEM_TYPES = {"ISSUE": "issue", "PULL_REQUEST": "pull_request", "DRAFT_ISSUE": "draft"}
 
 
 def _status_kind(value: object) -> str:
@@ -1285,30 +1318,91 @@ def summarize_milestones(rows: Iterable[Mapping[str, Any]], now: datetime) -> di
 def summarize_boards(
     projects: Iterable[Mapping[str, Any]], now: datetime, stale_days: int
 ) -> dict[str, Any]:
-    linked = opened = items = stale = 0
+    linked = opened = items = stale = archived = total = closed_not_done = done_90 = 0
     kinds: Counter[str] = Counter()
+    types: Counter[str] = Counter()
+    oldest_open: float | None = None
     for project in projects:
         linked += 1
         opened += project.get("closed") is not True
         block = project.get("items")
+        count = block.get("totalCount") if isinstance(block, dict) else None
+        total += count if isinstance(count, int) else 0
         rows = block.get("nodes") if isinstance(block, dict) else None
         for item in rows if isinstance(rows, list) else []:
-            if not isinstance(item, dict) or item.get("isArchived") is True:
+            if not isinstance(item, dict):
+                continue
+            if item.get("isArchived") is True:
+                archived += 1
                 continue
             items += 1
             kind = _status_kind(item.get("fieldValueByName"))
             kinds[kind] += 1
+            types[_ITEM_TYPES.get(str(item.get("type")), "other")] += 1
+            content = item.get("content")
+            content = content if isinstance(content, dict) else {}
+            finished = _github_time(content.get("closedAt"))
+            if kind == "done":
+                done_90 += finished is not None and (now - finished).days <= 90
+                continue
+            closed_not_done += content.get("state") in ("CLOSED", "MERGED")
+            created = _github_time(item.get("createdAt"))
+            if created is not None:
+                age = (now - created).total_seconds() / 86400
+                oldest_open = age if oldest_open is None else max(oldest_open, age)
             updated = _github_time(item.get("updatedAt"))
-            if kind != "done" and updated is not None and (now - updated).days > stale_days:
+            if updated is not None and (now - updated).days > stale_days:
                 stale += 1
     return {
         "status": "completed",
         "linked": linked,
         "open": opened,
+        "items_total": total,
         "items_read": items,
+        "items_archived": archived,
         "by_status": dict(sorted(kinds.items())),
+        "by_type": dict(sorted(types.items())),
+        "no_status_share": _share(kinds["no_status"], items),
+        "not_done_items": items - kinds["done"],
+        "closed_but_not_done": closed_not_done,
         "stale_open_items": stale,
+        "oldest_not_done_days": None if oldest_open is None else round(oldest_open, 1),
+        "done_last_90_days": done_90,
+        "done_per_month_90d": round(done_90 / 3, 1),
     }
+
+
+def _more_items(
+    state: _Repository, variables: Mapping[str, Any], projects: list[dict[str, Any]]
+) -> None:
+    """Page each board's items beyond the first 100, up to a few pages, merging in place."""
+    for project in projects:
+        block = project.get("items")
+        info = block.get("pageInfo") if isinstance(block, dict) else None
+        pages = 1
+        while (
+            isinstance(block, dict)
+            and isinstance(info, dict)
+            and info.get("hasNextPage") is True
+            and isinstance(info.get("endCursor"), str)
+            and isinstance(project.get("id"), str)
+            and pages < _BOARD_ITEM_PAGES
+            and not state.session.throttled
+        ):
+            raw = state.session.graphql(
+                "projects",
+                _ITEMS_PAGE_QUERY,
+                {"board": project["id"], "after": info["endCursor"]},
+            )
+            node = raw.get("node")
+            more = node.get("items") if isinstance(node, dict) else None
+            rows = more.get("nodes") if isinstance(more, dict) else None
+            if not isinstance(rows, list):
+                break
+            block["nodes"] = [*(block.get("nodes") or []), *rows]
+            info = more.get("pageInfo") if isinstance(more, dict) else None
+            block["pageInfo"] = info
+            pages += 1
 
 
 def _projects(state: _Repository) -> tuple[dict[str, Any], str | None]:
@@ -1323,10 +1417,19 @@ def _projects(state: _Repository) -> tuple[dict[str, Any], str | None]:
     sampled = (
         [row for row in issue_rows if isinstance(row, dict)] if isinstance(issue_rows, list) else []
     )
-    in_project = sum(
-        isinstance(row.get("projectItems"), dict)
-        and (row["projectItems"].get("totalCount") or 0) > 0
-        for row in sampled
+
+    def on_board(rows: list[dict[str, Any]]) -> int:
+        return sum(
+            isinstance(row.get("projectItems"), dict)
+            and (row["projectItems"].get("totalCount") or 0) > 0
+            for row in rows
+        )
+
+    in_project = on_board(sampled)
+    open_block = repository.get("openIssues")
+    open_rows = open_block.get("nodes") if isinstance(open_block, dict) else None
+    open_sampled = (
+        [row for row in open_rows if isinstance(row, dict)] if isinstance(open_rows, list) else []
     )
     stale_days = state.thresholds.integer("issues.stale_days")
     note = None
@@ -1338,11 +1441,11 @@ def _projects(state: _Repository) -> tuple[dict[str, Any], str | None]:
             raw = state.session.graphql("projects", _BOARDS_QUERY, variables)
             block = (raw.get("repository") or {}).get("projectsV2")
             nodes = block.get("nodes") if isinstance(block, dict) else None
-            boards = summarize_boards(
-                [n for n in nodes if isinstance(n, dict)] if isinstance(nodes, list) else [],
-                state.now,
-                stale_days,
-            )
+            projects = [n for n in nodes if isinstance(n, dict)] if isinstance(nodes, list) else []
+            _more_items(state, variables, projects)
+            boards = summarize_boards(projects, state.now, stale_days)
+            if isinstance(block, dict) and isinstance(block.get("totalCount"), int):
+                boards["linked_total"] = block["totalCount"]
         except _MissingScope as missing:
             boards = {"status": "unavailable", "missing_scope": PROJECTS}
             note = (
@@ -1353,6 +1456,8 @@ def _projects(state: _Repository) -> tuple[dict[str, Any], str | None]:
         "issues_sampled": len(sampled),
         "issues_total": issues.get("totalCount") if isinstance(issues, dict) else None,
         "issues_in_project_share": _share(in_project, len(sampled)),
+        "open_issues_total": open_block.get("totalCount") if isinstance(open_block, dict) else None,
+        "open_issues_in_project_share": _share(on_board(open_sampled), len(open_sampled)),
         "issues_with_milestone_share": _share(
             sum(isinstance(row.get("milestone"), dict) for row in sampled), len(sampled)
         ),
@@ -1362,9 +1467,12 @@ def _projects(state: _Repository) -> tuple[dict[str, Any], str | None]:
         "project_boards": boards,
         "basis": "The newest 100 issues: whether each is in any project and has a milestone; "
         "milestone states and due-date adherence (closed within a day of the due date); and, "
-        "with read:project, the repository's linked projects with their items' Status values "
-        f"grouped as to do, in progress, done, other or none, and open items untouched for "
-        f"{stale_days} days. Project, milestone and status names are not stored.",
+        "with read:project, the repository's linked projects (up to 10; user-owned projects not "
+        "linked to the repository are not read) with up to "
+        f"{_BOARD_ITEM_PAGES * 100} items each: Status values grouped as to do, in progress, "
+        "done, other or none, item types, the oldest item not done, done items closed in the "
+        f"last 90 days, and not-done items untouched for {stale_days} days. Project, milestone "
+        "and status names are not stored.",
     }
     if boards.get("missing_scope"):
         result["missing_scope"] = PROJECTS
@@ -1638,9 +1746,9 @@ def limitations() -> list[str]:
             "not stored."
         ),
         (
-            "Project boards need the read:project scope; organization-owned and private "
-            "repositories, fine-grained tokens and GitHub Enterprise Server were not verified "
-            "live."
+            "Project boards were read live only for a public user-owned repository with one "
+            "linked board; organization-owned boards, private repositories, fine-grained tokens "
+            "and GitHub Enterprise Server were not verified live."
         ),
         (
             f"GitHub collection stops when fewer than {RATE_FLOOR} requests or GraphQL points "

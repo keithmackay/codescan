@@ -106,6 +106,11 @@ class Signal:
     anchor: str | None = None
     examples: list[dict[str, Any]] = field(default_factory=list)
     target: str | None = None  # what the best-practice (level 5, grade A) state looks like
+    # Findings with one remedy share a key; only the action list merges them (see
+    # `_merge_duplicate_actions`), grading, risks' evidence and "To reach A" stay per signal.
+    remedy: str | None = None
+    gaps: tuple[str, ...] = ()  # for remedy "merge-gate": the missing parts, "review" / "checks"
+    provider: str | None = None  # "github", "azure-devops", "mixed" or None when unknown
 
 
 def _pct(value: object) -> str:
@@ -190,6 +195,12 @@ def delivery_signals(
     pulls = (host or {}).get("pull_requests") or {}
     issues = (host or {}).get("issues") or {}
     anchor = "shop-profile"
+    providers = {
+        str(row.get("provider"))
+        for row in (hosted or {}).get("repositories", [])
+        if isinstance(row, dict) and row.get("provider")
+    }
+    provider = next(iter(providers)) if len(providers) == 1 else ("mixed" if providers else None)
 
     merged = (pulls.get("cycle_time_hours") or {}).get("count") or 0
     if merged >= t.integer("review.min_merged_pull_requests"):
@@ -211,6 +222,9 @@ def delivery_signals(
                     effort="S",
                     anchor=anchor,
                     target=review_target,
+                    remedy="merge-gate",
+                    gaps=("review",),
+                    provider=provider,
                 )
             )
         elif reviewed < review_ok:
@@ -226,6 +240,9 @@ def delivery_signals(
                     effort="S",
                     anchor=anchor,
                     target=review_target,
+                    remedy="merge-gate",
+                    gaps=("review",),
+                    provider=provider,
                 )
             )
         else:
@@ -344,6 +361,8 @@ def delivery_signals(
                 "approval. Hosted pull-request data would confirm current practice.",
                 effort="S",
                 anchor=anchor,
+                remedy="merge-gate",
+                gaps=("review",),
                 target="Changes land through pull requests, and at least "
                 f"{_share(review_best)} of them have a review from someone other than the author.",
             )
@@ -756,22 +775,100 @@ def _priority_signals(
     return signals, unmeasured, unmeasured_by_area
 
 
+_GATE_PARTS = {
+    "github": {
+        "review": "a pull request with at least one approving review",
+        "checks": "the CI workflow's jobs as required status checks (so a pull request "
+        "cannot merge while checks fail, are missing or are still running)",
+    },
+    "azure-devops": {
+        "review": "a Minimum number of reviewers policy (at least 1, without letting authors "
+        "approve their own changes)",
+        "checks": "a required Build validation policy for the main pipeline",
+    },
+    None: {
+        "review": "at least one approving review",
+        "checks": "a passing build or status check",
+    },
+}
+_GATE_WHERE = {
+    "github": "On the default branch, add a branch ruleset (or classic branch protection) that "
+    "requires {parts}, with no bypass for administrators; an organization ruleset covers all "
+    "repositories at once.",
+    "azure-devops": "On the default branch, add {parts}; a project-level default-branch policy "
+    "covers all repositories at once.",
+    None: "Protect the default branch in the hosting settings and require {parts}.",
+}
+_GATE_NAMES = {"github": "GitHub", "azure-devops": "Azure DevOps"}
+_GATE_ACTIONS = {
+    ("review",): "Require an approving review before merge",
+    ("checks",): "Require passing checks before merge",
+    ("checks", "review"): "Require passing checks and an approving review before merge",
+}
+_EFFORTS = ("S", "M", "L")
+
+
+def _gate_how(provider: str | None, gaps: Sequence[str]) -> str:
+    def one(key: str | None) -> str:
+        parts = " and ".join(_GATE_PARTS[key][gap] for gap in ("review", "checks") if gap in gaps)
+        return _GATE_WHERE[key].format(parts=parts)
+
+    if provider == "mixed":
+        return " ".join(f"{name}: {one(key)}" for key, name in _GATE_NAMES.items())
+    return one(provider if provider in _GATE_NAMES else None)
+
+
+def _merge_remedy_group(group: Sequence[Signal]) -> Signal:
+    """One action for findings that all ask for the same merge gate."""
+    worst = min(group, key=lambda signal: signal.level)
+    merged = Signal(**{**asdict(worst), "examples": []})
+    if len(group) == 1:
+        merged.examples = list(worst.examples)
+        return merged
+    providers = {signal.provider for signal in group if signal.provider}
+    provider = next(iter(providers)) if len(providers) == 1 else ("mixed" if providers else None)
+    gaps = tuple(sorted({gap for signal in group for gap in signal.gaps})) or ("checks", "review")
+    merged.detail = " ".join(signal.detail for signal in group)
+    merged.provider, merged.gaps = provider, gaps
+    merged.action = _GATE_ACTIONS[gaps]
+    merged.how = _gate_how(provider, gaps)
+    merged.effort = max((signal.effort for signal in group), key=_EFFORTS.index)
+    if any(signal.basis != "measured" for signal in group):
+        merged.basis = "heuristic"
+    if len(gaps) == 2:
+        merged.title = "Changes can merge without passing checks or an independent review"
+    merged.examples = [e for signal in group for e in signal.examples][:4]
+    return merged
+
+
 def _merge_duplicate_actions(signals: Sequence[Signal]) -> list[Signal]:
-    """Metrics that prescribe the identical fix become one action."""
-    merged: dict[tuple[str, str], Signal] = {}
+    """Findings that prescribe one fix become one action.
+
+    Signals sharing a `remedy` key merge by that key; others merge when their area and fix text
+    are identical.
+    """
+    groups: dict[tuple[str, str], list[Signal]] = {}
     for signal in signals:
-        key = (signal.area, signal.how or signal.title)
-        if key not in merged:
-            merged[key] = Signal(**{**asdict(signal), "examples": list(signal.examples)})
+        key = (
+            signal.area,
+            f"remedy:{signal.remedy}" if signal.remedy else signal.how or signal.title,
+        )
+        groups.setdefault(key, []).append(signal)
+    result: list[Signal] = []
+    for (_, group_key), group in groups.items():
+        if group_key.startswith("remedy:"):
+            result.append(_merge_remedy_group(group))
             continue
-        kept = merged[key]
-        if signal.level < kept.level:
-            kept.level, kept.anchor = signal.level, signal.anchor
-        kept.detail = f"{kept.detail} {signal.detail}"
-        if kept.area == "code" and kept.anchor and kept.anchor.startswith("priority-maintain"):
-            kept.title = "Functions are too complex, too long or too deeply nested"
-            kept.action = "Simplify the most complex and longest functions"
-    return list(merged.values())
+        kept = Signal(**{**asdict(group[0]), "examples": list(group[0].examples)})
+        for signal in group[1:]:
+            if signal.level < kept.level:
+                kept.level, kept.anchor = signal.level, signal.anchor
+            kept.detail = f"{kept.detail} {signal.detail}"
+            if kept.area == "code" and kept.anchor and kept.anchor.startswith("priority-maintain"):
+                kept.title = "Functions are too complex, too long or too deeply nested"
+                kept.action = "Simplify the most complex and longest functions"
+        result.append(kept)
+    return result
 
 
 def shop_profile(

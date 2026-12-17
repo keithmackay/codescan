@@ -127,9 +127,11 @@ GITHUB_PERMISSIONS: tuple[GitHubPermission, ...] = (
         "Projects (Read)",
         "`read:project` (add with `gh auth refresh -s read:project`)",
         False,
-        "linked project boards: item counts by status group and stale open items",
+        "linked project boards: item counts by status group and type, items without a status, oldest "
+        "not-done item, done items in 90 days, stale not-done items, open issues on a board",
         True,
-        needs="not in the GitHub CLI's default scopes; fine-grained tokens list Projects for "
+        needs="not in the GitHub CLI's default scopes (verified live 2026-12-17 on a classic token "
+        "with `read:project`, user-owned project); fine-grained tokens list Projects for "
         "organizations only, so user-owned projects need a classic token",
     ),
 )

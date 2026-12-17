@@ -185,6 +185,9 @@ def _merge_gate_signal(hosted: Mapping[str, Any] | None, t: Thresholds) -> list[
         return [Signal("delivery", 4, "Most default branches require a build and a reviewer",
                        detail, anchor=ANCHOR, target=target)]  # fmt: skip
     ungated = either / total < low
+    gaps = tuple(
+        gap for gap, count in (("checks", build), ("review", reviewers)) if count / total < best
+    ) or ("checks", "review")
     return [
         Signal(
             "delivery",
@@ -198,6 +201,9 @@ def _merge_gate_signal(hosted: Mapping[str, Any] | None, t: Thresholds) -> list[
             effort="S",
             anchor=ANCHOR,
             target=target,
+            remedy="merge-gate",
+            gaps=gaps,
+            provider=provider,
             examples=[
                 {
                     "path": row["path"],
@@ -729,6 +735,9 @@ def _pr_check_signal(hosted: Mapping[str, Any] | None, t: Thresholds) -> list[Si
             effort="S",
             anchor=ANCHOR,
             target=target,
+            remedy="merge-gate",
+            gaps=("checks",),
+            provider="github",
             examples=[
                 {
                     "path": row["path"],
@@ -1318,10 +1327,29 @@ def _github_projects_tile(found: Found, many: bool) -> dict[str, Any]:
     if boards.get("status") == "completed":
         statuses = boards.get("by_status") or {}
         board_text = (
-            f"{boards.get('linked', 0)} linked project(s), {boards.get('items_read', 0)} items: "
-            f"{statuses.get('to_do', 0)} to do, {statuses.get('in_progress', 0)} in progress, "
-            f"{statuses.get('done', 0)} done, {statuses.get('no_status', 0)} without a status; "
-            f"{boards.get('stale_open_items', 0)} open items untouched for a while."
+            f"{boards.get('linked', 0)} linked project(s), {boards.get('items_read', 0)} items"
+            + (
+                f" of {boards['items_total']}"
+                if (boards.get("items_total") or 0)
+                > boards.get("items_read", 0) + boards.get("items_archived", 0)
+                else ""
+            )
+            + f": {statuses.get('to_do', 0)} to do, {statuses.get('in_progress', 0)} in "
+            f"progress, {statuses.get('done', 0)} done, {statuses.get('other', 0)} other, "
+            f"{statuses.get('no_status', 0)} without a status; "
+            f"{boards.get('stale_open_items', 0)} not-done items untouched for a while"
+            + (
+                f", oldest not-done item {boards['oldest_not_done_days']:.0f} days old"
+                if boards.get("oldest_not_done_days") is not None
+                else ""
+            )
+            + f"; {boards.get('done_last_90_days', 0)} done in the last 90 days."
+            + (
+                f" {_pct(result.get('open_issues_in_project_share'))} of recent open issues "
+                "are on a board."
+                if result.get("open_issues_total")
+                else ""
+            )
         )
     elif boards.get("status") == "not_enabled":
         board_text = "Projects are turned off for this repository."

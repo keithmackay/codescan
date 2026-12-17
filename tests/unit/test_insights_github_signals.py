@@ -174,7 +174,7 @@ class FakeGitHub:
         assert token == TOKEN and url.startswith("https://api.github.com/")
         self.calls.append((method, url + (" " + body["query"][:60] if body else "")))
         if url.endswith("/graphql"):
-            return self._graphql(body["query"])
+            return self._graphql(body["query"], body.get("variables"))
         for fragment, response in self.overrides.items():
             if fragment in url:
                 if isinstance(response, Exception):
@@ -182,7 +182,7 @@ class FakeGitHub:
                 return {**copy.deepcopy(response), GITHUB_REMAINING: self.remaining}
         return {**self._rest(url), GITHUB_REMAINING: self.remaining}
 
-    def _graphql(self, query):
+    def _graphql(self, query, variables=None):
         for fragment, response in self.overrides.items():
             if fragment in query:
                 if isinstance(response, Exception):
@@ -250,32 +250,59 @@ class FakeGitHub:
                                 {"projectItems": {"totalCount": 0}, "milestone": None},
                             ],
                         },
+                        "openIssues": {
+                            "totalCount": 3,
+                            "nodes": [
+                                {"projectItems": {"totalCount": 1}},
+                                {"projectItems": {"totalCount": 0}},
+                                {"projectItems": {"totalCount": 0}},
+                                {"projectItems": {"totalCount": 0}},
+                            ],
+                        },
                     },
                 }
             }
-        if "projectsV2" in query:
-            item = lambda status, days: {
-                "isArchived": False,
+        if "projectsV2" in query or "$board" in query:
+            item = lambda status, days, kind="ISSUE", state="OPEN", archived=False: {
+                "isArchived": archived,
+                "type": kind,
+                "createdAt": _iso(days + 30),
                 "updatedAt": _iso(days),
-                "fieldValueByName": {"name": status} if status else None,
+                "fieldValueByName": (
+                    {"__typename": "ProjectV2ItemFieldSingleSelectValue", "name": status}
+                    if status
+                    else None
+                ),
+                "content": {"__typename": "Issue", "state": state, "closedAt": _iso(days)}
+                if kind == "ISSUE"
+                else {"__typename": "DraftIssue"},
             }
+            if "$board" in query:
+                self.board_pages = getattr(self, "board_pages", 0) + 1
+                assert variables == {"board": "PVT_1", "after": "cursor-1"}
+                return {"data": {**limit, "node": {"items": {
+                    "pageInfo": {"hasNextPage": False, "endCursor": None},
+                    "nodes": [item("Done", 5, state="CLOSED")]}}}}  # fmt: skip
             return {
                 "data": {
                     **limit,
                     "repository": {
                         "projectsV2": {
-                            "totalCount": 1,
+                            "totalCount": 2,
                             "nodes": [
                                 {
+                                    "id": "PVT_1",
                                     "closed": False,
                                     "title": PLANTED[7],
                                     "items": {
-                                        "totalCount": 4,
+                                        "totalCount": 6,
+                                        "pageInfo": {"hasNextPage": True, "endCursor": "cursor-1"},
                                         "nodes": [
-                                            item("Done", 1),
+                                            item("Done", 1, state="CLOSED"),
                                             item("In Progress", 400),
-                                            item(None, 2),
+                                            item(None, 2, "DRAFT_ISSUE"),
                                             item(PLANTED[9], 1),
+                                            item("Done", 1, archived=True),
                                         ],
                                     },
                                 }
@@ -443,13 +470,14 @@ def test_every_group_reduces_to_aggregates(tmp_path):
     assert (
         projects["issues_in_project_share"] == 0.5 and projects["milestones"]["open_overdue"] == 1
     )
-    assert projects["project_boards"]["by_status"] == {
-        "done": 1,
-        "in_progress": 1,
-        "no_status": 1,
-        "other": 1,
-    }
-    assert projects["project_boards"]["stale_open_items"] == 1
+    boards = projects["project_boards"]
+    assert boards["by_status"] == {"done": 2, "in_progress": 1, "no_status": 1, "other": 1}
+    assert boards["by_type"] == {"draft": 1, "issue": 4}
+    assert boards["items_read"] == 5 and boards["items_archived"] == 1  # second page merged
+    assert boards["stale_open_items"] == 1 and boards["no_status_share"] == 0.2
+    assert boards["oldest_not_done_days"] == 430.0 and boards["linked_total"] == 2
+    assert boards["done_last_90_days"] == 2 and boards["closed_but_not_done"] == 0
+    assert projects["open_issues_in_project_share"] == 0.25
     governance = _group(report, "governance")
     assert governance["codeowners"] == "present" and governance["security_policy"] is True
     assert section["requests"]["total"] == len(fake.calls)
@@ -964,3 +992,27 @@ def test_issue_reopens_and_first_response_from_other_accounts_only():
     }
     ado = summarize_issues([work_item], NOW)
     assert ado["reopened_share"] is None and ado["first_response_hours"] is None
+
+
+def test_board_status_names_map_to_categories_without_keeping_names():
+    from codescan.insights.github_signals import _status_kind
+
+    names = {"To triage": "to_do", "Backlog": "to_do", "Ready": "to_do", "In progress": "in_progress",
+             "In review": "in_progress", "Done": "done", "Shipped": "done", "Parked": "other",
+             "Renewal": "other", " ": "no_status"}  # fmt: skip
+    for name, kind in names.items():
+        assert _status_kind({"name": name}) == kind, name
+    assert _status_kind(None) == "no_status"
+
+
+def test_board_summary_counts_closed_items_not_marked_done_and_caps_nothing_silently():
+    from codescan.insights.github_signals import summarize_boards
+
+    row = {"isArchived": False, "type": "PULL_REQUEST", "createdAt": _iso(10), "updatedAt": _iso(1),
+           "fieldValueByName": {"name": "In progress"},
+           "content": {"state": "MERGED", "closedAt": _iso(1)}}  # fmt: skip
+    board = {"closed": False, "items": {"totalCount": 250, "nodes": [row]}}
+    summary = summarize_boards([board], NOW, 90)
+    assert summary["closed_but_not_done"] == 1 and summary["by_type"] == {"pull_request": 1}
+    assert summary["items_total"] == 250 and summary["items_read"] == 1
+    assert summarize_boards([{"items": None}], NOW, 90)["items_read"] == 0
