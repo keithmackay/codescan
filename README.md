@@ -181,10 +181,14 @@ to. If `ADO_TOKEN` is set it is used and the Azure CLI is not asked.
 ### What to expect
 
 Pull-request size is not available from Azure DevOps and its tile reads "N/A - ADO does not report lines changed per PR.". Time to
-first review is a heuristic from comment threads of the newest merged pull requests
-(`--hosted-review-threads N`, default 50, 0 skips it). Work items stand in for issues. No source
-code is sent. This path is unit-tested but has not yet been verified against a live Azure DevOps
-organization.
+first review (the first vote or comment by someone other than the author) and the self-merge share
+come from the threads of the newest merged pull requests (`--hosted-review-threads N`, default 50
+per repository, one request each; 0 skips both), because the pull-request list does not say who
+completed a pull request. Work items stand in for issues; a Resolved item that is not yet Closed
+counts as open. A multi-repository scan pools all repositories for the brief. No source code is
+sent. On 2026-12-17 this path was checked against one live Azure DevOps organization (ten
+repositories, about 180 read-only requests); group reviewers, text review comments, more than 100
+pull requests per repository and throttling were not exercised.
 
 [Executive brief, insights and AI review](docs/EXECUTIVE_BRIEF.md#azure-devops-setup-guide) has
 the endpoints, accepted remote URLs, troubleshooting and the older `codescan integrate` commands.

@@ -112,6 +112,19 @@ def _pct(value: object) -> str:
     return f"{round(float(value) * 100)}%" if isinstance(value, (int, float)) else "unknown"
 
 
+def _sentence(text: str) -> str:
+    return text[:1].upper() + text[1:]
+
+
+def _self_merged_clause(pulls: Mapping[str, Any]) -> str:
+    share = pulls.get("self_merged_without_review_share")
+    if not isinstance(share, (int, float)):
+        return "who merged each pull request was not measured"
+    measured = pulls.get("self_merged_measured")
+    scope = f" of {measured} measured" if isinstance(measured, int) else ""
+    return f"{_pct(share)}{scope} were merged by their own author with no review"
+
+
 def _days(value: object) -> str:
     if not isinstance(value, (int, float)):
         return "unknown"
@@ -146,7 +159,10 @@ def _area_for(metric_id: str) -> str | None:
 
 
 def primary_hosted(hosted: Mapping[str, Any] | None) -> Mapping[str, Any] | None:
-    """The hosted repository with the most pull requests, when any was collected."""
+    """The pooled multi-repository summary, else the repository with the most pull requests."""
+    combined = (hosted or {}).get("combined")
+    if isinstance(combined, dict) and isinstance(combined.get("pull_requests"), dict):
+        return combined
     rows = [
         row
         for row in (hosted or {}).get("repositories", [])
@@ -178,10 +194,9 @@ def delivery_signals(
     merged = (pulls.get("cycle_time_hours") or {}).get("count") or 0
     if merged >= t.integer("review.min_merged_pull_requests"):
         reviewed = pulls.get("independent_review_share") or 0.0
-        self_merged = pulls.get("self_merged_without_review_share") or 0.0
         detail = (
             f"{_pct(reviewed)} of {merged} merged pull requests had a review from someone other "
-            f"than the author; {_pct(self_merged)} were merged by their author with no review."
+            f"than the author; {_self_merged_clause(pulls)}."
         )
         if reviewed < review_low:
             signals.append(
@@ -848,8 +863,7 @@ def shop_profile(
             "pr-review",
             "Independent review",
             f"{_pct(reviewed)} reviewed",
-            f"{_pct(pulls.get('self_merged_without_review_share'))} of merged pull requests were "
-            "merged by their own author with no review. "
+            f"{_sentence(_self_merged_clause(pulls))}. "
             + (
                 "Pull requests are used as a merge mechanism, not a review gate."
                 if isinstance(reviewed, (int, float)) and reviewed < review_low

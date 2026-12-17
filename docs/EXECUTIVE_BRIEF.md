@@ -48,8 +48,8 @@ ADO_TOKEN=... codescan scan PATH --output OUT --hosted azure-devops
 # Both providers: repeat the flag or use a comma list. Only selected providers are contacted.
 codescan scan PATH --output OUT --hosted github,azure-devops
 
-# Azure DevOps: read comment threads of at most N newest merged pull requests for time to
-# first review (one request each; default 50; 0 skips it)
+# Azure DevOps: read the threads of at most N newest merged pull requests per repository for
+# time to first review and the self-merge share (one request each; default 50; 0 skips both)
 codescan scan PATH --output OUT --hosted azure-devops --hosted-review-threads 0
 
 # Add AI interpretation through the signed-in Claude Code CLI (opt-in; sends file paths,
@@ -93,9 +93,11 @@ each only when selected. A repository on a provider that was not selected is rep
 unavailable with the reason "Not requested"; repositories on other hosts (GitLab, Bitbucket,
 on-premises Azure DevOps Server) are reported as unavailable with the reason. The stored `hosted`
 block lists the selected `providers`, a `provider`, `status` and `reason` per repository, and a
-`data_transfer` sentence naming each host actually contacted.
+`data_transfer` sentence naming each host actually contacted. When two or more repositories on
+one provider return data, a `combined` block pools their records (Azure DevOps work items counted
+once per project) and the brief reads that instead of the single busiest repository.
 
-Azure DevOps account ids from `createdBy`, `closedBy`, reviewers and thread comments are compared
+Azure DevOps account ids from `createdBy`, reviewers and thread comments are compared
 in memory to tell the author from reviewers and are then discarded. The API returns display
 names, e-mail addresses and pull-request titles in the same responses; none of them is stored.
 The personal access token needs Code (Read) and Work Items (Read). Without `ADO_TOKEN`, CodeScan
@@ -140,7 +142,7 @@ WIQL query is a `POST` that does not change work items.
 | Call | Purpose | Scope named on Microsoft's reference page |
 |---|---|---|
 | `GET {project}/_apis/git/repositories/{repo}/pullrequests` ([reference](https://learn.microsoft.com/en-us/rest/api/azure/devops/git/pull-requests/get-pull-requests?view=azure-devops-rest-7.1)) | pull-request list, newest 1,000 | `vso.code` |
-| `GET .../pullRequests/{id}/threads` ([reference](https://learn.microsoft.com/en-us/rest/api/azure/devops/git/pull-request-threads/list?view=azure-devops-rest-7.1)) | time to first review | `vso.code` (the page also lists `vso.threads_full`, which includes write access and is not needed) |
+| `GET .../pullRequests/{id}/threads` ([reference](https://learn.microsoft.com/en-us/rest/api/azure/devops/git/pull-request-threads/list?view=azure-devops-rest-7.1)) | time to first review and who completed the pull request | `vso.code` (the page also lists `vso.threads_full`, which includes write access and is not needed) |
 | `POST {project}/_apis/wit/wiql` ([reference](https://learn.microsoft.com/en-us/rest/api/azure/devops/wit/wiql/query-by-wiql?view=azure-devops-rest-7.1)) | ids of the newest 1,000 work items | `vso.work` |
 | `POST {project}/_apis/wit/workitemsbatch` ([reference](https://learn.microsoft.com/en-us/rest/api/azure/devops/wit/work-items/get-work-items-batch?view=azure-devops-rest-7.1)) | work-item fields in batches | `vso.work` |
 
@@ -230,8 +232,9 @@ and a new one is offered; the old value is replaced only when a new one is accep
 
 | Item | Result |
 |---|---|
-| Pull-request count, cycle time, open age, independent review, self-merged | measured |
-| Time to first review | heuristic, from comment threads of at most `--hosted-review-threads` newest merged pull requests; a review that only votes is not seen |
+| Pull-request count, cycle time, open age, independent review | measured |
+| Self-merged without review | measured on the pull requests whose threads were read (at most `--hosted-review-threads` newest merged per repository) |
+| Time to first review | heuristic, the first non-zero vote or comment by someone other than the author, from the same threads |
 | Pull-request size | not available (the API has no line counts); shown as "N/A - ADO does not report lines changed per PR." |
 | Work items | stand in for issues: type, dates, comment count only; no titles, bodies or names stored |
 
@@ -265,8 +268,30 @@ fallback. See [INTEGRATIONS.md](INTEGRATIONS.md).
 
 ### Verification status
 
-This path is covered by unit tests with recorded-shape fixtures. It has not been run against a
-live Azure DevOps organization.
+Run against a live Azure DevOps Services organization on 2026-12-17 (Agile process; ten nested
+repositories in one project, about 250 pull requests and 250 work items), with every number below
+cross-checked by separate scripts against the raw API responses:
+
+- Pull-request list: three repositories returned everything in one page; a `$top=10` / `$skip`
+  probe confirmed paging; rows came newest first by descending id. The list has no `closedBy` (only
+  a single-pull-request read has it) and no group reviewers appeared, so the group-vote rule is
+  still unexercised.
+- Threads: every vote is a system `VoteUpdate` thread with a timestamp and the voter as comment
+  author, and completion is a `StatusUpdate` thread whose author matched `closedBy` on every pull
+  request compared. No pull request in the sampled repositories had a text comment; reviewer, ref
+  and auto-complete updates came from a service identity (`s2s.` descriptor).
+- Work items: WIQL plus `workitemsbatch` matched an independent count; `ClosedDate` was set exactly
+  in the `Closed` state, and Resolved bugs and stories carried no `ClosedDate`.
+- Errors: a wrong token was redirected (302) to a sign-in page answered with 203 and HTML; a token
+  used on another organization got 401; a missing repository or project got 404 JSON. The
+  credential check returned `accepted` for the real token and `rejected` for a dummy one.
+- Load: one scan made 181 requests (11 pull-request lists, 1 WIQL, 2 batches, 167 thread reads);
+  the hosted collection took about 28 seconds of a 63 to 70 second scan. Only `X-RateLimit-Cost` appeared; there was no 429 and no
+  `Retry-After`. One run hit a single transient 503 on a thread read.
+
+Not exercised live: more than 100 pull requests in one repository, group reviewers, text review
+comments, bot comments, a repository the token can see in the list but cannot read, the Azure CLI
+token path, Scrum, Basic and CMMI process templates, and throttling.
 
 ## Working-practice signals from Git
 
@@ -295,13 +320,13 @@ With `--hosted azure-devops` the same reducers run on normalized Azure DevOps re
 | Metric | Azure DevOps | Source and caveat |
 |---|---|---|
 | Opened, merged, abandoned, open age, cycle time | measured | pull-request list: `completed` counts as merged, `abandoned` as closed without merge, `closedDate - creationDate` as cycle time |
-| Independent review share | measured | a non-zero vote (approve, approve with suggestions, wait for author, reject) from an individual reviewer other than the author. Group reviewers are skipped because member votes roll up into them. Votes are final state with no timestamp |
-| Self-merged without review | measured | the account in `closedBy` is the author and no independent vote exists. An auto-completed pull request may record a different completer |
-| Time to first review | partial, heuristic | earliest `text` comment by someone other than the author before completion, read from the threads of at most `--hosted-review-threads` newest merged pull requests. A review that only votes is not seen. When more merged pull requests exist than the limit, the repository is `partial` |
+| Independent review share | measured | a non-zero final vote (approve, approve with suggestions, wait for author, reject) from an individual reviewer other than the author, from the pull-request list. Group reviewers are skipped because member votes roll up into them. A vote later reset to zero is not counted |
+| Self-merged without review | measured on a sample | the list has no `closedBy`, so the completer is read from the `StatusUpdate` (`Completed`) thread of each pull request whose threads were read; self-merged means that account is the author and no independent vote exists. The share's denominator is `self_merged_measured`. With `--hosted-review-threads 0` it is unavailable, never 0% |
+| Time to first review | partial, heuristic | earliest event before completion by someone other than the author: a non-zero vote (`VoteUpdate` system thread) or a `text` comment from a non-service identity, from the threads of at most `--hosted-review-threads` newest merged pull requests. When more merged pull requests exist than the limit, the repository is `partial`. One failed thread read is skipped; three stop the reads |
 | Pull-request size and the large pull-request signal | unavailable | the API has no line counts. Stored as `null` with a reason under `pull_requests.unavailable`, never as zero; the size tile reads "N/A - ADO does not report lines changed per PR." and the large pull-request signal cannot fire |
 | Linked issues, bot-authored count | unavailable | not collected; stored as `null` with a reason |
-| Work-item resolution, backlog age, stale share, reply share | measured | WIQL ids (newest 1,000 by creation date, excluding the `Removed` state and test-management and review-request types) then `workitemsbatch` with only type, created, changed, closed date and comment count. Closed means `Microsoft.VSTS.Common.ClosedDate` is set |
-| Bug/feature mix | measured | from the work-item type name, not labels: Bug is a bug; User Story, Product Backlog Item, Requirement, Feature and Epic are features; other types are other. Work items are project-wide, so repositories in one project share them |
+| Work-item resolution, backlog age, stale share, reply share | measured | WIQL ids (newest 1,000 by creation date, excluding the `Removed` state and test-management and review-request types) then `workitemsbatch` with only type, created, changed, closed date and comment count. Closed means `Microsoft.VSTS.Common.ClosedDate` is set, which happens in the `Closed` state; a `Resolved` item not yet closed counts as open |
+| Bug/feature mix | measured | from the work-item type name, not labels: Bug is a bug; User Story, Product Backlog Item, Requirement, Feature and Epic are features; other types (in the Agile process, Task and Issue) are other. Work items are project-wide, so repositories in one project share them |
 
 Azure DevOps collection reads at most 1,000 pull requests (10 pages of 100) and 1,000 work items.
 On HTTP 429, or a `Retry-After` header on a successful response, it stops and reports `partial`
@@ -415,6 +440,8 @@ default number (`over_1000_lines_share`, `unmerged_over_90_days`, `over_500_line
 - Work-type, weekend and after-hours shares come from subjects and timestamps. They do not measure
   effort, hours or quality, and they are not a view of any individual.
 - Model output can be wrong and sees only short excerpts. Treat it as a prompt for review.
-- Azure DevOps collection is unit-tested against recorded-shape fixtures only; it has not been
-  run against a live Azure DevOps organization. The pull-request list is assumed to return the
-  newest first, which the API reference does not state.
+- Azure DevOps collection was checked against one live organization on 2026-12-17 (see
+  [Verification status](#verification-status)); group reviewers, text and bot review comments,
+  more than 100 pull requests per repository, non-Agile processes and throttling were not
+  exercised. The pull-request list was observed newest first; the API reference does not state an
+  order.

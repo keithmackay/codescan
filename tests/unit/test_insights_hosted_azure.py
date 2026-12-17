@@ -14,6 +14,7 @@ from codescan.insights.hosted import (
     HostedRateLimited,
     _azure_request,
     azure_devops_target,
+    azure_thread_events,
     collect_hosted_activity,
     normalize_azure_pull_request,
     summarize_pull_requests,
@@ -40,7 +41,14 @@ def _identity(identifier):
             "descriptor": PLANTED[4]}  # fmt: skip
 
 
-def _pr(number, status, created, closed=None, *, author="AUTHOR-1", closer=None, votes=()):
+def _service():
+    # Reviewer, ref and auto-complete updates are authored by a service identity.
+    return {"id": "SERVICE-0", "displayName": PLANTED[0], "descriptor": "s2s.c2VjcmV0"}
+
+
+def _pr(number, status, created, closed=None, *, author="AUTHOR-1", votes=(), closed_by=None):
+    # Shape of the list endpoint as seen live on 2026-12-17: no closedBy. Only a
+    # single-pull-request read carries closedBy (pass closed_by to mimic that).
     row = {
         "pullRequestId": number, "status": status, "creationDate": created,
         "title": PLANTED[2], "sourceRefName": f"refs/heads/{PLANTED[3]}",
@@ -49,14 +57,45 @@ def _pr(number, status, created, closed=None, *, author="AUTHOR-1", closer=None,
     }  # fmt: skip
     if closed:
         row["closedDate"] = closed
-        row["closedBy"] = _identity(closer or author)
+    if closed_by:
+        row["closedBy"] = _identity(closed_by)
     return row
+
+
+def _system(kind, actor, published, **properties):
+    """A system thread in the live shape: typed properties, an identities map, one comment."""
+    props = {"CodeReviewThreadType": kind, **properties}
+    return {
+        "id": abs(hash((kind, published))) % 1000, "publishedDate": published,
+        "lastUpdatedDate": published, "isDeleted": False, "threadContext": None,
+        "properties": {name: {"$type": "System.String", "$value": str(value)}
+                       for name, value in props.items()},
+        "identities": {"1": actor},
+        "comments": [{"id": 1, "parentCommentId": 0, "author": actor, "content": PLANTED[2],
+                      "publishedDate": published, "commentType": "system", "usersLiked": []}],
+    }  # fmt: skip
+
+
+def _vote(voter, vote, published):
+    return _system("VoteUpdate", _identity(voter), published, CodeReviewVoteResult=vote,
+                   CodeReviewVotedByIdentity=1, CodeReviewVotedByInitiatorIdentity=1)  # fmt: skip
+
+
+def _completed(closer, published):
+    return _system("StatusUpdate", _identity(closer), published, CodeReviewStatus="Completed",
+                   CodeReviewStatusUpdatedByIdentity=1, BypassPolicy="False")  # fmt: skip
+
+
+def _text(author, published, **extra):
+    return {"id": 99, "publishedDate": published, "isDeleted": False, "properties": {},
+            "comments": [{"id": 1, "author": author, "content": PLANTED[2],
+                          "publishedDate": published, "commentType": "text", **extra}]}  # fmt: skip
 
 
 PULLS = [
     # Completed with an approval from someone else; seven fractional digits as ADO sends.
     _pr(11, "completed", "2026-05-01T00:00:00.1234567Z", "2026-05-01T04:00:00Z",
-        closer="REVIEWER-2", votes=[("reviewer-2", 10, {}), ("AUTHOR-1", 10, {})]),
+        votes=[("reviewer-2", 10, {}), ("AUTHOR-1", 10, {})]),
     # Completed by its author; only the author and a group voted.
     _pr(12, "completed", "2026-05-02T00:00:00Z", "2026-05-02T02:00:00Z",
         votes=[("author-1", 10, {}), ("GROUP-9", 10, {"isContainer": True,
@@ -66,17 +105,28 @@ PULLS = [
 ]  # fmt: skip
 
 
+THREADS = {
+    # Seven-digit fractions as ADO sends them. Ignored: the service's reviewer update and
+    # comment, the author's own vote and comment; counted: the reviewer's vote at 01:00.
+    11: [
+        _system("ReviewersUpdate", _service(), "2026-05-01T00:05:00.1234567Z",
+                CodeReviewReviewersUpdatedNumAdded=1),
+        _vote("AUTHOR-1", 10, "2026-05-01T00:10:00Z"),
+        _text(_service(), "2026-05-01T00:20:00Z"),
+        _text(_identity("AUTHOR-1"), "2026-05-01T00:30:00Z"),
+        _vote("REVIEWER-2", 10, "2026-05-01T01:00:00.9999999Z"),
+        _text(_identity("REVIEWER-2"), "2026-05-02T00:00:00Z"),
+        _completed("REVIEWER-2", "2026-05-01T04:00:00Z"),
+        _system("RefUpdate", _service(), "2026-05-01T03:00:00Z"),
+    ],
+    # The author completed it after voting on it.
+    12: [_vote("AUTHOR-1", 10, "2026-05-02T00:30:00Z"),
+         _completed("AUTHOR-1", "2026-05-02T02:00:00Z")],
+}  # fmt: skip
+
+
 def _threads(pr_id):
-    if pr_id != 11:
-        return {"value": []}
-    comment = {"author": _identity("REVIEWER-2"), "content": PLANTED[2]}
-    return {"value": [
-        {"comments": [{**comment, "commentType": "system", "publishedDate": "2026-05-01T00:10:00Z"}]},
-        {"comments": [{**_identity("AUTHOR-1"), "author": _identity("AUTHOR-1"),
-                       "commentType": "text", "publishedDate": "2026-05-01T00:30:00Z"},
-                      {**comment, "commentType": "text", "publishedDate": "2026-05-01T01:00:00Z"},
-                      {**comment, "commentType": "text", "publishedDate": "2026-05-02T00:00:00Z"}]},
-    ]}  # fmt: skip
+    return {"value": THREADS.get(pr_id, [])}
 
 
 def _work_item(identifier, kind, created, closed=None, comments=0):
@@ -168,7 +218,8 @@ def test_end_to_end_aggregates_without_identities_titles_or_token(tmp_path):
     # The author's own vote and the group's rolled-up vote are not independent review.
     assert pulls["independent_review_share"] == 0.5
     assert pulls["self_merged_without_review_share"] == 0.5
-    # The system comment and the author's comment are ignored; the post-merge one too.
+    assert pulls["self_merged_measured"] == 2
+    # Service and author events are ignored, and so is the post-merge comment.
     assert pulls["time_to_first_review_hours"] == {"count": 1, "median": 1.0, "p90": 1.0}
     assert "Heuristic" in pulls["time_to_first_review_basis"]
     assert issues["total"] == 4 and issues["open"] == 3
@@ -194,15 +245,16 @@ def test_end_to_end_aggregates_without_identities_titles_or_token(tmp_path):
 
 
 def test_self_merge_and_independent_review_compare_identity_ids():
+    # Single-pull-request reads carry closedBy; ids compare case-insensitively.
     nodes = [
         normalize_azure_pull_request(row)
         for row in [
             _pr(1, "completed", "2026-05-01T00:00:00Z", "2026-05-01T01:00:00Z",
-                closer="other", votes=[("Author-1", 10, {})]),
+                closed_by="other", votes=[("Author-1", 10, {})]),
             _pr(2, "completed", "2026-05-01T00:00:00Z", "2026-05-01T01:00:00Z",
-                votes=[("reviewer", -10, {}), ("reviewer", 0, {})]),
+                closed_by="author-1", votes=[("reviewer", -10, {}), ("reviewer", 0, {})]),
             _pr(3, "completed", "2026-05-01T00:00:00Z", "2026-05-01T01:00:00Z",
-                votes=[("reviewer", 0, {})]),
+                closed_by="AUTHOR-1", votes=[("reviewer", 0, {})]),
         ]
     ]  # fmt: skip
     summary = summarize_pull_requests(nodes, NOW)
@@ -215,8 +267,7 @@ def test_self_merge_and_independent_review_compare_identity_ids():
 
 def test_unavailable_pull_request_size_is_not_zero_and_raises_no_large_pr_signal(tmp_path):
     many = [
-        _pr(n, "completed", "2026-05-01T00:00:00Z", "2026-05-01T05:00:00Z", closer="other")
-        for n in range(1, 21)
+        _pr(n, "completed", "2026-05-01T00:00:00Z", "2026-05-01T05:00:00Z") for n in range(1, 21)
     ]
     report = _collect(tmp_path, FakeAzure(pulls=many), review_thread_limit=0)
     pulls = report["repositories"][0]["pull_requests"]
@@ -226,8 +277,15 @@ def test_unavailable_pull_request_size_is_not_zero_and_raises_no_large_pr_signal
     assert pulls["unavailable"]["merged_size_lines"] == (
         "N/A - ADO does not report lines changed per PR."
     )
-    titles = [signal.title for signal in delivery_signals(None, report)]
+    # The list does not say who completed a pull request: unknown, never 0%.
+    assert pulls["self_merged_without_review_share"] is None
+    assert "Skipped" in pulls["unavailable"]["self_merged_without_review_share"]
+    signals = delivery_signals(None, report)
+    titles = [signal.title for signal in signals]
     assert "Changes merge without independent review" in titles
+    review = next(s for s in signals if s.title == "Changes merge without independent review")
+    assert "who merged each pull request was not measured" in review.detail
+    assert "0% were merged" not in review.detail
     assert "Pull requests are often very large" not in titles
     tile = next(row for row in shop_profile(None, report) if row["id"] == "pr-size")
     assert tile["value"] == "N/A - ADO does not report lines changed per PR."
@@ -236,7 +294,93 @@ def test_unavailable_pull_request_size_is_not_zero_and_raises_no_large_pr_signal
     rendered = render_brief({"brief": build_brief([], hosted=report), "hosted": report})
     assert "Pull-request size (azure-devops)" in rendered
     assert "Time to first review (azure-devops): Skipped" in rendered
+    assert "Self-merged pull requests (azure-devops): Skipped" in rendered
     assert "Work-item flow" in rendered and "Bugs by work-item type" in rendered
+
+
+def test_list_rows_without_closed_by_take_the_merger_from_the_completion_thread(tmp_path):
+    """Regression: live list rows omit closedBy, which made every self-merge share 0%."""
+    pulls = [
+        _pr(1, "completed", "2026-05-01T00:00:00Z", "2026-05-01T02:00:00Z"),
+        _pr(2, "completed", "2026-05-01T00:00:00Z", "2026-05-01T03:00:00Z",
+            votes=[("REVIEWER-2", 10, {})]),
+    ]  # fmt: skip
+    threads_by_id = {
+        1: [_completed("AUTHOR-1", "2026-05-01T02:00:00Z")],
+        2: [_vote("REVIEWER-2", 10, "2026-05-01T00:45:00Z"),
+            _completed("AUTHOR-1", "2026-05-01T03:00:00Z")],
+    }  # fmt: skip
+
+    class Fake(FakeAzure):
+        def __call__(self, method, url, body, authorization):
+            if "/threads?" in url:
+                self.calls.append((method, url, body, authorization))
+                return {"value": threads_by_id[int(url.split("/pullRequests/")[1].split("/")[0])]}
+            return super().__call__(method, url, body, authorization)
+
+    assert all("closedBy" not in row for row in pulls)
+    pulls_summary = _collect(tmp_path, Fake(pulls=pulls))["repositories"][0]["pull_requests"]
+
+    # 1 was completed by its author with no other vote; 2 had an approval first.
+    assert pulls_summary["self_merged_without_review_share"] == 0.5
+    assert pulls_summary["self_merged_measured"] == 2
+    # A vote with no comment is a review event: votes carry a timestamp in VoteUpdate threads.
+    assert pulls_summary["time_to_first_review_hours"] == {"count": 1, "median": 0.8, "p90": 0.8}
+
+
+def test_thread_events_ignore_service_author_zero_and_deleted_events():
+    threads = [
+        _vote("REVIEWER-2", 0, "2026-05-01T00:05:00Z"),  # reset to no vote
+        _vote("author-1", 10, "2026-05-01T00:06:00Z"),  # the author's own vote
+        {**_vote("REVIEWER-3", 10, "2026-05-01T00:07:00Z"), "isDeleted": True},
+        _text(_service(), "2026-05-01T00:08:00Z"),
+        _text({**_identity("BUILD-1"), "descriptor": "svc.c2VjcmV0"}, "2026-05-01T00:09:00Z"),
+        _text(_identity("REVIEWER-4"), "2026-05-01T00:10:00Z", isDeleted=True),
+        _system("AutoCompleteUpdate", _service(), "2026-05-01T00:11:00Z",
+                CodeReviewAutoCompleteNowSet="True"),
+        _text(_identity("REVIEWER-5"), "2026-05-01T00:30:00Z"),
+        _completed("REVIEWER-2", "2026-05-01T01:00:00Z"),
+        _completed("AUTHOR-1", "2026-05-01T02:00:00Z"),  # reactivated and completed again
+        "not a thread",
+        {"properties": "malformed", "comments": "malformed"},
+    ]  # fmt: skip
+
+    first, closer = azure_thread_events(threads, "author-1")
+
+    assert first == datetime(2026, 5, 1, 0, 30, tzinfo=UTC)
+    assert closer == "author-1"
+    assert azure_thread_events(None, "author-1") == (None, None)
+
+
+def test_repositories_are_pooled_into_one_combined_summary(tmp_path):
+    root = tmp_path / "root"
+    _repo(root / "a", REMOTE)
+    _repo(root / "b", REMOTE.replace("web-app", "api"))
+    fake = FakeAzure(
+        pulls=[_pr(n, "completed", "2026-05-01T00:00:00Z", f"2026-05-01T0{n}:00:00Z")
+               for n in (1, 2, 9)]
+    )  # fmt: skip
+    report = collect_hosted_activity(
+        root, ["a", "b"], providers=["azure-devops"], azure_token=TOKEN,
+        azure_transport=fake, now=NOW, review_thread_limit=0,
+    )  # fmt: skip
+
+    combined = report["combined"]
+    assert combined["repositories"] == 2 and combined["provider"] == "azure-devops"
+    # Six pooled records, a true median; project work items are counted once.
+    assert combined["pull_requests"]["cycle_time_hours"]["count"] == 6
+    assert combined["pull_requests"]["cycle_time_hours"]["median"] == 2.0
+    assert combined["issues"]["total"] == len(WORK_ITEMS)
+    assert combined["pull_requests"]["merged_size_lines"] is None
+    assert "2 repositories" in combined["basis"]
+    tile = next(row for row in shop_profile(None, report) if row["id"] == "pr-cycle")
+    assert "6 merged pull requests" in tile["detail"]
+    for secret in (*PLANTED, TOKEN, "author-1"):
+        assert secret.casefold() not in json.dumps(combined).casefold()
+
+
+def test_single_repository_has_no_combined_summary(tmp_path):
+    assert "combined" not in _collect(tmp_path, FakeAzure())
 
 
 def test_thread_calls_are_capped_newest_merged_first_and_mark_partial(tmp_path):
@@ -253,7 +397,27 @@ def test_thread_calls_are_capped_newest_merged_first_and_mark_partial(tmp_path):
         "4",
     ]
     assert entry["status"] == "partial" and report["status"] == "partial"
-    assert "newest 2 of 5 merged pull requests" in entry["reason"]
+    assert "measured on the newest 2 of 5 merged pull requests" in entry["reason"]
+
+
+def test_one_failed_thread_read_is_skipped_and_repeated_failures_stop(tmp_path):
+    pulls = [
+        _pr(n, "completed", "2026-05-01T00:00:00Z", f"2026-05-0{n + 1}T00:00:00Z")
+        for n in range(1, 8)
+    ]
+    once = FakeAzure(pulls=pulls, fail={"/pullRequests/7/": HostedError("HTTP 503.")})
+    entry = _collect(tmp_path / "once", once)["repositories"][0]
+
+    assert len(once.urls("/threads?")) == 7
+    assert entry["status"] == "partial"
+    assert "Review threads of 1 pull request(s) could not be read" in entry["reason"]
+
+    always = FakeAzure(pulls=pulls, fail={"/threads?": HostedError("HTTP 503.")})
+    entry = _collect(tmp_path / "always", always)["repositories"][0]
+
+    assert len(always.urls("/threads?")) == 3
+    assert "Review threads could not be read" in entry["reason"]
+    assert entry["pull_requests"]["merged"] == 7
 
 
 def test_thread_lookups_can_be_skipped(tmp_path):
@@ -395,6 +559,8 @@ def test_http_errors_are_sanitized(monkeypatch, code, error, expected):
 
 
 def test_malformed_and_throttled_responses(monkeypatch):
+    # Seen live on 2026-12-17: a wrong token is redirected (302) to a sign-in page that
+    # answers 203 with HTML, so the non-JSON body is what marks the credential as refused.
     responses = iter([
         _Response(b"<html>secret sign-in</html>"),
         _Response(b"[1, 2]"),

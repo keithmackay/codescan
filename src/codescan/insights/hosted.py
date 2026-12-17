@@ -21,6 +21,7 @@ import urllib.parse
 import urllib.request
 from collections import Counter
 from collections.abc import Callable, Collection, Mapping, Sequence
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from statistics import median
@@ -48,6 +49,7 @@ AZURE_MAX_PAGES = 10
 AZURE_MAX_WORK_ITEMS = 1000
 AZURE_BATCH_SIZE = 200
 DEFAULT_REVIEW_THREAD_LIMIT = 50
+AZURE_MAX_THREAD_FAILURES = 3
 
 _REMOTE = re.compile(
     r"^(?:https://(?:[^@/]+@)?github\.com/|git@github\.com:|ssh://git@github\.com/)"
@@ -391,7 +393,7 @@ def summarize_pull_requests(
     open_ages: list[float] = []
     months: dict[str, Counter[str]] = {}
     merged = closed_unmerged = open_count = bots = 0
-    reviewed = self_merged = linked = large = 0
+    reviewed = self_merged = merger_known = linked = large = 0
     for node in nodes:
         created = _time(node.get("createdAt"))
         if created is None:
@@ -426,8 +428,17 @@ def summarize_pull_requests(
                 sizes.append(size)
                 large += size > large_lines
             reviewed += bool(independent)
-            self_merged += not independent and _login(node.get("mergedBy")) == author
-            stamps = [_time(review.get("submittedAt")) for review in independent]
+            # Self-merge is measured only where the service reported who merged.
+            merger = _login(node.get("mergedBy"))
+            if merger is not None:
+                merger_known += 1
+                self_merged += not independent and merger == author
+            # A provider may supply the first review time it derived from its own events.
+            stamps = (
+                [_time(node["firstReviewAt"])]
+                if "firstReviewAt" in node
+                else [_time(review.get("submittedAt")) for review in independent]
+            )
             waits = [_hours(created, stamp) for stamp in stamps if stamp is not None]
             if any(wait is not None for wait in waits):
                 first_review.append(min(wait for wait in waits if wait is not None))
@@ -452,7 +463,8 @@ def summarize_pull_requests(
         "over_1000_lines_share": _share(large, len(sizes)),
         "large_lines": large_lines,
         "independent_review_share": _share(reviewed, human_merged),
-        "self_merged_without_review_share": _share(self_merged, human_merged),
+        "self_merged_without_review_share": _share(self_merged, merger_known),
+        "self_merged_measured": merger_known,
         "linked_issue_share": _share(linked, human_merged),
         "open_age_days": _stats(open_ages),
         "open_over_30_days": sum(age > 30 for age in open_ages),
@@ -462,7 +474,7 @@ def summarize_pull_requests(
         ],
         "basis": "Bot-authored pull requests are counted but excluded from cycle-time, size "
         "and review shares. Independent review means a review by an account other than the "
-        "author.",
+        "author. Self-merged shares count only pull requests whose merging account is known.",
     }
 
 
@@ -546,8 +558,10 @@ def normalize_azure_pull_request(row: Mapping[str, Any]) -> dict[str, Any]:
     """Map an Azure DevOps pull request onto the node shape `summarize_pull_requests` reads.
 
     Line counts and linked issues are left out, so those metrics stay empty rather than
-    zero. Reviews come from individual reviewers' non-zero votes; group reviewers are
-    skipped because a member's vote is rolled up into the group's vote.
+    zero. Reviews come from individual reviewers' final non-zero votes; group reviewers are
+    skipped because a member's vote is rolled up into the group's vote. The list endpoint
+    omits `closedBy` (seen live on 2026-12-17; only a single-pull-request read returns it),
+    so the merger usually comes later from the completion event in the threads.
     """
     status = row.get("status")
     closed = _azure_time(row.get("closedDate"))
@@ -570,7 +584,9 @@ def normalize_azure_pull_request(row: Mapping[str, Any]) -> dict[str, Any]:
         "state": _AZURE_PULL_STATES.get(str(status), "UNKNOWN"),
         "isDraft": row.get("isDraft") is True,
         "author": {"login": _azure_id(row.get("createdBy"))},
-        "mergedBy": {"login": _azure_id(row.get("closedBy"))} if status == "completed" else None,
+        "mergedBy": {"login": _azure_id(row.get("closedBy"))}
+        if status == "completed" and isinstance(row.get("closedBy"), dict)
+        else None,
         "reviews": {"nodes": reviews},
     }
 
@@ -642,17 +658,82 @@ def _azure_pull_requests(
     return rows, "Only the newest pull requests were collected."
 
 
-def _azure_first_reviews(
+def _azure_property(properties: Mapping[str, Any], name: str) -> str | None:
+    """Thread properties arrive as {"$type": ..., "$value": "..."}."""
+    entry = properties.get(name)
+    value = entry.get("$value") if isinstance(entry, dict) else None
+    return value if isinstance(value, str) else None
+
+
+def azure_thread_events(threads: object, author: str | None) -> tuple[datetime | None, str | None]:
+    """Earliest independent review event and the completing account from one pull request.
+
+    Observed live on 2026-12-17: every vote is recorded as a system thread of type
+    VoteUpdate (CodeReviewVoteResult, author = the voter), and completion as a StatusUpdate
+    thread (CodeReviewStatus "Completed", author = the account that completed it, matching
+    the single-pull-request `closedBy`). Reviewer, ref and auto-complete updates are system
+    threads authored by a service identity and are ignored. A review event is a non-zero
+    vote or a text comment by someone other than the author; comments from service
+    identities (descriptor svc. or s2s.) are skipped, but none were observed live.
+    """
+    stamps: list[datetime] = []
+    completions: list[tuple[datetime, str]] = []
+    floor = datetime.min.replace(tzinfo=UTC)
+    for thread in threads if isinstance(threads, list) else []:
+        if not isinstance(thread, dict) or thread.get("isDeleted") is True:
+            continue
+        raw_properties = thread.get("properties")
+        properties: Mapping[str, Any] = raw_properties if isinstance(raw_properties, dict) else {}
+        kind = _azure_property(properties, "CodeReviewThreadType")
+        raw_comments = thread.get("comments")
+        comments = (
+            [c for c in raw_comments if isinstance(c, dict)]
+            if isinstance(raw_comments, list)
+            else []
+        )
+        first = comments[0] if comments else {}
+        stamp = _time(_azure_time(thread.get("publishedDate") or first.get("publishedDate")))
+        actor = _azure_id(first.get("author"))
+        if kind == "VoteUpdate":
+            vote = _azure_property(properties, "CodeReviewVoteResult")
+            if vote not in {None, "0"} and actor not in {None, author} and stamp is not None:
+                stamps.append(stamp)
+            continue
+        if kind == "StatusUpdate":
+            if _azure_property(properties, "CodeReviewStatus") == "Completed" and actor:
+                completions.append((stamp or floor, actor))
+            continue
+        for comment in comments:
+            account = comment.get("author")
+            descriptor = account.get("descriptor") if isinstance(account, dict) else None
+            commenter = _azure_id(account)
+            when = _time(_azure_time(comment.get("publishedDate")))
+            if (
+                comment.get("commentType") == "text"
+                and comment.get("isDeleted") is not True
+                and commenter not in {None, author}
+                and not (isinstance(descriptor, str) and descriptor.startswith(("svc.", "s2s.")))
+                and when is not None
+            ):
+                stamps.append(when)
+    closer = max(completions)[1] if completions else None
+    return (min(stamps) if stamps else None), closer
+
+
+def _azure_threads(
     base: str,
     repository: str,
-    pulls: Sequence[tuple[int, Mapping[str, Any]]],
+    pulls: Sequence[tuple[int, dict[str, Any]]],
     authorization: str,
     transport: AzureTransport,
     limit: int,
-) -> tuple[list[float], int, str | None]:
-    """Hours to the first non-author text comment, for the newest `limit` merged pulls.
+) -> tuple[int, str | None]:
+    """Read threads of the newest `limit` merged pulls and enrich their nodes in place.
 
-    Returns the waits, how many pull requests had their threads read, and a partial note.
+    Each read node gains `firstReviewAt` (the earliest independent review event before
+    completion, or None) and `mergedBy` (the completing account). Returns how many pull
+    requests had their threads read and a partial note. One failed read (a transient HTTP
+    503 was seen live) skips that pull request; repeated failures stop the reads.
     """
     floor = datetime.min.replace(tzinfo=UTC)
     merged = sorted(
@@ -662,43 +743,39 @@ def _azure_first_reviews(
     )
     url = f"{_azure_repository_url(base, repository)}/pullRequests"
     query = urllib.parse.urlencode({"api-version": AZURE_API_VERSION})
-    fewer = "Time to first review covers fewer pull requests than the thread limit."
-    waits: list[float] = []
+    fewer = "Time to first review and self-merge cover fewer pull requests than the thread limit."
     sampled = 0
+    failures: list[str] = []
     for identifier, node in merged[:limit]:
         try:
             payload = transport("GET", f"{url}/{identifier}/threads?{query}", None, authorization)
         except HostedRateLimited:
-            return waits, sampled, f"Azure DevOps rate limit was reached. {fewer}"
+            return sampled, f"Azure DevOps rate limit was reached. {fewer}"
         except HostedError as error:
-            return waits, sampled, f"Review threads could not be read: {error}"
+            failures.append(str(error))
+            if len(failures) >= AZURE_MAX_THREAD_FAILURES:
+                return sampled, f"Review threads could not be read: {error} {fewer}"
+            continue
         sampled += 1
-        author = _login(node.get("author"))
-        created, merged_at = _time(node.get("createdAt")), _time(node.get("mergedAt"))
-        threads = payload.get("value")
-        stamps = [
-            _time(_azure_time(comment.get("publishedDate")))
-            for thread in (threads if isinstance(threads, list) else [])
-            if isinstance(thread, dict) and isinstance(thread.get("comments"), list)
-            for comment in thread["comments"]
-            if isinstance(comment, dict)
-            and comment.get("commentType") == "text"
-            and _azure_id(comment.get("author")) not in {None, author}
-        ]
-        before_merge = [
-            stamp
-            for stamp in stamps
-            if stamp is not None and merged_at is not None and stamp <= merged_at
-        ]
-        wait = _hours(created, min(before_merge)) if before_merge else None
-        if wait is not None:
-            waits.append(wait)
+        first, closer = azure_thread_events(payload.get("value"), _login(node.get("author")))
+        merged_at = _time(node.get("mergedAt"))
+        before = first is not None and merged_at is not None and first <= merged_at
+        node["firstReviewAt"] = first.isoformat() if first is not None and before else None
+        if closer is not None:
+            node["mergedBy"] = {"login": closer}
         if payload.get(_AZURE_THROTTLED):
-            return waits, sampled, f"Azure DevOps asked CodeScan to slow down. {fewer}"
+            return sampled, f"Azure DevOps asked CodeScan to slow down. {fewer}"
+    notes = (
+        [f"Review threads of {len(failures)} pull request(s) could not be read: {failures[-1]}"]
+        if failures
+        else []
+    )
     if len(merged) > limit:
-        cap = f"Time to first review was measured on the newest {limit} of {len(merged)} merged "
-        return waits, sampled, cap + "pull requests."
-    return waits, sampled, None
+        notes.append(
+            f"Time to first review and self-merge were measured on the newest {limit} of "
+            f"{len(merged)} merged pull requests."
+        )
+    return sampled, " ".join(notes) or None
 
 
 def _azure_work_items(
@@ -755,18 +832,83 @@ def _azure_work_items(
 _AZURE_SIZE_UNAVAILABLE = "N/A - ADO does not report lines changed per PR."
 _AZURE_PULL_BASIS = (
     "Completed pull requests count as merged and abandoned ones as closed without merge. "
-    "Independent review means a non-zero vote from an individual reviewer other than the "
-    "author; group votes are excluded because they roll up member votes. Self-merged means "
-    "the account that completed the pull request is its author and no independent vote "
-    "exists. Bot authorship is not detected."
+    "Independent review means a non-zero final vote from an individual reviewer other than "
+    "the author; group votes are excluded because they roll up member votes. Self-merged "
+    "means the account recorded as completing the pull request in its threads is its author "
+    "and no independent vote exists; it is measured only on pull requests whose threads were "
+    "read. Bot authorship is not detected."
 )
 _AZURE_ISSUE_BASIS = (
     "Work items stand in for issues and cover the whole Azure DevOps project. Kinds come from "
     "the work-item type: Bug is a bug; User Story, Product Backlog Item, Requirement, Feature "
-    "and Epic are features; other types are other. Test-management and review-request types "
-    "are excluded. Closed means the Closed Date field is set. Stale means open with no change "
-    "for more than {stale_days} days."
+    "and Epic are features; other types (for example Task and Issue) are other. "
+    "Test-management and review-request types are excluded. Closed means the Closed Date "
+    "field is set, which happens in the Closed (Completed) state; a Resolved item that is not "
+    "yet Closed counts as open. Stale means open with no change for more than {stale_days} "
+    "days."
 )
+
+
+@dataclass
+class _Pool:
+    """Per-provider records kept in memory to compute one combined summary."""
+
+    repositories: int = 0
+    pull_nodes: list[Mapping[str, Any]] = field(default_factory=list)
+    issue_sets: dict[object, list[dict[str, Any]]] = field(default_factory=dict)
+    threads_read: int = 0
+    review_limit: int = 0
+
+
+def _azure_pull_summary(
+    nodes: Sequence[Mapping[str, Any]],
+    now: datetime,
+    thresholds: Thresholds | None,
+    review_limit: int,
+    threads_read: int,
+) -> dict[str, Any]:
+    pulls = summarize_pull_requests(nodes, now, thresholds)
+    unavailable = {
+        "merged_size_lines": _AZURE_SIZE_UNAVAILABLE,
+        "over_1000_lines_share": _AZURE_SIZE_UNAVAILABLE,
+        "linked_issue_share": "Linked work items per pull request are not collected.",
+        "bot_authored": "Azure DevOps does not mark bot accounts.",
+    }
+    pulls.update(
+        merged_size_lines=None, over_1000_lines_share=None, linked_issue_share=None,
+        bot_authored=None, basis=_AZURE_PULL_BASIS,
+    )  # fmt: skip
+    if review_limit > 0:
+        pulls["time_to_first_review_basis"] = (
+            "Heuristic and partial: the earliest non-zero vote or text comment by someone other "
+            "than the author before completion, read from the threads of "
+            f"{threads_read} newest merged pull requests (limit {review_limit} per repository). "
+            "A review that left neither a vote nor a comment is not seen."
+        )
+    else:
+        skipped = "Skipped: review-thread lookups were set to 0."
+        pulls["time_to_first_review_hours"] = None
+        unavailable["time_to_first_review_hours"] = skipped
+        unavailable["self_merged_without_review_share"] = (
+            f"{skipped} The pull-request list does not say who completed a pull request."
+        )
+    pulls["unavailable"] = unavailable
+    return pulls
+
+
+def _azure_issue_summary(
+    nodes: Sequence[Mapping[str, Any]], now: datetime, thresholds: Thresholds | None
+) -> dict[str, Any]:
+    issues = summarize_issues(nodes, now, thresholds)
+    if not any(isinstance(node.get("comments"), dict) for node in nodes):
+        issues["open_without_reply_share"] = None
+    stale_days = (thresholds or default_thresholds()).integer("issues.stale_days")
+    issues.update(
+        basis=_AZURE_ISSUE_BASIS.format(stale_days=stale_days),
+        kind_source="work_item_type",
+        scope="project",
+    )
+    return issues
 
 
 def _collect_azure(
@@ -777,6 +919,7 @@ def _collect_azure(
     thresholds: Thresholds | None,
     review_limit: int,
     work_item_cache: dict[tuple[str, str], tuple[list[dict[str, Any]], str | None] | HostedError],
+    pool: _Pool | None = None,
 ) -> dict[str, Any]:
     """One Azure DevOps repository; raises HostedError when no pull requests could be read."""
     organization, project, repository = target
@@ -791,34 +934,16 @@ def _collect_azure(
         for row in rows
         if isinstance(row.get("pullRequestId"), int)
     ]
-    pulls = summarize_pull_requests([node for _, node in pairs], now, thresholds)
-    unavailable = {
-        "merged_size_lines": _AZURE_SIZE_UNAVAILABLE,
-        "over_1000_lines_share": _AZURE_SIZE_UNAVAILABLE,
-        "linked_issue_share": "Linked work items per pull request are not collected.",
-        "bot_authored": "Azure DevOps does not mark bot accounts.",
-    }
-    pulls.update(
-        merged_size_lines=None, over_1000_lines_share=None, linked_issue_share=None,
-        bot_authored=None, basis=_AZURE_PULL_BASIS,
-    )  # fmt: skip
+    sampled = 0
     if review_limit > 0:
-        waits, sampled, review_note = _azure_first_reviews(
+        sampled, review_note = _azure_threads(
             base, repository, pairs, authorization, transport, review_limit
         )
-        pulls["time_to_first_review_hours"] = _stats(waits)
-        pulls["time_to_first_review_basis"] = (
-            "Heuristic and partial: the earliest text comment by someone other than the author "
-            f"before completion, read from the comment threads of {sampled} of the newest merged "
-            f"pull requests (limit {review_limit}). Votes carry no timestamp, so a review "
-            "without a comment is not seen."
-        )
         notes.extend([review_note] if review_note else [])
-    else:
-        pulls["time_to_first_review_hours"] = None
-        unavailable["time_to_first_review_hours"] = "Skipped: review-thread lookups were set to 0."
-    pulls["unavailable"] = unavailable
-    entry: dict[str, Any] = {"pull_requests": pulls}
+    nodes = [node for _, node in pairs]
+    entry: dict[str, Any] = {
+        "pull_requests": _azure_pull_summary(nodes, now, thresholds, review_limit, sampled)
+    }
     key = (organization.casefold(), project.casefold())
     if key not in work_item_cache:
         try:
@@ -829,18 +954,16 @@ def _collect_azure(
     if isinstance(cached, HostedError):
         notes.append(f"Work items: {cached}")
     else:
-        nodes, items_note = cached
-        issues = summarize_issues(nodes, now, thresholds)
-        if not any(isinstance(node.get("comments"), dict) for node in nodes):
-            issues["open_without_reply_share"] = None
-        stale_days = (thresholds or default_thresholds()).integer("issues.stale_days")
-        issues.update(
-            basis=_AZURE_ISSUE_BASIS.format(stale_days=stale_days),
-            kind_source="work_item_type",
-            scope="project",
-        )
-        entry["issues"] = issues
+        items, items_note = cached
+        entry["issues"] = _azure_issue_summary(items, now, thresholds)
         notes.extend([items_note] if items_note else [])
+        if pool is not None:
+            pool.issue_sets[key] = items
+    if pool is not None:
+        pool.repositories += 1
+        pool.pull_nodes.extend(nodes)
+        pool.threads_read += sampled
+        pool.review_limit = review_limit
     entry.update(status="partial" if notes else "completed", reason=" ".join(notes) or None)
     return entry
 
@@ -851,6 +974,7 @@ def _collect_github(
     transport: Transport,
     now: datetime,
     thresholds: Thresholds | None,
+    pool: _Pool | None = None,
 ) -> dict[str, Any]:
     try:
         pulls, pulls_complete = _paged(
@@ -862,12 +986,54 @@ def _collect_github(
     except HostedError as error:
         return {"status": "unavailable", "reason": str(error)}
     complete = pulls_complete and issues_complete
+    if pool is not None:
+        pool.repositories += 1
+        pool.pull_nodes.extend(pulls)
+        pool.issue_sets[slug] = [dict(node) for node in issues]
     return {
         "status": "completed" if complete else "partial",
         "reason": None if complete else "Only the newest records were collected.",
         "pull_requests": summarize_pull_requests(pulls, now, thresholds),
         "issues": summarize_issues(issues, now, thresholds),
     }
+
+
+def _combined(
+    pools: Mapping[str, _Pool], now: datetime, thresholds: Thresholds | None
+) -> dict[str, Any] | None:
+    """One summary over every repository, when two or more on a single provider returned data.
+
+    Records are pooled before reducing, so medians are true medians rather than averages of
+    per-repository medians. Azure DevOps work items are counted once per project.
+    """
+    if len(pools) != 1:
+        return None
+    provider, pool = next(iter(pools.items()))
+    if pool.repositories < 2:
+        return None
+    issues = [node for nodes in pool.issue_sets.values() for node in nodes]
+    if provider == "azure-devops":
+        pulls = _azure_pull_summary(
+            pool.pull_nodes, now, thresholds, pool.review_limit, pool.threads_read
+        )
+        issue_summary = _azure_issue_summary(issues, now, thresholds) if pool.issue_sets else None
+    else:
+        pulls = summarize_pull_requests(pool.pull_nodes, now, thresholds)
+        issue_summary = summarize_issues(issues, now, thresholds)
+    combined: dict[str, Any] = {
+        "provider": provider,
+        "repositories": pool.repositories,
+        "pull_requests": pulls,
+        "basis": f"Pull requests pooled from {pool.repositories} repositories"
+        + (
+            f"; work items from {len(pool.issue_sets)} project(s), each counted once."
+            if provider == "azure-devops"
+            else "; issues pooled from the same repositories."
+        ),
+    }
+    if issue_summary is not None:
+        combined["issues"] = issue_summary
+    return combined
 
 
 _TRANSFER = {
@@ -886,22 +1052,26 @@ def _azure_limitations(review_limit: int) -> list[str]:
             "pull-request signal are unavailable rather than zero."
         ),
         (
-            "Azure DevOps review metrics use final votes from individual reviewers; votes have no "
-            "timestamp, and an auto-completed pull request may record a different completer than "
-            "the person who approved the merge."
+            "Azure DevOps independent review uses each individual reviewer's final vote; a vote "
+            "later reset to zero is not counted and group reviewers are skipped."
         ),
         (
-            f"Azure DevOps time to first review is a heuristic read from the comment threads of at "
-            f"most {review_limit} newest merged pull requests (--hosted-review-threads)."
+            "Azure DevOps time to first review and the self-merge share are read from the "
+            f"threads of at most {review_limit} newest merged pull requests per repository "
+            "(--hosted-review-threads), because the pull-request list does not say who "
+            "completed a pull request. Time to first review is the first non-zero vote or "
+            "comment by someone other than the author."
         ),
         (
-            "Azure DevOps work items stand in for issues; they are project-wide, so repositories in "
-            "one project share them, and kinds come from the work-item type name."
+            "Azure DevOps work items stand in for issues; they are project-wide, so repositories "
+            "in one project share them, kinds come from the work-item type name, and a Resolved "
+            "item that is not yet Closed counts as open."
         ),
         (
             f"Azure DevOps collection reads at most {AZURE_MAX_PAGES * AZURE_PAGE_SIZE} pull "
-            f"requests and {AZURE_MAX_WORK_ITEMS} work items, assuming the pull-request list is "
-            "returned newest first, which the API reference does not state."
+            f"requests and {AZURE_MAX_WORK_ITEMS} work items per project. The pull-request list "
+            "was observed newest first (by descending id); the API reference does not state "
+            "an order."
         ),
         (
             "On HTTP 429 or a Retry-After header, Azure DevOps collection stops and reports partial "
@@ -969,6 +1139,7 @@ def collect_hosted_activity(
     work_item_cache: dict[
         tuple[str, str], tuple[list[dict[str, Any]], str | None] | HostedError
     ] = {}
+    pools: dict[str, _Pool] = {}
     states: list[str] = []
     for path in repository_paths:
         remote = discover_remote(root, path)
@@ -1005,7 +1176,12 @@ def collect_hosted_activity(
                 )
             else:
                 contacted.append("github")
-                entry.update(_collect_github(slug, github_token, transport, moment, thresholds))
+                entry.update(
+                    _collect_github(
+                        slug, github_token, transport, moment, thresholds,
+                        pools.setdefault("github", _Pool()),
+                    )
+                )  # fmt: skip
         elif target is not None:
             if "azure-devops" not in credentials:
                 credentials["azure-devops"] = resolve_azure_authorization()
@@ -1024,6 +1200,7 @@ def collect_hosted_activity(
                         _collect_azure(
                             target, authorization, azure_transport, moment, thresholds,
                             review_thread_limit, work_item_cache,
+                            pools.setdefault("azure-devops", _Pool()),
                         )
                     )  # fmt: skip
                 except HostedError as error:
@@ -1036,6 +1213,9 @@ def collect_hosted_activity(
         if contacted
         else "Requested, but no hosting service was contacted; see each repository's reason."
     )
+    combined = _combined(pools, moment, thresholds)
+    if combined is not None:
+        report["combined"] = combined
     if not states or all(state == "unavailable" for state in states):
         report["status"] = "unavailable"
     elif all(state == "completed" for state in states):

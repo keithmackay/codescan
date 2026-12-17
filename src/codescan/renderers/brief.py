@@ -800,6 +800,7 @@ def render_brief(insights: Mapping[str, Any]) -> str:
         "linked_issue_share": "Pull requests linked to issues",
         "bot_authored": "Bot-authored pull requests",
         "time_to_first_review_hours": "Time to first review",
+        "self_merged_without_review_share": "Self-merged pull requests",
     }
     gaps: dict[str, None] = {}
     for row in hosted.get("repositories") or []:
