@@ -40,7 +40,7 @@ def test_standalone_adapter_names_ado_token_when_missing():
     assert "ADO_TOKEN" in missing.message
 
 
-def test_pat_scope_list_has_two_required_collected_scopes_and_read_only_optional_ones():
+def test_pat_scope_list_marks_exactly_the_scopes_codescan_reads_as_collected():
     from codescan.integrations.azure_token import ADO_PAT_SCOPES
 
     required = [s for s in ADO_PAT_SCOPES if s.required]
@@ -60,8 +60,18 @@ def test_pat_scope_list_has_two_required_collected_scopes_and_read_only_optional
         "vso.wiki",
         "vso.agentpools",
     ]
-    assert [s.identifier for s in optional if s.recommended] == ["vso.build", "vso.analytics"]
-    assert not any(s.collected for s in optional)
+    assert [s.identifier for s in optional if s.recommended] == [
+        "vso.build",
+        "vso.analytics",
+        "vso.test",
+    ]
+    # Flipped only for the scopes the pipeline and policy groups call (ado_pipelines).
+    assert [s.identifier for s in optional if s.collected] == [
+        "vso.build",
+        "vso.analytics",
+        "vso.advsec",
+        "vso.test",
+    ]
     for scope in ADO_PAT_SCOPES:
         assert not any(word in scope.identifier for word in ("manage", "write", "full"))
     ids = {s.identifier for s in ADO_PAT_SCOPES}
@@ -75,25 +85,26 @@ def test_guided_scope_text_is_short_and_points_to_the_readme():
     assert lines[0] == "Required:"
     assert sum("vso.code" in x or "vso.work)" in x for x in lines) == 2
     text = "\n".join(lines)
-    assert (
-        "Optional (not used by CodeScan yet; tick only if you want them ready for later):" in text
-    )
+    assert "Recommended optional (read-only; each adds pipeline evidence" in text
+    assert "not used by CodeScan yet" not in text
     assert "Build (Read) (vso.build)" in text and "Analytics (Read) (vso.analytics)" in text
+    assert "Test Management (Read) (vso.test)" in text
     assert "vso.advsec" not in text and "vso.wiki" not in text
     assert "README" in lines[-1] and "Azure DevOps (ADO) repositories" in lines[-1]
 
 
-def test_scope_table_marks_every_optional_scope_as_not_used_yet():
+def test_scope_table_marks_used_and_unused_optional_scopes():
     from codescan.integrations.azure_token import ADO_PAT_SCOPES, pat_scope_table
 
     rows = pat_scope_table().splitlines()[2:]
     assert len(rows) == len(ADO_PAT_SCOPES)
     tiers = [row.split("|")[3].strip() for row in rows]
-    assert tiers == ["Required"] * 2 + ["Recommended optional"] * 2 + ["Optional"] * 7
-    for row in rows[2:]:
-        assert row.endswith("| no; CodeScan does not use it yet |")
-    for row in rows[:2]:
-        assert row.endswith("| yes |")
+    assert tiers == ["Required"] * 2 + ["Recommended optional"] * 3 + ["Optional"] * 6
+    used = {"vso.code", "vso.work", "vso.build", "vso.analytics", "vso.test", "vso.advsec"}
+    for row in rows:
+        identifier = row.split("|")[2].strip().strip("`")
+        expected = "| yes |" if identifier in used else "| no; CodeScan does not use it yet |"
+        assert row.endswith(expected), identifier
 
 
 def test_guided_instructions_and_docs_tables_read_the_same_scope_list():

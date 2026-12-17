@@ -52,6 +52,11 @@ codescan scan PATH --output OUT --hosted github,azure-devops
 # time to first review and the self-merge share (one request each; default 50; 0 skips both)
 codescan scan PATH --output OUT --hosted azure-devops --hosted-review-threads 0
 
+# Azure DevOps: choose the pipeline and policy groups collected once per project (default all;
+# each needs its own read scope, and one the token lacks is reported as not collected)
+codescan scan PATH --output OUT --hosted azure-devops --hosted-signals branch-policies,pipelines
+codescan scan PATH --output OUT --hosted azure-devops --hosted-signals none
+
 # Add AI interpretation through the signed-in Claude Code CLI (opt-in; sends file paths,
 # measured values and commit subjects, but no source text)
 codescan scan PATH --output OUT --llm claude-cli [--llm-model sonnet]
@@ -83,6 +88,7 @@ produced because they read only files already in scope.
 | Module map | on | import statements in source files | nothing | module names, relative paths, counts |
 | Pull requests and issues | off (`--hosted github`) | GitHub GraphQL API | owner/repository name and a read token (`GITHUB_TOKEN`, `GH_TOKEN` or the `gh` login) to `api.github.com` | counts and durations only |
 | Pull requests and work items | off (`--hosted azure-devops`) | Azure DevOps REST API 7.1: pull-request list, pull-request threads (capped), WIQL query and work-items batch | organization, project and repository names, pull-request ids, a work-item query naming the project and excluded types, and a credential (`ADO_TOKEN` personal access token as Basic auth, or an `az account get-access-token` Microsoft Entra token as Bearer) to `dev.azure.com` | counts and durations only |
+| Pipeline and policy evidence | with `--hosted azure-devops` (narrow with `--hosted-signals`) | Azure DevOps branch policies, pipeline definitions and runs, Analytics OData, test runs, approvals and run timelines (sampled), Advanced Security enablement and alerts | the credential plus repository, pipeline and run ids and fixed queries to `dev.azure.com`; OData queries naming Microsoft pipeline, task and test fields, Microsoft deploy task names and a start date to `analytics.dev.azure.com`; repository ids to `advsec.dev.azure.com` | counts, shares, durations, dates and Microsoft task names only |
 | AI review | off (`--llm claude-cli` or `--llm anthropic-api`) | file names, measured values and commit subjects; no source text | relative file paths, module names, sizes, dependency edges, measured values and up to 200 recent commit subjects, to the model provider: Anthropic through the signed-in `claude` CLI, or `api.anthropic.com` with `ANTHROPIC_API_KEY` (never reported; stored only if you save it in CodeScan's owner-only `.env`) | model text, labelled AI-written; `files_excerpted` is 0 |
 | AI review with excerpts | off (`--llm claude-cli --llm-excerpts` or `--llm anthropic-api --llm-excerpts`) | the above plus bounded source excerpts | the above plus excerpts from a few dozen files, with likely credentials masked | model text, labelled AI-written |
 
@@ -147,19 +153,21 @@ WIQL query is a `POST` that does not change work items.
 | `POST {project}/_apis/wit/workitemsbatch` ([reference](https://learn.microsoft.com/en-us/rest/api/azure/devops/wit/work-items/get-work-items-batch?view=azure-devops-rest-7.1)) | work-item fields in batches | `vso.work` |
 
 In the PAT scope list choose **Custom defined** and tick the required scopes below. The optional
-scopes are your choice and are not collected by CodeScan yet. Granting an optional scope changes nothing in today's reports; it only avoids creating a new token when CodeScan starts using that scope. Least privilege remains the recommendation: tick only the required scopes unless you want the others ready. The guided flow
-prints the required scopes and the two recommended optional ones, and points to the README for the
-rest.
+scopes are your choice. Build, Analytics, Test Management and Advanced Security feed the
+[pipeline and policy evidence](#pipeline-and-policy-evidence-optional-scopes); a scope you leave
+out is reported as not collected and nothing is graded from it. The other optional scopes change
+nothing in today's reports. The guided flow prints the required scopes and the three recommended
+optional ones, and points to the README for the rest.
 
 <!-- ado-pat-scopes:start (generated from ADO_PAT_SCOPES in src/codescan/integrations/azure_token.py) -->
-| Scope | Identifier | Tier | What CodeScan could learn | Needs | Used by CodeScan today |
+| Scope | Identifier | Tier | What CodeScan learns, or could learn | Needs | Used by CodeScan today |
 |---|---|---|---|---|---|
-| **Code (Read)** | `vso.code` | Required | pull requests, their comment threads and repository metadata (also used to check the token) | read access to the repositories | yes |
+| **Code (Read)** | `vso.code` | Required | pull requests, their comment threads, repository metadata and branch policies (whether each default branch requires a build or a reviewer; also used to check the token) | read access to the repositories | yes |
 | **Work Items (Read)** | `vso.work` | Required | work-item types, dates and comment counts through a WIQL query and batch read | project member | yes |
-| **Build (Read)** | `vso.build` | Recommended optional | whether CI actually runs, default-branch pass rate and trend, build duration and queue time, share of merged pull requests with a passing validation build, cancelled-run share | build read permission | no; CodeScan does not use it yet |
-| **Analytics (Read)** | `vso.analytics` | Recommended optional | pipeline and test pass rates, flaky-test counts, durations, and work-item lead and cycle time, as totals computed by Azure DevOps (overlaps Build and Test Management) | View Analytics permission and Basic access; the pipeline and test data sets are preview API versions | no; CodeScan does not use it yet |
-| **Advanced Security (Read)** | `vso.advsec` | Optional | secret, dependency and code-scanning alert counts by severity, state and age | GitHub Advanced Security for Azure DevOps (paid) and permission to view alerts; Microsoft flags this scope as high privilege | no; CodeScan does not use it yet |
-| **Test Management (Read)** | `vso.test` | Optional | test run counts, pass rate and coverage from pipeline-published results (an alternative to Analytics) | Test Plans licence only to author plans and suites; not verified for pipeline results | no; CodeScan does not use it yet |
+| **Build (Read)** | `vso.build` | Recommended optional | which pipelines exist and when each last ran, recent run outcomes when Analytics is not granted, pending approvals and approval-gate waits from a sample of run timelines (counts, dates and durations only) | build read permission | yes |
+| **Analytics (Read)** | `vso.analytics` | Recommended optional | default-branch run outcomes kept after Build retention deletes them (failed share, time from a failure to the next success), deploy-task runs as a cadence estimate, and test totals when Test Management is not granted | View Analytics permission and Basic access; the pipeline and test data sets are preview API versions | yes |
+| **Test Management (Read)** | `vso.test` | Recommended optional | pipeline-published test totals and pass share per pipeline, including pipelines whose successful runs carry failing tests (never test names) | Test Plans licence only to author plans and suites; pipeline-published results were readable without one (seen live on 2026-12-17) | yes |
+| **Advanced Security (Read)** | `vso.advsec` | Optional | whether Advanced Security is enabled, and open alert counts by severity, state and type where it is (not enabled is reported as such, never as zero alerts) | GitHub Advanced Security for Azure DevOps (paid) and permission to view alerts; Microsoft flags this scope as high privilege | yes |
 | **Release (Read)** | `vso.release` | Optional | deployment frequency and success rate, only where classic release pipelines are used | classic release pipelines in use | no; CodeScan does not use it yet |
 | **Project and Team (Read)** | `vso.project` | Optional | team count and project visibility | project member | no; CodeScan does not use it yet |
 | **Packaging (Read)** | `vso.packaging` | Optional | internal package feeds and their upstream sources | feed reader role | no; CodeScan does not use it yet |
@@ -239,7 +247,78 @@ and a new one is offered; the old value is replaced only when a new one is accep
 | Work items | stand in for issues: type, dates, comment count only; no titles, bodies or names stored |
 
 Sent to `dev.azure.com`: organization, project and repository names, pull-request ids, a
-work-item query naming the project, and the credential. No source code is sent.
+work-item query naming the project, and the credential. No source code is sent. The pipeline and
+policy evidence below sends more, to two more hosts.
+
+### Pipeline and policy evidence (optional scopes)
+
+Git history and pull requests cannot show whether merges are gated, whether CI really runs, or
+whether failing tests fail anything. With `--hosted azure-devops`, CodeScan also collects six
+signal groups, once per Azure DevOps project (`codescan.insights.ado_pipelines`). Repositories in
+different projects are collected separately and never pooled; project-wide numbers are labelled
+"project 1", "project 2" and so on, never by name. `--hosted-signals` picks the groups (`all`, the
+default; `none`; or a comma list), so a token with extra scopes does not force extra calls.
+
+| Group (`--hosted-signals`) | Scope | Calls (all `GET`) | Stored | In the brief |
+|---|---|---|---|---|
+| `branch-policies` | Code (Read), already required | `git/repositories` (shared), `policy/configurations` (`x-ms-continuationtoken` pages) | per scanned repository: does an enabled, blocking Build policy or Minimum number of reviewers policy cover the default branch, and the approver count; project counts | Delivery signal on merge gates; Merge gates tile |
+| `pipelines` | Build (Read); Analytics (Read) adds history | `build/definitions?includeLatestBuilds=true`, one `build/definitions?repositoryId=` per repository with content, Analytics `PipelineRuns` (a `groupby` of each pipeline's last run plus one year of rows with the run's branch) and `Pipelines` (YAML or classic) | definitions, enabled and disabled, last-run buckets (30/90/365 days, never), default-branch runs, failed and canceled shares, failure-to-next-success time, runs per month, pull-request runs, runs over 24 hours | Delivery signals on CI coverage, silent pipelines, default-branch health and recovery; CI pipelines and Default branch health tiles; a note on the static "Build and test automation" finding |
+| `tests` | Test Management (Read), else Analytics (Read) | `test/runs?includeRunDetails=true` (paged); without Test Management, Analytics `TestResultsDaily` totals | per pipeline (unnamed): results, not passed, results in successful runs; totals, pass share, last publish date, monthly shares | Testing signal "Failing tests do not fail the pipeline"; Published test results tile |
+| `approvals` | Build (Read) | `pipelines/approvals?state=pending` (7.1-preview.1), `build/builds` (one page, shared), `build/builds/{id}/timeline` for the latest run of up to 10 pipelines | pending count and ages; `Checkpoint.Approval` waits in the sample | Delivery signal on approval waits; Deployment approvals tile |
+| `deploys` | Analytics (Read) | Analytics `PipelineRunActivityResults` filtered to succeeded Microsoft deploy tasks (for example `AzureWebApp`, `AzureFunctionApp`, `HelmDeploy`) | runs and distinct days with a deploy in 30/90/365 days; task-name counts | Deploy cadence (estimate) tile only |
+| `advanced-security` | Advanced Security (Read) | `advsec.dev.azure.com/.../management/enablement`, then `alert/repositories/{id}/alerts` only where enabled | enabled or not enabled per scanned repository; open alerts by severity, state and type | Security signal only when enabled; Advanced Security tile |
+
+Endpoints, field names and quirks come from a read-only probe of a live organization on
+2026-12-17. On the probed project (19 repositories, 10 scanned) the groups made about 40 requests
+in about 10 seconds: 1 repository list, 1 policy page, 23 for pipelines (19 of them per-repository
+definition lookups), 2 for tests, 11 for approvals, 1 for deploys and 1 for Advanced Security. The
+pull-request and work-item flow made 181 more. The report records the requests per group, the hosts
+contacted and the time taken under `hosted.azure_devops`.
+
+**Reduced in memory, never stored:** pipeline, definition, branch, repository (other than the
+scanned paths), test-run and test names, people and approvers, policy display names, path filters,
+variable names and values, timeline step names, alert titles and file paths, and repository or
+pipeline ids. Logs, test results by name, file contents and coverage files are never requested.
+
+**Scopes and degradation.** A 401 or 403 with an empty body looks the same for a missing scope and
+for a bad token. A refusal is therefore reported as a missing optional scope only after a Code
+(Read) call has succeeded with the same credential in this run; the report then names the scope
+("Grant Analytics (Read) to collect it") and the other groups continue. If nothing has succeeded,
+the reason says the scope and an invalid token cannot be told apart. A group that was not collected
+is stored as `unavailable` with its reason, listed under "What this scan did not measure", and
+never graded or shown as zero.
+
+- Without Analytics (Read), pipeline runs come from the Build API, which keeps runs for its
+  retention period (10 days by default, 30 at most) and a few per branch for longer. Failures go
+  too: on the probed project 4 of 6 failed runs were gone. The report labels this "recent runs
+  only", gives no pass rate, and grades no default-branch health. Last-run dates still use the
+  newest run the Build API keeps per pipeline (`includeLatestBuilds`), because Analytics history
+  itself may be shorter than a pipeline's life (it began in June 2026 on the probed project).
+- Without Test Management (Read), test totals come from Analytics; whether failing tests ran in
+  green runs is then not judged.
+- Advanced Security "not enabled" (HTTP 400 `AdvSecNotEnabledException`, or `advSecEnabled:
+  false`) is its own state, never "0 alerts"; no security grade is given for it.
+- On HTTP 429 or a `Retry-After` header, collection stops and the remaining groups are reported as
+  stopped (`partial`). One transient failure (timeout or 5xx) is retried once; per-repository and
+  per-run lookups skip a failed item and stop after two failures.
+
+**How it is graded.** Share-of-repositories signals use the scanned Azure DevOps repositories in
+which the local scan found source files, and show that denominator ("1 of 10 scanned Azure DevOps
+repositories with code"). Project-wide counts use repositories with a default branch and at least
+`ado_policies.min_repository_kb` (50 KB) in Azure DevOps, so empty or near-empty repositories do
+not dilute them. Thresholds are review prompts, listed in the report and in
+[GRADING_CRITERIA.md](GRADING_CRITERIA.md): `ado_policies.*`, `ado_pipelines.*`, `ado_tests.*` and
+`ado_approvals.*` in `src/codescan/data/insight-thresholds-v1.json`.
+
+**Limits.** Merge gates are configuration, not proof that a check ran on each merge. Silent
+pipelines are a heuristic: some are retired on purpose. Run durations include approval waits (51
+of 151 probed runs took over 24 hours), so CodeScan reports gate waits, not build speed. Deploy
+cadence is an estimate from Microsoft task names: script deploys are invisible and the target
+environment is unknown. A pipeline's own repository decides which branch is its default branch.
+Not built: joining pull-request validation runs to pull requests (the probed organization had
+none), coverage trend, flaky tests, classic release pipelines, feeds, wikis and agent pools.
+GitHub repositories show this evidence as not collected (parity is open work), which says nothing
+about their setup.
 
 Accepted remotes: `https://[user@]dev.azure.com/ORG/PROJECT/_git/REPO`,
 `https://ORG.visualstudio.com/[DefaultCollection/]PROJECT/_git/REPO` and
@@ -256,6 +335,9 @@ Accepted remotes: `https://[user@]dev.azure.com/ORG/PROJECT/_git/REPO`,
 | `Azure DevOps rate limit was reached` / `asked CodeScan to slow down` | The result is `partial`; only the newest records were collected. Re-run later or lower `--hosted-review-threads`. |
 | `Not requested; add --hosted azure-devops to collect it.` | The remote is Azure DevOps but the flag was not given. |
 | `The azure-devops remote address is not in a supported form.` | Use one of the accepted remote forms above. Azure DevOps Server is not accepted. |
+| `Not collected: the credential does not grant Analytics (Read) ...` (or Build, Test Management, Advanced Security) | Code (Read) worked but that optional scope is missing. Add it to the token, or leave it out and accept the gap; `--hosted-signals` stops CodeScan from asking. |
+| `... cannot be told apart from an invalid or expired token.` | Nothing had succeeded with the credential yet; fix the token first. |
+| `Analytics (Read) was not granted; pipeline runs come from the Build API only (recent runs).` | No long-window pass rate; grant Analytics (Read) and the View Analytics permission. |
 
 ### Older standalone commands
 
@@ -292,6 +374,19 @@ cross-checked by separate scripts against the raw API responses:
 Not exercised live: more than 100 pull requests in one repository, group reviewers, text review
 comments, bot comments, a repository the token can see in the list but cannot read, the Azure CLI
 token path, Scrum, Basic and CMMI process templates, and throttling.
+
+Pipeline and policy evidence, verified live on 2026-12-17 against the same project (aggregates
+compared with the earlier read-only probe): 17 definitions on 8 repositories, all YAML, 16 enabled;
+of those, 9 ran in the last 90 days, 6 did not and 1 never ran. Analytics held 151 runs, 113 on
+default branches (2 failed, 3 canceled; each failure was followed by a success within an hour).
+6 pipelines published 6,831 test results (17% not passed) and one of them ran green while 60% of
+its 1,934 results did not pass. A build policy gated 1 of 19 default branches, a repository under
+50 KB, so 0 of the 16 repositories with content and 1 of the 10 scanned repositories with code
+required a build; none required a reviewer. Advanced Security was off for all 19 repositories. Four
+approvals were pending (the probe had seen five earlier that day). A transport override that
+refused Analytics, Test Management and Advanced Security gave the documented fallbacks and named
+each scope. Not exercised live: pull-request validation runs, classic pipelines, Advanced Security
+alerts, a project-level default-branch policy, more than one project, and throttling.
 
 ## Working-practice signals from Git
 
@@ -445,3 +540,7 @@ default number (`over_1000_lines_share`, `unmerged_over_90_days`, `over_500_line
   more than 100 pull requests per repository, non-Agile processes and throttling were not
   exercised. The pull-request list was observed newest first; the API reference does not state an
   order.
+- Azure DevOps pipeline and policy evidence was checked against one project with no
+  pull-request validation runs, no classic pipelines and Advanced Security off; its thresholds
+  (`ado_*`) are review prompts that have not been validated against a benchmark of other
+  organizations. See [Pipeline and policy evidence](#pipeline-and-policy-evidence-optional-scopes).

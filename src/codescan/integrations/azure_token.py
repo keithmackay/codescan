@@ -35,14 +35,15 @@ class PatScope:
 
 
 # The one list behind the guided-flow PAT instructions and the documentation tables.
-# Every optional scope is read-only and not collected yet; granting one changes no report.
+# Every optional scope is read-only. Those marked collected feed the Azure DevOps pipeline
+# and policy evidence (codescan.insights.ado_pipelines); the rest change no report yet.
 ADO_PAT_SCOPES: tuple[PatScope, ...] = (
     PatScope(
         "Code (Read)",
         "vso.code",
         True,
-        "pull requests, their comment threads and repository metadata (also used to check the "
-        "token)",
+        "pull requests, their comment threads, repository metadata and branch policies (whether "
+        "each default branch requires a build or a reviewer; also used to check the token)",
         True,
         needs="read access to the repositories",
     ),
@@ -58,31 +59,34 @@ ADO_PAT_SCOPES: tuple[PatScope, ...] = (
         "Build (Read)",
         "vso.build",
         False,
-        "whether CI actually runs, default-branch pass rate and trend, build duration and queue "
-        "time, share of merged pull requests with a passing validation build, cancelled-run share",
-        False,
+        "which pipelines exist and when each last ran, recent run outcomes when Analytics is not "
+        "granted, pending approvals and approval-gate waits from a sample of run timelines "
+        "(counts, dates and durations only)",
+        True,
         recommended=True,
         needs="build read permission",
-        brief="whether CI really runs and how often it passes",
+        brief="which pipelines really run, and approval waits",
     ),
     PatScope(
         "Analytics (Read)",
         "vso.analytics",
         False,
-        "pipeline and test pass rates, flaky-test counts, durations, and work-item lead and cycle "
-        "time, as totals computed by Azure DevOps (overlaps Build and Test Management)",
-        False,
+        "default-branch run outcomes kept after Build retention deletes them (failed share, "
+        "time from a failure to the next success), deploy-task runs as a cadence estimate, and "
+        "test totals when Test Management is not granted",
+        True,
         recommended=True,
         needs="View Analytics permission and Basic access; the pipeline and test data sets are "
         "preview API versions",
-        brief="pass rates, flaky tests and lead time as totals computed by Azure DevOps",
+        brief="default-branch pass rate and recovery time beyond Build retention, deploy cadence",
     ),
     PatScope(
         "Advanced Security (Read)",
         "vso.advsec",
         False,
-        "secret, dependency and code-scanning alert counts by severity, state and age",
-        False,
+        "whether Advanced Security is enabled, and open alert counts by severity, state and type "
+        "where it is (not enabled is reported as such, never as zero alerts)",
+        True,
         needs="GitHub Advanced Security for Azure DevOps (paid) and permission to view alerts; "
         "Microsoft flags this scope as high privilege",
     ),
@@ -90,11 +94,13 @@ ADO_PAT_SCOPES: tuple[PatScope, ...] = (
         "Test Management (Read)",
         "vso.test",
         False,
-        "test run counts, pass rate and coverage from pipeline-published results (an alternative "
-        "to Analytics)",
-        False,
-        needs="Test Plans licence only to author plans and suites; not verified for pipeline "
-        "results",
+        "pipeline-published test totals and pass share per pipeline, including pipelines whose "
+        "successful runs carry failing tests (never test names)",
+        True,
+        recommended=True,
+        needs="Test Plans licence only to author plans and suites; pipeline-published results "
+        "were readable without one (seen live on 2026-12-17)",
+        brief="whether failing tests actually fail the pipeline",
     ),
     PatScope(
         "Release (Read)",
@@ -145,9 +151,10 @@ SKIP_SCOPES_NOTE = (
     "or Full access option."
 )
 NO_EFFECT_NOTE = (
-    "Granting an optional scope changes nothing in today's reports; it only avoids creating a "
-    "new token when CodeScan starts using that scope. Least privilege remains the "
-    "recommendation: tick only the required scopes unless you want the others ready."
+    "Optional scopes marked as used add pipeline, test, approval and security evidence when "
+    "they are granted; without them the brief lists that evidence as not collected and grades "
+    "nothing from it. The others change nothing in today's reports. Least privilege remains "
+    "the recommendation: tick only what you want collected."
 )
 README_SCOPES_POINTER = (
     'Further optional scopes are listed in the README section "Azure DevOps (ADO) repositories".'
@@ -168,8 +175,8 @@ def pat_scope_lines(indent: str = "") -> tuple[str, ...]:
     )
     if recommended:
         lines.append(
-            f"{indent}Optional (not used by CodeScan yet; tick only if you want them ready for "
-            "later):"
+            f"{indent}Recommended optional (read-only; each adds pipeline evidence, and a missing "
+            "one is reported as not collected):"
         )
         lines.extend(
             f"{indent}  - {scope.label} ({scope.identifier}): {scope.brief or scope.learns}."
@@ -183,7 +190,7 @@ def pat_scope_lines(indent: str = "") -> tuple[str, ...]:
 def pat_scope_table() -> str:
     """The Markdown table embedded in the README and docs/EXECUTIVE_BRIEF.md (tests keep both in sync)."""
     rows = [
-        "| Scope | Identifier | Tier | What CodeScan could learn | Needs | Used by CodeScan today |",
+        "| Scope | Identifier | Tier | What CodeScan learns, or could learn | Needs | Used by CodeScan today |",
         "|---|---|---|---|---|---|",
     ]
     order = {"Required": 0, "Recommended optional": 1, "Optional": 2}

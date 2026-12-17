@@ -421,7 +421,10 @@ def _choose_hosted(
         tell(
             "Hosted flow (Azure DevOps): sends organization, project and repository names, "
             "pull-request ids, a work-item query and your Azure DevOps credential to "
-            "dev.azure.com. No source code is sent."
+            "dev.azure.com. Where the token allows, it also reads pipeline, branch-policy, test, "
+            "approval and Advanced Security data (repository ids and fixed queries to "
+            "dev.azure.com, analytics.dev.azure.com and advsec.dev.azure.com), reduced to "
+            "counts. No source code is sent."
         )
         if target is None:
             tell("The Azure DevOps remote is not in a supported form; it will be reported.")

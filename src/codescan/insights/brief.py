@@ -1032,6 +1032,9 @@ def shop_profile(
             "neutral",
             "measured",
         )
+    from codescan.insights.brief_pipelines import pipeline_tiles
+
+    tiles.extend(pipeline_tiles(hosted, t))
     branches = aggregate.get("open_branches") or {}
     if branches.get("total_branches") is not None:
         stale = branches.get("unmerged_over_90_days") or 0
@@ -1128,13 +1131,22 @@ def build_brief(
     thresholds: Thresholds | None = None,
 ) -> dict[str, Any]:
     """Roll graded evidence up into areas, strengths, risks and ordered actions."""
+    from codescan.insights.brief_pipelines import (
+        annotate_ci_evidence,
+        pipeline_signals,
+        unmeasured_notes,
+    )
+
     t = thresholds or default_thresholds()
     metric_signals, unmeasured, unmeasured_by_area = _priority_signals(priorities)
     signals = [
         *metric_signals,
         *delivery_signals(delivery, hosted, t),
+        *pipeline_signals(hosted, t),
         *structure_signals(module_graph, hotspots, knowledge, hidden_coupling, t),
     ]
+    annotate_ci_evidence(signals, hosted, t)
+    unmeasured = [*unmeasured, *unmeasured_notes(hosted)]
     credit_signals = t.integer("grade.credit_min_signals")
     credit_share = t.number("grade.credit_healthy_share")
     spread = t.integer("grade.overall_max_above_weakest")

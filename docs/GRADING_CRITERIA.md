@@ -948,7 +948,15 @@ A match on a medium-severity rule gives C (candidates need contextual review). A
 
 ## Derived signals in the executive brief
 
-These signals come from Git history, hosted pull-request and issue data, and the module map, not from the metric rubrics above. Numbers are the defaults from `src/codescan/data/insight-thresholds-v1.json`. Any of them can be changed with `--thresholds FILE`; the report lists the values it used. A signal that does not meet any row below produces no grade.
+These signals come from Git history, hosted pull-request and issue data, Azure DevOps pipeline and policy evidence, and the module map, not from the metric rubrics above. Numbers are the defaults from `src/codescan/data/insight-thresholds-v1.json`. Any of them can be changed with `--thresholds FILE`; the report lists the values it used. A signal that does not meet any row below produces no grade.
+
+### Security
+
+| Signal | Grade | Condition | Notes |
+|---|---|---|---|
+| Advanced Security reports open high-severity alerts | D | At least one open critical alert. | Azure DevOps Advanced Security (Read), only where it is enabled; not enabled is never graded. |
+| Advanced Security reports open high-severity alerts | C | Open high-severity alerts and no open critical alert. | Azure DevOps Advanced Security (Read), only where it is enabled. |
+| No open high-severity Advanced Security alerts | B | Advanced Security is enabled and no critical or high alert is open. | Azure DevOps Advanced Security (Read), only where it is enabled. |
 
 ### Testing
 
@@ -958,6 +966,9 @@ These signals come from Git history, hosted pull-request and issue data, and the
 | Tests accompany only some changes | C | Share is at least 10% and below 25%. | Heuristic. Needs `tests.min_source_commits` source-changing commits. |
 | Tests change alongside code | B | Share is at least 40% and below 60%. Shares between the 'some' and 'good' limits produce no signal. | Heuristic. Needs `tests.min_source_commits` source-changing commits. |
 | Tests change alongside code | A | Share is at least 60%. | Heuristic. Needs `tests.min_source_commits` source-changing commits. |
+| Failing tests do not fail the pipeline | C | A pipeline's successful runs carry more than 10% and at most 50% of tests that did not pass. | Azure DevOps Test Management (Read). Judged per pipeline with at least `ado_tests.min_results` results in successful runs. |
+| Failing tests do not fail the pipeline | D | A pipeline's successful runs carry more than 50% of tests that did not pass. | Azure DevOps Test Management (Read). Judged per pipeline with at least `ado_tests.min_results` results in successful runs. |
+| Published tests pass in successful pipeline runs | B | No judged pipeline's successful runs carry more than 10% of tests that did not pass. | Azure DevOps Test Management (Read). Judged per pipeline with at least `ado_tests.min_results` results in successful runs. |
 
 ### Code health
 
@@ -993,6 +1004,21 @@ These signals come from Git history, hosted pull-request and issue data, and the
 | Stale unmerged branches are accumulating | B | At least 5 unmerged branches have had no commit for more than 90 days, and fewer than 15. |  |
 | Stale unmerged branches are accumulating | C | At least 15 unmerged branches have had no commit for more than 90 days. |  |
 | Changes are reverted unusually often | C | More than 3% of commits are reverts. | Heuristic, from Git history. |
+| Default branches can be changed without a required build or review | D | Fewer than 50% require a passing build or a reviewer to merge. | Azure DevOps branch policies (Code Read). Share of scanned Azure DevOps repositories in which the local scan found source files; only enabled, blocking policies covering the default branch count. |
+| Merge gates on default branches are incomplete | C | At least 50% require a build or a reviewer, but fewer than 50% require both. | Azure DevOps branch policies (Code Read). Share of scanned Azure DevOps repositories in which the local scan found source files; only enabled, blocking policies covering the default branch count. |
+| Most default branches require a build and a reviewer | B | At least 50% and below 100% require both. | Azure DevOps branch policies (Code Read). Share of scanned Azure DevOps repositories in which the local scan found source files; only enabled, blocking policies covering the default branch count. |
+| Every default branch requires a build and a reviewer | A | At least 100% require both a build and a reviewer. | Azure DevOps branch policies (Code Read). Share of scanned Azure DevOps repositories in which the local scan found source files; only enabled, blocking policies covering the default branch count. |
+| Pipelines do not run for every repository with code | D | The share is below 50%. | Azure DevOps pipelines (Build Read). Share of scanned Azure DevOps repositories with source files that have a pipeline whose last run is within `ado_pipelines.silent_days`. |
+| Pipelines do not run for every repository with code | C | The share is at least 50% and below 100%. | Azure DevOps pipelines (Build Read). Share of scanned Azure DevOps repositories with source files that have a pipeline whose last run is within `ado_pipelines.silent_days`. |
+| Pipelines run for every repository with code | A | The share is at least 100%. | Azure DevOps pipelines (Build Read). Share of scanned Azure DevOps repositories with source files that have a pipeline whose last run is within `ado_pipelines.silent_days`. |
+| Some enabled pipelines no longer run | C | At least 25% of enabled pipelines have no run in 90 days or never ran. | Heuristic. Project-wide; a silent pipeline may be retired on purpose. |
+| Some enabled pipelines no longer run | B | At least one enabled pipeline is silent, but fewer than 25% of them. | Heuristic. Project-wide; a silent pipeline may be retired on purpose. |
+| Every enabled pipeline has run recently | A | Every enabled pipeline ran within 90 days. | Project-wide. |
+| The default branch often fails its pipeline | C | More than 10% and at most 25% of default-branch runs failed. | Needs Analytics (Read) and at least `ado_pipelines.min_runs` default-branch runs; not graded from the Build API's recent runs. |
+| The default branch often fails its pipeline | D | More than 25% of default-branch runs failed. | Needs Analytics (Read) and at least `ado_pipelines.min_runs` default-branch runs; not graded from the Build API's recent runs. |
+| The default branch stays green | A | At most 10% of default-branch runs failed (canceled runs are not failures). | Needs Analytics (Read) and at least `ado_pipelines.min_runs` default-branch runs; not graded from the Build API's recent runs. |
+| Broken default-branch builds stay broken | C | The median time from a failed default-branch run to the pipeline's next success is above 2 days, or a failure has gone unrecovered for longer. | Needs Analytics (Read) and at least `ado_pipelines.min_runs` default-branch runs; not graded from the Build API's recent runs. |
+| Deployment approvals hold releases for days | C | A pending approval is older than 3 days, or the median approval-gate wait in the sampled runs is above 24 hours. | Azure DevOps (Build Read). Waits are sampled from the latest run of up to 10 pipelines. |
 
 ### Team & knowledge
 
@@ -1014,11 +1040,11 @@ The overall grade is the average level of the graded areas, rounded to the neare
 
 | Area | Metric rubrics that feed it | Derived signals that feed it |
 |---|---|---|
-| Security | `security.source_patterns`, `security.secret_files`, `infrastructure.configuration` | none |
-| Testing | `testing.coverage_evidence` | Code changes rarely come with tests; Tests accompany only some changes; Tests change alongside code |
+| Security | `security.source_patterns`, `security.secret_files`, `infrastructure.configuration` | Advanced Security reports open high-severity alerts; No open high-severity Advanced Security alerts |
+| Testing | `testing.coverage_evidence` | Code changes rarely come with tests; Failing tests do not fail the pipeline; Published tests pass in successful pipeline runs; Tests accompany only some changes; Tests change alongside code |
 | Code health | `maintainability.branching`, `maintainability.function_length`, `maintainability.nesting`, `frontend.accessibility` | Complex files are also the most frequently changed |
 | Architecture | `data.type_review` | Files in separate modules always change together; Module dependencies flow one way; Modules depend on each other in a cycle |
-| Delivery process | `delivery.ci_evidence` | Changes are independently reviewed; Changes are reverted unusually often; Changes merge without independent review; Code review is inconsistent; Issues are tracked and closed promptly; No visible review flow in Git history; Pull requests are often very large; Reviewed changes merge quickly; Some branches live for weeks before merging; Stale unmerged branches are accumulating; The issue backlog is going stale; Work is integrated in small, short-lived branches |
+| Delivery process | `delivery.ci_evidence` | Broken default-branch builds stay broken; Changes are independently reviewed; Changes are reverted unusually often; Changes merge without independent review; Code review is inconsistent; Default branches can be changed without a required build or review; Deployment approvals hold releases for days; Every default branch requires a build and a reviewer; Every enabled pipeline has run recently; Issues are tracked and closed promptly; Merge gates on default branches are incomplete; Most default branches require a build and a reviewer; No visible review flow in Git history; Pipelines do not run for every repository with code; Pipelines run for every repository with code; Pull requests are often very large; Reviewed changes merge quickly; Some branches live for weeks before merging; Some enabled pipelines no longer run; Stale unmerged branches are accumulating; The default branch often fails its pipeline; The default branch stays green; The issue backlog is going stale; Work is integrated in small, short-lived branches |
 | Team & knowledge | none | Knowledge is concentrated in two people; Most of the code was written by people who are no longer active; One person carries most of the work; Whole modules have effectively one author; Work is spread across several contributors |
 | Dependencies | `dependencies.known_advisories`, `dependencies.license_visibility` | none |
 | Documentation | `documentation.entry_points` | none |

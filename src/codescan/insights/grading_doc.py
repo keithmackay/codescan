@@ -250,7 +250,233 @@ def _history(t: Thresholds) -> str:
     return "the last year" if days == 365 else f"the last {days:,} days"
 
 
+def _pipeline_rules() -> list[SignalRule]:
+    """Azure DevOps pipeline and policy signals (`--hosted azure-devops`)."""
+    repos = (
+        "Azure DevOps branch policies (Code Read). Share of scanned Azure DevOps repositories in "
+        "which the local scan found source files; only enabled, blocking policies covering the "
+        "default branch count."
+    )
+    runs = (
+        "Azure DevOps pipelines (Build Read). Share of scanned Azure DevOps repositories with "
+        "source files that have a pipeline whose last run is within `ado_pipelines.silent_days`."
+    )
+    health = (
+        "Needs Analytics (Read) and at least `ado_pipelines.min_runs` default-branch runs; not "
+        "graded from the Build API's recent runs."
+    )
+    tests = (
+        "Azure DevOps Test Management (Read). Judged per pipeline with at least "
+        "`ado_tests.min_results` results in successful runs."
+    )
+
+    def gate(t: Thresholds) -> tuple[str, str]:
+        return _share(t.number("ado_policies.gated_share_low")), _share(
+            t.number("ado_policies.gated_share_best")
+        )
+
+    def active(t: Thresholds) -> tuple[str, str]:
+        return _share(t.number("ado_pipelines.repo_active_share_low")), _share(
+            t.number("ado_pipelines.repo_active_share_best")
+        )
+
+    return [
+        SignalRule(
+            "delivery",
+            "Default branches can be changed without a required build or review",
+            2,
+            lambda t: f"Fewer than {gate(t)[0]} require a passing build or a reviewer to merge.",
+            repos,
+        ),
+        SignalRule(
+            "delivery",
+            "Merge gates on default branches are incomplete",
+            3,
+            lambda t: (
+                f"At least {gate(t)[0]} require a build or a reviewer, but fewer than "
+                f"{gate(t)[0]} require both."
+            ),
+            repos,
+        ),
+        SignalRule(
+            "delivery",
+            "Most default branches require a build and a reviewer",
+            4,
+            lambda t: f"At least {gate(t)[0]} and below {gate(t)[1]} require both.",
+            repos,
+        ),
+        SignalRule(
+            "delivery",
+            "Every default branch requires a build and a reviewer",
+            5,
+            lambda t: f"At least {gate(t)[1]} require both a build and a reviewer.",
+            repos,
+        ),
+        SignalRule(
+            "delivery",
+            "Pipelines do not run for every repository with code",
+            2,
+            lambda t: f"The share is below {active(t)[0]}.",
+            runs,
+        ),
+        SignalRule(
+            "delivery",
+            "Pipelines do not run for every repository with code",
+            3,
+            lambda t: f"The share is at least {active(t)[0]} and below {active(t)[1]}.",
+            runs,
+        ),
+        SignalRule(
+            "delivery",
+            "Pipelines run for every repository with code",
+            5,
+            lambda t: f"The share is at least {active(t)[1]}.",
+            runs,
+        ),
+        SignalRule(
+            "delivery",
+            "Some enabled pipelines no longer run",
+            3,
+            lambda t: (
+                f"At least {_share(t.number('ado_pipelines.silent_share_warn'))} of enabled "
+                f"pipelines have no run in {t.integer('ado_pipelines.silent_days')} days or never ran."
+            ),
+            "Heuristic. Project-wide; a silent pipeline may be retired on purpose.",
+        ),
+        SignalRule(
+            "delivery",
+            "Some enabled pipelines no longer run",
+            4,
+            lambda t: (
+                "At least one enabled pipeline is silent, but fewer than "
+                f"{_share(t.number('ado_pipelines.silent_share_warn'))} of them."
+            ),
+            "Heuristic. Project-wide; a silent pipeline may be retired on purpose.",
+        ),
+        SignalRule(
+            "delivery",
+            "Every enabled pipeline has run recently",
+            5,
+            lambda t: (
+                f"Every enabled pipeline ran within {t.integer('ado_pipelines.silent_days')} days."
+            ),
+            "Project-wide.",
+        ),
+        SignalRule(
+            "delivery",
+            "The default branch often fails its pipeline",
+            3,
+            lambda t: (
+                f"More than {_share(t.number('ado_pipelines.failed_share_warn'))} and at most "
+                f"{_share(t.number('ado_pipelines.failed_share_high'))} of default-branch runs failed."
+            ),
+            health,
+        ),
+        SignalRule(
+            "delivery",
+            "The default branch often fails its pipeline",
+            2,
+            lambda t: (
+                f"More than {_share(t.number('ado_pipelines.failed_share_high'))} of "
+                "default-branch runs failed."
+            ),
+            health,
+        ),
+        SignalRule(
+            "delivery",
+            "The default branch stays green",
+            5,
+            lambda t: (
+                f"At most {_share(t.number('ado_pipelines.failed_share_warn'))} of "
+                "default-branch runs failed (canceled runs are not failures)."
+            ),
+            health,
+        ),
+        SignalRule(
+            "delivery",
+            "Broken default-branch builds stay broken",
+            3,
+            lambda t: (
+                "The median time from a failed default-branch run to the pipeline's next success "
+                f"is above {_num(t.number('ado_pipelines.recovery_days_warn'))} days, or a "
+                "failure has gone unrecovered for longer."
+            ),
+            health,
+        ),
+        SignalRule(
+            "delivery",
+            "Deployment approvals hold releases for days",
+            3,
+            lambda t: (
+                "A pending approval is older than "
+                f"{_num(t.number('ado_approvals.pending_days_warn'))} days, or the median "
+                "approval-gate wait in the sampled runs is above "
+                f"{_num(t.number('ado_approvals.wait_hours_warn'))} hours."
+            ),
+            "Azure DevOps (Build Read). Waits are sampled from the latest run of up to 10 "
+            "pipelines.",
+        ),
+        SignalRule(
+            "testing",
+            "Failing tests do not fail the pipeline",
+            3,
+            lambda t: (
+                "A pipeline's successful runs carry more than "
+                f"{_share(t.number('ado_tests.green_fail_share_warn'))} and at most "
+                f"{_share(t.number('ado_tests.green_fail_share_high'))} of tests that did not pass."
+            ),
+            tests,
+        ),
+        SignalRule(
+            "testing",
+            "Failing tests do not fail the pipeline",
+            2,
+            lambda t: (
+                "A pipeline's successful runs carry more than "
+                f"{_share(t.number('ado_tests.green_fail_share_high'))} of tests that did not pass."
+            ),
+            tests,
+        ),
+        SignalRule(
+            "testing",
+            "Published tests pass in successful pipeline runs",
+            4,
+            lambda t: (
+                "No judged pipeline's successful runs carry more than "
+                f"{_share(t.number('ado_tests.green_fail_share_warn'))} of tests that did not pass."
+            ),
+            tests,
+        ),
+        SignalRule(
+            "security",
+            "Advanced Security reports open high-severity alerts",
+            2,
+            lambda t: "At least one open critical alert.",
+            "Azure DevOps Advanced Security (Read), only where it is enabled; not enabled is "
+            "never graded.",
+        ),
+        SignalRule(
+            "security",
+            "Advanced Security reports open high-severity alerts",
+            3,
+            lambda t: "Open high-severity alerts and no open critical alert.",
+            "Azure DevOps Advanced Security (Read), only where it is enabled.",
+        ),
+        SignalRule(
+            "security",
+            "No open high-severity Advanced Security alerts",
+            4,
+            lambda t: "Advanced Security is enabled and no critical or high alert is open.",
+            "Azure DevOps Advanced Security (Read), only where it is enabled.",
+        ),
+    ]
+
+
 def _rules() -> list[SignalRule]:
+    return [*_flow_rules(), *_pipeline_rules()]
+
+
+def _flow_rules() -> list[SignalRule]:
     review = "Needs at least {n} merged pull requests (hosted data)."
     return [
         SignalRule(
@@ -567,8 +793,9 @@ def _derived_section(t: Thresholds) -> list[str]:
         "## Derived signals in the executive brief",
         "",
         (
-            "These signals come from Git history, hosted pull-request and issue data, and the "
-            "module map, not from the metric rubrics above. Numbers are the defaults from "
+            "These signals come from Git history, hosted pull-request and issue data, Azure "
+            "DevOps pipeline and policy evidence, and the module map, not from the metric "
+            "rubrics above. Numbers are the defaults from "
             "`src/codescan/data/insight-thresholds-v1.json`. Any of them can be changed with "
             "`--thresholds FILE`; the report lists the values it used. A signal that does not "
             "meet any row below produces no grade."

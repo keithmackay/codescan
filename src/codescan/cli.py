@@ -26,6 +26,7 @@ from codescan.credential_prompts import add_credentials_command
 from codescan.env_file import EnvFileError, env_file_path, load_saved_credentials
 from codescan.identity_crypto import decrypt_identity_map, encrypt_identity_map
 from codescan.identity_mapping import load_identity_mapping
+from codescan.insights.ado_pipelines import GROUPS as AZURE_SIGNAL_GROUPS
 from codescan.insights.enrich import InsightOptions
 from codescan.insights.hosted import DEFAULT_REVIEW_THREAD_LIMIT
 from codescan.insights.hosted import PROVIDERS as HOSTED_PROVIDERS
@@ -79,6 +80,18 @@ def _hosted_providers(value: str) -> list[str]:
             f"choose from {', '.join(HOSTED_PROVIDERS)} (repeat the flag or use a comma list)"
         )
     return names
+
+
+def _hosted_signals(value: str) -> tuple[str, ...]:
+    names = [name.strip().casefold() for name in value.split(",") if name.strip()]
+    if names in (["all"], ["none"]):
+        return AZURE_SIGNAL_GROUPS if names == ["all"] else ()
+    unknown = [name for name in names if name not in AZURE_SIGNAL_GROUPS]
+    if not names or unknown:
+        raise argparse.ArgumentTypeError(
+            f"choose all, none, or a comma list of {', '.join(AZURE_SIGNAL_GROUPS)}"
+        )
+    return tuple(name for name in AZURE_SIGNAL_GROUPS if name in names)
 
 
 def _non_negative_int(value: str) -> int:
@@ -179,7 +192,9 @@ def build_parser() -> argparse.ArgumentParser:
         "sends the repository name and a read token (GITHUB_TOKEN or the gh CLI login) to "
         "api.github.com; azure-devops sends the organization, project and repository names, "
         "pull-request ids, a work-item query and a credential (ADO_TOKEN or the az CLI login) "
-        "to dev.azure.com",
+        "to dev.azure.com, and for pipeline and policy evidence (see --hosted-signals) "
+        "repository, pipeline and run ids and fixed queries to dev.azure.com, "
+        "analytics.dev.azure.com and advsec.dev.azure.com",
     )
     scan.add_argument(
         "--hosted-review-threads",
@@ -189,6 +204,15 @@ def build_parser() -> argparse.ArgumentParser:
         help="with --hosted azure-devops, read comment threads of at most N newest merged pull "
         "requests to estimate time to first review (one request each; 0 skips it; default "
         f"{DEFAULT_REVIEW_THREAD_LIMIT})",
+    )
+    scan.add_argument(
+        "--hosted-signals",
+        type=_hosted_signals,
+        default=AZURE_SIGNAL_GROUPS,
+        metavar="GROUPS",
+        help="with --hosted azure-devops, which pipeline and policy groups to collect once per "
+        f"project: all (default), none, or a comma list of {', '.join(AZURE_SIGNAL_GROUPS)}. "
+        "Each needs its own read scope; one the token lacks is reported as not collected",
     )
     scan.add_argument(
         "--llm",
@@ -1187,6 +1211,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                         dict.fromkeys(name for group in args.hosted or () for name in group)
                     ),
                     hosted_review_threads=args.hosted_review_threads,
+                    hosted_signals=args.hosted_signals,
                     llm_provider=args.llm,
                     llm_model=args.llm_model,
                     llm_excerpts=args.llm_excerpts,

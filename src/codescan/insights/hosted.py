@@ -16,6 +16,7 @@ import json
 import re
 import shutil
 import subprocess
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -73,6 +74,8 @@ _AZURE_REMOTES = (
 )
 _AZURE_FRACTION = re.compile(r"(\.\d{6})\d+")
 _AZURE_THROTTLED = "_codescan_retry_after"
+AZURE_CONTINUATION = "_codescan_continuation"
+_TYPE_KEY = re.compile(r'"typeKey"\s*:\s*"([A-Za-z]{1,80})"')
 _AZURE_PULL_STATES = {"active": "OPEN", "completed": "MERGED", "abandoned": "CLOSED"}
 _AZURE_BUG_TYPES = frozenset({"bug"})
 _AZURE_FEATURE_TYPES = frozenset(
@@ -137,6 +140,27 @@ class HostedError(Exception):
 
 class HostedRateLimited(HostedError):
     """The service throttled the request; collection stops instead of waiting."""
+
+
+class HostedHttpError(HostedError):
+    """An HTTP failure with its status (None for a timeout or network error).
+
+    `type_key` carries the Azure DevOps error type from a small 400 body (for example
+    AdvSecNotEnabledException); the message itself stays sanitized.
+    """
+
+    def __init__(self, message: str, status: int | None = None, type_key: str | None = None):
+        super().__init__(message)
+        self.status = status
+        self.type_key = type_key
+
+    @property
+    def denied(self) -> bool:
+        return self.status in {401, 403}
+
+    @property
+    def transient(self) -> bool:
+        return self.status is None or self.status >= 500
 
 
 def github_slug(remote_url: str) -> tuple[str, str] | None:
@@ -265,21 +289,27 @@ def _azure_request(
         with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:
             raw = response.read(MAX_RESPONSE_BYTES + 1)
             throttled = response.headers.get("Retry-After") is not None
+            continuation = response.headers.get("x-ms-continuationtoken")
     except urllib.error.HTTPError as exc:
         if exc.code == 429:
             raise HostedRateLimited("Azure DevOps rate limit was reached.") from None
         if exc.code in {401, 403}:
-            raise HostedError(
+            raise HostedHttpError(
                 "Azure DevOps denied access; check the credential's Code (Read) and "
-                "Work Items (Read) scopes."
+                "Work Items (Read) scopes.",
+                exc.code,
             ) from None
         if exc.code == 404:
-            raise HostedError(
-                "Azure DevOps project or repository was not found or is not accessible."
+            raise HostedHttpError(
+                "Azure DevOps project or repository was not found or is not accessible.", 404
             ) from None
-        raise HostedError(f"Azure DevOps API request failed with HTTP {exc.code}.") from None
+        raise HostedHttpError(
+            f"Azure DevOps API request failed with HTTP {exc.code}.",
+            exc.code,
+            _error_type(exc) if exc.code == 400 else None,
+        ) from None
     except (OSError, TimeoutError):
-        raise HostedError("Azure DevOps API request failed or timed out.") from None
+        raise HostedHttpError("Azure DevOps API request failed or timed out.") from None
     if len(raw) > MAX_RESPONSE_BYTES:
         raise HostedError("Azure DevOps response exceeded the configured size limit.")
     try:
@@ -291,8 +321,20 @@ def _azure_request(
         ) from None
     if not isinstance(payload, dict):
         raise HostedError("Azure DevOps returned an unexpected response shape.")
+    if isinstance(continuation, str) and continuation.strip():
+        payload = {**payload, AZURE_CONTINUATION: continuation.strip()}
     # Retry-After on a successful response asks the client to slow down.
     return {**payload, _AZURE_THROTTLED: True} if throttled else payload
+
+
+def _error_type(error: urllib.error.HTTPError) -> str | None:
+    """The `typeKey` of a small JSON error body; the body itself is never kept."""
+    try:
+        raw = error.read(16 * 1024)
+    except (OSError, ValueError):
+        return None
+    match = _TYPE_KEY.search(raw.decode("utf-8", "replace")) if isinstance(raw, bytes) else None
+    return match.group(1) if match else None
 
 
 def _post(query: str, variables: Mapping[str, Any], token: str) -> Mapping[str, Any]:
@@ -1084,6 +1126,62 @@ def _azure_limitations(review_limit: int) -> list[str]:
     ]
 
 
+_GITHUB_PIPELINES = (
+    "Pipeline runs, merge gates, test results and security alerts are collected for Azure "
+    "DevOps repositories only; GitHub equivalents are not implemented yet. This is not a gap "
+    "in the repository's setup."
+)
+
+
+def _azure_pipeline_evidence(
+    report: dict[str, Any],
+    targets: Mapping[str, tuple[str, str, str]],
+    authorization: str | None,
+    transport: AzureTransport,
+    groups: Collection[str],
+    now: datetime,
+    thresholds: Thresholds | None,
+    flow_requests: int,
+) -> dict[str, Any]:
+    """Run the pipeline and policy groups once per project and attach per-repository facts."""
+    from codescan.insights.ado_pipelines import (
+        ProjectTarget,
+        collect_azure_pipelines,
+        data_transfer,
+        limitations,
+    )
+
+    projects: dict[tuple[str, str], ProjectTarget] = {}
+    for path, (organization, project, repository) in targets.items():
+        key = (organization.casefold(), project.casefold())
+        projects.setdefault(key, ProjectTarget(organization, project, {}))
+        projects[key].repositories[path] = repository
+    entries = report["repositories"]
+    verified = any(
+        row.get("provider") == "azure-devops" and row.get("status") in {"completed", "partial"}
+        for row in entries
+    )
+    if not groups or not projects or authorization is None:
+        section: dict[str, Any] = {"status": "not_requested", "groups_requested": list(groups),
+                                   "projects": [], "requests": {"total": 0}, "hosts": []}  # fmt: skip
+        if groups and not projects:
+            section.update(status="unavailable", reason="No Azure DevOps repository was contacted.")
+        facts: dict[str, dict[str, Any]] = {}
+    else:
+        section, facts = collect_azure_pipelines(
+            list(projects.values()), authorization, transport, groups=groups,
+            verified=verified, now=now, thresholds=thresholds,
+        )  # fmt: skip
+        report["data_transfer"] += " " + data_transfer(section["hosts"])
+        report["limitations"].extend(limitations())
+    section["requests"]["pull_requests_and_work_items"] = flow_requests
+    section["requests"]["all_azure_devops"] = section["requests"]["total"] + flow_requests
+    for row in entries:
+        if row.get("path") in facts:
+            row["pipeline_evidence"] = facts[row["path"]]
+    return section
+
+
 def collect_hosted_activity(
     root: Path,
     repository_paths: Sequence[str],
@@ -1097,17 +1195,21 @@ def collect_hosted_activity(
     now: datetime | None = None,
     thresholds: Thresholds | None = None,
     review_thread_limit: int = DEFAULT_REVIEW_THREAD_LIMIT,
+    azure_signals: Collection[str] = (),
 ) -> dict[str, Any]:
     """Collect pull-request and issue flow for each repository on a selected provider.
 
     `providers` names the services the user opted into. Without it, `enabled=True` keeps
     the original GitHub-only selection. Repositories on other providers are not contacted.
+    `azure_signals` names the Azure DevOps pipeline and policy groups to collect as well
+    (see `codescan.insights.ado_pipelines.GROUPS`); they run once per project.
     """
     selected = set(providers) if providers is not None else ({"github"} if enabled else set())
     unknown = selected - set(PROVIDERS)
     if unknown:
         raise ValueError(f"Unknown hosted provider: {', '.join(sorted(unknown))}.")
     moment = now or datetime.now(UTC)
+    started = time.monotonic()
     report: dict[str, Any] = {
         "version": CONTRACT_VERSION,
         "status": "not_requested",
@@ -1130,6 +1232,14 @@ def collect_hosted_activity(
         return report
     if "azure-devops" in selected:
         report["limitations"].extend(_azure_limitations(review_thread_limit))
+    calls: Counter[str] = Counter()
+
+    def counted(
+        method: str, url: str, body: Mapping[str, Any] | None, authorization: str
+    ) -> Mapping[str, Any]:
+        calls["requests"] += 1
+        return azure_transport(method, url, body, authorization)
+
     credentials: dict[str, str | None] = {}
     if token:
         credentials["github"] = token
@@ -1141,6 +1251,7 @@ def collect_hosted_activity(
     ] = {}
     pools: dict[str, _Pool] = {}
     states: list[str] = []
+    azure_targets: dict[str, tuple[str, str, str]] = {}
     for path in repository_paths:
         remote = discover_remote(root, path)
         provider = provider_name(remote)
@@ -1195,16 +1306,19 @@ def collect_hosted_activity(
                 )
             else:
                 contacted.append("azure-devops")
+                azure_targets[path] = target
                 try:
                     entry.update(
                         _collect_azure(
-                            target, authorization, azure_transport, moment, thresholds,
+                            target, authorization, counted, moment, thresholds,
                             review_thread_limit, work_item_cache,
                             pools.setdefault("azure-devops", _Pool()),
                         )
                     )  # fmt: skip
                 except HostedError as error:
                     entry.update(status="unavailable", reason=str(error))
+        if provider == "github":
+            entry["pipeline_evidence"] = {"status": "not_collected", "reason": _GITHUB_PIPELINES}
         states.append(entry["status"])
         report["repositories"].append(entry)
     report["data_transfer"] = (
@@ -1213,6 +1327,12 @@ def collect_hosted_activity(
         if contacted
         else "Requested, but no hosting service was contacted; see each repository's reason."
     )
+    if "azure-devops" in selected:
+        report["azure_devops"] = _azure_pipeline_evidence(
+            report, azure_targets, credentials.get("azure-devops"), azure_transport,
+            azure_signals, moment, thresholds, sum(calls.values()),
+        )  # fmt: skip
+    report["elapsed_seconds"] = round(time.monotonic() - started, 1)
     combined = _combined(pools, moment, thresholds)
     if combined is not None:
         report["combined"] = combined

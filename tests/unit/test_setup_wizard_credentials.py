@@ -131,11 +131,12 @@ def test_ado_entry_is_explained_saved_privately_and_not_asked_again(guided):
     assert status == 0
     text = "\n".join(output)
     assert "Required:" in text and "Code (Read) (vso.code)" in text
-    assert "Work Items (Read) (vso.work)" in text and "Optional (not used by CodeScan yet" in text
+    assert "Work Items (Read) (vso.work)" in text and "Recommended optional (read-only" in text
     assert "https://dev.azure.com/contoso" in text
     assert "use-personal-access-tokens-to-authenticate" in text
     assert "az login" in text
-    assert "dev.azure.com. No source code is sent." in text
+    assert "analytics.dev.azure.com and advsec.dev.azure.com" in text
+    assert "reduced to counts. No source code is sent." in text
     assert f"Saved ADO_TOKEN to {env_file_path()}" in text
     assert "codescan credentials remove ADO_TOKEN" in text
     assert len(secret_prompts) == 1 and "hidden" in secret_prompts[0]

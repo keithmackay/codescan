@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from codescan.insights import llm
+from codescan.insights.ado_pipelines import GROUPS as AZURE_SIGNAL_GROUPS
 from codescan.insights.brief import build_brief
 from codescan.insights.delivery import (
     _TEST_PATH,
@@ -18,6 +19,7 @@ from codescan.insights.delivery import (
 from codescan.insights.hosted import DEFAULT_REVIEW_THREAD_LIMIT, collect_hosted_activity
 from codescan.insights.module_graph import assign_modules, build_module_graph
 from codescan.insights.thresholds import Thresholds, default_thresholds
+from codescan.priorities import CI_PATH_MARKERS
 
 CONTRACT_VERSION = "1.0"
 
@@ -29,6 +31,7 @@ class InsightOptions:
     delivery: bool = True
     hosted: tuple[str, ...] = ()
     hosted_review_threads: int = DEFAULT_REVIEW_THREAD_LIMIT
+    hosted_signals: tuple[str, ...] = AZURE_SIGNAL_GROUPS
     llm_provider: str | None = None
     llm_model: str | None = None
     llm_excerpts: bool = False
@@ -110,6 +113,27 @@ def _hidden_coupling(
     return hidden[:10]
 
 
+def _local_repository_facts(
+    files: Sequence[Mapping[str, Any]], repository_paths: Sequence[str]
+) -> dict[str, dict[str, Any]]:
+    """Per scanned repository: source-file count and whether CI configuration is present."""
+    facts = {path: {"source_files": 0, "ci_configuration": False} for path in repository_paths}
+    ordered = sorted(repository_paths, key=len, reverse=True)
+    for row in files:
+        path = str(row.get("path") or "")
+        owner = next(
+            (repo for repo in ordered if repo == "." or path.startswith(repo.rstrip("/") + "/")),
+            None,
+        )
+        if owner is None:
+            continue
+        if row.get("file_category") == "source_code" and not row.get("is_binary"):
+            facts[owner]["source_files"] += 1
+        if any(marker in path.casefold() for marker in CI_PATH_MARKERS):
+            facts[owner]["ci_configuration"] = True
+    return facts
+
+
 def build_insights(
     root: Path,
     payload: Mapping[str, Any],
@@ -144,7 +168,12 @@ def build_insights(
         providers=options.hosted,
         review_thread_limit=options.hosted_review_threads,
         thresholds=thresholds,
+        azure_signals=options.hosted_signals,
     )
+    local = _local_repository_facts(files, repository_paths)
+    for row in hosted.get("repositories") or []:
+        if row.get("path") in local:
+            row["local"] = local[row["path"]]
     metrics = _function_metrics(language_files)
     graph = build_module_graph(
         root,
