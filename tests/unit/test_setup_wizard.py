@@ -608,7 +608,7 @@ def test_saved_profile_supplies_online_default_but_user_section_choice_wins(sess
     )
     status, prompts, _, _ = _run([*CONTACT, ""], initial=root, sections="code")
     assert status == 0 and len(calls) == 1
-    # "delivery-work" is selected but is not a scan section, so write_scan never receives it.
+    # The wizard forwards only scan sections; delivery-work attaches separately.
     assert calls[0]["report_sections"] == tuple(
         section for section in DEFAULT_SECTIONS if section in REPOSITORY_SECTIONS
     )
