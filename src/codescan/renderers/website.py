@@ -11,6 +11,7 @@ from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
 from codescan.renderers.report_header import REPORT_HEADER_STYLE, source_scan_date_label
+from codescan.renderers.website_brief import WEBSITE_BRIEF_STYLE, render_website_brief
 from codescan.run_contact import RunContactError, mailto_href, parse_run_contact
 
 _STYLE = """
@@ -260,9 +261,13 @@ def render_website_report(payload: dict[str, Any]) -> str:
         '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="data:,"><title>CodeScan website assessment</title><style>'
         + REPORT_HEADER_STYLE
         + _STYLE
+        + WEBSITE_BRIEF_STYLE
         + '</style></head><body><a class="skip" href="#main">Skip to assessment</a>',
         _header(payload, target_text),
-        '<main id="main"><h2>What was tested</h2>',
+        '<main id="main">'
+        + render_website_brief(payload, _safe_url)
+        + '<details class="wb-full" id="full-detail"><summary>Show the full assessment</summary>'
+        "<h2>What was tested</h2>",
         '<p class="lead">One public page, without a signed-in session. Automated checks find review candidates; they do not establish accessibility conformance, production reliability or whether people can complete their tasks.</p>',
         "<p><strong>"
         + _e(label)
@@ -483,6 +488,6 @@ def render_website_report(payload: dict[str, Any]) -> str:
         + "</script></section>"
     )
     out.append(
-        "<footer>Source tools retain their own versions, rules and licenses. Lighthouse/Playwright: Apache-2.0; axe-core: MPL-2.0; browser and dependency notices also apply. Google PageSpeed is a hosted service. No report assets are loaded from external servers.</footer></main></body></html>"
+        "</details><footer>Source tools retain their own versions, rules and licenses. Lighthouse/Playwright: Apache-2.0; axe-core: MPL-2.0; browser and dependency notices also apply. Google PageSpeed is a hosted service. No report assets are loaded from external servers.</footer></main></body></html>"
     )
     return "".join(out)

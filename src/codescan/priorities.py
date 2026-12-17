@@ -856,6 +856,18 @@ def _testing(
     )
 
 
+# Path fragments that mark conventional CI configuration (also used by the insight builder).
+CI_PATH_MARKERS = (
+    ".github/workflows/",
+    ".azure/",
+    "azure-pipelines",
+    ".gitlab-ci",
+    "jenkinsfile",
+    ".circleci/",
+    ".buildkite/",
+)
+
+
 def _ci(
     sources: Sequence[SourceAnalysis],
     findings: Sequence[Finding],
@@ -867,18 +879,7 @@ def _ci(
         item
         for finding in artifacts
         for item in finding.evidence
-        if any(
-            marker in (item.path or "").casefold()
-            for marker in (
-                ".github/workflows/",
-                ".azure/",
-                "azure-pipelines",
-                ".gitlab-ci",
-                "jenkinsfile",
-                ".circleci/",
-                ".buildkite/",
-            )
-        )
+        if any(marker in (item.path or "").casefold() for marker in CI_PATH_MARKERS)
     ]
     paths = {source.path for source in sources} | {item.path for item in evidence}
     candidate_findings = [

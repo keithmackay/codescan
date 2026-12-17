@@ -27,7 +27,8 @@ CodeScan does not change global operating-system security settings.
 The guided launcher first asks which report sections to run: Composition, Code
 quality, Source security, Dependencies and advisories, Licenses, Testing,
 Documentation, Architecture and operations, Repository activity, Contributors,
-Website experience, and Additional static checks. Press Enter for the recommended
+Website experience, Additional static checks, and two opt-in online features,
+Hosted pull-request flow (`hosted-flow`) and AI review (`ai-review`). Press Enter for the recommended
 code assessment, enter section IDs separated by commas, or enter **all**.
 Unselected repository analysis does not run. For Website experience, the wizard
 asks for a public URL, whether to use Google PageSpeed (which shares the URL with
@@ -81,6 +82,47 @@ checks run from CodeScan-owned file copies using managed settings; native tools
 are not an operating-system sandbox. Downloads need internet access, but cached
 static tools can be reused offline.
 
+### Hosted pull-request flow and AI review (optional, online)
+
+Both are off unless you name their sections; **all** does not select them. They are the only guided steps that can ask for a
+token or API key, and every such question can be skipped by pressing Enter.
+
+**Hosted pull-request flow** adds pull-request and issue (or Azure DevOps work-item) timing. It
+also turns on Repository activity, because it runs for the Git repositories found there. CodeScan
+looks at each repository's `origin` remote and offers only GitHub or Azure DevOps, whichever it
+finds. It sends repository names and a read credential to that service, never source code.
+
+- *Azure DevOps:* if no `ADO_TOKEN` is set or saved and the Azure CLI is not signed in, the wizard
+  shows how to create a read-only personal access token (one organization, shortest expiry,
+  the required **Code (Read)** and **Work Items (Read)** (optional scopes are listed but not used yet), with Microsoft's guide link and the `az login`
+  alternative), then shows `Paste the Azure DevOps token (input hidden), or press Enter to skip:`.
+  The token is checked with one read of the detected repository and saved for later runs. If you
+  skip, the scan continues and the report shows Azure DevOps flow as unavailable.
+- *GitHub:* the wizard uses `GITHUB_TOKEN`, `GH_TOKEN` or your `gh` login. If none is found it
+  says so; save a token with `codescan credentials set GITHUB_TOKEN` if needed.
+
+**AI review** asks `AI provider: claude-cli (your Claude Code sign-in), anthropic-api (an API key),
+or skip`, then whether short, credential-masked source excerpts may be sent (default no). Without
+excerpts it sends file paths, module names, sizes, measured values and recent commit subjects.
+
+- *claude-cli:* no key. If the `claude` command is missing, the wizard links the Claude Code setup
+  guide and lets you check again after installing, or skip.
+- *anthropic-api:* if no `ANTHROPIC_API_KEY` is set or saved, the wizard shows how to create a key
+  in the Claude Console, then shows `Paste the Anthropic API key (input hidden), or press Enter to
+  skip:`. The key is checked by listing one model (no model request is made) and saved.
+
+The provider and excerpt choices are remembered for the project. A saved token or key that is
+rejected, when checked or during the scan, is reported as invalid or expired and you are asked for
+a new one. A network error, rate limit or server error does not count as a rejection, and a saved
+value is never deleted automatically.
+
+Tokens and keys are saved only in CodeScan's credentials file (see the table below), never in the
+scanned folder, the report, remembered choices, run journals or support packages. You can also
+place them in that file yourself, or in a `.env` next to the CodeScan launcher; a `.env` inside the
+project being scanned is never read. `codescan credentials status` shows which are set and where;
+`codescan credentials remove NAME` removes one. See the README section
+[Saving the token or key in the `.env` file](../README.md#saving-the-token-or-key-in-the-env-file).
+
 If SQL is present, select its dialect when known or skip dialect-specific checks.
 CodeScan does not guess a dialect from a `.sql` extension.
 
@@ -98,6 +140,11 @@ The wizard keeps settings, tools and reports outside your code folder.
 | Windows | `%APPDATA%\CodeScan\reports` |
 | macOS | `~/Library/Application Support/CodeScan/reports` |
 | Linux | `~/.config/codescan/reports` (or your XDG configuration location) |
+
+Saved tokens and API keys, if you choose to save any, are in a `.env` file in the settings folder:
+`%APPDATA%\CodeScan\.env` on Windows, `~/Library/Application Support/CodeScan/.env` on macOS
+and `~/.config/codescan/.env` on Linux (or `$CODESCAN_CONFIG_DIR/.env`). It is readable only by
+you. Delete it, or use `codescan credentials remove NAME`, to remove saved values.
 
 Each report contains **report.html**, **evidence.html**, **report.md**, **files.csv** and
 **results.json**. Keep these files together when sharing the report. Critical advisory matches also create **remediation.html**, linked
@@ -218,7 +265,8 @@ To remove CodeScan, delete its extracted application folder. Optional runtime/to
 caches are under `~/Library/Caches/CodeScan` on macOS, `%LOCALAPPDATA%\CodeScan` on
 Windows and `~/.cache/codescan` on Linux (a custom XDG/runtime location may differ).
 Keep reports and private decoder exports you still need. Removing the settings
-folder also removes the remembered working folder and, by default, saved reports.
+folder also removes the remembered working folder, saved tokens and API keys and, by default,
+saved reports.
 
 ## Troubleshooting and unattended use
 

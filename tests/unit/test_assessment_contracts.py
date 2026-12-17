@@ -233,7 +233,9 @@ def test_packaged_schema_matches_model_fields_and_public_registries(tmp_path):
     ):
         assert definitions[name]["additionalProperties"] is False
         assert set(value) == set(definitions[name]["required"])
-        assert set(value) == set(definitions[name]["properties"])
+        # Only the remembered AI-review choices are optional, written once chosen.
+        optional = {"ai_provider", "ai_excerpts"} if name == "Profile" else set()
+        assert set(value) | optional == set(definitions[name]["properties"])
     for model, name in ((WebsiteTarget, "WebsiteTarget"), (StageResult, "StageResult")):
         assert {field.name for field in fields(model)} == set(definitions[name]["properties"])
     assert definitions["RunContact"]["additionalProperties"] is False
