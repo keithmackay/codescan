@@ -614,3 +614,98 @@ def test_run_uses_prepared_binary_by_default_and_reports_path_free_source(tmp_pa
     assert calls[0][0] == str(prepared)
     assert result.executable_source == "prepared"
     assert str(prepared) not in repr(result)
+
+
+def _finding(root, relative, package, advisory):
+    return {
+        "source": {"path": str(root / relative), "type": "lockfile"},
+        "packages": [
+            {
+                "package": {"name": package, "version": "1.0.0", "ecosystem": "npm"},
+                "vulnerabilities": [{"id": advisory}],
+                "licenses": ["MIT"],
+            }
+        ],
+    }
+
+
+def test_findings_outside_scan_scope_are_dropped_and_counted(tmp_path, monkeypatch):
+    payload = {
+        "results": [
+            _finding(tmp_path, "app/package-lock.json", "kept", "GHSA-kept"),
+            _finding(tmp_path, "!archive/old/package-lock.json", "excluded", "GHSA-excl"),
+            _finding(tmp_path, "svc/bin/Release/net8.0/app.deps.json", "built", "GHSA-build"),
+            _finding(tmp_path, ".worktrees/x/package-lock.json", "hidden", "GHSA-hidden"),
+            # Same finding in an in-scope and an out-of-scope lockfile must stay in scope.
+            _finding(tmp_path, "app/package-lock.json", "shared", "GHSA-shared"),
+            _finding(tmp_path, "!archive/old/package-lock.json", "shared", "GHSA-shared"),
+        ]
+    }
+    ok = subprocess.CompletedProcess([], 1, json.dumps(payload), "")
+    _fake_osv(monkeypatch, [], first=ok)
+    result = run_osv_scanner(
+        tmp_path,
+        executable="osv-scanner",
+        mode="online",
+        include_licenses=True,
+        scope_paths=frozenset({"app/package-lock.json"}),
+    )
+    assert {item.advisory_id for item in result.vulnerabilities} == {"GHSA-kept", "GHSA-shared"}
+    assert {item.source_path for item in result.vulnerabilities} == {"app/package-lock.json"}
+    assert {item.package for item in result.licenses} == {"kept", "shared"}
+    assert result.out_of_scope_vulnerabilities == 3
+    assert result.out_of_scope_licenses == 3
+    assert "Dropped 3 advisory finding(s) and 3 license record(s)" in (result.message or "")
+    assert "archive" not in (result.message or "")
+
+
+def test_no_scope_filter_keeps_everything(tmp_path, monkeypatch):
+    payload = {"results": [_finding(tmp_path, "a/package-lock.json", "p", "GHSA-1")]}
+    _fake_osv(monkeypatch, [], first=subprocess.CompletedProcess([], 1, json.dumps(payload), ""))
+    result = run_osv_scanner(tmp_path, executable="osv-scanner", mode="online")
+    assert len(result.vulnerabilities) == 1 and result.out_of_scope_vulnerabilities == 0
+
+
+def test_scope_filter_also_applies_after_no_ignore_retry(tmp_path, monkeypatch):
+    from codescan.analyzers.dependencies import Dependency
+
+    payload = {
+        "results": [
+            _finding(tmp_path, "keep/package-lock.json", "k", "GHSA-k"),
+            _finding(tmp_path, "skip/package-lock.json", "s", "GHSA-s"),
+        ]
+    }
+    calls = []
+    ok = subprocess.CompletedProcess([], 1, json.dumps(payload), "")
+    _fake_osv(monkeypatch, calls, first=_no_sources(), second=ok)
+    result = run_osv_scanner(
+        tmp_path,
+        executable="osv-scanner",
+        mode="online",
+        dependencies=[Dependency("npm", "k", "1.0.0", "keep/package-lock.json")],
+        scope_paths=frozenset({"keep/package-lock.json"}),
+    )
+    assert "--no-ignore" in calls[2]
+    assert [item.advisory_id for item in result.vulnerabilities] == ["GHSA-k"]
+    assert result.out_of_scope_vulnerabilities == 1
+
+
+def test_osv_scope_paths_honours_excludes_hidden_and_build_output(tmp_path):
+    from codescan.scan import osv_scope_paths
+
+    for relative in (
+        "app/package-lock.json",
+        "!archive/old/package-lock.json",
+        "svc/bin/Release/net8.0/app.deps.json",
+        ".worktrees/x/package-lock.json",
+        "node_modules/x/package-lock.json",
+        "out/package-lock.json",
+    ):
+        path = tmp_path / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("{}", encoding="utf-8")
+    scope = osv_scope_paths(tmp_path, excludes=("!archive/**",), exclude_paths=(tmp_path / "out",))
+    assert scope == {"app/package-lock.json"}
+    assert "app/package-lock.json" in osv_scope_paths(tmp_path, include_hidden=True) - {
+        ".worktrees/x/package-lock.json"
+    }

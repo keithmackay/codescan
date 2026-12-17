@@ -43,7 +43,7 @@ codescan scan PATH --output OUT
 codescan scan PATH --output OUT --hosted github
 
 # Add pull-request and work-item flow from Azure DevOps Services (opt-in, network)
-AZDO_TOKEN=... codescan scan PATH --output OUT --hosted azure-devops
+ADO_TOKEN=... codescan scan PATH --output OUT --hosted azure-devops
 
 # Both providers: repeat the flag or use a comma list. Only selected providers are contacted.
 codescan scan PATH --output OUT --hosted github,azure-devops
@@ -78,7 +78,7 @@ produced because they read only files already in scope.
 | Git working-practice insights | on (off with `--minimal` or `--no-insights`) | local `git log`, refs and tags | nothing | counts, shares and durations only |
 | Module map | on | import statements in source files | nothing | module names, relative paths, counts |
 | Pull requests and issues | off (`--hosted github`) | GitHub GraphQL API | owner/repository name and a read token (`GITHUB_TOKEN`, `GH_TOKEN` or the `gh` login) to `api.github.com` | counts and durations only |
-| Pull requests and work items | off (`--hosted azure-devops`) | Azure DevOps REST API 7.1: pull-request list, pull-request threads (capped), WIQL query and work-items batch | organization, project and repository names, pull-request ids, a work-item query naming the project and excluded types, and a credential (`AZDO_TOKEN` personal access token as Basic auth, or an `az account get-access-token` Microsoft Entra token as Bearer) to `dev.azure.com` | counts and durations only |
+| Pull requests and work items | off (`--hosted azure-devops`) | Azure DevOps REST API 7.1: pull-request list, pull-request threads (capped), WIQL query and work-items batch | organization, project and repository names, pull-request ids, a work-item query naming the project and excluded types, and a credential (`ADO_TOKEN` personal access token as Basic auth, or an `az account get-access-token` Microsoft Entra token as Bearer) to `dev.azure.com` | counts and durations only |
 | AI review | off (`--llm claude-cli`) | file names, measured values and commit subjects; no source text | relative file paths, module names, sizes, dependency edges, measured values and up to 200 recent commit subjects, to the model provider | model text, labelled AI-written; `files_excerpted` is 0 |
 | AI review with excerpts | off (`--llm claude-cli --llm-excerpts`) | the above plus bounded source excerpts | the above plus excerpts from a few dozen files, with likely credentials masked | model text, labelled AI-written |
 
@@ -94,7 +94,7 @@ block lists the selected `providers`, a `provider`, `status` and `reason` per re
 Azure DevOps account ids from `createdBy`, `closedBy`, reviewers and thread comments are compared
 in memory to tell the author from reviewers and are then discarded. The API returns display
 names, e-mail addresses and pull-request titles in the same responses; none of them is stored.
-The personal access token needs Code (Read) and Work Items (Read). Without `AZDO_TOKEN`, CodeScan
+The personal access token needs Code (Read) and Work Items (Read). Without `ADO_TOKEN`, CodeScan
 asks the signed-in Azure CLI for a token (`az account get-access-token --resource
 499b84ac-1321-427f-aa17-267ca6975798`, the resource id from Microsoft's "Use Microsoft Entra
 tokens" page). Tokens are only placed in the request header; they are never logged or stored.
@@ -112,6 +112,110 @@ disabled, without user or project settings, from an empty directory. Model repli
 JSON, reduced to expected fields, length-limited and HTML-escaped. Replies are cached under
 `~/.cache/codescan/llm` (or `XDG_CACHE_HOME`) by prompt hash, so an unchanged scan makes no new
 request. In a nested scan the model runs once, on the overall report.
+
+## Azure DevOps setup guide
+
+Short steps are in the README section
+[Azure DevOps (ADO) repositories](../README.md#azure-devops-ado-repositories). This section has the
+details. Sources: Microsoft Learn,
+[Use personal access tokens](https://learn.microsoft.com/en-us/azure/devops/organizations/accounts/use-personal-access-tokens-to-authenticate?view=azure-devops),
+[Use Microsoft Entra tokens with the Azure CLI](https://learn.microsoft.com/en-us/azure/devops/cli/entra-tokens),
+[Azure CLI sign-in](https://learn.microsoft.com/en-us/cli/azure/authenticate-azure-cli-interactively)
+and the install guides for
+[macOS](https://learn.microsoft.com/en-us/cli/azure/install-azure-cli-macos),
+[Windows](https://learn.microsoft.com/en-us/cli/azure/install-azure-cli-windows) and
+[Linux](https://learn.microsoft.com/en-us/cli/azure/install-azure-cli-linux).
+
+### Endpoints called and scopes needed
+
+All calls use REST API 7.1 against `https://dev.azure.com/{organization}`. Each is read-only; the
+WIQL query is a `POST` that does not change work items.
+
+| Call | Purpose | Scope named on Microsoft's reference page |
+|---|---|---|
+| `GET {project}/_apis/git/repositories/{repo}/pullrequests` ([reference](https://learn.microsoft.com/en-us/rest/api/azure/devops/git/pull-requests/get-pull-requests?view=azure-devops-rest-7.1)) | pull-request list, newest 1,000 | `vso.code` |
+| `GET .../pullRequests/{id}/threads` ([reference](https://learn.microsoft.com/en-us/rest/api/azure/devops/git/pull-request-threads/list?view=azure-devops-rest-7.1)) | time to first review | `vso.code` (the page also lists `vso.threads_full`, which includes write access and is not needed) |
+| `POST {project}/_apis/wit/wiql` ([reference](https://learn.microsoft.com/en-us/rest/api/azure/devops/wit/wiql/query-by-wiql?view=azure-devops-rest-7.1)) | ids of the newest 1,000 work items | `vso.work` |
+| `POST {project}/_apis/wit/workitemsbatch` ([reference](https://learn.microsoft.com/en-us/rest/api/azure/devops/wit/work-items/get-work-items-batch?view=azure-devops-rest-7.1)) | work-item fields in batches | `vso.work` |
+
+In the PAT scope list tick **Code: Read** and **Work Items: Read** and nothing else. The REST
+pages name the OAuth identifiers `vso.code` and `vso.work`; Microsoft's pages fetched for this
+guide do not spell out the PAT picker's labels, so the labels above follow the names CodeScan has
+used since the standalone adapters and may differ slightly in your portal.
+
+### Token hygiene
+
+- Prefer a PAT limited to one organization with the shortest practical expiry. Microsoft states
+  that global PATs (valid for all accessible organizations) are being retired; its page gives two
+  dates (1 December 2026 and 27 January 2027), so create an organization-scoped one.
+- Microsoft recommends Microsoft Entra tokens over PATs where a tool supports them. That is the
+  Azure CLI path in the README.
+- A PAT is sent as an HTTP Basic header with an empty user name. CodeScan never logs or stores it
+  and never accepts it as a command-line argument.
+- Revoke: user settings > **Personal access tokens** > select the token > **Revoke**.
+- Tenant administrators can restrict global and full-scoped PATs, set a maximum PAT lifetime and
+  control automatic revocation of leaked PATs (Organization settings > Microsoft Entra), and
+  organization owners can restrict PAT creation (Organization settings > Policies). Microsoft's
+  page names these areas but the exact policy names were not verified here.
+
+### Azure CLI path
+
+`az login` signs in. Add `--use-device-code` when no browser can open, or `--tenant` with a tenant
+id or `.onmicrosoft.com` domain to pick a tenant. CodeScan then runs, with a 20-second timeout:
+
+```shell
+az account get-access-token --resource 499b84ac-1321-427f-aa17-267ca6975798 --query accessToken -o tsv
+```
+
+and sends the result as `Authorization: Bearer`. Microsoft describes this as using the Azure
+DevOps application id, not a resource URI. The `azure-devops` CLI extension (`az devops`) is not
+used, and Microsoft's page for this command does not call for it. Entra tokens last about an
+hour. The Azure DevOps organization must be connected to the Microsoft Entra tenant, and the
+signed-in account must have access to the project. **Precedence:** a non-empty `ADO_TOKEN` is used
+first (Basic); only when it is unset or empty does CodeScan look for `az` on `PATH` (Bearer). The
+legacy `AZDO_TOKEN` is read only when `ADO_TOKEN` is empty or unset.
+
+### What is collected and what is not
+
+| Item | Result |
+|---|---|
+| Pull-request count, cycle time, open age, independent review, self-merged | measured |
+| Time to first review | heuristic, from comment threads of at most `--hosted-review-threads` newest merged pull requests; a review that only votes is not seen |
+| Pull-request size | not available (the API has no line counts); shown as "Not measured" |
+| Work items | stand in for issues: type, dates, comment count only; no titles, bodies or names stored |
+
+Sent to `dev.azure.com`: organization, project and repository names, pull-request ids, a
+work-item query naming the project, and the credential. No source code is sent.
+
+Accepted remotes: `https://[user@]dev.azure.com/ORG/PROJECT/_git/REPO`,
+`https://ORG.visualstudio.com/[DefaultCollection/]PROJECT/_git/REPO` and
+`git@ssh.dev.azure.com:v3/ORG/PROJECT/REPO`.
+
+### Troubleshooting
+
+| Message in the report | Meaning and fix |
+|---|---|
+| `No Azure DevOps credential: set ADO_TOKEN ... or sign in with the Azure CLI.` | Neither `ADO_TOKEN` nor a working `az` login was found. Export the token in the same shell, or run `az login` and the `az account get-access-token` check above. |
+| `Azure DevOps denied access; check the credential's Code (Read) and Work Items (Read) scopes.` | HTTP 401 or 403: wrong or expired token, a scope missing, the PAT is for a different organization, or the account cannot see the project. |
+| `Azure DevOps project or repository was not found or is not accessible.` | HTTP 404: the remote names a project or repository the credential cannot see; check the `origin` URL spelling. |
+| `Azure DevOps returned a non-JSON response; the credential may be invalid or expired.` | Azure DevOps answered with its sign-in page. Create a new PAT or run `az login` again. |
+| `Azure DevOps rate limit was reached` / `asked CodeScan to slow down` | The result is `partial`; only the newest records were collected. Re-run later or lower `--hosted-review-threads`. |
+| `Not requested; add --hosted azure-devops to collect it.` | The remote is Azure DevOps but the flag was not given. |
+| `The azure-devops remote address is not in a supported form.` | Use one of the accepted remote forms above. Azure DevOps Server is not accepted. |
+
+### Older standalone commands
+
+`codescan integrate azure-devops-git ORGANIZATION PROJECT REPOSITORY`,
+`codescan integrate azure-boards ORGANIZATION PROJECT` and
+`codescan integrate azure-devops-tfvc ORGANIZATION PROJECT [--host URL]` (each with `--output FILE`
+and optional `--since`/`--until`) read the same `ADO_TOKEN`. They need **Code: Read** for the Git
+and TFVC commands and **Work Items: Read** for Azure Boards. They do not use the Azure CLI
+fallback. See [INTEGRATIONS.md](INTEGRATIONS.md).
+
+### Verification status
+
+This path is covered by unit tests with recorded-shape fixtures. It has not been run against a
+live Azure DevOps organization.
 
 ## Working-practice signals from Git
 

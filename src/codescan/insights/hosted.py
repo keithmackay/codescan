@@ -29,6 +29,7 @@ from typing import Any
 
 from codescan.insights.thresholds import Thresholds, default_thresholds
 from codescan.integrations.azure_devops_git import API_VERSION as AZURE_API_VERSION
+from codescan.integrations.azure_token import azure_devops_token
 from codescan.repository_activity import _git
 
 CONTRACT_VERSION = "1.0"
@@ -209,9 +210,10 @@ def azure_basic_authorization(token: str) -> str:
 
 
 def resolve_azure_authorization() -> str | None:
-    """Prefer AZDO_TOKEN (a personal access token), then the signed-in Azure CLI."""
-    if os.environ.get("AZDO_TOKEN"):
-        return azure_basic_authorization(os.environ["AZDO_TOKEN"])
+    """Prefer ADO_TOKEN (a personal access token), then the signed-in Azure CLI."""
+    token = azure_devops_token()
+    if token:
+        return azure_basic_authorization(token)
     executable = shutil.which("az")
     if not executable:
         return None
@@ -859,7 +861,7 @@ _TRANSFER = {
     "github": "Sent the owner/repository name and a read token to api.github.com for each "
     "GitHub-hosted repository.",
     "azure-devops": "Sent the organization, project and repository names, pull-request ids, a "
-    "work-item query naming the project, and the Azure DevOps credential (AZDO_TOKEN or an "
+    "work-item query naming the project, and the Azure DevOps credential (ADO_TOKEN or an "
     "Azure CLI access token) to dev.azure.com for each Azure DevOps-hosted repository.",
 }
 
@@ -997,7 +999,7 @@ def collect_hosted_activity(
             if not authorization:
                 entry.update(
                     status="unavailable",
-                    reason="No Azure DevOps credential: set AZDO_TOKEN to a personal access "
+                    reason="No Azure DevOps credential: set ADO_TOKEN to a personal access "
                     "token with Code (Read) and Work Items (Read), or sign in with the Azure CLI.",
                 )
             else:

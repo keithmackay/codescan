@@ -50,7 +50,7 @@ Every number that turns a measurement into a grade, signal or tile colour is an 
 | Git working-practice insights | on; off with `--no-insights` or `--minimal` | none; local `git log`, refs and tags | counts, shares, durations |
 | Module map | on (also with `--minimal`) | none; reads import statements of files already in scope | module names, relative paths, counts |
 | Pull-request and issue flow | off; `--hosted github` | GitHub GraphQL API at `api.github.com`; sends owner/repository name and a read token (`GITHUB_TOKEN`, `GH_TOKEN` or the `gh` login) | counts and durations |
-| Pull-request and work-item flow | off; `--hosted azure-devops` (repeatable or comma list with `github`) | Azure DevOps REST API 7.1 at `dev.azure.com`; sends organization, project and repository names, pull-request ids, a WIQL query naming the project and excluded types, and `AZDO_TOKEN` (Basic) or an `az` CLI Entra token (Bearer) | counts and durations |
+| Pull-request and work-item flow | off; `--hosted azure-devops` (repeatable or comma list with `github`) | Azure DevOps REST API 7.1 at `dev.azure.com`; sends organization, project and repository names, pull-request ids, a WIQL query naming the project and excluded types, and `ADO_TOKEN` (Basic) or an `az` CLI Entra token (Bearer) | counts and durations |
 | AI review | off; `--llm claude-cli` (`--llm-model` optional) | model provider via the signed-in `claude` CLI | model text labelled AI-written |
 | AI review with excerpts | off; `--llm claude-cli --llm-excerpts` | as above plus bounded excerpts | as above |
 
@@ -107,3 +107,5 @@ Open and not delivered (tracked in the ledger, P37 items 9-15):
 ## 10. Verification evidence
 
 On the branch, 2,722 unit tests pass; the only two failures (`test_assessment_contracts::test_packaged_schema_matches_model_fields_and_public_registries`, `test_setup_wizard::test_saved_profile_supplies_online_default_but_user_section_choice_wins`) also fail on main and are unrelated. Focused tests: `tests/unit/test_insights_brief.py`, `_delivery.py`, `_hosted.py`, `_llm.py`, `_module_graph.py`, `_thresholds.py` and `tests/unit/test_rating_guide_wording.py`. Ruff and mypy are clean for the new files. Example scans ran on a Rust service with GitHub pull requests and issues and on a multi-repository TypeScript/C#/Python project on Azure DevOps (Git-only inference); the website brief was rendered from the unit-test fixture. This is verification, not owner acceptance.
+
+User instructions for Azure DevOps setup (PAT or Azure CLI, `ADO_TOKEN`) and for `--llm` use were added to README.md and docs/EXECUTIVE_BRIEF.md; Azure DevOps collection remains unverified against a live organization.

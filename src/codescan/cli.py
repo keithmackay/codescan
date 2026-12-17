@@ -169,7 +169,7 @@ def build_parser() -> argparse.ArgumentParser:
         "(repeat the flag or use a comma list); only selected providers are contacted. github "
         "sends the repository name and a read token (GITHUB_TOKEN or the gh CLI login) to "
         "api.github.com; azure-devops sends the organization, project and repository names, "
-        "pull-request ids, a work-item query and a credential (AZDO_TOKEN or the az CLI login) "
+        "pull-request ids, a work-item query and a credential (ADO_TOKEN or the az CLI login) "
         "to dev.azure.com",
     )
     scan.add_argument(

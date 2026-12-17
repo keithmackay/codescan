@@ -39,6 +39,163 @@ pull-request and issue flow, and `--llm claude-cli` adds an AI review that sends
 values and commit subjects to the model provider (add `--llm-excerpts` to also send bounded source excerpts). See [executive brief, insights and AI review](docs/EXECUTIVE_BRIEF.md)
 for what each option reads, sends and stores.
 
+## Azure DevOps (ADO) repositories
+
+`--hosted azure-devops` adds pull-request and work-item flow for a repository whose Git remote
+points at Azure DevOps Services (`dev.azure.com` or `*.visualstudio.com`). It is opt-in and only
+reads. It needs one credential, either a personal access token (PAT) or a signed-in Azure CLI.
+
+```shell
+codescan scan PATH --output OUT --hosted azure-devops
+```
+
+CodeScan reads the repository's `origin` remote to learn the organization, project and
+repository. It uses `ADO_TOKEN` if that is set and otherwise asks the Azure CLI for a token.
+
+### Option 1: personal access token
+
+1. Sign in to `https://dev.azure.com/{your-organization}`.
+2. Open user settings (the gear icon near your profile picture) and choose **Personal access tokens**.
+3. Choose **New Token**.
+4. Enter a name such as `codescan-read`, select **one** organization (not all accessible
+   organizations) and set the shortest expiry that covers your scan.
+5. Select only these scopes, read-only:
+   - **Code: Read** (`vso.code`) for pull requests and their comment threads.
+   - **Work Items: Read** (`vso.work`) for the work-item query and batch read.
+6. Choose **Create**, then copy the token. Azure DevOps does not show it again.
+
+Set it for the current shell session only, then run the scan:
+
+```shell
+# macOS / Linux
+export ADO_TOKEN='paste-token-here'
+codescan scan PATH --output OUT --hosted azure-devops
+```
+
+```powershell
+# Windows PowerShell
+$env:ADO_TOKEN = "paste-token-here"
+codescan scan PATH --output OUT --hosted azure-devops
+```
+
+Never commit the token or put it on a command line. To revoke it, return to **Personal access
+tokens**, select the token and choose **Revoke**. Organization policies can block PAT creation or
+set a maximum lifetime; if you cannot create one, ask an organization owner or use Option 2.
+The older name `AZDO_TOKEN` is still read when `ADO_TOKEN` is not set.
+
+### Option 2: Azure CLI, no PAT
+
+Install the Azure CLI, then sign in:
+
+```shell
+brew update && brew install azure-cli          # macOS (Homebrew)
+winget install --exact --id Microsoft.AzureCLI  # Windows (or use the MSI from Microsoft)
+az login                                        # opens a browser
+az login --use-device-code                      # if no browser can open
+az login --tenant TENANT_ID_OR_DOMAIN           # to choose a Microsoft Entra tenant
+```
+
+On Linux use your distribution's package manager as described in Microsoft's
+[install guide](https://learn.microsoft.com/en-us/cli/azure/install-azure-cli-linux). Open a new
+terminal after installing. The `azure-devops` CLI extension is not needed.
+
+CodeScan runs this command to get a short-lived Microsoft Entra token and sends it as a bearer
+token. Run it yourself first to check that sign-in works (it prints a token, so do not share the
+output):
+
+```shell
+az account get-access-token --resource 499b84ac-1321-427f-aa17-267ca6975798 --query accessToken -o tsv
+```
+
+This needs an Azure DevOps organization connected to the Microsoft Entra tenant you signed in
+to. If `ADO_TOKEN` is set it is used and the Azure CLI is not asked.
+
+### What to expect
+
+Pull-request size is not available from Azure DevOps and is shown as "Not measured". Time to
+first review is a heuristic from comment threads of the newest merged pull requests
+(`--hosted-review-threads N`, default 50, 0 skips it). Work items stand in for issues. No source
+code is sent. This path is unit-tested but has not yet been verified against a live Azure DevOps
+organization.
+
+[Executive brief, insights and AI review](docs/EXECUTIVE_BRIEF.md#azure-devops-setup-guide) has
+the endpoints, accepted remote URLs, troubleshooting and the older `codescan integrate` commands.
+
+## Running With LLM Enhancements
+
+`--llm claude-cli` adds model-written interpretation to the report: a purpose for each module,
+explanations of the riskiest functions, triage of security candidates, a work-type mix of recent
+commits, and a written summary with a 30/90-day plan. It supplements the measured values and never
+replaces them. It is off by default.
+
+**Prerequisites.** Install the Claude Code CLI and sign in once; see the
+[Claude Code setup guide](https://code.claude.com/docs/en/setup). For example:
+
+```shell
+curl -fsSL https://claude.ai/install.sh | bash   # macOS, Linux, WSL
+claude --version                                  # check the install
+claude                                            # first run: follow the browser sign-in
+```
+
+On Windows PowerShell use `irm https://claude.ai/install.ps1 | iex`. Homebrew
+(`brew install --cask claude-code`) and WinGet (`winget install Anthropic.ClaudeCode`) also work.
+The account needs a plan that includes Claude Code. CodeScan runs `claude` with all tools
+disabled, no user or project settings and no saved session, from an empty temporary directory.
+
+**Level 1: names and measurements, no source text.**
+
+```shell
+codescan scan PATH --output OUT --llm claude-cli
+codescan scan PATH --output OUT --llm claude-cli --llm-model opus   # optional model name or alias
+```
+
+This sends relative file paths, module names, sizes, dependency edges, measured values and up to
+200 recent commit subjects. Commit subjects are not source code but can contain names or ticket
+text. Security triage is skipped in this mode.
+
+**Level 2: add bounded source excerpts.**
+
+```shell
+codescan scan PATH --output OUT --llm claude-cli --llm-excerpts
+```
+
+This also sends short excerpts: the first lines of up to two files per module, the first 110 lines of
+each of the 6 most complex functions, and the lines around up to 15 security candidates. Values that look like
+credentials and long opaque strings are masked first, but masking is pattern-based and cannot
+guarantee that nothing sensitive is sent. Security triage runs only in this mode.
+
+`--llm-model` accepts any model name or alias the `claude` CLI accepts; the default is `sonnet`.
+`--llm-excerpts` without `--llm` is rejected.
+
+**Where it is recorded.** The AI review section of `report.html` states the provider, model, mode
+and a data-transfer sentence with the characters and requests sent. `results.json` holds the same
+in the `llm` block: `excerpts_sent`, `files_excerpted`, `calls`, `cache_hits` and a `task_status`
+for each task.
+
+**Labels in the report.** Model text carries an **AI-written** tag. Without excerpts, module
+purposes are marked as inferred from names and structure, with lower confidence, and a note says
+**Security triage skipped** so that a skipped step is not read as "no issues found".
+
+**Requests, time and cost.** A scan makes at most 8 requests: up to 4 for modules (6 modules per
+request, the largest 24 non-test modules), and one each for hotspots (6 functions), security
+triage (up to 15 candidates), work mix and the summary. An unparseable reply is retried once, so
+the worst case is 16. Each request is capped at 60,000 characters and 240 seconds. CodeScan does
+not know your plan's pricing or usage limits, so no cost figure is given; the report states the
+number of characters actually sent.
+
+**Caching.** Replies are cached by prompt hash in `~/.cache/codescan/llm` (or
+`$XDG_CACHE_HOME/codescan/llm`). An unchanged scan makes no new request. To clear the cache, delete
+that folder.
+
+**Failure.** If `claude` is missing, signed out, times out or returns unusable output, the affected
+task is recorded as failed, the AI review is marked partial or unavailable, and the scan still
+completes. In a nested scan the model runs once, on the overall report.
+
+**When not to use it.** Do not use `--llm-excerpts` on code you may not share with the model
+provider, and check that sending file paths and commit subjects is allowed before using
+`--llm` alone. See [executive brief, insights and AI review](docs/EXECUTIVE_BRIEF.md#where-an-llm-adds-to-the-deterministic-result)
+for the full table of what the model adds, step by step.
+
 ## Assess a public website
 
 For direct website-only CLI runs (outside the guided combined flow), no source

@@ -271,6 +271,7 @@ def test_missing_credential_is_unavailable_without_requests(tmp_path, monkeypatc
 
     assert fake.calls == []
     assert "No Azure DevOps credential" in report["repositories"][0]["reason"]
+    assert "ADO_TOKEN" in report["repositories"][0]["reason"]
     assert "no hosting service was contacted" in report["data_transfer"]
 
 

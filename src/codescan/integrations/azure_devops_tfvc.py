@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import base64
 import json
-import os
 import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import UTC, datetime
 
+from codescan.integrations.azure_token import azure_devops_token
 from codescan.integrations.base import (
     HostedEvidence,
     IntegrationCapabilities,
@@ -28,7 +28,7 @@ class AzureDevOpsTfvcAdapter:
     capabilities = IntegrationCapabilities(
         provider="azure_devops_tfvc",
         product="Azure DevOps TFVC changesets",
-        credential_env="AZDO_TOKEN",
+        credential_env="ADO_TOKEN",
     )
 
     def collect(
@@ -76,7 +76,7 @@ class AzureDevOpsTfvcAdapter:
                 target,
                 "skipped",
                 self.capabilities,
-                message="Set AZDO_TOKEN with Code (read) permission to enable TFVC collection.",
+                message="Set ADO_TOKEN with Code (read) permission to enable TFVC collection.",
             )
 
         endpoint = f"{base_url}/{urllib.parse.quote(project, safe='')}/_apis/tfvc/changesets"
@@ -220,6 +220,6 @@ def collect_azure_devops_tfvc(
         organization,
         project,
         IntegrationConfig(target=f"{organization}/{project}", since=since, until=until),
-        token or os.environ.get("AZDO_TOKEN"),
+        token or azure_devops_token(),
         host,
     )
