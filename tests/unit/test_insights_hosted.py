@@ -126,7 +126,8 @@ def test_completed_collection_stores_aggregates_without_logins_or_token(tmp_path
 @pytest.mark.parametrize(
     ("remote", "reason"),
     [
-        ("https://org@dev.azure.com/org/project/_git/repo", "not implemented for azure-devops"),
+        ("https://org@dev.azure.com/org/project/_git/repo", "Not requested; add --hosted azure"),
+        ("https://gitlab.com/owner/repo.git", "not implemented for gitlab"),
         (None, "No remote is configured"),
     ],
 )

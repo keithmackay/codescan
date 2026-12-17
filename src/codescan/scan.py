@@ -39,6 +39,7 @@ from codescan.assessments import build_metric_assessments
 from codescan.composition_graph import build_composition_graph, build_inventory_tree_files
 from codescan.developer_report import DeveloperCollection, collect_developer_report
 from codescan.discovery import IGNORED_DIRECTORIES, discover_files
+from codescan.file_classification import classify_file
 from codescan.identity_crypto import encrypt_identity_map
 from codescan.identity_mapping import IdentityMapping
 from codescan.insights.enrich import InsightOptions, build_insights
@@ -158,6 +159,30 @@ def _atomic_write_artifacts(artifacts: dict[Path, tuple[str, bool]]) -> None:
             temporary.unlink(missing_ok=True)
 
 
+_OUT_OF_SCOPE_CATEGORIES = {"generated_build", "third_party"}
+
+
+def osv_scope_paths(
+    root: Path,
+    excludes: tuple[str, ...] = (),
+    include_hidden: bool = False,
+    exclude_paths: tuple[Path, ...] = (),
+) -> frozenset[str]:
+    """Relative files the scan inventories, minus generated/build and third-party output.
+
+    OSV-Scanner walks the tree itself; its findings are kept only for lockfiles in
+    this set so user excludes, ignored and hidden folders and build output apply.
+    """
+    scope: set[str] = set()
+    for entry in discover_files(
+        root, excludes=excludes, include_hidden=include_hidden, exclude_paths=exclude_paths
+    ):
+        probe = FileInventory(entry.relative_path, "", 0, 0, 0, 0)
+        if classify_file(probe).category not in _OUT_OF_SCOPE_CATEGORIES:
+            scope.add(entry.relative_path)
+    return frozenset(scope)
+
+
 def collect_inventory(
     root: Path,
     excludes: tuple[str, ...] = (),
@@ -189,7 +214,7 @@ def write_scan(
     force: bool = False,
     identity_seed: str | None = None,
     vulnerability_mode: Mode | None = "online",
-    osv_scanner: str = "osv-scanner",
+    osv_scanner: str | None = None,
     include_package_licenses: bool = True,
     git_since: str | None = None,
     git_until: str | None = None,
@@ -738,6 +763,12 @@ def write_scan(
             lambda: run_osv_scanner(
                 root,
                 executable=osv_scanner,
+                scope_paths=osv_scope_paths(
+                    root,
+                    excludes=excludes,
+                    include_hidden=include_hidden,
+                    exclude_paths=analyzer_excluded_paths,
+                ),
                 mode=vulnerability_mode,
                 include_licenses=include_package_licenses,
                 dependencies=dependencies,
@@ -799,7 +830,7 @@ def write_scan(
     ]
     if vulnerability_mode is None:
         vulnerability_message = "Vulnerability scanning was not enabled."
-    elif vulnerability_result.message:
+    elif vulnerability_result.message and vulnerability_result.status != "completed":
         vulnerability_message = vulnerability_result.message
     else:
         freshness_detail = (
@@ -812,6 +843,12 @@ def write_scan(
             f"mode={vulnerability_result.mode}; "
             f"{len(vulnerability_result.vulnerabilities)} vulnerability finding(s); "
             f"{freshness_detail}"
+            + (
+                f" Executable source: {vulnerability_result.executable_source}."
+                if vulnerability_result.executable_source
+                else ""
+            )
+            + (f" {vulnerability_result.message}" if vulnerability_result.message else "")
         )
     analyzers = [
         inventory_error

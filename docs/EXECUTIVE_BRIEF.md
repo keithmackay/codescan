@@ -42,6 +42,16 @@ codescan scan PATH --output OUT
 # Add pull-request and issue flow from GitHub (opt-in, network)
 codescan scan PATH --output OUT --hosted github
 
+# Add pull-request and work-item flow from Azure DevOps Services (opt-in, network)
+AZDO_TOKEN=... codescan scan PATH --output OUT --hosted azure-devops
+
+# Both providers: repeat the flag or use a comma list. Only selected providers are contacted.
+codescan scan PATH --output OUT --hosted github,azure-devops
+
+# Azure DevOps: read comment threads of at most N newest merged pull requests for time to
+# first review (one request each; default 50; 0 skips it)
+codescan scan PATH --output OUT --hosted azure-devops --hosted-review-threads 0
+
 # Add AI interpretation through the signed-in Claude Code CLI (opt-in; sends file paths,
 # measured values and commit subjects, but no source text)
 codescan scan PATH --output OUT --llm claude-cli [--llm-model sonnet]
@@ -68,13 +78,26 @@ produced because they read only files already in scope.
 | Git working-practice insights | on (off with `--minimal` or `--no-insights`) | local `git log`, refs and tags | nothing | counts, shares and durations only |
 | Module map | on | import statements in source files | nothing | module names, relative paths, counts |
 | Pull requests and issues | off (`--hosted github`) | GitHub GraphQL API | owner/repository name and a read token (`GITHUB_TOKEN`, `GH_TOKEN` or the `gh` login) to `api.github.com` | counts and durations only |
+| Pull requests and work items | off (`--hosted azure-devops`) | Azure DevOps REST API 7.1: pull-request list, pull-request threads (capped), WIQL query and work-items batch | organization, project and repository names, pull-request ids, a work-item query naming the project and excluded types, and a credential (`AZDO_TOKEN` personal access token as Basic auth, or an `az account get-access-token` Microsoft Entra token as Bearer) to `dev.azure.com` | counts and durations only |
 | AI review | off (`--llm claude-cli`) | file names, measured values and commit subjects; no source text | relative file paths, module names, sizes, dependency edges, measured values and up to 200 recent commit subjects, to the model provider | model text, labelled AI-written; `files_excerpted` is 0 |
 | AI review with excerpts | off (`--llm claude-cli --llm-excerpts`) | the above plus bounded source excerpts | the above plus excerpts from a few dozen files, with likely credentials masked | model text, labelled AI-written |
 
 Author e-mail addresses are used in memory to count accounts and concentration. No name, e-mail,
 login, branch name, tag name, commit subject, pull-request title or issue title is written to any
-report artifact. Only GitHub is collected for pull requests and issues; repositories on other
-hosts are reported as unavailable with the reason.
+report artifact. GitHub and Azure DevOps Services are collected for pull requests and issues,
+each only when selected. A repository on a provider that was not selected is reported as
+unavailable with the reason "Not requested"; repositories on other hosts (GitLab, Bitbucket,
+on-premises Azure DevOps Server) are reported as unavailable with the reason. The stored `hosted`
+block lists the selected `providers`, a `provider`, `status` and `reason` per repository, and a
+`data_transfer` sentence naming each host actually contacted.
+
+Azure DevOps account ids from `createdBy`, `closedBy`, reviewers and thread comments are compared
+in memory to tell the author from reviewers and are then discarded. The API returns display
+names, e-mail addresses and pull-request titles in the same responses; none of them is stored.
+The personal access token needs Code (Read) and Work Items (Read). Without `AZDO_TOKEN`, CodeScan
+asks the signed-in Azure CLI for a token (`az account get-access-token --resource
+499b84ac-1321-427f-aa17-267ca6975798`, the resource id from Microsoft's "Use Microsoft Entra
+tokens" page). Tokens are only placed in the request header; they are never logged or stored.
 
 Without `--llm-excerpts` no source text is sent. Commit subjects are not source code but are still
 sent, and can contain names or ticket text. The stored `llm` block records `excerpts_sent`, a
@@ -111,6 +134,26 @@ request. In a nested scan the model runs once, on the overall report.
 With `--hosted github`: pull-request cycle time, time to first review, share with an independent
 review, share self-merged without review, size, linked issues, open age; issue resolution time,
 backlog age, stale share, and bug/feature mix from labels.
+
+With `--hosted azure-devops` the same reducers run on normalized Azure DevOps records:
+
+| Metric | Azure DevOps | Source and caveat |
+|---|---|---|
+| Opened, merged, abandoned, open age, cycle time | measured | pull-request list: `completed` counts as merged, `abandoned` as closed without merge, `closedDate - creationDate` as cycle time |
+| Independent review share | measured | a non-zero vote (approve, approve with suggestions, wait for author, reject) from an individual reviewer other than the author. Group reviewers are skipped because member votes roll up into them. Votes are final state with no timestamp |
+| Self-merged without review | measured | the account in `closedBy` is the author and no independent vote exists. An auto-completed pull request may record a different completer |
+| Time to first review | partial, heuristic | earliest `text` comment by someone other than the author before completion, read from the threads of at most `--hosted-review-threads` newest merged pull requests. A review that only votes is not seen. When more merged pull requests exist than the limit, the repository is `partial` |
+| Pull-request size and the large pull-request signal | unavailable | the API has no line counts. Stored as `null` with a reason under `pull_requests.unavailable`, never as zero; the size tile reads "Not measured" and the large pull-request signal cannot fire |
+| Linked issues, bot-authored count | unavailable | not collected; stored as `null` with a reason |
+| Work-item resolution, backlog age, stale share, reply share | measured | WIQL ids (newest 1,000 by creation date, excluding the `Removed` state and test-management and review-request types) then `workitemsbatch` with only type, created, changed, closed date and comment count. Closed means `Microsoft.VSTS.Common.ClosedDate` is set |
+| Bug/feature mix | measured | from the work-item type name, not labels: Bug is a bug; User Story, Product Backlog Item, Requirement, Feature and Epic are features; other types are other. Work items are project-wide, so repositories in one project share them |
+
+Azure DevOps collection reads at most 1,000 pull requests (10 pages of 100) and 1,000 work items.
+On HTTP 429, or a `Retry-After` header on a successful response, it stops and reports `partial`
+instead of waiting. Accepted remotes are `https://[user@]dev.azure.com/ORG/PROJECT/_git/REPO`,
+`https://ORG.visualstudio.com/[DefaultCollection/]PROJECT/_git/REPO` and
+`git@ssh.dev.azure.com:v3/ORG/PROJECT/REPO`. The legacy `vs-ssh.visualstudio.com` SSH form, the
+`/ORG/_git/REPO` short form and Azure DevOps Server are not accepted.
 
 Squash-merged and rebased branches leave no lifetime in Git, so hosted pull-request data is the
 only source for that signal in those workflows.
@@ -217,3 +260,6 @@ default number (`over_1000_lines_share`, `unmerged_over_90_days`, `over_500_line
 - Work-type, weekend and after-hours shares come from subjects and timestamps. They do not measure
   effort, hours or quality, and they are not a view of any individual.
 - Model output can be wrong and sees only short excerpts. Treat it as a prompt for review.
+- Azure DevOps collection is unit-tested against recorded-shape fixtures only; it has not been
+  run against a live Azure DevOps organization. The pull-request list is assumed to return the
+  newest first, which the API reference does not state.

@@ -15,7 +15,7 @@ from codescan.insights.delivery import (
     FileStat,
     collect_delivery_insights,
 )
-from codescan.insights.hosted import collect_hosted_activity
+from codescan.insights.hosted import DEFAULT_REVIEW_THREAD_LIMIT, collect_hosted_activity
 from codescan.insights.module_graph import assign_modules, build_module_graph
 from codescan.insights.thresholds import Thresholds, default_thresholds
 
@@ -27,7 +27,8 @@ class InsightOptions:
     """What the user selected; only `delivery` runs without an explicit opt-in."""
 
     delivery: bool = True
-    hosted: bool = False
+    hosted: tuple[str, ...] = ()
+    hosted_review_threads: int = DEFAULT_REVIEW_THREAD_LIMIT
     llm_provider: str | None = None
     llm_model: str | None = None
     llm_excerpts: bool = False
@@ -138,7 +139,11 @@ def build_insights(
         else DeliveryCollection({"status": "not_requested", "aggregate": None, "repositories": []})
     )
     hosted = collect_hosted_activity(
-        root, repository_paths, enabled=options.hosted, thresholds=thresholds
+        root,
+        repository_paths,
+        providers=options.hosted,
+        review_thread_limit=options.hosted_review_threads,
+        thresholds=thresholds,
     )
     metrics = _function_metrics(language_files)
     graph = build_module_graph(

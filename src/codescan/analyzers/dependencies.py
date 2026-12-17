@@ -231,10 +231,178 @@ def _xml_dependencies(path: Path, relative: str, ecosystem: str) -> list[Depende
     return found
 
 
+MAX_LOCK_RECORDS = 100_000
+MAX_COORDINATE_CHARS = 16_384
+_CRATES_IO_SOURCES = frozenset(
+    {"registry+https://github.com/rust-lang/crates.io-index", "sparse+https://index.crates.io/"}
+)
+_PYPI_REGISTRY = "https://pypi.org/simple"
+_YARN_V1_REGISTRIES = (
+    "https://registry.yarnpkg.com/",
+    "https://registry.npmjs.org/",
+)
+_YARN_FIELD = re.compile(r"^  ([A-Za-z]+):? (.+?)\s*$")
+
+
+def _lock_record(
+    ecosystem: str, name: Any, version: Any, relative: str, kind: str = "resolved"
+) -> Dependency | None:
+    """Validate one lockfile coordinate; unusable or oversized values are not guessed."""
+    if not isinstance(name, str) or not isinstance(version, str) or not name or not version:
+        return None
+    if len(name) > MAX_COORDINATE_CHARS or len(version) > MAX_COORDINATE_CHARS:
+        raise ValueError("lockfile coordinate exceeds size limit")
+    return Dependency(ecosystem, name, version, relative, kind)
+
+
+def _lock_packages(path: Path, label: str) -> list[dict[str, Any]]:
+    data = tomllib.loads(path.read_text(encoding="utf-8"))
+    packages = data.get("package", [])
+    if not isinstance(packages, list):
+        raise TypeError(f"{label} package section must be an array")
+    if len(packages) > MAX_LOCK_RECORDS:
+        raise ValueError(f"{label} exceeds the package record limit")
+    return [package for package in packages if isinstance(package, dict)]
+
+
+def _cargo_lock(path: Path, relative: str) -> list[Dependency]:
+    """Registry crates only; path/workspace crates are first-party and omitted."""
+    found = []
+    for package in _lock_packages(path, "Cargo.lock"):
+        source = package.get("source")
+        if source is None:
+            continue
+        if isinstance(source, str) and source in _CRATES_IO_SOURCES:
+            record = _lock_record(
+                "crates.io", package.get("name"), package.get("version"), relative
+            )
+        else:
+            kind = "git" if isinstance(source, str) and source.startswith("git+") else "custom"
+            record = _lock_record(
+                "crates.io",
+                package.get("name"),
+                f"{kind}:non-registry" if package.get("version") else None,
+                relative,
+                "non_registry",
+            )
+        if record is not None:
+            found.append(record)
+    return found
+
+
+def _uv_lock(path: Path, relative: str) -> list[Dependency]:
+    """PyPI registry packages only; editable/virtual/directory entries are first-party."""
+    found = []
+    for package in _lock_packages(path, "uv.lock"):
+        source = package.get("source")
+        if not isinstance(source, dict):
+            continue
+        registry = source.get("registry")
+        if isinstance(registry, str) and registry.rstrip("/") == _PYPI_REGISTRY:
+            record = _lock_record("pypi", package.get("name"), package.get("version"), relative)
+        elif any(key in source for key in ("editable", "virtual", "directory", "path")):
+            continue
+        else:
+            kind = "git" if "git" in source else "custom"
+            record = _lock_record(
+                "pypi",
+                package.get("name"),
+                f"{kind}:non-registry" if package.get("version") else None,
+                relative,
+                "non_registry",
+            )
+        if record is not None:
+            found.append(record)
+    return found
+
+
+def _yarn_split(descriptor: str) -> tuple[str, str] | None:
+    """Split ``name@range`` (scoped names keep their leading ``@``)."""
+    value = descriptor.strip().strip("\"'")
+    index = value.find("@", 1)
+    return (value[:index], value[index + 1 :]) if index > 0 else None
+
+
+def _yarn_kind(spec: str) -> str:
+    protocol = spec.split(":", 1)[0].lower() if ":" in spec else ""
+    if (
+        protocol in {"git", "github", "gitlab", "bitbucket", "ssh"}
+        or spec.startswith("git")
+        or spec.split("#", 1)[0].endswith(".git")
+    ):
+        return "git"
+    if protocol in {"http", "https"}:
+        return "tarball"
+    if protocol in {"file", "link", "portal", "exec"}:
+        return "file"
+    return "custom"
+
+
+def _yarn_entries(text: str) -> list[tuple[list[str], dict[str, str]]]:
+    entries: list[tuple[list[str], dict[str, str]]] = []
+    for line in text.splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        if not line.startswith(" "):
+            if line.rstrip().endswith(":"):
+                headers = [item for item in line.rstrip()[:-1].split(",") if item.strip()]
+                entries.append((headers, {}))
+            continue
+        field = _YARN_FIELD.match(line)
+        if field and entries:
+            entries[-1][1].setdefault(field.group(1), field.group(2).strip().strip("\"'"))
+    if len(entries) > MAX_LOCK_RECORDS:
+        raise ValueError("yarn.lock exceeds the package record limit")
+    return entries
+
+
+def _yarn_lock(path: Path, relative: str) -> list[Dependency]:
+    """Classic v1 and Berry (v2+) lockfiles; only npm-registry entries are queried."""
+    text = path.read_text(encoding="utf-8", errors="replace")
+    berry = any(line.startswith("__metadata:") for line in text.splitlines())
+    if not berry and "yarn lockfile v1" not in text[:1024]:
+        raise TypeError("unsupported or malformed yarn.lock")
+    found = []
+    for headers, fields in _yarn_entries(text):
+        version = fields.get("version")
+        if version is None or not headers or headers[0].strip().strip("\"'") == "__metadata":
+            continue
+        if berry:
+            resolution = _yarn_split(fields.get("resolution", ""))
+            if resolution is None:
+                continue
+            name, spec = resolution
+            if spec.startswith(("workspace:", "patch:")):
+                continue
+            registry = spec.startswith("npm:")
+        else:
+            descriptor = _yarn_split(headers[0])
+            if descriptor is None:
+                continue
+            name, spec = descriptor
+            if spec.startswith("npm:") and (aliased := _yarn_split(spec[4:])):
+                name = aliased[0]
+            if spec.startswith("workspace:"):
+                continue
+            registry = fields.get("resolved", "").startswith(_YARN_V1_REGISTRIES)
+        if registry:
+            record = _lock_record("npm", name, version, relative)
+        else:
+            record = _lock_record(
+                "npm", name, f"{_yarn_kind(spec)}:non-registry", relative, "non_registry"
+            )
+        if record is not None:
+            found.append(record)
+    return found
+
+
 PARSERS: dict[str, tuple[str, Callable[[Path, str], list[Dependency]]]] = {
     "requirements.txt": ("pypi", _requirements),
     "package-lock.json": ("npm", _package_lock),
     "pnpm-lock.yaml": ("npm", parse_pnpm_lock),
+    "yarn.lock": ("npm", _yarn_lock),
+    "cargo.lock": ("crates.io", _cargo_lock),
+    "uv.lock": ("pypi", _uv_lock),
     "packages.lock.json": ("nuget", _nuget_packages_lock),
     "go.mod": ("go", _go_mod),
     "pyproject.toml": ("pypi", _toml),

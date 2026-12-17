@@ -64,6 +64,9 @@ class OsvScanResult:
     licenses: list[PackageLicense] = field(default_factory=list)
     license_message: str | None = None
     license_status: ScanStatus | None = None
+    executable_source: str | None = None
+    out_of_scope_vulnerabilities: int = 0
+    out_of_scope_licenses: int = 0
 
 
 @dataclass(frozen=True)
@@ -83,6 +86,7 @@ class PackageLicense:
 
 _DEPS_DEV_SYSTEMS = {
     "cargo": "CARGO",
+    "crates.io": "CARGO",
     "go": "GO",
     "gomod": "GO",
     "maven": "MAVEN",
@@ -506,16 +510,75 @@ def normalize_osv_licenses(payload: dict[str, Any], root: Path) -> list[PackageL
     )
 
 
+_NO_SOURCES_EXIT = 128
+_NO_SOURCES_TEXT = "no package sources found"
+_NO_INSTALL_MESSAGE = (
+    "OSV-Scanner is not installed or not found. Run `codescan tools prepare osv` "
+    "to install the pinned, hash-verified binary, then scan again."
+)
+
+
+def _restrict_to_scope(
+    payload: dict[str, Any], root: Path, scope_paths: frozenset[str]
+) -> dict[str, Any]:
+    """Keep only results whose source lockfile is a path inside the scan scope.
+
+    A source that cannot be resolved to a relative path cannot be shown to be in
+    scope, so it is dropped rather than guessed.
+    """
+    kept = []
+    for result in payload.get("results", []):
+        source = result.get("source") if isinstance(result, dict) else None
+        path = _relative_source(source.get("path"), root) if isinstance(source, dict) else None
+        if path is not None and path in scope_paths:
+            kept.append(result)
+    return payload | {"results": kept}
+
+
+def _osv_command(
+    executable: str,
+    root: Path,
+    mode: Mode,
+    include_licenses: bool,
+    major_version: int,
+    no_ignore: bool = False,
+) -> list[str]:
+    flags = ["--no-ignore"] if no_ignore else []
+    if major_version >= 2:
+        command = [executable, "scan", "source"]
+        if mode == "offline":
+            command.extend(["--offline", "--offline-vulnerabilities"])
+        if include_licenses:
+            command.extend(["--licenses", "--all-packages"])
+        command.extend([*flags, "-r", str(root.resolve()), "--format", "json"])
+        return command
+    command = [executable]
+    if mode == "offline":
+        command.append("--offline")
+    if include_licenses:
+        command.append("--licenses")
+    command.extend(["scan", "source", *flags, "-r", str(root.resolve()), "--format", "json"])
+    return command
+
+
 def run_osv_scanner(
     root: Path,
-    executable: str = "osv-scanner",
+    executable: str | None = None,
     mode: Mode = "offline",
     timeout_seconds: int = 120,
     include_licenses: bool = False,
     dependencies: Sequence[Dependency] = (),
     include_vulnerabilities: bool = True,
+    scope_paths: frozenset[str] | None = None,
 ) -> OsvScanResult:
-    """Run OSV-Scanner without remediation, returning sanitized result state."""
+    """Run OSV-Scanner without remediation, returning sanitized result state.
+
+    ``executable=None`` resolves PATH, then the prepared managed binary; an explicit
+    value is used as given. Nothing is downloaded here.
+    """
+    from codescan.optional_tools import resolve_osv_executable
+
+    executable, source = resolve_osv_executable(executable)
     if mode not in {"offline", "online"}:
         raise ValueError("OSV scan mode must be offline or online")
     if include_licenses and mode != "online":
@@ -544,59 +607,113 @@ def run_osv_scanner(
         match = re.search(r"\d+\.\d+\.\d+(?:[-+][\w.-]+)?", version_text)
         scanner_version = match.group(0) if match else (version_text[:128] or None)
     except FileNotFoundError:
-        return OsvScanResult("skipped", mode, message="OSV-Scanner is not installed or not found.")
+        return OsvScanResult("skipped", mode, message=_NO_INSTALL_MESSAGE, executable_source=source)
     except (OSError, subprocess.TimeoutExpired):
-        return OsvScanResult("partial", mode, message="Could not determine OSV-Scanner version.")
+        return OsvScanResult(
+            "partial",
+            mode,
+            message="Could not determine OSV-Scanner version.",
+            executable_source=source,
+        )
 
     version_match = re.match(r"(\d+)\.", scanner_version or "")
     major_version = int(version_match.group(1)) if version_match else 1
-    if major_version >= 2:
-        command = [executable, "scan", "source"]
-        if mode == "offline":
-            command.extend(["--offline", "--offline-vulnerabilities"])
-        if include_licenses:
-            command.extend(["--licenses", "--all-packages"])
-        command.extend(["-r", str(root.resolve()), "--format", "json"])
-    else:
-        command = [executable]
-        if mode == "offline":
-            command.append("--offline")
-        if include_licenses:
-            command.append("--licenses")
-        command.extend(["scan", "source", "-r", str(root.resolve()), "--format", "json"])
-    try:
-        result = subprocess.run(
-            command,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=timeout_seconds,
-            check=False,
+    retried_without_ignore = False
+    while True:
+        command = _osv_command(
+            executable, root, mode, include_licenses, major_version, retried_without_ignore
         )
-    except FileNotFoundError:
-        return OsvScanResult(
-            "skipped", mode, scanner_version, message="OSV-Scanner executable disappeared."
+        try:
+            result = subprocess.run(
+                command,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=timeout_seconds,
+                check=False,
+            )
+        except FileNotFoundError:
+            return OsvScanResult(
+                "skipped",
+                mode,
+                scanner_version,
+                message="OSV-Scanner executable disappeared.",
+                executable_source=source,
+            )
+        except subprocess.TimeoutExpired:
+            return OsvScanResult(
+                "partial",
+                mode,
+                scanner_version,
+                message="OSV-Scanner timed out.",
+                executable_source=source,
+            )
+        except OSError:
+            return OsvScanResult(
+                "partial",
+                mode,
+                scanner_version,
+                message="OSV-Scanner could not be started.",
+                executable_source=source,
+            )
+        no_sources = (
+            result.returncode == _NO_SOURCES_EXIT and _NO_SOURCES_TEXT in result.stderr.casefold()
         )
-    except subprocess.TimeoutExpired:
-        return OsvScanResult("partial", mode, scanner_version, message="OSV-Scanner timed out.")
-    except OSError:
-        return OsvScanResult(
-            "partial", mode, scanner_version, message="OSV-Scanner could not be started."
-        )
+        if no_sources and dependencies and not retried_without_ignore:
+            # OSV-Scanner honours .gitignore, so a workspace repository that ignores its
+            # child projects yields "no package sources" although manifests exist.
+            retried_without_ignore = True
+            continue
+        break
 
+    if no_sources:
+        if dependencies:
+            return OsvScanResult(
+                "partial",
+                mode,
+                scanner_version,
+                message=(
+                    "OSV-Scanner reported no package sources even though CodeScan detected "
+                    "dependency manifests; advisories were not checked."
+                ),
+                executable_source=source,
+            )
+        return OsvScanResult(
+            "skipped",
+            mode,
+            scanner_version,
+            message=(
+                "OSV-Scanner found no supported lockfiles or manifests in the scanned path; "
+                "no advisories were checked."
+            ),
+            executable_source=source,
+        )
     try:
         payload = json.loads(result.stdout)
         if not isinstance(payload, dict):
             raise TypeError("expected JSON object")
         vulnerabilities = normalize_osv_results(payload, root)
         licenses = normalize_osv_licenses(payload, root) if include_licenses else []
+        dropped_vulnerabilities = dropped_licenses = 0
+        if scope_paths is not None:
+            # Filter before normalizing so an out-of-scope duplicate cannot replace the
+            # source path of the same finding in an in-scope lockfile.
+            scoped = _restrict_to_scope(payload, root, scope_paths)
+            scoped_vulnerabilities = normalize_osv_results(scoped, root)
+            dropped_vulnerabilities = len(vulnerabilities) - len(scoped_vulnerabilities)
+            vulnerabilities = scoped_vulnerabilities
+            if include_licenses:
+                scoped_licenses = normalize_osv_licenses(scoped, root)
+                dropped_licenses = len(licenses) - len(scoped_licenses)
+                licenses = scoped_licenses
     except (json.JSONDecodeError, ValueError, TypeError):
         return OsvScanResult(
             "partial",
             mode,
             scanner_version,
             message=f"OSV-Scanner returned unusable output (exit {result.returncode}).",
+            executable_source=source,
         )
     license_message = None
     license_status: ScanStatus | None = None
@@ -611,6 +728,19 @@ def run_osv_scanner(
                     dependencies
                 )
                 break
+    notes = []
+    if retried_without_ignore:
+        notes.append(
+            "OSV-Scanner skips paths ignored by .gitignore; it was rerun with --no-ignore so "
+            "lockfiles in ignored folders were included."
+        )
+    if dropped_vulnerabilities or dropped_licenses:
+        notes.append(
+            f"Dropped {dropped_vulnerabilities:,} advisory finding(s) and {dropped_licenses:,} "
+            "license record(s) from lockfiles outside the scan scope (excluded, ignored, hidden, "
+            "generated/build output or third-party paths)."
+        )
+    note = " ".join(notes) or None
     if result.returncode not in {0, 1}:
         return OsvScanResult(
             "partial",
@@ -621,13 +751,20 @@ def run_osv_scanner(
             licenses,
             license_message,
             license_status,
+            source,
+            dropped_vulnerabilities,
+            dropped_licenses,
         )
     return OsvScanResult(
         "completed",
         mode,
         scanner_version,
         vulnerabilities,
+        message=note,
         licenses=licenses,
         license_message=license_message,
         license_status=license_status,
+        executable_source=source,
+        out_of_scope_vulnerabilities=dropped_vulnerabilities,
+        out_of_scope_licenses=dropped_licenses,
     )

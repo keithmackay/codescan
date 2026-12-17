@@ -11,7 +11,10 @@ Package license declarations are collected separately from dependency coordinate
 | `requirements.txt` | PyPI | Lines with a package name and a comparison constraint such as `==`, `>=`, or `~=` | Ignores includes, editable installs, direct URLs, and unconstrained names. Values are declarations, not resolved installs. |
 | `pyproject.toml` | PyPI | PEP 621 `project.dependencies` and optional dependency groups | Only constraints matched by the supported requirement pattern are emitted. Tool-specific dependency sections are not interpreted. |
 | `poetry.lock` | PyPI | Package name and resolved version | Lockfile groups and source metadata are not represented. |
-| `package-lock.json` | npm | Resolved versions from modern `packages` maps or legacy nested `dependencies` | Does not parse `npm-shrinkwrap.json` or Yarn lockfiles. |
+| `package-lock.json` | npm | Resolved versions from modern `packages` maps or legacy nested `dependencies` | Does not parse `npm-shrinkwrap.json`. |
+| `yarn.lock` | npm | Classic v1 and Berry (v2+) lockfiles: package name and resolved version | Only npm-registry entries are queried (v1 `resolved` on registry.yarnpkg.com or registry.npmjs.org; Berry `npm:` resolutions). Git, tarball, file/link and custom-registry entries appear as `non_registry` placeholders such as `git:non-registry` and are never looked up. Workspace and Berry `patch:` entries are omitted. Unrecognised headers are a parse error. |
+| `Cargo.lock` | crates.io | `[[package]]` name and version for crates.io sources (`registry+` and `sparse+` index forms) | Git and alternate-registry crates appear as `non_registry`. Path/workspace crates (no `source`) are the project's own and are omitted. Deduplicated by coordinate. |
+| `uv.lock` | pypi | `[[package]]` name and version whose source is the `https://pypi.org/simple` registry | Git, URL and other-index packages appear as `non_registry`. Editable, virtual, directory and path packages are first-party and omitted. |
 | `pnpm-lock.yaml` | npm | Reviewed v5.0–5.4, v6.0 and v9.0 package coordinates, including scoped names, peer/patch/platform variants and optional two-document v9 layouts | Package metadata is counted once; snapshot variants and multiple manifests retain deduplicated provenance. Workspace/local/Git/tarball/custom-registry references stay visible as redacted `non_registry` selectors and are never queried as public registry versions. Future versions and malformed/unsafe inputs are partial. |
 | `go.mod` | Go | `require` directives, including block form | Does not resolve replacements or report indirect/transitive closure beyond listed requirements. |
 | `composer.lock` | Composer | Names and versions from production and development package lists | Does not parse `composer.json` declarations. |
@@ -20,7 +23,7 @@ Package license declarations are collected separately from dependency coordinate
 | `*.csproj` | NuGet | `PackageReference` name and version attributes or child elements | Central package versions and imported MSBuild properties are not resolved. |
 | `packages.lock.json` | NuGet | Resolved package versions grouped by target framework | Target framework and dependency type are not included in the normalized record. |
 
-Unsupported formats include Gradle, `build.sbt`, `Pipfile.lock`, `uv.lock`, Yarn, npm shrinkwrap, branch-specific pnpm lockfile names and package-manager-specific formats not listed above. This list describes parser coverage, not a statement that other formats are absent from a project. Recognizing a lockfile's purpose in Composition does not itself establish parser coverage.
+Unsupported formats include Gradle, `build.sbt`, `Pipfile.lock`, npm shrinkwrap, branch-specific pnpm lockfile names and package-manager-specific formats not listed above. This list describes parser coverage, not a statement that other formats are absent from a project. Recognizing a lockfile's purpose in Composition does not itself establish parser coverage.
 
 The pnpm reader constructs inert maps/lists/strings from YAML events; it never
 executes package scripts, resolves imports or downloads dependencies. It rejects
@@ -34,12 +37,26 @@ Format references: [pnpm lockfile guidance](https://pnpm.io/lockfile),
 [current format specification](https://github.com/pnpm/pnpm/blob/main/pnpm/docs/lockfile-format.md)
 and [v5 specification](https://github.com/pnpm/spec/blob/master/lockfile/5.md).
 
+Yarn, Cargo and uv lockfiles share the manifest limits above: 20 MiB per file, at most 100,000 package records and 16,384 characters per name or version. Oversize, malformed TOML and unrecognised Yarn files make the inventory `partial` with a sanitized note; other manifests continue.
+
 ## Status and interpretation
 
 - `skipped`: no supported manifest was detected.
 - `completed`: supported manifests were processed without parser errors. A completed parse can still produce no package records when declarations are unpinned or use unsupported syntax.
 - `partial`: one or more supported manifests were too large or could not be parsed. Check the dependency parse finding and analyzer status.
 - `failed`: an unexpected analyzer error occurred; other scan analyzers continue.
+
+### OSV-Scanner executable resolution
+
+When `--osv-scanner` is not given, the scan uses `osv-scanner` on `PATH` if present, otherwise the pinned binary installed by `codescan tools prepare osv` if it is ready for this platform. An explicit `--osv-scanner VALUE` is always used as given. Nothing is downloaded during a scan; if neither exists the advisory lookup is `skipped` and the message names `codescan tools prepare osv`. `--extra-tool osv` follows the same resolution. The vulnerability message records the source as `path`, `prepared` or `explicit`, never a local path.
+
+### Advisory lookup states
+
+- `skipped` with "not installed or not found": no executable; no advisories were checked.
+- `skipped` with "no supported lockfiles or manifests": OSV-Scanner exited 128 ("No package sources found") and CodeScan also found no manifests. This is not a clean result.
+- Exit 128 although CodeScan found manifests: OSV-Scanner honours `.gitignore`, so a workspace repository that ignores its child projects looks empty to it. CodeScan reruns once with `--no-ignore` and notes that in the message; if it is still empty the status is `partial`. A project that ignores only some lockfiles through `.gitignore` can still be incompletely covered by the first run.
+- `partial` with "unusable output (exit N)": any other failure without JSON; stderr text is not copied into the report.
+- Exit 0 or 1 with JSON is a completed lookup (1 means advisories were found).
 
 The standard local scan queries OSV-Scanner online for known advisories and deps.dev package license metadata. Use `--minimal` to omit both, or `--vulnerability-scan offline --no-license-scan` for local-cache-only advisory checks. Neither feature currently reports whether a package is behind the latest release. See [OSV-Scanner integration](OSV_SCANNER.md) for vulnerability and license data behavior.
 

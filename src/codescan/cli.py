@@ -25,6 +25,8 @@ from codescan.container_runtime import check_container_runtimes, render_prefligh
 from codescan.identity_crypto import decrypt_identity_map, encrypt_identity_map
 from codescan.identity_mapping import load_identity_mapping
 from codescan.insights.enrich import InsightOptions
+from codescan.insights.hosted import DEFAULT_REVIEW_THREAD_LIMIT
+from codescan.insights.hosted import PROVIDERS as HOSTED_PROVIDERS
 from codescan.insights.llm import PROVIDERS as LLM_PROVIDERS
 from codescan.insights.thresholds import ThresholdsError, load_thresholds
 from codescan.integrations.azure_boards import collect_azure_boards
@@ -63,6 +65,26 @@ def _iso_date(value: str) -> str:
     if parsed.isoformat() != value:
         raise argparse.ArgumentTypeError("date must use YYYY-MM-DD")
     return value
+
+
+def _hosted_providers(value: str) -> list[str]:
+    names = [name.strip().casefold() for name in value.split(",") if name.strip()]
+    unknown = [name for name in names if name not in HOSTED_PROVIDERS]
+    if not names or unknown:
+        raise argparse.ArgumentTypeError(
+            f"choose from {', '.join(HOSTED_PROVIDERS)} (repeat the flag or use a comma list)"
+        )
+    return names
+
+
+def _non_negative_int(value: str) -> int:
+    try:
+        parsed = int(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("must be a whole number") from exc
+    if parsed < 0:
+        raise argparse.ArgumentTypeError("must be zero or more")
+    return parsed
 
 
 def _iso_datetime(value: str) -> datetime:
@@ -140,9 +162,24 @@ def build_parser() -> argparse.ArgumentParser:
     scan.add_argument("--force", action="store_true", help="overwrite existing CodeScan artifacts")
     scan.add_argument(
         "--hosted",
-        choices=["github"],
-        help="opt in to pull-request and issue flow metrics; sends the repository name and a "
-        "read token (GITHUB_TOKEN or the gh CLI login) to api.github.com",
+        action="append",
+        type=_hosted_providers,
+        metavar="PROVIDER",
+        help="opt in to pull-request and issue flow metrics from github and/or azure-devops "
+        "(repeat the flag or use a comma list); only selected providers are contacted. github "
+        "sends the repository name and a read token (GITHUB_TOKEN or the gh CLI login) to "
+        "api.github.com; azure-devops sends the organization, project and repository names, "
+        "pull-request ids, a work-item query and a credential (AZDO_TOKEN or the az CLI login) "
+        "to dev.azure.com",
+    )
+    scan.add_argument(
+        "--hosted-review-threads",
+        type=_non_negative_int,
+        default=DEFAULT_REVIEW_THREAD_LIMIT,
+        metavar="N",
+        help="with --hosted azure-devops, read comment threads of at most N newest merged pull "
+        "requests to estimate time to first review (one request each; 0 skips it; default "
+        f"{DEFAULT_REVIEW_THREAD_LIMIT})",
     )
     scan.add_argument(
         "--llm",
@@ -226,8 +263,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     scan.add_argument(
         "--osv-scanner",
-        default="osv-scanner",
-        help="OSV-Scanner executable name or path (default: osv-scanner on PATH)",
+        default=None,
+        help="OSV-Scanner executable name or path (default: osv-scanner on PATH, otherwise the binary from `codescan tools prepare osv`)",
     )
     scan.add_argument(
         "--license-scan",
@@ -1105,7 +1142,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                 report_sections=tuple(args.section) if args.section else None,
                 insight_options=InsightOptions(
                     delivery=not (args.minimal or args.no_insights),
-                    hosted=args.hosted == "github",
+                    hosted=tuple(
+                        dict.fromkeys(name for group in args.hosted or () for name in group)
+                    ),
+                    hosted_review_threads=args.hosted_review_threads,
                     llm_provider=args.llm,
                     llm_model=args.llm_model,
                     llm_excerpts=args.llm_excerpts,

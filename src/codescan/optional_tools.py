@@ -27,7 +27,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from importlib import resources
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import urlsplit
 
 from codescan.discovery import DiscoveredFile, discover_files
@@ -275,6 +275,39 @@ def _matches(tool: str, relative: str) -> bool:
             or suffix == ".csproj"
         )
     return True
+
+
+OsvExecutableSource = Literal["path", "prepared", "explicit"]
+
+
+def prepared_osv_executable(cache_dir: Path | None = None) -> Path | None:
+    """Return the verified prepared OSV-Scanner for this platform; never downloads."""
+    try:
+        return _prepared_executable(_cache_root(cache_dir), "osv")
+    except (OSError, ValueError):
+        return None
+
+
+def resolve_osv_executable(explicit: str | None = None) -> tuple[str, OsvExecutableSource]:
+    """Pick the OSV-Scanner executable and say where it came from, without local paths.
+
+    An explicit value always wins. Otherwise a PATH installation is preferred, then
+    the prepared managed binary. If neither exists the bare name is returned so the
+    caller reports the tool as unavailable.
+    """
+    prepared = prepared_osv_executable()
+    if explicit is not None:
+        try:
+            if prepared is not None and Path(explicit).resolve() == prepared.resolve():
+                return explicit, "prepared"
+        except OSError:
+            pass
+        return explicit, "explicit"
+    if shutil.which("osv-scanner") is not None:
+        return "osv-scanner", "path"
+    if prepared is not None:
+        return str(prepared), "prepared"
+    return "osv-scanner", "path"
 
 
 def _files(

@@ -74,7 +74,8 @@ _MEASURE_TO_GRADE = {
     "nesting can be measured.",
     "architecture": "Scan source in a language with import resolution so module dependencies "
     "can be mapped. A needs one-way module dependencies with no cycles.",
-    "delivery": "Scan with Git history, or add pull-request data with --hosted github. A needs "
+    "delivery": "Scan with Git history, or add pull-request data with --hosted github or "
+    "--hosted azure-devops. A needs "
     "independent review on most changes, short-lived branches and verified CI checks.",
     "team": "Scan with Git history so author concentration and recent activity can be measured.",
     "dependencies": "Run the dependency inventory with the online vulnerability and license "
@@ -862,30 +863,46 @@ def shop_profile(
         )
         size = pulls.get("merged_size_lines") or {}
         large = pulls.get("over_1000_lines_share")
-        tile(
-            "pr-size",
-            "Pull request size",
-            f"{size.get('median') or 0:,.0f} lines median",
-            f"{_pct(large)} of merged pull requests change more than "
-            f"{_num(t.integer('pull_requests.large_lines'))} lines.",
-            "warn"
-            if isinstance(large, (int, float))
-            and large > t.number("pull_requests.large_share_warn")
-            else "ok",
-        )
+        if isinstance(size.get("median"), (int, float)):
+            tile(
+                "pr-size",
+                "Pull request size",
+                f"{size['median']:,.0f} lines median",
+                f"{_pct(large)} of merged pull requests change more than "
+                f"{_num(t.integer('pull_requests.large_lines'))} lines.",
+                "warn"
+                if isinstance(large, (int, float))
+                and large > t.number("pull_requests.large_share_warn")
+                else "ok",
+            )
+        else:
+            tile(
+                "pr-size",
+                "Pull request size",
+                "Not measured",
+                str(
+                    (pulls.get("unavailable") or {}).get("merged_size_lines")
+                    or "Changed line counts were not available for merged pull requests."
+                ),
+            )
     if issues.get("total"):
         resolution = issues.get("resolution_days") or {}
         kinds = issues.get("by_kind") or {}
+        typed = issues.get("kind_source") == "work_item_type"
+        flow = (
+            f"Median time to close {_days(resolution.get('median'))}. "
+            + ("Bugs by work-item type: " if typed else "Labelled bugs: ")
+            + f"{kinds.get('bug', 0)}; features: {kinds.get('feature', 0)}."
+        )
         tile(
             "issues",
-            "Issue flow",
+            "Work-item flow" if typed else "Issue flow",
             f"{issues.get('open', 0)} open / {issues['total']} total",
-            f"Median time to close {_days(resolution.get('median'))}. Labelled bugs: "
-            f"{kinds.get('bug', 0)}; features: {kinds.get('feature', 0)}. "
-            f"{_pct(issues.get('open_stale_share'))} of open issues are stale."
+            f"{flow} {_pct(issues.get('open_stale_share'))} of open "
+            + ("work items" if typed else "issues")
+            + " are stale."
             if issues.get("open")
-            else f"Median time to close {_days(resolution.get('median'))}. Labelled bugs: "
-            f"{kinds.get('bug', 0)}; features: {kinds.get('feature', 0)}.",
+            else flow,
             "ok",
         )
     cadence = aggregate.get("cadence") or {}

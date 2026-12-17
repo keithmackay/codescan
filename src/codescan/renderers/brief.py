@@ -794,8 +794,23 @@ def render_brief(insights: Mapping[str, Any]) -> str:
         f"Pull requests and issues, {count} repositor{'y' if count == 1 else 'ies'}: {reason}"
         for reason, count in reasons.items()
     ]
+    metric_names = {
+        "merged_size_lines": "Pull-request size",
+        "linked_issue_share": "Pull requests linked to issues",
+        "bot_authored": "Bot-authored pull requests",
+        "time_to_first_review_hours": "Time to first review",
+    }
+    gaps: dict[str, None] = {}
+    for row in hosted.get("repositories") or []:
+        for metric, reason in ((row.get("pull_requests") or {}).get("unavailable") or {}).items():
+            if metric in metric_names:
+                gaps[f"{metric_names[metric]} ({row.get('provider')}): {reason}"] = None
+    hosted_notes.extend(gaps)
     if hosted.get("status") == "not_requested":
-        hosted_notes.append("Pull requests and issues were not requested (use --hosted github).")
+        hosted_notes.append(
+            "Pull requests and issues were not requested "
+            "(use --hosted github or --hosted azure-devops)."
+        )
     if model.get("status") in {None, "not_requested"}:
         hosted_notes.append("AI review was not requested (use --llm claude-cli).")
     missing = "".join(f"<li>{_e(item)}</li>" for item in [*unmeasured, *hosted_notes])
