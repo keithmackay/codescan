@@ -130,7 +130,8 @@ def test_ado_entry_is_explained_saved_privately_and_not_asked_again(guided):
     status, _, output, secret_prompts = _run(guided, "composition,hosted-flow", [ADO_NEW])
     assert status == 0
     text = "\n".join(output)
-    assert "Code: Read and Work Items: Read" in text
+    assert "Required:" in text and "Code (Read) (vso.code)" in text
+    assert "Work Items (Read) (vso.work)" in text and "Optional (not used by CodeScan yet" in text
     assert "https://dev.azure.com/contoso" in text
     assert "use-personal-access-tokens-to-authenticate" in text
     assert "az login" in text

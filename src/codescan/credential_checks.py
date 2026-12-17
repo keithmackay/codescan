@@ -59,7 +59,7 @@ def http_status(url: str, headers: Mapping[str, str]) -> int:
 def check_azure_devops_token(
     target: tuple[str, str, str], token: str, transport: StatusTransport = http_status
 ) -> CredentialCheck:
-    """Read the detected repository's metadata (needs only Code: Read)."""
+    """Read the detected repository's metadata (needs only Code (Read))."""
     organization, project, repository = (urllib.parse.quote(part, safe="") for part in target)
     url = (
         f"{AZURE_API}/{organization}/{project}/_apis/git/repositories/{repository}"

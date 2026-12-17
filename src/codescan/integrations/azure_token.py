@@ -21,27 +21,136 @@ class PatScope:
     label: str  # as shown in the PAT scope picker
     identifier: str  # OAuth scope name from Microsoft's REST reference
     required: bool
-    learns: str  # what CodeScan learns with it
+    learns: str  # what CodeScan learns, or could learn, with it
     collected: bool  # whether CodeScan reads that data today
+    recommended: bool = False  # optional scopes only: the ones worth ticking first
+    needs: str = ""  # licence or role the data depends on
+    brief: str = ""  # one-line benefit for the terminal prompt (recommended scopes)
+
+    @property
+    def tier(self) -> str:
+        if self.required:
+            return "Required"
+        return "Recommended optional" if self.recommended else "Optional"
 
 
-# The one list behind the guided-flow PAT instructions and the documentation table.
+# The one list behind the guided-flow PAT instructions and the documentation tables.
+# Every optional scope is read-only and not collected yet; granting one changes no report.
 ADO_PAT_SCOPES: tuple[PatScope, ...] = (
     PatScope(
-        "Code: Read",
+        "Code (Read)",
         "vso.code",
         True,
         "pull requests, their comment threads and repository metadata (also used to check the "
         "token)",
         True,
+        needs="read access to the repositories",
     ),
     PatScope(
-        "Work Items: Read",
+        "Work Items (Read)",
         "vso.work",
         True,
         "work-item types, dates and comment counts through a WIQL query and batch read",
         True,
+        needs="project member",
     ),
+    PatScope(
+        "Build (Read)",
+        "vso.build",
+        False,
+        "whether CI actually runs, default-branch pass rate and trend, build duration and queue "
+        "time, share of merged pull requests with a passing validation build, cancelled-run share",
+        False,
+        recommended=True,
+        needs="build read permission",
+        brief="whether CI really runs and how often it passes",
+    ),
+    PatScope(
+        "Analytics (Read)",
+        "vso.analytics",
+        False,
+        "pipeline and test pass rates, flaky-test counts, durations, and work-item lead and cycle "
+        "time, as totals computed by Azure DevOps (overlaps Build and Test Management)",
+        False,
+        recommended=True,
+        needs="View Analytics permission and Basic access; the pipeline and test data sets are "
+        "preview API versions",
+        brief="pass rates, flaky tests and lead time as totals computed by Azure DevOps",
+    ),
+    PatScope(
+        "Advanced Security (Read)",
+        "vso.advsec",
+        False,
+        "secret, dependency and code-scanning alert counts by severity, state and age",
+        False,
+        needs="GitHub Advanced Security for Azure DevOps (paid) and permission to view alerts; "
+        "Microsoft flags this scope as high privilege",
+    ),
+    PatScope(
+        "Test Management (Read)",
+        "vso.test",
+        False,
+        "test run counts, pass rate and coverage from pipeline-published results (an alternative "
+        "to Analytics)",
+        False,
+        needs="Test Plans licence only to author plans and suites; not verified for pipeline "
+        "results",
+    ),
+    PatScope(
+        "Release (Read)",
+        "vso.release",
+        False,
+        "deployment frequency and success rate, only where classic release pipelines are used",
+        False,
+        needs="classic release pipelines in use",
+    ),
+    PatScope(
+        "Project and Team (Read)",
+        "vso.project",
+        False,
+        "team count and project visibility",
+        False,
+        needs="project member",
+    ),
+    PatScope(
+        "Packaging (Read)",
+        "vso.packaging",
+        False,
+        "internal package feeds and their upstream sources",
+        False,
+        needs="feed reader role",
+    ),
+    PatScope(
+        "Wiki (Read)",
+        "vso.wiki",
+        False,
+        "whether a project or code wiki exists",
+        False,
+        needs="read access to the wiki",
+    ),
+    PatScope(
+        "Agent Pools (Read)",
+        "vso.agentpools",
+        False,
+        "whether builds use Microsoft-hosted or self-hosted agents",
+        False,
+        needs="agent pool read access",
+    ),
+)
+
+SKIP_SCOPES_NOTE = (
+    "Do not tick Pull Request Threads (vso.threads_full): Code (Read) already reads threads and "
+    "that scope adds write access. Do not tick Audit Log (vso.auditlog): admin-only and "
+    "identity-heavy, and CodeScan does not use it. CodeScan never needs a Read & write, Manage "
+    "or Full access option."
+)
+NO_EFFECT_NOTE = (
+    "Granting an optional scope changes nothing in today's reports; it only avoids creating a "
+    "new token when CodeScan starts using that scope. Least privilege remains the "
+    "recommendation: tick only the required scopes unless you want the others ready."
+)
+README_SCOPES_POINTER = (
+    'Further optional scopes are listed in the README section "Azure DevOps (ADO) repositories".'
 )
 
 
@@ -50,28 +159,38 @@ def _not_collected(scope: PatScope) -> str:
 
 
 def pat_scope_lines(indent: str = "") -> tuple[str, ...]:
-    """Plain-text "Required" and, when any exist, "Optional" scope groups."""
-    lines: list[str] = []
-    for title, required in (("Required", True), ("Optional", False)):
-        group = [scope for scope in ADO_PAT_SCOPES if scope.required is required]
-        if group:
-            lines.append(f"{indent}{title}:")
-            lines.extend(
-                f"{indent}  - {scope.label} ({scope.identifier}): {scope.learns}.{_not_collected(scope)}"
-                for scope in group
-            )
+    """Short plain-text prompt: required scopes, the recommended optional ones, a pointer."""
+    required = [scope for scope in ADO_PAT_SCOPES if scope.required]
+    recommended = [scope for scope in ADO_PAT_SCOPES if scope.recommended and not scope.required]
+    lines: list[str] = [f"{indent}Required:"]
+    lines.extend(
+        f"{indent}  - {scope.label} ({scope.identifier}): {scope.learns}." for scope in required
+    )
+    if recommended:
+        lines.append(
+            f"{indent}Optional (not used by CodeScan yet; tick only if you want them ready for "
+            "later):"
+        )
+        lines.extend(
+            f"{indent}  - {scope.label} ({scope.identifier}): {scope.brief or scope.learns}."
+            for scope in recommended
+        )
+    if any(not scope.required and not scope.recommended for scope in ADO_PAT_SCOPES):
+        lines.append(f"{indent}{README_SCOPES_POINTER}")
     return tuple(lines)
 
 
 def pat_scope_table() -> str:
-    """The Markdown table embedded in docs/EXECUTIVE_BRIEF.md (a test keeps it in sync)."""
+    """The Markdown table embedded in the README and docs/EXECUTIVE_BRIEF.md (tests keep both in sync)."""
     rows = [
-        "| Scope | Identifier | Required | What CodeScan learns | Collected today |",
-        "|---|---|---|---|---|",
+        "| Scope | Identifier | Tier | What CodeScan could learn | Needs | Used by CodeScan today |",
+        "|---|---|---|---|---|---|",
     ]
+    order = {"Required": 0, "Recommended optional": 1, "Optional": 2}
     rows.extend(
-        f"| **{scope.label}** | `{scope.identifier}` | {'yes' if scope.required else 'optional'} "
-        f"| {scope.learns} | {'yes' if scope.collected else 'no; CodeScan does not use it yet'} |"
-        for scope in sorted(ADO_PAT_SCOPES, key=lambda item: not item.required)
+        f"| **{scope.label}** | `{scope.identifier}` | {scope.tier} | {scope.learns} "
+        f"| {scope.needs or 'none noted'} "
+        f"| {'yes' if scope.collected else 'no; CodeScan does not use it yet'} |"
+        for scope in sorted(ADO_PAT_SCOPES, key=lambda item: order[item.tier])
     )
     return "\n".join(rows)

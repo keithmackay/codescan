@@ -68,9 +68,12 @@ error, rate limit or server error does not count as a rejection, and nothing is 
 3. Choose **New Token**.
 4. Enter a name such as `codescan-read`, select **one** organization (not all accessible
    organizations) and set the shortest expiry that covers your scan.
-5. Select only these scopes, read-only:
-   - **Code: Read** (`vso.code`) for pull requests and their comment threads.
-   - **Work Items: Read** (`vso.work`) for the work-item query and batch read.
+5. Choose **Custom defined** and select the required scopes, read-only:
+   - **Code (Read)** (`vso.code`) for pull requests and their comment threads.
+   - **Work Items (Read)** (`vso.work`) for the work-item query and batch read.
+
+   Optional read-only scopes are listed under [Optional token scopes](#optional-token-scopes);
+   tick them only if you want them ready for later.
 6. Choose **Create**, then copy the token. Azure DevOps does not show it again.
 
 Set it for the current shell session only, then run the scan:
@@ -86,6 +89,35 @@ codescan scan PATH --output OUT --hosted azure-devops
 $env:ADO_TOKEN = "paste-token-here"
 codescan scan PATH --output OUT --hosted azure-devops
 ```
+
+### Optional token scopes
+
+CodeScan reads only the two required scopes today. The others below are optional, read-only and
+**not collected by CodeScan yet**. Granting an optional scope changes nothing in today's reports; it only avoids creating a new token when CodeScan starts using that scope. Least privilege remains the recommendation: tick only the required scopes unless you want the others ready.
+
+<!-- ado-pat-scopes:start (generated from ADO_PAT_SCOPES in src/codescan/integrations/azure_token.py) -->
+| Scope | Identifier | Tier | What CodeScan could learn | Needs | Used by CodeScan today |
+|---|---|---|---|---|---|
+| **Code (Read)** | `vso.code` | Required | pull requests, their comment threads and repository metadata (also used to check the token) | read access to the repositories | yes |
+| **Work Items (Read)** | `vso.work` | Required | work-item types, dates and comment counts through a WIQL query and batch read | project member | yes |
+| **Build (Read)** | `vso.build` | Recommended optional | whether CI actually runs, default-branch pass rate and trend, build duration and queue time, share of merged pull requests with a passing validation build, cancelled-run share | build read permission | no; CodeScan does not use it yet |
+| **Analytics (Read)** | `vso.analytics` | Recommended optional | pipeline and test pass rates, flaky-test counts, durations, and work-item lead and cycle time, as totals computed by Azure DevOps (overlaps Build and Test Management) | View Analytics permission and Basic access; the pipeline and test data sets are preview API versions | no; CodeScan does not use it yet |
+| **Advanced Security (Read)** | `vso.advsec` | Optional | secret, dependency and code-scanning alert counts by severity, state and age | GitHub Advanced Security for Azure DevOps (paid) and permission to view alerts; Microsoft flags this scope as high privilege | no; CodeScan does not use it yet |
+| **Test Management (Read)** | `vso.test` | Optional | test run counts, pass rate and coverage from pipeline-published results (an alternative to Analytics) | Test Plans licence only to author plans and suites; not verified for pipeline results | no; CodeScan does not use it yet |
+| **Release (Read)** | `vso.release` | Optional | deployment frequency and success rate, only where classic release pipelines are used | classic release pipelines in use | no; CodeScan does not use it yet |
+| **Project and Team (Read)** | `vso.project` | Optional | team count and project visibility | project member | no; CodeScan does not use it yet |
+| **Packaging (Read)** | `vso.packaging` | Optional | internal package feeds and their upstream sources | feed reader role | no; CodeScan does not use it yet |
+| **Wiki (Read)** | `vso.wiki` | Optional | whether a project or code wiki exists | read access to the wiki | no; CodeScan does not use it yet |
+| **Agent Pools (Read)** | `vso.agentpools` | Optional | whether builds use Microsoft-hosted or self-hosted agents | agent pool read access | no; CodeScan does not use it yet |
+<!-- ado-pat-scopes:end -->
+
+Microsoft's REST and OAuth pages name the identifiers (`vso.*`) above. They do not spell out the
+PAT picker's labels, so every label above, the new optional rows included, follows the OAuth
+scope table's wording and may differ slightly in your portal; the identifiers are the reliable key.
+Where a licence or role is noted, Microsoft's pages leave some details unverified (for example
+whether pipeline-published test results need a Test Plans licence).
+
+Not needed, do not tick: Pull Request Threads (vso.threads_full): Code (Read) already reads threads and that scope adds write access. Do not tick Audit Log (vso.auditlog): admin-only and identity-heavy, and CodeScan does not use it. CodeScan never needs a Read & write, Manage or Full access option.
 
 ### Saving the token or key in the `.env` file
 

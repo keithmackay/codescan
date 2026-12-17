@@ -38,3 +38,77 @@ def test_standalone_adapter_names_ado_token_when_missing():
     missing = collect_azure_boards("org", "project")
     assert missing.status == "skipped"
     assert "ADO_TOKEN" in missing.message
+
+
+def test_pat_scope_list_has_two_required_collected_scopes_and_read_only_optional_ones():
+    from codescan.integrations.azure_token import ADO_PAT_SCOPES
+
+    required = [s for s in ADO_PAT_SCOPES if s.required]
+    assert [(s.label, s.identifier, s.collected) for s in required] == [
+        ("Code (Read)", "vso.code", True),
+        ("Work Items (Read)", "vso.work", True),
+    ]
+    optional = [s for s in ADO_PAT_SCOPES if not s.required]
+    assert [s.identifier for s in optional] == [
+        "vso.build",
+        "vso.analytics",
+        "vso.advsec",
+        "vso.test",
+        "vso.release",
+        "vso.project",
+        "vso.packaging",
+        "vso.wiki",
+        "vso.agentpools",
+    ]
+    assert [s.identifier for s in optional if s.recommended] == ["vso.build", "vso.analytics"]
+    assert not any(s.collected for s in optional)
+    for scope in ADO_PAT_SCOPES:
+        assert not any(word in scope.identifier for word in ("manage", "write", "full"))
+    ids = {s.identifier for s in ADO_PAT_SCOPES}
+    assert not ids & {"vso.threads_full", "vso.auditlog"}
+
+
+def test_guided_scope_text_is_short_and_points_to_the_readme():
+    from codescan.integrations.azure_token import pat_scope_lines
+
+    lines = pat_scope_lines()
+    assert lines[0] == "Required:"
+    assert sum("vso.code" in x or "vso.work)" in x for x in lines) == 2
+    text = "\n".join(lines)
+    assert (
+        "Optional (not used by CodeScan yet; tick only if you want them ready for later):" in text
+    )
+    assert "Build (Read) (vso.build)" in text and "Analytics (Read) (vso.analytics)" in text
+    assert "vso.advsec" not in text and "vso.wiki" not in text
+    assert "README" in lines[-1] and "Azure DevOps (ADO) repositories" in lines[-1]
+
+
+def test_scope_table_marks_every_optional_scope_as_not_used_yet():
+    from codescan.integrations.azure_token import ADO_PAT_SCOPES, pat_scope_table
+
+    rows = pat_scope_table().splitlines()[2:]
+    assert len(rows) == len(ADO_PAT_SCOPES)
+    tiers = [row.split("|")[3].strip() for row in rows]
+    assert tiers == ["Required"] * 2 + ["Recommended optional"] * 2 + ["Optional"] * 7
+    for row in rows[2:]:
+        assert row.endswith("| no; CodeScan does not use it yet |")
+    for row in rows[:2]:
+        assert row.endswith("| yes |")
+
+
+def test_guided_instructions_and_docs_tables_read_the_same_scope_list():
+    from pathlib import Path
+
+    from codescan.credential_prompts import azure_instructions
+    from codescan.integrations.azure_token import pat_scope_lines, pat_scope_table
+
+    text = "\n".join(azure_instructions("contoso"))
+    assert all(line in text for line in pat_scope_lines("     "))
+    assert "tick the required read scopes" in text and "Read & write, Manage or Full access" in text
+    root = Path(__file__).resolve().parents[2]
+    for doc in (root / "README.md", root / "docs" / "EXECUTIVE_BRIEF.md"):
+        body = doc.read_text()
+        start = body.index("<!-- ado-pat-scopes:start")
+        table = body[body.index("\n", start) + 1 : body.index("<!-- ado-pat-scopes:end -->")]
+        assert table.strip() == pat_scope_table(), f"regenerate the table in {doc.name}"
+        assert "vso.threads_full" in body and "vso.auditlog" in body  # the do-not-tick note
