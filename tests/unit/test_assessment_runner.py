@@ -1086,3 +1086,78 @@ def test_reserved_repository_options_cannot_override_frozen_permissions(tmp_path
     assert caught.value.code == "invalid_input"
     assert "RESERVED_VALUE_SENTINEL" not in str(caught.value)
     assert not backend.calls and not plan.output.exists()
+
+
+def _every_option(tmp_path):
+    from codescan.insights.enrich import InsightOptions
+    from codescan.subprojects import SubprojectDiscovery
+
+    return {
+        "identity_seed": "SEED_SENTINEL",
+        "osv_scanner": "OSV_PATH_SENTINEL",
+        "git_since": "GIT_SINCE_SENTINEL",
+        "git_until": "GIT_UNTIL_SENTINEL",
+        "identity_mapping": {},
+        "identity_mapping_path": tmp_path / "IDENTITY_PATH_SENTINEL",
+        "analysis_profile": "custom",
+        "sql_dialect_overrides": (("SQL_PATH_SENTINEL", "postgres"),),
+        "c_header_language": "c",
+        "subproject_discovery": SubprojectDiscovery(
+            projects=[],
+            status="completed",
+            limitations=[],
+            root_is_git=False,
+            visited_directories=1,
+        ),
+        "developer_pseudonyms": False,
+        "developer_decoder_path": tmp_path / "DECODER_PATH_SENTINEL",
+        "developer_handle_mapping_path": tmp_path / "HANDLE_PATH_SENTINEL",
+        "resolve_github_handles": True,
+        "external_tool_preparations": ({"tool_id": "ruff", "status": "prepared"},),
+        "insight_options": InsightOptions(hosted=("github",), llm_provider="anthropic"),
+    }
+
+
+def test_every_accepted_option_reaches_the_scan_and_none_is_journaled(tmp_path, backend):
+    plan = _plan(tmp_path, sections=("composition", "extras", "website"))
+    options = _every_option(tmp_path)
+    assert set(options) == runner._OPTIONS
+    runner.run_composed_assessment(plan, repository_options=options)
+    scan = _calls(backend, "scan")[0]
+    for key, value in options.items():
+        assert scan[key] == value, key
+    persisted = _persisted_bytes(plan)
+    for sentinel in (
+        b"SEED_SENTINEL",
+        b"OSV_PATH_SENTINEL",
+        b"GIT_SINCE_SENTINEL",
+        b"PATH_SENTINEL",
+    ):
+        assert sentinel not in persisted
+    assert b"anthropic" not in persisted.replace(b"claude", b"")  # no provider choice journaled
+
+
+@pytest.mark.parametrize(
+    "key,value",
+    [
+        ("UNKNOWN_OPTION_SENTINEL", True),
+        ("developer_pseudonyms", "yes"),
+        ("git_since", 20200101),
+        ("osv_scanner", ["osv-scanner"]),
+        ("analysis_profile", None),
+        ("identity_mapping_path", "relative/path"),
+        ("sql_dialect_overrides", ("not-a-pair",)),
+        ("external_tool_preparations", ({"id": "x"}, "y")),
+        ("insight_options", {"hosted": ("github",)}),
+        ("subproject_discovery", "x"),
+    ],
+)
+def test_unknown_keys_and_wrongly_typed_values_are_rejected_before_any_work(
+    tmp_path, backend, key, value
+):
+    plan = _plan(tmp_path, sections=("composition",), saved_site=False)
+    with pytest.raises(runner.AssessmentRunnerError) as caught:
+        runner.run_composed_assessment(plan, repository_options={key: value})
+    assert caught.value.code == "invalid_input"
+    assert "SENTINEL" not in str(caught.value)
+    assert not backend.calls and not plan.output.exists()

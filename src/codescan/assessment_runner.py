@@ -14,7 +14,7 @@ import hashlib
 import json
 import os
 import sys
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from contextlib import suppress
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
@@ -52,32 +52,65 @@ from codescan.contact_config import (
     _windows_directory_handles,
     _windows_paths,
 )
+from codescan.insights.enrich import InsightOptions
 from codescan.release_loader import installation_lock
 from codescan.scan import write_scan
 from codescan.sections import REPOSITORY_SECTIONS, needs_repository_scan
+from codescan.subprojects import SubprojectDiscovery
 from codescan.web_assessment import assess_website, write_website_report
 from codescan.web_runtime import prepare_runtime, runtime_status
 
-_OPTIONS = frozenset(
-    {
-        "identity_seed",
-        "osv_scanner",
-        "git_since",
-        "git_until",
-        "identity_mapping",
-        "identity_mapping_path",
-        "analysis_profile",
-        "sql_dialect_overrides",
-        "c_header_language",
-        "subproject_discovery",
-        "developer_pseudonyms",
-        "developer_decoder_path",
-        "developer_handle_mapping_path",
-        "resolve_github_handles",
-        "external_tool_preparations",
-        "insight_options",
-    }
-)
+
+def _text(value: object) -> bool:
+    return isinstance(value, str)
+
+
+def _optional(check: Callable[[object], bool]) -> Callable[[object], bool]:
+    return lambda value: value is None or check(value)
+
+
+def _flag(value: object) -> bool:
+    return type(value) is bool
+
+
+def _path(value: object) -> bool:
+    return isinstance(value, Path)
+
+
+def _text_pairs(value: object) -> bool:
+    return isinstance(value, tuple) and all(
+        isinstance(row, tuple) and len(row) == 2 and all(isinstance(item, str) for item in row)
+        for row in value
+    )
+
+
+def _records(value: object) -> bool:
+    return isinstance(value, tuple) and all(isinstance(row, dict) for row in value)
+
+
+# Caller-owned repository options and their value checks; the single source of
+# truth for what the composed runner forwards to write_scan. Plan-owned settings
+# (layout, activity view, sections, tools, online lookups, SQL dialect, contact,
+# scope) come only from the frozen plan and are rejected here.
+_OPTION_CHECKS: dict[str, Callable[[object], bool]] = {
+    "identity_seed": _optional(_text),
+    "osv_scanner": _optional(_text),
+    "git_since": _optional(_text),
+    "git_until": _optional(_text),
+    "identity_mapping": _optional(lambda value: isinstance(value, dict)),
+    "identity_mapping_path": _optional(_path),
+    "analysis_profile": _text,
+    "sql_dialect_overrides": _text_pairs,
+    "c_header_language": _optional(_text),
+    "subproject_discovery": _optional(lambda value: isinstance(value, SubprojectDiscovery)),
+    "developer_pseudonyms": _flag,
+    "developer_decoder_path": _optional(_path),
+    "developer_handle_mapping_path": _optional(_path),
+    "resolve_github_handles": _flag,
+    "external_tool_preparations": _records,
+    "insight_options": _optional(lambda value: isinstance(value, InsightOptions)),
+}
+_OPTIONS = frozenset(_OPTION_CHECKS)
 _MESSAGES = {
     "invalid_input": "The composed assessment requires a valid frozen plan and supported options.",
     "unsafe_output": "Choose a private, unlinked assessment output outside the project.",
@@ -261,7 +294,9 @@ def _website_status(value: dict[str, Any]) -> str:
 
 
 def _repository_options(plan: AssessmentPlan, options: Mapping[str, object]) -> dict[str, Any]:
-    if any(not isinstance(key, str) or key not in _OPTIONS for key in options):
+    if any(not isinstance(key, str) or key not in _OPTIONS for key in options) or not all(
+        _OPTION_CHECKS[key](value) for key, value in options.items()
+    ):
         raise AssessmentRunnerError("invalid_input")
     result = dict(options)
     if "extras" not in plan.profile.sections:

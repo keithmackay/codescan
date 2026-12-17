@@ -251,33 +251,45 @@ def _history(t: Thresholds) -> str:
 
 
 def _pipeline_rules() -> list[SignalRule]:
-    """Azure DevOps pipeline and policy signals (`--hosted azure-devops`)."""
+    """Hosted delivery-evidence signals (`--hosted azure-devops` and `--hosted github`)."""
     repos = (
-        "Azure DevOps branch policies (Code Read). Share of scanned Azure DevOps repositories in "
-        "which the local scan found source files; only enabled, blocking policies covering the "
-        "default branch count."
+        "Azure DevOps branch policies (Code Read) or GitHub rulesets and branch protection "
+        "(Metadata Read; classic-protection details need Administration Read). Share of scanned "
+        "hosted repositories in which the local scan found source files; only enabled, blocking "
+        "policies or active rules covering the default branch count."
     )
     runs = (
-        "Azure DevOps pipelines (Build Read). Share of scanned Azure DevOps repositories with "
-        "source files that have a pipeline whose last run is within `ado_pipelines.silent_days`."
+        "Azure DevOps pipelines (Build Read) or GitHub Actions workflows (Actions Read). Share "
+        "of scanned hosted repositories with source files that have a pipeline or workflow "
+        "whose last run is within `ci_runs.silent_days`."
     )
     health = (
-        "Needs Analytics (Read) and at least `ado_pipelines.min_runs` default-branch runs; not "
-        "graded from the Build API's recent runs."
+        "Needs at least `ci_runs.min_runs` default-branch runs from Azure DevOps Analytics "
+        "(Read) or GitHub Actions run history; not graded from the Build API's recent runs."
+    )
+    checks = (
+        "GitHub only (Pull requests, Checks and Commit statuses Read). Pull requests merged into "
+        "the default branch within `pr_checks.window_days`, judged on their last commit's checks "
+        "at the merge time; needs at least `pr_checks.min_merged` of them."
+    )
+    features = (
+        "GitHub only. Public repositories are judged on Dependabot alerts, secret scanning and "
+        "code scanning (all free); private ones on Dependabot alerts only. A feature that the "
+        "token cannot read is never judged."
     )
     tests = (
         "Azure DevOps Test Management (Read). Judged per pipeline with at least "
-        "`ado_tests.min_results` results in successful runs."
+        "`published_tests.min_results` results in successful runs."
     )
 
     def gate(t: Thresholds) -> tuple[str, str]:
-        return _share(t.number("ado_policies.gated_share_low")), _share(
-            t.number("ado_policies.gated_share_best")
+        return _share(t.number("merge_gates.gated_share_low")), _share(
+            t.number("merge_gates.gated_share_best")
         )
 
     def active(t: Thresholds) -> tuple[str, str]:
-        return _share(t.number("ado_pipelines.repo_active_share_low")), _share(
-            t.number("ado_pipelines.repo_active_share_best")
+        return _share(t.number("ci_runs.repo_active_share_low")), _share(
+            t.number("ci_runs.repo_active_share_best")
         )
 
     return [
@@ -338,10 +350,11 @@ def _pipeline_rules() -> list[SignalRule]:
             "Some enabled pipelines no longer run",
             3,
             lambda t: (
-                f"At least {_share(t.number('ado_pipelines.silent_share_warn'))} of enabled "
-                f"pipelines have no run in {t.integer('ado_pipelines.silent_days')} days or never ran."
+                f"At least {_share(t.number('ci_runs.silent_share_warn'))} of enabled "
+                f"pipelines have no run in {t.integer('ci_runs.silent_days')} days or never ran."
             ),
-            "Heuristic. Project-wide; a silent pipeline may be retired on purpose.",
+            "Heuristic. Per Azure DevOps project or GitHub repository; a silent pipeline may be "
+            "retired on purpose. GitHub-managed workflows are not counted.",
         ),
         SignalRule(
             "delivery",
@@ -349,26 +362,25 @@ def _pipeline_rules() -> list[SignalRule]:
             4,
             lambda t: (
                 "At least one enabled pipeline is silent, but fewer than "
-                f"{_share(t.number('ado_pipelines.silent_share_warn'))} of them."
+                f"{_share(t.number('ci_runs.silent_share_warn'))} of them."
             ),
-            "Heuristic. Project-wide; a silent pipeline may be retired on purpose.",
+            "Heuristic. Per Azure DevOps project or GitHub repository; a silent pipeline may be "
+            "retired on purpose.",
         ),
         SignalRule(
             "delivery",
             "Every enabled pipeline has run recently",
             5,
-            lambda t: (
-                f"Every enabled pipeline ran within {t.integer('ado_pipelines.silent_days')} days."
-            ),
-            "Project-wide.",
+            lambda t: f"Every enabled pipeline ran within {t.integer('ci_runs.silent_days')} days.",
+            "Per Azure DevOps project or GitHub repository.",
         ),
         SignalRule(
             "delivery",
             "The default branch often fails its pipeline",
             3,
             lambda t: (
-                f"More than {_share(t.number('ado_pipelines.failed_share_warn'))} and at most "
-                f"{_share(t.number('ado_pipelines.failed_share_high'))} of default-branch runs failed."
+                f"More than {_share(t.number('ci_runs.failed_share_warn'))} and at most "
+                f"{_share(t.number('ci_runs.failed_share_high'))} of default-branch runs failed."
             ),
             health,
         ),
@@ -377,7 +389,7 @@ def _pipeline_rules() -> list[SignalRule]:
             "The default branch often fails its pipeline",
             2,
             lambda t: (
-                f"More than {_share(t.number('ado_pipelines.failed_share_high'))} of "
+                f"More than {_share(t.number('ci_runs.failed_share_high'))} of "
                 "default-branch runs failed."
             ),
             health,
@@ -387,7 +399,7 @@ def _pipeline_rules() -> list[SignalRule]:
             "The default branch stays green",
             5,
             lambda t: (
-                f"At most {_share(t.number('ado_pipelines.failed_share_warn'))} of "
+                f"At most {_share(t.number('ci_runs.failed_share_warn'))} of "
                 "default-branch runs failed (canceled runs are not failures)."
             ),
             health,
@@ -398,7 +410,7 @@ def _pipeline_rules() -> list[SignalRule]:
             3,
             lambda t: (
                 "The median time from a failed default-branch run to the pipeline's next success "
-                f"is above {_num(t.number('ado_pipelines.recovery_days_warn'))} days, or a "
+                f"is above {_num(t.number('ci_runs.recovery_days_warn'))} days, or a "
                 "failure has gone unrecovered for longer."
             ),
             health,
@@ -409,12 +421,55 @@ def _pipeline_rules() -> list[SignalRule]:
             3,
             lambda t: (
                 "A pending approval is older than "
-                f"{_num(t.number('ado_approvals.pending_days_warn'))} days, or the median "
+                f"{_num(t.number('deploy_approvals.pending_days_warn'))} days, or the median "
                 "approval-gate wait in the sampled runs is above "
-                f"{_num(t.number('ado_approvals.wait_hours_warn'))} hours."
+                f"{_num(t.number('deploy_approvals.wait_hours_warn'))} hours."
             ),
-            "Azure DevOps (Build Read). Waits are sampled from the latest run of up to 10 "
-            "pipelines.",
+            "Azure DevOps (Build Read): pending approvals and waits sampled from the latest run "
+            "of up to 10 pipelines. GitHub (Actions Read): workflow runs waiting for an "
+            "environment approval now; past waits are not read.",
+        ),
+        SignalRule(
+            "delivery",
+            "Pull requests merge without passing checks",
+            2,
+            lambda t: (
+                f"More than {_share(t.number('pr_checks.unchecked_share_high'))} of merged pull "
+                "requests had failing, missing or unfinished checks at merge."
+            ),
+            checks,
+        ),
+        SignalRule(
+            "delivery",
+            "Pull requests merge without passing checks",
+            3,
+            lambda t: (
+                f"More than {_share(t.number('pr_checks.unchecked_share_warn'))} and at most "
+                f"{_share(t.number('pr_checks.unchecked_share_high'))} of merged pull requests "
+                "had failing, missing or unfinished checks at merge."
+            ),
+            checks,
+        ),
+        SignalRule(
+            "delivery",
+            "Merged pull requests passed their checks",
+            5,
+            lambda t: (
+                f"At most {_share(t.number('pr_checks.unchecked_share_warn'))} of merged pull "
+                "requests lacked passing checks at merge."
+            ),
+            checks,
+        ),
+        SignalRule(
+            "delivery",
+            "Pull requests merge with open review concerns",
+            3,
+            lambda t: (
+                f"More than {_share(t.number('review_concerns.share_warn'))} of merged pull "
+                "requests merged while a reviewer's last review requested changes or a review "
+                "thread was unresolved."
+            ),
+            checks + " No positive grade: settled concerns say nothing about review depth.",
         ),
         SignalRule(
             "testing",
@@ -422,8 +477,8 @@ def _pipeline_rules() -> list[SignalRule]:
             3,
             lambda t: (
                 "A pipeline's successful runs carry more than "
-                f"{_share(t.number('ado_tests.green_fail_share_warn'))} and at most "
-                f"{_share(t.number('ado_tests.green_fail_share_high'))} of tests that did not pass."
+                f"{_share(t.number('published_tests.green_fail_share_warn'))} and at most "
+                f"{_share(t.number('published_tests.green_fail_share_high'))} of tests that did not pass."
             ),
             tests,
         ),
@@ -433,7 +488,7 @@ def _pipeline_rules() -> list[SignalRule]:
             2,
             lambda t: (
                 "A pipeline's successful runs carry more than "
-                f"{_share(t.number('ado_tests.green_fail_share_high'))} of tests that did not pass."
+                f"{_share(t.number('published_tests.green_fail_share_high'))} of tests that did not pass."
             ),
             tests,
         ),
@@ -443,31 +498,58 @@ def _pipeline_rules() -> list[SignalRule]:
             4,
             lambda t: (
                 "No judged pipeline's successful runs carry more than "
-                f"{_share(t.number('ado_tests.green_fail_share_warn'))} of tests that did not pass."
+                f"{_share(t.number('published_tests.green_fail_share_warn'))} of tests that did not pass."
             ),
             tests,
         ),
         SignalRule(
             "security",
-            "Advanced Security reports open high-severity alerts",
+            "Open critical or high-severity security alerts",
             2,
-            lambda t: "At least one open critical alert.",
-            "Azure DevOps Advanced Security (Read), only where it is enabled; not enabled is "
-            "never graded.",
+            lambda t: (
+                "At least one open critical alert or open secret-scanning alert, or an open "
+                "high-severity alert older than "
+                f"{_num(t.number('security_alerts.open_age_days_warn'))} days (GitHub only; Azure "
+                "DevOps alert age is not read)."
+            ),
+            "Azure DevOps Advanced Security (Read), or GitHub Dependabot, code scanning and "
+            "secret scanning alerts (Read), only where the scanner is enabled; not enabled is "
+            "never graded here.",
         ),
         SignalRule(
             "security",
-            "Advanced Security reports open high-severity alerts",
+            "Open critical or high-severity security alerts",
             3,
-            lambda t: "Open high-severity alerts and no open critical alert.",
-            "Azure DevOps Advanced Security (Read), only where it is enabled.",
+            lambda t: "Open high-severity alerts, none critical, secret or older than the limit.",
+            "Only where a scanner is enabled.",
         ),
         SignalRule(
             "security",
-            "No open high-severity Advanced Security alerts",
+            "No open high-severity security alerts",
             4,
-            lambda t: "Advanced Security is enabled and no critical or high alert is open.",
-            "Azure DevOps Advanced Security (Read), only where it is enabled.",
+            lambda t: "A scanner is enabled and no critical, high or secret alert is open.",
+            "Only where a scanner is enabled.",
+        ),
+        SignalRule(
+            "security",
+            "GitHub security features are off",
+            2,
+            lambda t: "Every judged feature is off or not set up in every judged repository.",
+            features,
+        ),
+        SignalRule(
+            "security",
+            "Some free GitHub security features are off",
+            3,
+            lambda t: "At least one judged feature is on and at least one is off.",
+            features,
+        ),
+        SignalRule(
+            "security",
+            "Free GitHub security features are on",
+            5,
+            lambda t: "Every judged feature is on.",
+            features,
         ),
     ]
 
@@ -794,7 +876,7 @@ def _derived_section(t: Thresholds) -> list[str]:
         "",
         (
             "These signals come from Git history, hosted pull-request and issue data, Azure "
-            "DevOps pipeline and policy evidence, and the module map, not from the metric "
+            "DevOps and GitHub delivery evidence, and the module map, not from the metric "
             "rubrics above. Numbers are the defaults from "
             "`src/codescan/data/insight-thresholds-v1.json`. Any of them can be changed with "
             "`--thresholds FILE`; the report lists the values it used. A signal that does not "

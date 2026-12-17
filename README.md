@@ -39,6 +39,57 @@ pull-request and issue flow, and `--llm claude-cli` or `--llm anthropic-api` add
 values and commit subjects to the model provider (add `--llm-excerpts` to also send bounded source excerpts). See [executive brief, insights and AI review](docs/EXECUTIVE_BRIEF.md)
 for what each option reads, sends and stores.
 
+## GitHub repositories
+
+`--hosted github` adds pull-request and issue flow, plus delivery evidence that Git history cannot
+show, for a repository whose `origin` remote is on github.com. It is opt-in and only reads. The
+token comes from `GITHUB_TOKEN` or `GH_TOKEN` (the environment or CodeScan's saved credentials
+file), else from the signed-in GitHub CLI (`gh auth login`).
+
+```shell
+codescan scan PATH --output OUT --hosted github
+```
+
+Once per repository, ten groups read: merge gates (active rulesets and branch protection on the
+default branch), which workflows run and how often the default branch fails and recovers, whether
+each merged pull request had passing checks before the merge, change requests and unresolved
+threads at merge, test-like checks and report artifacts (GitHub has no test-result API, so no pass
+rate is given), environment approvals, deployment records and releases, whether Dependabot alerts,
+secret scanning and code scanning are on with open alert counts by severity and age, projects and
+milestones, and governance settings (merge methods, CODEOWNERS, community profile). "Not enabled",
+"not permitted with this token" and "none found" are separate states; none is graded as zero.
+Logins, titles, branch names other than the default branch, workflow, job, environment, project
+and label names, and alert details are never stored. `--hosted-signals` limits the groups (for
+example `--hosted-signals pr-checks,pipelines`, or `none`).
+
+The GitHub CLI's default token covers everything except project boards. To add those, run
+`gh auth refresh -s read:project` (optional; without it the report says project boards were not
+read and still counts issues in projects and milestones). A fine-grained token needs the read
+permissions below on the repository.
+
+<!-- github-permissions:start (generated from GITHUB_PERMISSIONS in src/codescan/integrations/github_token.py) -->
+| Permission (fine-grained token) | Classic token scope | Tier | What CodeScan learns | Needs | Used by CodeScan today |
+|---|---|---|---|---|---|
+| **Metadata (Read)** | `repo` for private repositories | Required | repository settings and default branch, active ruleset rules on the default branch, the community profile and whether a CODEOWNERS file exists | none noted | yes |
+| **Pull requests (Read)** | `repo` for private repositories | Required | pull-request flow, and for merged pull requests their reviews and review threads (accounts compared in memory only) | none noted | yes |
+| **Issues (Read)** | `repo` for private repositories | Required | issue flow, reopen and first-response times, project membership and milestones | none noted | yes |
+| **Actions (Read)** | `repo` for private repositories | Recommended optional | which workflows ran in 30, 90 and 365 days, default-branch failed share and recovery, queue and run times, environments and runs waiting for approval, artifact names matched for test reports | none noted | yes |
+| **Checks (Read) and Commit statuses (Read)** | `repo` for private repositories | Recommended optional | whether each merged pull request had passing checks before the merge, and test-like checks on default-branch commits (names matched in memory, never stored) | none noted | yes |
+| **Contents (Read)** | `repo` for private repositories | Recommended optional | published releases and default-branch commit history for the checks above | none noted | yes |
+| **Dependabot alerts (Read)** | `repo` or `security_events` (`public_repo` for public repositories) | Recommended optional | whether Dependabot alerts are on, and open alert counts by severity and age | none noted | yes |
+| **Code scanning alerts (Read)** | `repo` or `security_events` (`public_repo` for public repositories) | Optional | whether code scanning is set up, and open alert counts by severity and age | free on public repositories; private ones need GitHub Code Security | yes |
+| **Secret scanning alerts (Read)** | `repo` or `security_events` | Optional | whether secret scanning is on, and the open alert count (never the secret) | repository admin or security manager; private repositories need GitHub Secret Protection | yes |
+| **Deployments (Read)** | `repo` or `repo_deployment` | Optional | deployment records per day and environment count, as a cadence estimate | none noted | yes |
+| **Administration (Read)** | `repo` plus the repository admin role | Optional | classic branch-protection details (admin bypass, required reviews), log retention, push protection and Dependabot security updates settings | repository admin; without it CodeScan still reads rulesets and required checks | yes |
+| **Projects (Read)** | `read:project` (add with `gh auth refresh -s read:project`) | Optional | linked project boards: item counts by status group and stale open items | not in the GitHub CLI's default scopes; fine-grained tokens list Projects for organizations only, so user-owned projects need a classic token | yes |
+<!-- github-permissions:end -->
+
+Never needed: any write permission, `workflow`, `admin:org`, `delete_repo` or `write:discussion`. CodeScan sends GET requests and read-only GraphQL queries only. On 2026-12-17 this was checked against one public, user-owned repository with
+an owner's classic token: about 23 requests and 14 seconds for the groups, plus 4 GraphQL pages for
+flow. Organization-owned and private repositories, non-admin tokens, fine-grained tokens and
+GitHub Enterprise Server were not exercised. Details:
+[GitHub delivery evidence](docs/EXECUTIVE_BRIEF.md#github-delivery-evidence).
+
 ## Azure DevOps (ADO) repositories
 
 `--hosted azure-devops` adds pull-request and work-item flow for a repository whose Git remote

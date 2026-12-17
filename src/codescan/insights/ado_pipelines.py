@@ -308,7 +308,7 @@ class _Project:
 def _repositories(state: _Project) -> None:
     payload = state.session.get("repositories", f"{state.base}/git/repositories?api-version={API}")
     state.session.verified = True
-    floor = state.thresholds.integer("ado_policies.min_repository_kb") * 1024
+    floor = state.thresholds.integer("merge_gates.min_repository_kb") * 1024
     for row in _rows(payload, "repository"):
         identifier, name = row.get("id"), row.get("name")
         if not isinstance(identifier, str) or not isinstance(name, str):
@@ -415,7 +415,7 @@ def _branch_policies(state: _Project) -> tuple[dict[str, Any], str | None]:
         "number of reviewers policy whose scope covers the repository's default branch. "
         "Policies on other branches do not count. Project-wide counts include only "
         "repositories with content: a default branch and at least "
-        f"{state.thresholds.integer('ado_policies.min_repository_kb')} KB in Azure DevOps.",
+        f"{state.thresholds.integer('merge_gates.min_repository_kb')} KB in Azure DevOps.",
     }
     return data, None if complete else "Only the first pages of policy configurations were read."
 
@@ -623,7 +623,7 @@ def _process_types(state: _Project) -> dict[str, int] | None:
 
 def _pipelines(state: _Project) -> tuple[dict[str, Any], str | None]:
     t = state.thresholds
-    silent_days = t.integer("ado_pipelines.silent_days")
+    silent_days = t.integer("ci_runs.silent_days")
     notes = _definitions(state)
     source, window_note = "analytics", None
     try:
@@ -820,7 +820,7 @@ def _tests(state: _Project) -> tuple[dict[str, Any], str | None]:
                         row["id"], (pipeline, _outcome(row.get("result")))
                     )
     data = summarize_test_runs(
-        rows, lambda run: _pipeline_of(state, run), since, t.integer("ado_tests.min_results")
+        rows, lambda run: _pipeline_of(state, run), since, t.integer("published_tests.min_results")
     )
     data.update(
         source="test-runs",

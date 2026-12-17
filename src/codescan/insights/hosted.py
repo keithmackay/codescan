@@ -118,7 +118,9 @@ _ISSUES_QUERY = """
 query($owner:String!,$name:String!,$cursor:String){repository(owner:$owner,name:$name){
 issues(first:__PAGE__,after:$cursor,orderBy:{field:CREATED_AT,direction:DESC}){
 pageInfo{hasNextPage endCursor}
-nodes{createdAt closedAt updatedAt state comments{totalCount}
+nodes{createdAt closedAt updatedAt state author{login}
+comments(first:5){totalCount nodes{createdAt author{login}}}
+reopened:timelineItems(itemTypes:[REOPENED_EVENT]){totalCount}
 labels(first:10){nodes{name}}}}}}
 """.replace("__PAGE__", str(PAGE_SIZE))
 
@@ -367,6 +369,103 @@ def _post(query: str, variables: Mapping[str, Any], token: str) -> Mapping[str, 
     return payload
 
 
+GITHUB_API = "https://api.github.com"
+GITHUB_NEXT = "_codescan_next"
+GITHUB_REMAINING = "_codescan_rate_remaining"
+GITHUB_STATUS = "_codescan_status"
+# GitHub's own short error messages, reduced to a key; the body itself is never kept.
+_GITHUB_ERROR_KEYS = tuple(
+    (re.compile(pattern, re.IGNORECASE), key)
+    for pattern, key in (
+        (r"branch not protected", "not_protected"),
+        (r"no analysis found", "no_analysis"),
+        (r"(advanced|code) security must be enabled", "advanced_security_required"),
+        (r"\bare disabled\b|\bis disabled\b", "disabled"),
+        (r"not accessible by|must have admin|admin rights|requires admin", "not_permitted"),
+        (r"rate limit", "rate_limited"),
+    )
+)
+_GITHUB_MESSAGE = re.compile(r'"message"\s*:\s*"([^"]{1,200})"')
+_GITHUB_LINK_NEXT = re.compile(r'<(https://api\.github\.com/[^>\s]+)>;\s*rel="next"')
+
+
+def _github_error_key(error: urllib.error.HTTPError) -> str | None:
+    try:
+        raw = error.read(16 * 1024)
+    except (OSError, ValueError):
+        return None
+    match = (
+        _GITHUB_MESSAGE.search(raw.decode("utf-8", "replace")) if isinstance(raw, bytes) else None
+    )
+    message = match.group(1) if match else ""
+    return next((key for pattern, key in _GITHUB_ERROR_KEYS if pattern.search(message)), None)
+
+
+def _github_request(
+    method: str, url: str, body: Mapping[str, Any] | None, token: str
+) -> Mapping[str, Any]:
+    """One GitHub REST or GraphQL call.
+
+    A JSON array comes back as {"value": [...]}. The next-page link (kept only when it stays
+    on api.github.com), the remaining rate-limit budget and the status of an empty 204 reply
+    are added under reserved keys. Errors keep their status and a key for GitHub's message
+    (for example `disabled` for "Dependabot alerts are disabled for this repository.").
+    """
+    request = urllib.request.Request(
+        url,
+        data=json.dumps(body).encode() if body is not None else None,
+        method=method,
+        headers={
+            "Accept": "application/vnd.github+json",
+            "Authorization": f"Bearer {token}",
+            "Content-Type": "application/json",
+            "User-Agent": "CodeScan",
+            "X-GitHub-Api-Version": "2022-11-28",
+        },
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:
+            raw = response.read(MAX_RESPONSE_BYTES + 1)
+            status = response.status
+            link = response.headers.get("Link") or ""
+            remaining = response.headers.get("X-RateLimit-Remaining")
+    except urllib.error.HTTPError as exc:
+        exhausted = exc.headers.get("X-RateLimit-Remaining") == "0" if exc.headers else False
+        key = _github_error_key(exc) if exc.code in {403, 404, 422} else None
+        if exc.code == 429 or (exc.code == 403 and (exhausted or key == "rate_limited")):
+            raise HostedRateLimited("GitHub rate limit was reached.") from None
+        if exc.code == 401:
+            raise HostedHttpError(
+                "GitHub denied access; the token is invalid or expired.", 401
+            ) from None
+        if exc.code in {403, 404}:
+            raise HostedHttpError(
+                "GitHub refused the request or did not find the resource.", exc.code, key
+            ) from None
+        raise HostedHttpError(
+            f"GitHub API request failed with HTTP {exc.code}.", exc.code, key
+        ) from None
+    except (OSError, TimeoutError):
+        raise HostedHttpError("GitHub API request failed or timed out.") from None
+    if len(raw) > MAX_RESPONSE_BYTES:
+        raise HostedError("GitHub response exceeded the configured size limit.")
+    try:
+        payload = json.loads(raw) if raw.strip() else {}
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        raise HostedError("GitHub returned invalid JSON.") from None
+    if isinstance(payload, list):
+        payload = {"value": payload}
+    if not isinstance(payload, dict):
+        raise HostedError("GitHub returned an unexpected response shape.")
+    extra: dict[str, Any] = {GITHUB_STATUS: status}
+    match = _GITHUB_LINK_NEXT.search(link)
+    if match:
+        extra[GITHUB_NEXT] = match.group(1)
+    if remaining is not None and remaining.isdigit():
+        extra[GITHUB_REMAINING] = int(remaining)
+    return {**payload, **extra}
+
+
 def _paged(
     query: str, connection: str, owner: str, name: str, token: str, transport: Transport
 ) -> tuple[list[Mapping[str, Any]], bool]:
@@ -520,6 +619,27 @@ def summarize_pull_requests(
     }
 
 
+def _first_reply(node: Mapping[str, Any]) -> tuple[bool, datetime | None]:
+    """(known, time of the first comment by an account other than the issue's author).
+
+    Not known when the node carries no comment details (Azure DevOps work items); the time
+    is None when nobody else commented among the first comments read. Logins stay in memory.
+    """
+    comments = node.get("comments")
+    rows = comments.get("nodes") if isinstance(comments, dict) else None
+    if not isinstance(rows, list):
+        return False, None
+    author = _login(node.get("author"))
+    stamps = [
+        stamp
+        for row in rows
+        if isinstance(row, dict)
+        and _login(row.get("author")) not in {None, author}
+        and (stamp := _time(row.get("createdAt"))) is not None
+    ]
+    return True, (min(stamps) if stamps else None)
+
+
 def summarize_issues(
     nodes: Sequence[Mapping[str, Any]], now: datetime, thresholds: Thresholds | None = None
 ) -> dict[str, Any]:
@@ -530,12 +650,23 @@ def summarize_issues(
     months: dict[str, Counter[str]] = {}
     kinds: Counter[str] = Counter()
     open_kinds: Counter[str] = Counter()
-    stale = unanswered = 0
+    stale = unanswered = reopened = 0
+    reopen_known = response_known = False
+    first_response: list[float] = []
     for node in nodes:
         created = _time(node.get("createdAt"))
         if created is None:
             continue
         closed = _time(node.get("closedAt"))
+        block = node.get("reopened")
+        if isinstance(block, dict) and isinstance(block.get("totalCount"), int):
+            reopen_known = True
+            reopened += block["totalCount"] > 0
+        known, reply = _first_reply(node)
+        response_known |= known
+        wait = _hours(created, reply)
+        if wait is not None:
+            first_response.append(wait)
         label_block = node.get("labels")
         labels = [
             str(label.get("name", ""))
@@ -577,12 +708,16 @@ def summarize_issues(
         "by_kind": dict(sorted(kinds.items())),
         "open_by_kind": dict(sorted(open_kinds.items())),
         "labeled_share": _share(total - kinds["unlabeled"], total),
+        "reopened_share": _share(reopened, total) if reopen_known else None,
+        "first_response_hours": _stats(first_response) if response_known else None,
         "months": [
             {"month": month, "opened": months[month]["opened"], "closed": months[month]["closed"]}
             for month in sorted(months)
         ],
         "basis": f"Stale means open with no update for more than {stale_days} days. Kinds come "
-        "from label names matching common bug and feature wording.",
+        "from label names matching common bug and feature wording. First response is the first "
+        "of the first five comments made by someone other than the issue's author; reopened "
+        "means GitHub recorded at least one reopen event.",
     }
 
 
@@ -1126,11 +1261,55 @@ def _azure_limitations(review_limit: int) -> list[str]:
     ]
 
 
-_GITHUB_PIPELINES = (
-    "Pipeline runs, merge gates, test results and security alerts are collected for Azure "
-    "DevOps repositories only; GitHub equivalents are not implemented yet. This is not a gap "
+_SIGNALS_NOT_REQUESTED = (
+    "Delivery evidence groups were not requested (--hosted-signals none); this is not a gap "
     "in the repository's setup."
 )
+
+
+def _github_pipeline_evidence(
+    report: dict[str, Any],
+    targets: Mapping[str, tuple[str, str]],
+    token: str | None,
+    transport: AzureTransport,
+    groups: Collection[str],
+    now: datetime,
+    thresholds: Thresholds | None,
+    flow_requests: int,
+) -> dict[str, Any]:
+    """Run the GitHub delivery-evidence groups once per repository and attach the facts."""
+    from codescan.insights.github_signals import (
+        GROUPS as GITHUB_GROUPS,
+    )
+    from codescan.insights.github_signals import (
+        collect_github_signals,
+        data_transfer,
+        limitations,
+    )
+
+    selected = [group for group in GITHUB_GROUPS if group in set(groups)]
+    if not selected or not targets or token is None:
+        section: dict[str, Any] = {"status": "not_requested", "groups_requested": selected,
+                                   "repositories": [], "requests": {"total": 0}, "hosts": []}  # fmt: skip
+        if selected and not targets:
+            section.update(status="unavailable", reason="No GitHub repository was contacted.")
+        facts: dict[str, dict[str, Any]] = {}
+    else:
+        section, facts = collect_github_signals(
+            targets, token, transport, groups=selected, now=now, thresholds=thresholds
+        )
+        report["data_transfer"] += " " + data_transfer(section["hosts"])
+        report["limitations"].extend(limitations())
+    section["requests"]["pull_requests_and_issues"] = flow_requests
+    section["requests"]["all_github"] = section["requests"]["total"] + flow_requests
+    for row in report["repositories"]:
+        if row.get("provider") != "github":
+            continue
+        if row.get("path") in facts:
+            row["pipeline_evidence"] = facts[row["path"]]
+        elif not selected:
+            row["pipeline_evidence"] = {"status": "not_requested", "reason": _SIGNALS_NOT_REQUESTED}
+    return section
 
 
 def _azure_pipeline_evidence(
@@ -1196,6 +1375,8 @@ def collect_hosted_activity(
     thresholds: Thresholds | None = None,
     review_thread_limit: int = DEFAULT_REVIEW_THREAD_LIMIT,
     azure_signals: Collection[str] = (),
+    github_signals: Collection[str] = (),
+    github_transport: AzureTransport = _github_request,
 ) -> dict[str, Any]:
     """Collect pull-request and issue flow for each repository on a selected provider.
 
@@ -1203,6 +1384,8 @@ def collect_hosted_activity(
     the original GitHub-only selection. Repositories on other providers are not contacted.
     `azure_signals` names the Azure DevOps pipeline and policy groups to collect as well
     (see `codescan.insights.ado_pipelines.GROUPS`); they run once per project.
+    `github_signals` does the same for GitHub (`codescan.insights.github_signals.GROUPS`),
+    once per repository, through `github_transport` (REST and GraphQL).
     """
     selected = set(providers) if providers is not None else ({"github"} if enabled else set())
     unknown = selected - set(PROVIDERS)
@@ -1240,6 +1423,12 @@ def collect_hosted_activity(
         calls["requests"] += 1
         return azure_transport(method, url, body, authorization)
 
+    def github_counted(
+        query: str, variables: Mapping[str, Any], github_token: str
+    ) -> Mapping[str, Any]:
+        calls["github"] += 1
+        return transport(query, variables, github_token)
+
     credentials: dict[str, str | None] = {}
     if token:
         credentials["github"] = token
@@ -1252,6 +1441,7 @@ def collect_hosted_activity(
     pools: dict[str, _Pool] = {}
     states: list[str] = []
     azure_targets: dict[str, tuple[str, str, str]] = {}
+    github_targets: dict[str, tuple[str, str]] = {}
     for path in repository_paths:
         remote = discover_remote(root, path)
         provider = provider_name(remote)
@@ -1287,9 +1477,10 @@ def collect_hosted_activity(
                 )
             else:
                 contacted.append("github")
+                github_targets[path] = slug
                 entry.update(
                     _collect_github(
-                        slug, github_token, transport, moment, thresholds,
+                        slug, github_token, github_counted, moment, thresholds,
                         pools.setdefault("github", _Pool()),
                     )
                 )  # fmt: skip
@@ -1317,8 +1508,6 @@ def collect_hosted_activity(
                     )  # fmt: skip
                 except HostedError as error:
                     entry.update(status="unavailable", reason=str(error))
-        if provider == "github":
-            entry["pipeline_evidence"] = {"status": "not_collected", "reason": _GITHUB_PIPELINES}
         states.append(entry["status"])
         report["repositories"].append(entry)
     report["data_transfer"] = (
@@ -1330,7 +1519,12 @@ def collect_hosted_activity(
     if "azure-devops" in selected:
         report["azure_devops"] = _azure_pipeline_evidence(
             report, azure_targets, credentials.get("azure-devops"), azure_transport,
-            azure_signals, moment, thresholds, sum(calls.values()),
+            azure_signals, moment, thresholds, calls["requests"],
+        )  # fmt: skip
+    if "github" in selected:
+        report["github"] = _github_pipeline_evidence(
+            report, github_targets, credentials.get("github"), github_transport,
+            github_signals, moment, thresholds, calls["github"],
         )  # fmt: skip
     report["elapsed_seconds"] = round(time.monotonic() - started, 1)
     combined = _combined(pools, moment, thresholds)

@@ -8,7 +8,6 @@ from pathlib import Path
 from typing import Any
 
 from codescan.insights import llm
-from codescan.insights.ado_pipelines import GROUPS as AZURE_SIGNAL_GROUPS
 from codescan.insights.brief import build_brief
 from codescan.insights.delivery import (
     _TEST_PATH,
@@ -16,6 +15,7 @@ from codescan.insights.delivery import (
     FileStat,
     collect_delivery_insights,
 )
+from codescan.insights.github_signals import ALL_GROUPS as HOSTED_SIGNAL_GROUPS
 from codescan.insights.hosted import DEFAULT_REVIEW_THREAD_LIMIT, collect_hosted_activity
 from codescan.insights.module_graph import assign_modules, build_module_graph
 from codescan.insights.thresholds import Thresholds, default_thresholds
@@ -31,7 +31,7 @@ class InsightOptions:
     delivery: bool = True
     hosted: tuple[str, ...] = ()
     hosted_review_threads: int = DEFAULT_REVIEW_THREAD_LIMIT
-    hosted_signals: tuple[str, ...] = AZURE_SIGNAL_GROUPS
+    hosted_signals: tuple[str, ...] = HOSTED_SIGNAL_GROUPS
     llm_provider: str | None = None
     llm_model: str | None = None
     llm_excerpts: bool = False
@@ -169,6 +169,7 @@ def build_insights(
         review_thread_limit=options.hosted_review_threads,
         thresholds=thresholds,
         azure_signals=options.hosted_signals,
+        github_signals=options.hosted_signals,
     )
     local = _local_repository_facts(files, repository_paths)
     for row in hosted.get("repositories") or []:

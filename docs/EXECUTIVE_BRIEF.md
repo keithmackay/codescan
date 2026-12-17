@@ -52,9 +52,11 @@ codescan scan PATH --output OUT --hosted github,azure-devops
 # time to first review and the self-merge share (one request each; default 50; 0 skips both)
 codescan scan PATH --output OUT --hosted azure-devops --hosted-review-threads 0
 
-# Azure DevOps: choose the pipeline and policy groups collected once per project (default all;
-# each needs its own read scope, and one the token lacks is reported as not collected)
+# Choose the delivery-evidence groups (default all; once per Azure DevOps project or GitHub
+# repository; each needs its own read permission, and one the token lacks is reported as not
+# collected). pr-checks, reviews, projects and governance are GitHub only.
 codescan scan PATH --output OUT --hosted azure-devops --hosted-signals branch-policies,pipelines
+codescan scan PATH --output OUT --hosted github --hosted-signals pr-checks,advanced-security
 codescan scan PATH --output OUT --hosted azure-devops --hosted-signals none
 
 # Add AI interpretation through the signed-in Claude Code CLI (opt-in; sends file paths,
@@ -87,6 +89,7 @@ produced because they read only files already in scope.
 | Git working-practice insights | on (off with `--minimal` or `--no-insights`) | local `git log`, refs and tags | nothing | counts, shares and durations only |
 | Module map | on | import statements in source files | nothing | module names, relative paths, counts |
 | Pull requests and issues | off (`--hosted github`) | GitHub GraphQL API | owner/repository name and a read token (`GITHUB_TOKEN`, `GH_TOKEN` or the `gh` login) to `api.github.com` | counts and durations only |
+| GitHub delivery evidence | with `--hosted github` (narrow with `--hosted-signals`) | GitHub REST and GraphQL: repository settings, rulesets and branch protection, workflows and runs, checks on merged pull requests and default-branch commits, environments, deployments, releases, security alert lists, community profile, projects and milestones | the same token plus the owner/repository name, the default branch name, workflow ids and fixed read queries to `api.github.com` | counts, shares, durations, dates, enabled flags and GitHub's own enumerations only |
 | Pull requests and work items | off (`--hosted azure-devops`) | Azure DevOps REST API 7.1: pull-request list, pull-request threads (capped), WIQL query and work-items batch | organization, project and repository names, pull-request ids, a work-item query naming the project and excluded types, and a credential (`ADO_TOKEN` personal access token as Basic auth, or an `az account get-access-token` Microsoft Entra token as Bearer) to `dev.azure.com` | counts and durations only |
 | Pipeline and policy evidence | with `--hosted azure-devops` (narrow with `--hosted-signals`) | Azure DevOps branch policies, pipeline definitions and runs, Analytics OData, test runs, approvals and run timelines (sampled), Advanced Security enablement and alerts | the credential plus repository, pipeline and run ids and fixed queries to `dev.azure.com`; OData queries naming Microsoft pipeline, task and test fields, Microsoft deploy task names and a start date to `analytics.dev.azure.com`; repository ids to `advsec.dev.azure.com` | counts, shares, durations, dates and Microsoft task names only |
 | AI review | off (`--llm claude-cli` or `--llm anthropic-api`) | file names, measured values and commit subjects; no source text | relative file paths, module names, sizes, dependency edges, measured values and up to 200 recent commit subjects, to the model provider: Anthropic through the signed-in `claude` CLI, or `api.anthropic.com` with `ANTHROPIC_API_KEY` (never reported; stored only if you save it in CodeScan's owner-only `.env`) | model text, labelled AI-written; `files_excerpted` is 0 |
@@ -305,10 +308,10 @@ never graded or shown as zero.
 **How it is graded.** Share-of-repositories signals use the scanned Azure DevOps repositories in
 which the local scan found source files, and show that denominator ("1 of 10 scanned Azure DevOps
 repositories with code"). Project-wide counts use repositories with a default branch and at least
-`ado_policies.min_repository_kb` (50 KB) in Azure DevOps, so empty or near-empty repositories do
+`merge_gates.min_repository_kb` (50 KB) in Azure DevOps, so empty or near-empty repositories do
 not dilute them. Thresholds are review prompts, listed in the report and in
-[GRADING_CRITERIA.md](GRADING_CRITERIA.md): `ado_policies.*`, `ado_pipelines.*`, `ado_tests.*` and
-`ado_approvals.*` in `src/codescan/data/insight-thresholds-v1.json`.
+[GRADING_CRITERIA.md](GRADING_CRITERIA.md): `merge_gates.*`, `ci_runs.*`, `published_tests.*`,
+`deploy_approvals.*`, `pr_checks.*`, `review_concerns.*` and `security_alerts.*` in `src/codescan/data/insight-thresholds-v1.json`.
 
 **Limits.** Merge gates are configuration, not proof that a check ran on each merge. Silent
 pipelines are a heuristic: some are retired on purpose. Run durations include approval waits (51
@@ -317,8 +320,8 @@ cadence is an estimate from Microsoft task names: script deploys are invisible a
 environment is unknown. A pipeline's own repository decides which branch is its default branch.
 Not built: joining pull-request validation runs to pull requests (the probed organization had
 none), coverage trend, flaky tests, classic release pipelines, feeds, wikis and agent pools.
-GitHub repositories show this evidence as not collected (parity is open work), which says nothing
-about their setup.
+GitHub repositories get the same categories from GitHub's own APIs; see
+[GitHub delivery evidence](#github-delivery-evidence).
 
 Accepted remotes: `https://[user@]dev.azure.com/ORG/PROJECT/_git/REPO`,
 `https://ORG.visualstudio.com/[DefaultCollection/]PROJECT/_git/REPO` and
@@ -388,6 +391,95 @@ refused Analytics, Test Management and Advanced Security gave the documented fal
 each scope. Not exercised live: pull-request validation runs, classic pipelines, Advanced Security
 alerts, a project-level default-branch policy, more than one project, and throttling.
 
+## GitHub delivery evidence
+
+With `--hosted github`, CodeScan also collects up to ten signal groups once per GitHub repository
+(`codescan.insights.github_signals`), after the pull-request and issue flow. Group names match the
+Azure DevOps groups where the concept matches, and both providers fill the same per-repository
+facts (`merge_gates`, `pipelines`, `advanced_security`), so the brief grades them with one set of
+signals and thresholds; only the wording differs where the facts differ. Repositories are labelled
+"repository 1", "repository 2" and never pooled. `--hosted-signals` picks the groups.
+
+| Group (`--hosted-signals`) | Permission (fine-grained) | Calls | Stored | In the brief |
+|---|---|---|---|---|
+| `branch-policies` | Metadata (Read); Administration (Read) adds classic details | `GET /branches/{default}`, `GET /rules/branches/{default}`, `GET /branches/{default}/protection` only when the branch is protected | required status checks, required approving reviews and count, code-owner review, conversation resolution, signed commits, linear history, force pushes, admin enforcement (classic only), active rule count | Merge-gate signal (shared); Merge gates tile |
+| `pipelines` | Actions (Read) | `GET /actions/workflows`, `GET /actions/runs?created>=` (Link pages, at most 1,000 runs), the default-branch runs by `branch=` only when the window holds more, `GET /actions/workflows/{id}/runs?per_page=1` for quiet workflows (at most 20), log retention (admin, optional) | workflows active, disabled, GitHub-managed; last-run buckets; runs by event; default-branch runs, failed and canceled shares, failure-to-next-success time; queue and run time median and p90 | CI coverage, silent pipelines, default-branch health and recovery (shared); CI workflows and Default branch health tiles |
+| `pr-checks` | Pull requests, Checks and Commit statuses (Read) | one GraphQL query of merged pull requests (50 per page, at most 4 pages, newest first) with `commits(last:1){statusCheckRollup}`, reviews and review threads | per merged pull request into the default branch: passed, failing, no checks or not finished at merge; fork count; check-app slugs that are product names | "Pull requests merge without passing checks"; Checks at merge tile |
+| `reviews` | Pull requests (Read) | the same query | changes requested at merge, unresolved threads, approval-to-merge time, first-time contributor share | "Pull requests merge with open review concerns" |
+| `tests` | Checks (Read), Actions (Read) | GraphQL default-branch history (at most 300 commits) with check rollups; `GET /actions/artifacts` (newest 100) | test-like checks from non-pull-request runs and their failures; merged pull requests that passed a test-like check before merge; coverage apps; report-like artifact count | Test evidence tile only (heuristic) |
+| `approvals` | Actions (Read) | `GET /environments`, `GET /actions/runs?status=waiting` | environments by protection rule type; runs waiting for approval and their age | "Deployment approvals hold releases for days" (shared); Deployment approvals tile when environments exist |
+| `deploys` | Deployments (Read), Contents (Read) | `GET /deployments` (at most 300), `GET /releases` (at most 200) | deployment records and days in 30/90/365 days, environment count, production-like share; published releases | Deploy and release cadence tile only |
+| `advanced-security` | Dependabot, Code scanning and Secret scanning alerts (Read) | `GET /dependabot/alerts?state=open`, `GET /code-scanning/alerts?state=open`, `GET /secret-scanning/alerts?state=open`; push protection and security updates from the repository object (admin only) | each scanner's state (enabled, not enabled, not set up, not permitted); open alerts by severity; open secret-scanning alerts; oldest open high or secret alert | Security-alert signal (shared, only where enabled); "Free GitHub security features are on/off"; GitHub security features tile |
+| `projects` | Issues (Read); `read:project` for boards | GraphQL: milestones and the newest 100 issues' project membership; linked projects' items and Status values | issues in a project and with a milestone; milestones open, overdue and closed on time; board items by status group (to do, in progress, done, other, none) and stale open items | Projects and milestones tile only |
+| `governance` | Metadata (Read) | `GET /community/profile`, `GET /codeowners/errors`, GraphQL `isSecurityPolicyEnabled` | merge methods, auto-merge, branch deletion, discussions, community files present, CODEOWNERS present, security policy | Repository governance tile only |
+
+**Probe and verification (2026-12-17).** A read-only probe of one public, user-owned Rust
+repository with the owner's classic `gh` token (`repo`, `read:org`, `gist`, `delete_repo`; no
+`read:project`) established the endpoints and quirks above, then a full scan matched every
+aggregate: 2 workflow files and 1 GitHub-managed workflow, 91 runs since the repository was created
+(48 for pull requests); 35 default-branch runs, 1 failed (3%) and recovered in about 2 hours; 66
+pull requests merged into the default branch in 90 days, 30 with passing checks at merge, 35 with
+none (they predate the CI workflow's pull-request trigger) and 1 merged before its checks finished;
+no rulesets or branch protection; Dependabot alerts and secret scanning off and code scanning not
+set up; no environments or deployment records; 2 releases; all 92 issues in a project, no
+milestones. The groups made 23 requests in about 14 seconds (plus 4 for the flow), and the lowest
+remaining REST budget seen was above 3,000. Grep of the outputs for the repository's logins, pull
+request titles, branch, workflow and label names found none introduced by this evidence.
+
+**Quirks that shaped the design.**
+
+- The runs' `pull_requests` array was empty for 47 of 48 pull-request runs (merged pull requests,
+  deleted branches), so the checks-at-merge join uses GraphQL `statusCheckRollup` on each pull
+  request's last commit instead, judged at the merge time. The combined-status REST endpoint said
+  `pending` with zero contexts for a commit with no checks, so it is not used.
+- A run's `updated_at` moves months later on old runs (every April run read 2026-11-28), so runs
+  are dated by creation and durations over GitHub's 35-day run limit are dropped.
+- Dependabot answers 403 "alerts are disabled", secret scanning 404 "disabled" and code scanning
+  404 "no analysis found": these are feature states, kept apart from 403/404 refusals (not
+  permitted). GraphQL `vulnerabilityAlerts{totalCount}` returned 0 while Dependabot alerts were
+  disabled, so it is not used.
+- Without `read:project`, GraphQL answers HTTP 200 with an `INSUFFICIENT_SCOPES` error naming the
+  scope; issue `projectItems{totalCount}` is still readable. Classic projects are sunset.
+- The community profile and GraphQL `issueTemplates` count Markdown issue templates only; the
+  probed repository's YAML issue forms were reported as no template.
+- GitHub has no test-result API. Check and job names (user-authored) are matched for test wording
+  in memory; history commits that arrived through merged branches carry pull-request checks, so
+  only non-pull-request runs count for the default branch.
+
+**Permissions and degradation.** The repository read comes first; if it fails, every group is
+`unavailable` with that reason and no missing permission is claimed. After it succeeds, a 401, 403
+or 404 on a group's endpoint (other than the feature-state messages above) marks that group
+`unavailable` and names its permission ("Grant Actions (Read) to collect it"); the other groups
+continue. Classic protection details without admin are a `partial` note, not a failure: rulesets
+and the branch's required checks still count. Collection stops when GitHub reports fewer than 100
+requests or GraphQL points left (or a 403/429 rate limit), and the remaining groups are reported
+as stopped.
+
+<!-- github-permissions:start (generated from GITHUB_PERMISSIONS in src/codescan/integrations/github_token.py) -->
+| Permission (fine-grained token) | Classic token scope | Tier | What CodeScan learns | Needs | Used by CodeScan today |
+|---|---|---|---|---|---|
+| **Metadata (Read)** | `repo` for private repositories | Required | repository settings and default branch, active ruleset rules on the default branch, the community profile and whether a CODEOWNERS file exists | none noted | yes |
+| **Pull requests (Read)** | `repo` for private repositories | Required | pull-request flow, and for merged pull requests their reviews and review threads (accounts compared in memory only) | none noted | yes |
+| **Issues (Read)** | `repo` for private repositories | Required | issue flow, reopen and first-response times, project membership and milestones | none noted | yes |
+| **Actions (Read)** | `repo` for private repositories | Recommended optional | which workflows ran in 30, 90 and 365 days, default-branch failed share and recovery, queue and run times, environments and runs waiting for approval, artifact names matched for test reports | none noted | yes |
+| **Checks (Read) and Commit statuses (Read)** | `repo` for private repositories | Recommended optional | whether each merged pull request had passing checks before the merge, and test-like checks on default-branch commits (names matched in memory, never stored) | none noted | yes |
+| **Contents (Read)** | `repo` for private repositories | Recommended optional | published releases and default-branch commit history for the checks above | none noted | yes |
+| **Dependabot alerts (Read)** | `repo` or `security_events` (`public_repo` for public repositories) | Recommended optional | whether Dependabot alerts are on, and open alert counts by severity and age | none noted | yes |
+| **Code scanning alerts (Read)** | `repo` or `security_events` (`public_repo` for public repositories) | Optional | whether code scanning is set up, and open alert counts by severity and age | free on public repositories; private ones need GitHub Code Security | yes |
+| **Secret scanning alerts (Read)** | `repo` or `security_events` | Optional | whether secret scanning is on, and the open alert count (never the secret) | repository admin or security manager; private repositories need GitHub Secret Protection | yes |
+| **Deployments (Read)** | `repo` or `repo_deployment` | Optional | deployment records per day and environment count, as a cadence estimate | none noted | yes |
+| **Administration (Read)** | `repo` plus the repository admin role | Optional | classic branch-protection details (admin bypass, required reviews), log retention, push protection and Dependabot security updates settings | repository admin; without it CodeScan still reads rulesets and required checks | yes |
+| **Projects (Read)** | `read:project` (add with `gh auth refresh -s read:project`) | Optional | linked project boards: item counts by status group and stale open items | not in the GitHub CLI's default scopes; fine-grained tokens list Projects for organizations only, so user-owned projects need a classic token | yes |
+<!-- github-permissions:end -->
+
+Never needed: any write permission, `workflow`, `admin:org`, `delete_repo` or `write:discussion`. CodeScan sends GET requests and read-only GraphQL queries only.
+
+**Not exercised or not built.** Organization-owned and private repositories, non-admin and
+fine-grained tokens, GitHub Enterprise Server, repositories with environments, deployments, open
+alerts or rulesets, and project boards (no `read:project` on the probed token) were not seen
+live; their handling is unit-tested on synthetic responses. Ruleset bypass lists, deployment
+status outcomes, past approval waits, flaky tests and coverage values are not collected.
+
 ## Working-practice signals from Git
 
 | Signal | How it is measured | What it suggests |
@@ -408,7 +500,9 @@ alerts, a project-level default-branch policy, more than one project, and thrott
 
 With `--hosted github`: pull-request cycle time, time to first review, share with an independent
 review, share self-merged without review, size, linked issues, open age; issue resolution time,
-backlog age, stale share, and bug/feature mix from labels.
+backlog age, stale share, bug/feature mix from labels, the share of issues ever reopened, and time
+to first response (the first of an issue's first five comments made by another account; accounts
+are compared in memory only). Azure DevOps work items leave the last two empty.
 
 With `--hosted azure-devops` the same reducers run on normalized Azure DevOps records:
 

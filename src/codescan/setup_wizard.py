@@ -408,7 +408,11 @@ def _choose_hosted(
     if "github" in remotes:
         tell(
             "Hosted flow (GitHub): sends owner/repository names and a read token to "
-            "api.github.com. No source code is sent."
+            "api.github.com. It also reads merge rules, workflow runs, checks on merged pull "
+            "requests, deployments and security-scanner status (the default branch name, "
+            "workflow ids and fixed read queries), reduced to counts. Project boards need the "
+            "read:project scope: `gh auth refresh -s read:project` (optional). No source code "
+            "is sent."
         )
         if not _github_token_available():
             tell(
@@ -875,21 +879,18 @@ def run_setup_wizard(
             tell("Choices could not be saved. This scan can still continue.")
         output = create_report_directory(root)
         tell(f"Scanning… Reports will be saved in {output}")
-        repository_options = {
+        # Caller-owned options; the composed runner accepts exactly these keys and
+        # derives everything else (layout, sections, tools, online lookups, SQL
+        # dialect, contact) from the frozen plan.
+        repository_options: dict[str, Any] = {
             "developer_pseudonyms": True,
-            "report_layout": reporting.report_layout,
-            "activity_view": reporting.activity_view,
             "subproject_discovery": discovery,
-            "vulnerability_mode": "online" if osv and "dependencies" in sections else None,
             "osv_scanner": str(osv["executable"]) if osv else "osv-scanner",
-            "include_package_licenses": bool(osv) and "licenses" in sections,
             "analysis_profile": "custom",
-            "sql_dialect": dialect,
-            "external_tools": selected,
             "external_tool_preparations": tuple(prepared),
-            "run_contact": contact,
-            **({"insight_options": insight_options} if insight_options else {}),
+            "insight_options": insight_options,
         }
+        online_lookups = bool(osv) and bool(metadata_sections)
         if websites:
             from codescan.assessment_models import AssessmentPlan
             from codescan.assessment_runner import run_composed_assessment
@@ -902,7 +903,7 @@ def run_setup_wizard(
                     selected_tools=tuple(selected),
                     declined_tools=tuple(sorted(declined)),
                     websites=websites,
-                    online_metadata=effective_online,
+                    online_metadata=online_lookups,
                     report_layout=reporting.report_layout,
                     activity_view=reporting.activity_view,
                 ),
@@ -930,19 +931,14 @@ def run_setup_wizard(
                 report_sections=tuple(
                     section for section in sections if section in REPOSITORY_SECTIONS
                 ),
-                developer_pseudonyms=True,
                 report_layout=reporting.report_layout,
                 activity_view=reporting.activity_view,
-                subproject_discovery=discovery,
-                vulnerability_mode=("online" if osv and "dependencies" in sections else None),
-                osv_scanner=str(osv["executable"]) if osv else "osv-scanner",
-                include_package_licenses=bool(osv) and "licenses" in sections,
-                analysis_profile="custom",
+                vulnerability_mode="online" if online_lookups else None,
+                include_package_licenses=online_lookups and "licenses" in sections,
                 sql_dialect=dialect,
                 external_tools=tuple(selected),
-                external_tool_preparations=tuple(prepared),
                 run_contact=contact,
-                insight_options=insight_options,
+                **repository_options,
             )
             report = output / "report.html"
             if not report.is_file():

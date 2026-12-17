@@ -31,6 +31,7 @@ from codescan.insights.brief_pipelines import (
     pipeline_tiles,
     unmeasured_notes,
 )
+from codescan.insights.github_signals import ALL_GROUPS
 from codescan.insights.hosted import HostedHttpError, HostedRateLimited, collect_hosted_activity
 from codescan.insights.thresholds import ThresholdsError, merge_overrides
 from codescan.renderers.brief import render_brief
@@ -643,14 +644,12 @@ def test_approval_boundaries_and_overrides():
     assert _levels(_synthetic(pending_age=3.01))[title] == 3
     assert _levels(_synthetic(wait=24.1))[title] == 3
     stricter = merge_overrides(
-        {"ado_approvals.pending_days_warn": 1, "ado_pipelines.failed_share_warn": 0.01}
+        {"deploy_approvals.pending_days_warn": 1, "ci_runs.failed_share_warn": 0.01}
     )
     levels = _levels(_synthetic(pending_age=2.0), stricter)
     assert levels[title] == 3 and levels["The default branch often fails its pipeline"] == 3
-    with pytest.raises(ThresholdsError, match="ado_pipelines.failed_share_warn"):
-        merge_overrides(
-            {"ado_pipelines.failed_share_warn": 0.5, "ado_pipelines.failed_share_high": 0.2}
-        )
+    with pytest.raises(ThresholdsError, match="ci_runs.failed_share_warn"):
+        merge_overrides({"ci_runs.failed_share_warn": 0.5, "ci_runs.failed_share_high": 0.2})
 
 
 def test_repositories_without_code_are_not_in_the_denominator():
@@ -698,17 +697,17 @@ def test_coverage_signal_names_repositories_with_ci_files_but_no_pipeline():
     }
 
 
-def test_github_repositories_are_not_collected_without_implying_a_gap(tmp_path):
+def test_github_signals_not_requested_are_not_a_gap(tmp_path):
     _git(tmp_path / "gh", "https://github.com/owner/repo.git")
     report = collect_hosted_activity(
         tmp_path, ["gh"], providers=["github"], token="t",
         transport=lambda *_: {"data": {"repository": {"pullRequests": {"nodes": []}, "issues": {"nodes": []}}}},
     )  # fmt: skip
     evidence = report["repositories"][0]["pipeline_evidence"]
-    assert evidence["status"] == "not_collected" and "not a gap" in evidence["reason"]
-    assert "azure_devops" not in report
+    assert evidence["status"] == "not_requested" and "not a gap" in evidence["reason"]
+    assert "azure_devops" not in report and report["github"]["status"] == "not_requested"
     notes = unmeasured_notes(report)
-    assert len(notes) == 1 and "Azure DevOps only so far" in notes[0] and "Grant" not in notes[0]
+    assert len(notes) == 1 and "not requested" in notes[0] and "Grant" not in notes[0]
 
 
 def test_selected_groups_limit_the_requests(tmp_path):
@@ -724,7 +723,7 @@ def test_selected_groups_limit_the_requests(tmp_path):
 
 @pytest.mark.parametrize(
     ("argv", "expected"),
-    [([], GROUPS), (["--hosted-signals", "none"], ()), (["--hosted-signals", "all"], GROUPS),
+    [([], ALL_GROUPS), (["--hosted-signals", "none"], ()), (["--hosted-signals", "all"], ALL_GROUPS),
      (["--hosted-signals", "tests,pipelines"], ("pipelines", "tests"))],
 )  # fmt: skip
 def test_cli_hosted_signals(argv, expected):

@@ -131,6 +131,8 @@ Primary touchpoints: `scan.py`, `scan_collection.py`, `optional_tools.py`, `web_
 - [ ] Implement rerun failed checks, change-and-replan, rerender report and safe discard. Profile changes require a new frozen plan and invalidate dependent work.
 - [ ] Stop owned descendants on cancellation/timeout and clean disposable snapshots/profiles. Retain useful completed results and private unfinished-state metadata.
 
+- [x] Defect fixed 2026-12-17 (P35c10): the guided repository-plus-website run was rejected with `invalid_input` because the wizard sent plan-owned keys as repository options; the runner's per-key allowlist is unchanged in intent and now also validates value types. Option journaling is unaffected: options are never journaled and a retry with options is refused.
+
 **Acceptance:** fault injection at every state boundary proves truthful outcomes, bounded retry counts and preservation of completed work. A failed optional website does not erase repository results. Interrupted `running` state never becomes completed. Resume detects dirty/untracked/nested/exclusion changes and cannot silently mix observations from unlike website configurations.
 
 ## 10. G7 — Combined report and transactional publication

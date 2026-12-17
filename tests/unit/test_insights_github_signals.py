@@ -1,0 +1,966 @@
+"""GitHub delivery evidence: collectors, degradation, privacy and provider-neutral brief use.
+
+Fixtures follow the response shapes seen in a read-only probe of a public repository on
+2026-12-17 (REST lists and objects, GitHub's short error messages, GraphQL statusCheckRollup
+contexts, INSUFFICIENT_SCOPES errors with HTTP 200, `updated_at` moved months after old runs),
+with synthetic values. No test makes a network call.
+"""
+
+import copy
+import io
+import json
+import subprocess
+import urllib.error
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from codescan.cli import build_parser
+from codescan.insights.brief import build_brief
+from codescan.insights.brief_pipelines import (
+    annotate_ci_evidence,
+    pipeline_signals,
+    pipeline_tiles,
+    unmeasured_notes,
+)
+from codescan.insights.github_signals import (
+    ALL_GROUPS,
+    GROUPS,
+    classify_pull_checks,
+    collect_github_signals,
+    summarize_protection,
+    summarize_pull_checks,
+    summarize_rules,
+)
+from codescan.insights.hosted import (
+    GITHUB_NEXT,
+    GITHUB_REMAINING,
+    HostedHttpError,
+    HostedRateLimited,
+    _github_request,
+    collect_hosted_activity,
+    summarize_issues,
+)
+from codescan.insights.thresholds import ThresholdsError, merge_overrides
+from codescan.renderers.brief import render_brief
+
+NOW = datetime(2026, 12, 17, 12, tzinfo=UTC)
+TOKEN = "ghp-secret-token-123"
+OWNER, NAME = "acme", "widget"
+BASE = f"https://api.github.com/repos/{OWNER}/{NAME}"
+PLANTED = (
+    "secret-login",
+    "secret-reviewer",
+    "Secret Pull Request Title",
+    "secret-feature-branch",
+    "SECRET-WORKFLOW",
+    "SECRET test job",
+    "secret-production",
+    "Secret Project Board",
+    "Secret Milestone",
+    "SECRET-STATUS custom",
+    "secret-package",
+    "Secret advisory summary",
+    "SECRET-VALUE-xyz",
+    "src/secret/path.py",
+    "SECRET-junit-results",
+    "Secret Release Name",
+    "secret-label",
+)
+
+
+def _iso(days_ago: float) -> str:
+    return (NOW - timedelta(days=days_ago)).isoformat().replace("+00:00", "Z")
+
+
+def _run(identifier, workflow, event, branch, conclusion, days_ago, *, updated=None, head=None):
+    return {
+        "id": identifier, "workflow_id": workflow, "event": event, "head_branch": branch,
+        "status": "completed", "conclusion": conclusion, "name": PLANTED[4],
+        "display_title": PLANTED[2], "actor": {"login": PLANTED[0]}, "run_attempt": 1,
+        "created_at": _iso(days_ago), "run_started_at": _iso(days_ago - 0.001),
+        "updated_at": updated or _iso(days_ago - 0.005),
+        "head_repository": {"full_name": head or f"{OWNER}/{NAME}"},
+        "pull_requests": [],
+    }  # fmt: skip
+
+
+RUNS = [
+    *[_run(100 + day, 1, "push", "main", "failure" if day == 3 else "success", 17 - day)
+      for day in range(1, 13)],
+    _run(200, 1, "pull_request", PLANTED[3], "success", 2),
+    _run(201, 1, "pull_request", PLANTED[3], "failure", 2.5),
+    # A fork pull request whose head branch is also called main is not a default-branch run.
+    _run(202, 1, "pull_request", "main", "failure", 3, head="someone/widget"),
+    _run(203, 2, "push", "v1.0", "success", 20),
+    _run(204, 5, "dynamic", "main", "success", 200),
+    # GitHub moved this run's updated_at months later (seen live): not a duration.
+    _run(205, 2, "push", "v0.9", "success", 300, updated=_iso(1)),
+]  # fmt: skip
+WORKFLOWS = [
+    {"id": 1, "name": PLANTED[4], "path": ".github/workflows/ci.yml", "state": "active"},
+    {"id": 2, "name": "release", "path": ".github/workflows/release.yml", "state": "active"},
+    {"id": 3, "name": "old", "path": ".github/workflows/old.yml", "state": "active"},
+    {"id": 4, "name": "off", "path": ".github/workflows/off.yml", "state": "disabled_manually"},
+    {"id": 5, "name": "Copilot", "path": "dynamic/copilot-pull-request-reviewer/x", "state": "active"},
+]  # fmt: skip
+
+
+def _check(conclusion, completed_days_ago, name=PLANTED[5], event="pull_request"):
+    return {"__typename": "CheckRun", "name": name, "status": "COMPLETED", "conclusion": conclusion,
+            "completedAt": _iso(completed_days_ago),
+            "checkSuite": {"app": {"slug": "github-actions"}, "workflowRun": {"event": event}}}  # fmt: skip
+
+
+def _pull(merged_days_ago, contexts, *, base="main", fork=False, reviews=(), threads=(), bot=False):
+    rollup = {"contexts": {"nodes": list(contexts)}} if contexts is not None else None
+    return {
+        "createdAt": _iso(merged_days_ago + 1), "mergedAt": _iso(merged_days_ago),
+        "isCrossRepository": fork, "baseRefName": base, "authorAssociation": "CONTRIBUTOR",
+        "title": PLANTED[2], "headRefName": PLANTED[3],
+        "author": {"__typename": "Bot" if bot else "User", "login": PLANTED[0]},
+        "commits": {"nodes": [{"commit": {"statusCheckRollup": rollup}}]},
+        "reviews": {"nodes": list(reviews)},
+        "reviewThreads": {"totalCount": len(threads), "nodes": [{"isResolved": r} for r in threads]},
+    }  # fmt: skip
+
+
+def _review(state, days_ago, login=PLANTED[1]):
+    return {"state": state, "submittedAt": _iso(days_ago), "author": {"login": login}}
+
+
+PULLS = [
+    *[_pull(10 + i, [_check("SUCCESS", 10.5 + i)]) for i in range(7)],
+    _pull(30, [_check("SUCCESS", 30.5)], reviews=[_review("CHANGES_REQUESTED", 30.2)]),
+    _pull(31, [_check("FAILURE", 31.5)]),
+    _pull(32, None),
+    _pull(33, [_check("SUCCESS", 32.5)]),  # finished after the merge
+    _pull(34, None, fork=True, threads=[False]),
+    _pull(35, [_check("SUCCESS", 35.5)], base="develop"),
+    _pull(200, [_check("SUCCESS", 200.5)]),  # outside the window
+]  # fmt: skip
+COMMITS = [
+    {"statusCheckRollup": {"contexts": {"nodes": [_check("SUCCESS", 5, event="push")]}}},
+    {"statusCheckRollup": {"contexts": {"nodes": [_check("FAILURE", 6)]}}},  # a pull-request run
+    {"statusCheckRollup": {"contexts": {"nodes": [
+        {"__typename": "StatusContext", "context": "ci/test", "state": "FAILURE"}]}}},
+    {"statusCheckRollup": None},
+]  # fmt: skip
+
+
+def _alert(severity, days_ago):
+    return {"state": "open", "created_at": _iso(days_ago),
+            "security_advisory": {"severity": severity, "summary": PLANTED[11]},
+            "dependency": {"package": {"name": PLANTED[10]}, "manifest_path": PLANTED[13]}}  # fmt: skip
+
+
+class FakeGitHub:
+    """Routes REST paths and GraphQL queries to synthetic responses; records every call."""
+
+    def __init__(self, overrides=None, remaining=4000, low_after=None):
+        self.calls: list[tuple[str, str]] = []
+        self.overrides = overrides or {}
+        self._remaining, self.low_after = remaining, low_after
+
+    @property
+    def remaining(self):
+        low = self.low_after is not None and len(self.calls) >= self.low_after
+        return 50 if low else self._remaining
+
+    def hits(self, fragment):
+        return [url for _, url in self.calls if fragment in url]
+
+    def __call__(self, method, url, body, token):
+        assert token == TOKEN and url.startswith("https://api.github.com/")
+        self.calls.append((method, url + (" " + body["query"][:60] if body else "")))
+        if url.endswith("/graphql"):
+            return self._graphql(body["query"])
+        for fragment, response in self.overrides.items():
+            if fragment in url:
+                if isinstance(response, Exception):
+                    raise response
+                return {**copy.deepcopy(response), GITHUB_REMAINING: self.remaining}
+        return {**self._rest(url), GITHUB_REMAINING: self.remaining}
+
+    def _graphql(self, query):
+        for fragment, response in self.overrides.items():
+            if fragment in query:
+                if isinstance(response, Exception):
+                    raise response
+                return copy.deepcopy(response)
+        limit = {"rateLimit": {"cost": 1, "remaining": self.remaining}}
+        if "pullRequests(" in query:
+            return {
+                "data": {
+                    **limit,
+                    "repository": {
+                        "pullRequests": {
+                            "pageInfo": {"hasNextPage": False},
+                            "nodes": copy.deepcopy(PULLS),
+                        }
+                    },
+                }
+            }
+        if "history(" in query:
+            return {
+                "data": {
+                    **limit,
+                    "repository": {
+                        "ref": {
+                            "target": {
+                                "history": {
+                                    "totalCount": 4,
+                                    "pageInfo": {"hasNextPage": False},
+                                    "nodes": COMMITS,
+                                }
+                            }
+                        }
+                    },
+                }
+            }
+        if "milestones(" in query:
+            return {
+                "data": {
+                    **limit,
+                    "repository": {
+                        "hasProjectsEnabled": True,
+                        "milestones": {
+                            "totalCount": 2,
+                            "nodes": [
+                                {
+                                    "state": "CLOSED",
+                                    "dueOn": _iso(10),
+                                    "closedAt": _iso(11),
+                                    "title": PLANTED[8],
+                                },
+                                {
+                                    "state": "OPEN",
+                                    "dueOn": _iso(3),
+                                    "closedAt": None,
+                                    "title": PLANTED[8],
+                                },
+                            ],
+                        },
+                        "issues": {
+                            "totalCount": 4,
+                            "nodes": [
+                                {"projectItems": {"totalCount": 1}, "milestone": {"state": "OPEN"}},
+                                {"projectItems": {"totalCount": 1}, "milestone": None},
+                                {"projectItems": {"totalCount": 0}, "milestone": None},
+                                {"projectItems": {"totalCount": 0}, "milestone": None},
+                            ],
+                        },
+                    },
+                }
+            }
+        if "projectsV2" in query:
+            item = lambda status, days: {
+                "isArchived": False,
+                "updatedAt": _iso(days),
+                "fieldValueByName": {"name": status} if status else None,
+            }
+            return {
+                "data": {
+                    **limit,
+                    "repository": {
+                        "projectsV2": {
+                            "totalCount": 1,
+                            "nodes": [
+                                {
+                                    "closed": False,
+                                    "title": PLANTED[7],
+                                    "items": {
+                                        "totalCount": 4,
+                                        "nodes": [
+                                            item("Done", 1),
+                                            item("In Progress", 400),
+                                            item(None, 2),
+                                            item(PLANTED[9], 1),
+                                        ],
+                                    },
+                                }
+                            ],
+                        }
+                    },
+                }
+            }
+        if "isSecurityPolicyEnabled" in query:
+            return {"data": {**limit, "repository": {"isSecurityPolicyEnabled": True}}}
+        raise AssertionError(f"unexpected query {query[:80]}")  # fmt: skip
+
+    def _rest(self, url):
+        path = url.removeprefix(BASE)
+        if path == "":
+            return {"default_branch": "main", "private": False, "fork": False, "archived": False,
+                    "size": 900, "description": PLANTED[2], "allow_merge_commit": False,
+                    "allow_squash_merge": True, "allow_rebase_merge": False,
+                    "delete_branch_on_merge": True, "has_discussions": False,
+                    "security_and_analysis": {
+                        "secret_scanning": {"status": "enabled"},
+                        "secret_scanning_push_protection": {"status": "enabled"},
+                        "dependabot_security_updates": {"status": "disabled"}}}  # fmt: skip
+        if path == "/branches/main":
+            return {"name": "main", "protected": True, "protection": {"enabled": True,
+                    "required_status_checks": {"contexts": [PLANTED[5]], "checks": []}}}  # fmt: skip
+        if path.startswith("/rules/branches/main"):
+            return {"value": [
+                {"type": "pull_request", "ruleset_id": 7, "parameters": {
+                    "required_approving_review_count": 2, "require_code_owner_review": True,
+                    "required_review_thread_resolution": False}},
+                {"type": "non_fast_forward", "ruleset_id": 7}]}  # fmt: skip
+        if path == "/branches/main/protection":
+            return {"required_status_checks": {"contexts": [PLANTED[5]], "checks": []},
+                    "enforce_admins": {"enabled": False}, "required_pull_request_reviews": {
+                        "required_approving_review_count": 1},
+                    "required_linear_history": {"enabled": True}}  # fmt: skip
+        if path.startswith("/actions/workflows?"):
+            return {"total_count": len(WORKFLOWS), "workflows": WORKFLOWS}
+        if path.startswith("/actions/workflows/3/runs"):
+            return {"total_count": 1, "workflow_runs": [_run(1, 3, "push", "main", "success", 500)]}
+        if path.startswith("/actions/runs?status=waiting"):
+            return {"total_count": 1, "workflow_runs": [_run(300, 2, "push", "main", None, 5)]}
+        if path.startswith("/actions/runs?"):
+            return {"total_count": len(RUNS), "workflow_runs": RUNS}
+        if path.startswith("/actions/permissions/artifact-and-log-retention"):
+            return {"days": 90, "maximum_allowed_days": 90}
+        if path.startswith("/actions/artifacts"):
+            return {"total_count": 2, "artifacts": [{"name": PLANTED[14]}, {"name": "dist"}]}
+        if path.startswith("/environments"):
+            return {"total_count": 2, "environments": [
+                {"name": PLANTED[6], "protection_rules": [{"type": "required_reviewers",
+                                                           "reviewers": [{"login": PLANTED[1]}]}]},
+                {"name": "staging", "protection_rules": [{"type": "wait_timer", "wait_timer": 5}]}]}  # fmt: skip
+        if path.startswith("/deployments"):
+            return {
+                "value": [{"environment": PLANTED[6], "created_at": _iso(d)} for d in (1, 1, 20)]
+            }
+        if path.startswith("/releases"):
+            return {"value": [
+                {"name": PLANTED[15], "draft": False, "prerelease": False, "published_at": _iso(10)},
+                {"name": PLANTED[15], "draft": True, "prerelease": False, "published_at": None}]}  # fmt: skip
+        if path.startswith("/dependabot/alerts"):
+            return {"value": [_alert("critical", 40), _alert("high", 5), _alert("moderate", 2)]}
+        if path.startswith("/code-scanning/alerts"):
+            raise HostedHttpError("GitHub refused the request.", 404, "no_analysis")
+        if path.startswith("/secret-scanning/alerts"):
+            return {"value": [{"state": "open", "created_at": _iso(3), "secret": PLANTED[12],
+                               "secret_type": "github_personal_access_token"}]}  # fmt: skip
+        if path.startswith("/community/profile"):
+            return {"health_percentage": 71, "files": {"readme": {"url": "x"}, "license": {"key": "mit"},
+                    "contributing": None, "code_of_conduct": None, "issue_template": None,
+                    "pull_request_template": {"url": "x"}}}  # fmt: skip
+        if path.startswith("/codeowners/errors"):
+            return {"errors": []}
+        raise AssertionError(f"unexpected path {path}")
+
+
+def _git(path, remote):
+    path.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["git", "init", "-q", str(path)], check=True)
+    subprocess.run(["git", "-C", str(path), "remote", "add", "origin", remote], check=True)
+
+
+def _flow(query, variables, token):
+    assert token == TOKEN
+    return {"data": {"repository": {"pullRequests": {"nodes": []}, "issues": {"nodes": []}}}}
+
+
+def _hosted(tmp_path, fake, *, groups=GROUPS, local=None):
+    _git(tmp_path / "widget", f"git@github.com:{OWNER}/{NAME}.git")
+    report = collect_hosted_activity(
+        tmp_path, ["widget"], providers=["github"], token=TOKEN, transport=_flow,
+        github_transport=fake, now=NOW, github_signals=groups,
+    )  # fmt: skip
+    for row in report["repositories"]:
+        row["local"] = local or {"source_files": 5, "ci_configuration": True}
+    return report
+
+
+def _group(report, group):
+    return report["github"]["repositories"][0]["groups"][group]
+
+
+def _facts(report):
+    return report["repositories"][0]["pipeline_evidence"]
+
+
+# --- collectors ------------------------------------------------------------------------------
+
+
+def test_every_group_reduces_to_aggregates(tmp_path):
+    fake = FakeGitHub()
+    report = _hosted(tmp_path, fake)
+    section = report["github"]
+    assert section["status"] == "completed"  # code scanning not set up is a state, not a gap
+    gates = _group(report, "branch-policies")
+    assert gates["classic_protection"] == "protected" and gates["ruleset_rules"] == 2
+    assert gates["merge_gates"]["build"] and gates["merge_gates"]["reviewers"]
+    assert (
+        gates["merge_gates"]["minimum_approvers"] == 2
+        and gates["merge_gates"]["admins_enforced"] is False
+    )
+    pipelines = _group(report, "pipelines")
+    assert pipelines["liveness"] == {
+        "definitions": 4, "enabled": 3, "disabled": 1, "ran_within_30_days": 2,
+        "ran_within_90_days": 2, "ran_within_365_days": 2, "never_ran": 0, "silent_days": 90,
+        "silent": 1,
+    }  # fmt: skip
+    assert pipelines["github_managed_workflows"] == 1 and len(fake.hits("/workflows/3/runs")) == 1
+    health = pipelines["default_branch"]
+    assert (health["runs"], health["failed"], health["recovery_days"]["median"]) == (12, 1, 1.0)
+    assert pipelines["run_seconds"]["count"] == len(RUNS) - 1  # the moved run is dropped
+    assert pipelines["pull_request_runs"] == 3 and pipelines["log_retention_days"] == 90
+    checks = _group(report, "pr-checks")
+    assert (checks["into_default"], checks["passed"], checks["failing"], checks["no_checks"],
+            checks["not_completed_at_merge"], checks["fork_merged"]) == (12, 8, 1, 2, 1, 1)  # fmt: skip
+    assert checks["with_passing_test_check"] == 8
+    reviews = _group(report, "reviews")
+    assert reviews["merged_with_changes_requested"] == 1 and reviews["open_concern"] == 2
+    tests = _group(report, "tests")
+    assert (
+        tests["commits_with_test_check"],
+        tests["test_checks"],
+        tests["test_checks_failed"],
+    ) == (2, 2, 1)
+    assert tests["pass_share"] is None and tests["report_artifacts"] == 1
+    approvals = _group(report, "approvals")
+    assert approvals["environments_with_required_reviewers"] == 1 and approvals["pending"] == 1
+    deploys = _group(report, "deploys")
+    assert deploys["windows"]["last_30_days"] == {"runs": 3, "days": 2}
+    assert deploys["releases"]["total"] == 1 and deploys["production_like_share"] == 1.0
+    security = _group(report, "advanced-security")
+    assert security["features"] == {
+        "dependabot_alerts": "enabled", "code_scanning": "not_configured",
+        "secret_scanning": "enabled", "push_protection": "enabled",
+        "dependabot_security_updates": "not_enabled",
+    }  # fmt: skip
+    assert security["alerts"]["open_by_severity"] == {"critical": 1, "high": 1, "medium": 1}
+    assert (
+        security["alerts"]["open_secrets"] == 1
+        and security["alerts"]["oldest_open_high_days"] == 40.0
+    )
+    projects = _group(report, "projects")
+    assert (
+        projects["issues_in_project_share"] == 0.5 and projects["milestones"]["open_overdue"] == 1
+    )
+    assert projects["project_boards"]["by_status"] == {
+        "done": 1,
+        "in_progress": 1,
+        "no_status": 1,
+        "other": 1,
+    }
+    assert projects["project_boards"]["stale_open_items"] == 1
+    governance = _group(report, "governance")
+    assert governance["codeowners"] == "present" and governance["security_policy"] is True
+    assert section["requests"]["total"] == len(fake.calls)
+    assert section["requests"]["all_github"] == len(fake.calls) + 2  # plus the flow queries
+    assert section["hosts"] == ["api.github.com"]
+    facts = _facts(report)
+    assert facts["pipelines"] == {"definitions": 4, "enabled": 3, "ran_recently": 2, "never_ran": 0}
+    assert facts["advanced_security"]["state"] == "enabled" and facts["pr_checks"]["passed"] == 8
+
+
+def test_planted_names_never_reach_the_report_or_the_brief(tmp_path):
+    report = _hosted(tmp_path, FakeGitHub())
+    brief = build_brief([], hosted=report)
+    rendered = render_brief({"brief": brief, "hosted": report})
+    for text in (json.dumps(report), json.dumps(brief), rendered):
+        for secret in (*PLANTED, TOKEN, "ci/test", "staging", "release.yml"):
+            assert secret.casefold() not in text.casefold(), secret
+
+
+def test_feature_states_are_distinct_from_zero_alerts(tmp_path):
+    fake = FakeGitHub({
+        "/dependabot/alerts": HostedHttpError("refused", 403, "disabled"),
+        "/secret-scanning/alerts": HostedHttpError("refused", 404, None),
+    })  # fmt: skip
+    report = _hosted(tmp_path, fake)
+    security = _group(report, "advanced-security")
+    assert security["features"]["dependabot_alerts"] == "not_enabled"
+    assert security["features"]["code_scanning"] == "not_configured"
+    assert security["features"]["secret_scanning"] == "not_permitted"
+    assert security["state"] == "unknown" and security["alerts"] is None
+    assert security["status"] == "partial" and "Secret scanning alerts (Read)" in security["reason"]
+    signals = {s.title: s.level for s in pipeline_signals(report)}
+    assert not any("alerts" in title for title in signals)
+    # Public repository: Dependabot alerts off and code scanning not set up are judged; the
+    # unreadable secret scanning is not.
+    assert signals["GitHub security features are off"] == 2
+
+
+def test_classic_protection_needs_admin_and_degrades_to_rulesets(tmp_path):
+    fake = FakeGitHub({"/branches/main/protection": HostedHttpError("refused", 403, None),
+                       "/rules/branches/main": {"value": []}})  # fmt: skip
+    report = _hosted(tmp_path, fake, groups=("branch-policies",))
+    gates = _group(report, "branch-policies")
+    assert gates["classic_protection"] == "not_permitted" and gates["status"] == "partial"
+    assert "Administration (Read)" in gates["reason"]
+    # The branch object still shows the required status check; reviews are unknown -> not required.
+    assert gates["merge_gates"]["build"] and not gates["merge_gates"]["reviewers"]
+    assert gates["merge_gates"]["admins_enforced"] is None
+
+
+def test_unprotected_branch_skips_the_admin_call(tmp_path):
+    fake = FakeGitHub({"/rules/branches/main": {"value": []},
+                       "/branches/main": {"name": "main", "protected": False}})  # fmt: skip
+    report = _hosted(tmp_path, fake, groups=("branch-policies",))
+    assert not fake.hits("/protection")
+    assert _group(report, "branch-policies")["merge_gates"]["build"] is False
+    signal = next(s for s in pipeline_signals(report) if s.area == "delivery")
+    assert signal.level == 2 and "ruleset" in signal.how and "Build validation" not in signal.how
+
+
+def test_missing_project_scope_is_partial_and_names_the_grant(tmp_path):
+    error = {"data": {"repository": None}, "errors": [{"type": "INSUFFICIENT_SCOPES", "message":
+             "The 'projectsV2' field requires one of the following scopes: ['read:project'], but your token has only been granted the: ['repo'] scopes."}]}  # fmt: skip
+    report = _hosted(tmp_path, FakeGitHub({"projectsV2": error}), groups=("projects",))
+    projects = _group(report, "projects")
+    assert projects["status"] == "partial" and projects["project_boards"]["status"] == "unavailable"
+    assert projects["issues_in_project_share"] == 0.5
+    notes = unmeasured_notes(report)
+    assert any("gh auth refresh -s read:project" in note for note in notes)
+
+
+def test_denied_group_names_its_permission_and_others_continue(tmp_path):
+    fake = FakeGitHub({"/actions/workflows": HostedHttpError("refused", 404, None)})
+    report = _hosted(tmp_path, fake, groups=("pipelines", "governance"))
+    pipelines = _group(report, "pipelines")
+    assert pipelines["status"] == "unavailable" and pipelines["missing_scope"] == "Actions (Read)"
+    assert _group(report, "governance")["status"] == "completed"
+    assert _facts(report)["pipelines"] is None
+    assert not [s for s in pipeline_signals(report) if "pipeline" in s.title.casefold()]
+    assert any("Grant Actions (Read)" in note for note in unmeasured_notes(report))
+
+
+def test_refused_repository_read_is_not_reported_as_a_missing_permission(tmp_path):
+    fake = FakeGitHub()
+
+    def refuse(method, url, body, token):
+        if url == BASE:
+            raise HostedHttpError("GitHub denied access; the token is invalid or expired.", 401)
+        return fake(method, url, body, token)
+
+    report = _hosted(tmp_path, refuse)
+    entry = report["github"]["repositories"][0]
+    assert entry["status"] == "unavailable"
+    assert all("missing_scope" not in group for group in entry["groups"].values())
+    assert _facts(report)["status"] == "unavailable"
+
+
+def test_low_rate_limit_stops_with_partial_results(tmp_path):
+    # The fourth request (classic protection) reports 50 left: it is used, then nothing more.
+    fake = FakeGitHub(low_after=4)
+    report = _hosted(tmp_path, fake)
+    groups = report["github"]["repositories"][0]["groups"]
+    assert groups["branch-policies"]["status"] == "partial"
+    assert groups["branch-policies"]["classic_protection"] == "protected"
+    assert all(groups[g]["status"] == "unavailable" for g in GROUPS[1:])
+    assert "rate limit" in groups["pipelines"]["reason"]
+    assert report["github"]["lowest_rate_limit_remaining"] == 50 and len(fake.calls) == 4
+    everything = FakeGitHub(remaining=50)
+    stopped = _hosted(tmp_path / "early", everything)
+    assert all(
+        g["status"] == "unavailable"
+        for g in stopped["github"]["repositories"][0]["groups"].values()
+    )
+
+
+def test_rate_limited_request_stops_collection(tmp_path):
+    fake = FakeGitHub({"/actions/workflows": HostedRateLimited("limit")})
+    report = _hosted(tmp_path, fake, groups=("branch-policies", "pipelines", "governance"))
+    assert _group(report, "branch-policies")["status"] == "completed"
+    assert _group(report, "pipelines")["status"] == "unavailable"
+    assert _group(report, "governance")["status"] == "unavailable"
+    assert not fake.hits("/community")
+
+
+def test_selected_groups_limit_the_requests(tmp_path):
+    fake = FakeGitHub()
+    report = _hosted(tmp_path, fake, groups=("governance",))
+    assert set(report["github"]["repositories"][0]["groups"]) == {"governance"}
+    assert not fake.hits("/actions/") and not fake.hits("/alerts")
+    none = _hosted(tmp_path / "none", FakeGitHub(), groups=())
+    assert none["github"]["status"] == "not_requested" and none["github"]["requests"]["total"] == 0
+    assert _facts(none)["status"] == "not_requested"
+
+
+def test_each_provider_runs_only_its_own_group_names():
+    from codescan.insights.ado_pipelines import collect_azure_pipelines
+
+    section, _ = collect_github_signals(
+        {"x": (OWNER, NAME)}, TOKEN, FakeGitHub(), groups=("governance", "unknown"), now=NOW
+    )
+    assert section["groups_requested"] == ["governance"]
+    azure, _ = collect_azure_pipelines([], "Basic x", FakeGitHub(), groups=("pr-checks",), now=NOW)
+    assert azure["groups_requested"] == [] and azure["status"] == "not_requested"
+    assert set(ALL_GROUPS) >= set(GROUPS) and "pr-checks" in ALL_GROUPS
+
+
+@pytest.mark.parametrize(
+    ("argv", "expected"),
+    [([], ALL_GROUPS), (["--hosted-signals", "governance,pr-checks"], ("pr-checks", "governance")),
+     (["--hosted-signals", "pipelines,tests"], ("pipelines", "tests"))],
+)  # fmt: skip
+def test_cli_hosted_signals_accept_github_groups(argv, expected):
+    assert build_parser().parse_args(["scan", ".", *argv]).hosted_signals == expected
+
+
+# --- pull-request checks join -------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("contexts", "outcome"),
+    [
+        (None, "no_checks"),
+        ([], "no_checks"),
+        ([_check("SUCCESS", 1.5)], "passed"),
+        ([_check("SUCCESS", 1.5), _check("FAILURE", 1.6)], "failing"),
+        ([_check("SUCCESS", 0.5)], "not_completed_at_merge"),
+        ([_check("SKIPPED", 1.5)], "no_checks"),
+        ([{"__typename": "CheckRun", "status": "IN_PROGRESS", "conclusion": None}], "not_completed_at_merge"),
+        ([{"__typename": "StatusContext", "context": "ci", "state": "PENDING", "createdAt": _iso(1.5)}], "not_completed_at_merge"),
+        ([{"__typename": "StatusContext", "context": "ci", "state": "ERROR", "createdAt": _iso(1.5)}], "failing"),
+        ([_check("TIMED_OUT", 1.5)], "failing"),
+    ],
+)  # fmt: skip
+def test_pull_request_check_classification(contexts, outcome):
+    assert classify_pull_checks(_pull(1, contexts)) == outcome
+
+
+def test_squash_and_fork_pulls_are_judged_on_their_last_commit():
+    # A squash or rebase merge creates a new commit on the default branch; the pull request's
+    # own last commit (commits(last:1)) carries its checks and is what is judged.
+    pulls = [_pull(1, [_check("SUCCESS", 1.5)], fork=True), _pull(2, None, fork=True),
+             _pull(3, [_check("SUCCESS", 3.5)], base="release")]  # fmt: skip
+    summary = summarize_pull_checks(pulls, "main")
+    assert (summary["into_default"], summary["passed"], summary["fork_merged"]) == (2, 1, 2)
+    assert summary["fork_without_passing_checks"] == 1 and summary["unchecked_share"] == 0.5
+
+
+def test_rulesets_and_classic_protection_reduce_alike():
+    rules = summarize_rules([
+        {"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "x"}]}},
+        {"type": "pull_request", "parameters": {"required_approving_review_count": 0}},
+        {"type": "required_signatures"},
+    ])  # fmt: skip
+    assert rules["build"] and not rules["reviewers"] and rules["signed_commits"]
+    classic = summarize_protection({
+        "required_status_checks": {"contexts": [], "checks": [{"context": "x"}]},
+        "required_pull_request_reviews": {"required_approving_review_count": 1},
+        "enforce_admins": {"enabled": True}, "allow_force_pushes": {"enabled": True},
+    })  # fmt: skip
+    assert classic["build"] and classic["reviewers"] and classic["admins_enforced"]
+    assert classic["force_push_blocked"] is False
+
+
+# --- brief: provider-neutral signals ----------------------------------------------------------------
+
+
+def _github(
+    passed=9,
+    total=10,
+    concern=0,
+    features=None,
+    alerts=None,
+    failed_share=0.05,
+    visibility="public",
+):
+    """A minimal hosted report with one GitHub repository, for threshold-boundary tests."""
+    evidence = {
+        "project": "repository 1", "status": "completed", "has_content": True,
+        "merge_gates": {"build": True, "reviewers": True, "minimum_approvers": 1},
+        "pipelines": {"definitions": 1, "enabled": 1, "ran_recently": 1, "never_ran": 0},
+        "pr_checks": {"into_default": total, "passed": passed, "failing": total - passed,
+                      "no_checks": 0, "not_completed_at_merge": 0,
+                      "unchecked_share": round((total - passed) / total, 4), "window_days": 90},
+        "reviews": {"merged": total, "open_concern": concern, "merged_with_changes_requested": concern},
+        "advanced_security": {
+            "state": "enabled" if alerts is not None else "not_enabled", "visibility": visibility,
+            "features": features or {"dependabot_alerts": "enabled", "secret_scanning": "enabled",
+                                     "code_scanning": "enabled"},
+            "alerts": alerts,
+        },
+    }  # fmt: skip
+    groups = {
+        "pipelines": {"status": "completed", "source": "actions",
+                      "window": {"from": "2026-01-01", "to": "2026-12-17", "long_window": True},
+                      "liveness": {"enabled": 2, "silent": 0, "never_ran": 0, "disabled": 0, "silent_days": 90},
+                      "default_branch": {"runs": 100, "pipelines": 1, "failed": round(failed_share * 100),
+                                         "canceled": 0, "failed_share": failed_share,
+                                         "recovery_days": {"median": 0.5}}},
+    }  # fmt: skip
+    return {
+        "repositories": [{"path": "widget", "provider": "github", "status": "completed",
+                          "local": {"source_files": 3}, "pipeline_evidence": evidence}],
+        "github": {"repositories": [{"label": "repository 1", "groups": groups}]},
+    }  # fmt: skip
+
+
+def _azure(failed_share):
+    """One Azure DevOps project in the same shape, built like the Azure DevOps test fixture."""
+    rows = [
+        {
+            "path": f"ado-{i}",
+            "provider": "azure-devops",
+            "status": "completed",
+            "local": {"source_files": 3},
+            "pipeline_evidence": {
+                "project": "project 1",
+                "status": "completed",
+                "has_content": True,
+                "merge_gates": {"build": True, "reviewers": False, "minimum_approvers": None},
+                "pipelines": {"definitions": 1, "enabled": 1, "ran_recently": 1, "never_ran": 0},
+            },
+        }
+        for i in range(10)
+    ]
+    groups = {
+        "pipelines": {
+            "status": "completed",
+            "source": "analytics",
+            "window": {"from": "2026-01-01", "to": "2026-12-17", "long_window": True},
+            "liveness": {
+                "enabled": 4,
+                "silent": 0,
+                "never_ran": 0,
+                "disabled": 0,
+                "silent_days": 90,
+            },
+            "default_branch": {
+                "runs": 100,
+                "pipelines": 4,
+                "failed": 30,
+                "canceled": 0,
+                "failed_share": failed_share,
+                "recovery_days": {"median": 0.5},
+            },
+        }
+    }
+    return {"repositories": rows, "azure_devops": {"projects": [{"label": "project 1", "groups": groups}]}}  # fmt: skip
+
+
+def _levels(hosted, thresholds=None):
+    return {signal.title: signal.level for signal in pipeline_signals(hosted, thresholds)}
+
+
+@pytest.mark.parametrize(
+    ("passed", "title", "level"),
+    [(90, "Merged pull requests passed their checks", 5),
+     (89, "Pull requests merge without passing checks", 3),
+     (70, "Pull requests merge without passing checks", 3),
+     (69, "Pull requests merge without passing checks", 2)],
+)  # fmt: skip
+def test_pull_request_check_boundaries(passed, title, level):
+    assert _levels(_github(passed=passed, total=100))[title] == level
+
+
+def test_too_few_merged_pull_requests_are_not_graded():
+    levels = _levels(_github(passed=0, total=9, concern=9))
+    assert not any("pull requests" in title.casefold() for title in levels)
+
+
+def test_review_concern_boundary_and_override():
+    title = "Pull requests merge with open review concerns"
+    assert title not in _levels(_github(total=100, passed=100, concern=10))
+    assert _levels(_github(total=100, passed=100, concern=11))[title] == 3
+    looser = merge_overrides({"review_concerns.share_warn": 0.2})
+    assert title not in _levels(_github(total=100, passed=100, concern=11), looser)
+
+
+@pytest.mark.parametrize(
+    ("features", "visibility", "title", "level"),
+    [({"dependabot_alerts": "enabled", "secret_scanning": "enabled", "code_scanning": "enabled"},
+      "public", "Free GitHub security features are on", 5),
+     ({"dependabot_alerts": "enabled", "secret_scanning": "not_enabled", "code_scanning": "not_configured"},
+      "public", "Some free GitHub security features are off", 3),
+     ({"dependabot_alerts": "not_enabled", "secret_scanning": "not_enabled", "code_scanning": "not_configured"},
+      "public", "GitHub security features are off", 2),
+     # Private: secret and code scanning need paid products, so only Dependabot alerts count.
+     ({"dependabot_alerts": "enabled", "secret_scanning": "not_enabled", "code_scanning": "not_enabled"},
+      "private", "Free GitHub security features are on", 5)],
+)  # fmt: skip
+def test_security_feature_levels(features, visibility, title, level):
+    assert _levels(_github(features=features, visibility=visibility))[title] == level
+
+
+def test_not_permitted_features_are_never_judged():
+    features = {"dependabot_alerts": "not_permitted", "secret_scanning": "unknown",
+                "code_scanning": "not_permitted"}  # fmt: skip
+    assert not any("security" in t.casefold() for t in _levels(_github(features=features)))
+
+
+@pytest.mark.parametrize(
+    ("severity", "secrets", "age", "level"),
+    [({}, 0, None, 4), ({"high": 1}, 0, 30.0, 3), ({"high": 1}, 0, 30.1, 2),
+     ({"critical": 1}, 0, 1.0, 2), ({"medium": 3}, 1, 2.0, 2)],
+)  # fmt: skip
+def test_alert_levels_with_age(severity, secrets, age, level):
+    alerts = {"status": "completed", "open_by_severity": severity, "open_secrets": secrets,
+              "oldest_open_high_days": age}  # fmt: skip
+    signal = next(
+        s for s in pipeline_signals(_github(alerts=alerts)) if "alerts" in s.title.casefold()
+    )
+    assert signal.level == level and "GitHub repositories" in signal.detail
+
+
+def test_default_branch_health_uses_the_shared_thresholds_for_github():
+    assert _levels(_github(failed_share=0.1))["The default branch stays green"] == 5
+    levels = _levels(_github(failed_share=0.1001))
+    assert levels["The default branch often fails its pipeline"] == 3
+    signal = next(
+        s for s in pipeline_signals(_github(failed_share=0.3)) if "often fails" in s.title
+    )
+    assert signal.level == 2 and "GitHub Actions" in signal.detail and "ruleset" in signal.how
+    stricter = merge_overrides({"ci_runs.failed_share_warn": 0.01})
+    assert (
+        _levels(_github(failed_share=0.05), stricter)["The default branch often fails its pipeline"]
+        == 3
+    )
+
+
+def test_both_providers_share_one_signal_and_the_worst_level_wins():
+    ado = _azure(failed_share=0.3)
+    github = _github(failed_share=0.05)
+    combined = {
+        "repositories": ado["repositories"] + github["repositories"],
+        "azure_devops": ado["azure_devops"],
+        "github": github["github"],
+    }
+    levels = _levels(combined)
+    assert levels["The default branch often fails its pipeline"] == 2
+    gate = next(s for s in pipeline_signals(combined) if s.title.startswith("Merge gates"))
+    assert "Azure DevOps and GitHub" in gate.detail and "11 scanned" in gate.detail
+    tiles = {tile["id"] for tile in pipeline_tiles(combined)}
+    assert {"ado-ci-liveness", "gh-default-branch", "ado-default-branch"} <= tiles
+
+
+def test_unavailable_github_groups_produce_no_grade_and_are_listed():
+    hosted = _github()
+    for group in hosted["github"]["repositories"][0]["groups"].values():
+        group.update(status="unavailable", reason="Not collected.", missing_scope="Actions (Read)")
+    evidence = hosted["repositories"][0]["pipeline_evidence"]
+    for key in ("merge_gates", "pipelines", "pr_checks", "reviews", "advanced_security"):
+        evidence[key] = None
+    assert pipeline_signals(hosted) == [] and pipeline_tiles(hosted) == []
+    brief = build_brief([], hosted=hosted)
+    assert all(area["grade"] is None for area in brief["areas"])
+    assert any(
+        "(GitHub)" in note and "Grant Actions (Read)" in note for note in brief["unmeasured"]
+    )
+
+
+def test_static_ci_finding_carries_github_run_evidence():
+    from codescan.insights.brief import Signal
+    from codescan.renderers.priority_dashboard import priority_anchor
+
+    static = Signal("delivery", 4, "Build and test automation", "1 CI file.",
+                    anchor=priority_anchor("delivery.ci_evidence"))  # fmt: skip
+    annotate_ci_evidence([static], _github(), None)
+    assert "GitHub shows workflows that ran in the last 90 days for 1 of 1" in static.detail
+
+
+def test_full_report_renders_github_tiles(tmp_path):
+    report = _hosted(tmp_path, FakeGitHub())
+    tiles = {tile["id"]: tile for tile in pipeline_tiles(report)}
+    assert {"gh-merge-gates", "gh-ci-liveness", "gh-default-branch", "gh-pr-checks", "gh-tests",
+            "gh-approvals", "gh-deploys", "gh-security", "gh-projects", "gh-governance"} <= set(tiles)  # fmt: skip
+    assert "no pass rate" in tiles["gh-tests"]["detail"]
+    titles = {s.title for s in pipeline_signals(report)}
+    assert "Deployment approvals hold releases for days" in titles  # 5 days > 3
+    assert "Pull requests merge without passing checks" in titles
+
+
+def test_thresholds_are_validated():
+    with pytest.raises(ThresholdsError, match="pr_checks.unchecked_share_warn"):
+        merge_overrides(
+            {"pr_checks.unchecked_share_warn": 0.5, "pr_checks.unchecked_share_high": 0.4}
+        )
+    with pytest.raises(ThresholdsError, match="unknown threshold"):
+        merge_overrides({"ado_pipelines.failed_share_warn": 0.2})
+
+
+# --- transport and issue extras ---------------------------------------------------------------------
+
+
+class _Response:
+    def __init__(self, body, headers=None, status=200):
+        self.body, self.headers, self.status = body, headers or {}, status
+
+    def read(self, _limit):
+        return self.body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_args):
+        return False
+
+
+def _http_error(code, message, headers=None):
+    body = json.dumps({"message": message, "documentation_url": "https://docs.github.com/x"})
+    return urllib.error.HTTPError("u", code, "x", headers or {}, io.BytesIO(body.encode()))
+
+
+def test_transport_classifies_messages_without_keeping_bodies(monkeypatch):
+    import urllib.request
+
+    def respond(error):
+        def fake(request, timeout):
+            raise error
+
+        return fake
+
+    cases = [
+        (403, "Dependabot alerts are disabled for this repository.", "disabled"),
+        (404, "Secret scanning is disabled on this repository.", "disabled"),
+        (404, "no analysis found", "no_analysis"),
+        (404, "Branch not protected", "not_protected"),
+        (403, "Resource not accessible by personal access token", "not_permitted"),
+        (404, "Not Found", None),
+    ]
+    for code, message, key in cases:
+        monkeypatch.setattr(urllib.request, "urlopen", respond(_http_error(code, message)))
+        with pytest.raises(HostedHttpError) as caught:
+            _github_request("GET", BASE, None, TOKEN)
+        assert (caught.value.status, caught.value.type_key) == (code, key)
+        assert message not in str(caught.value)
+    monkeypatch.setattr(urllib.request, "urlopen", respond(
+        _http_error(403, "API rate limit exceeded", {"X-RateLimit-Remaining": "0"})))  # fmt: skip
+    with pytest.raises(HostedRateLimited):
+        _github_request("GET", BASE, None, TOKEN)
+    headers = {"Link": f'<{BASE}/releases?page=2>; rel="next", <https://evil.example/x>; rel="last"',
+               "X-RateLimit-Remaining": "4321"}  # fmt: skip
+    monkeypatch.setattr(urllib.request, "urlopen",
+                        lambda request, timeout: _Response(b'[{"a": 1}]', headers))  # fmt: skip
+    payload = _github_request("GET", BASE + "/releases", None, TOKEN)
+    assert payload["value"] == [{"a": 1}] and payload[GITHUB_REMAINING] == 4321
+    assert payload[GITHUB_NEXT] == f"{BASE}/releases?page=2"
+    monkeypatch.setattr(urllib.request, "urlopen",
+                        lambda request, timeout: _Response(b"", {}, 204))  # fmt: skip
+    assert "value" not in _github_request("GET", BASE + "/vulnerability-alerts", None, TOKEN)
+
+
+def test_issue_reopens_and_first_response_from_other_accounts_only():
+    def issue(created, comments, reopened=0, author="a"):
+        return {"createdAt": created, "closedAt": None, "state": "OPEN", "author": {"login": author},
+                "reopened": {"totalCount": reopened},
+                "comments": {"totalCount": len(comments), "nodes": comments}, "labels": {"nodes": []}}  # fmt: skip
+
+    nodes = [
+        issue("2026-12-01T00:00:00Z", [{"createdAt": "2026-12-01T01:00:00Z", "author": {"login": "a"}},
+                                       {"createdAt": "2026-12-01T05:00:00Z", "author": {"login": "b"}}]),
+        issue("2026-12-02T00:00:00Z", [], reopened=2),
+    ]  # fmt: skip
+    summary = summarize_issues(nodes, NOW)
+    assert summary["reopened_share"] == 0.5
+    assert (
+        summary["first_response_hours"]["count"] == 1
+        and summary["first_response_hours"]["median"] == 5.0
+    )
+    work_item = {
+        "createdAt": "2026-12-01T00:00:00Z",
+        "comments": {"totalCount": 0},
+        "labels": {"nodes": []},
+    }
+    ado = summarize_issues([work_item], NOW)
+    assert ado["reopened_share"] is None and ado["first_response_hours"] is None
