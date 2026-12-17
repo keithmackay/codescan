@@ -9,7 +9,6 @@ from codescan.integrations.base import IntegrationConfig
 
 def test_azure_devops_git_is_opt_in_and_requires_explicit_target(monkeypatch):
     monkeypatch.delenv("ADO_TOKEN", raising=False)
-    monkeypatch.delenv("AZDO_TOKEN", raising=False)
     result = collect_azure_devops_git("org", "project", "repo", token=None)
     assert result.status == "skipped"
     assert "ADO_TOKEN" in result.message

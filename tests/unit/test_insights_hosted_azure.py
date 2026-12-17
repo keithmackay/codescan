@@ -223,12 +223,15 @@ def test_unavailable_pull_request_size_is_not_zero_and_raises_no_large_pr_signal
 
     assert pulls["merged_size_lines"] is None and pulls["over_1000_lines_share"] is None
     assert pulls["linked_issue_share"] is None and pulls["bot_authored"] is None
-    assert "line counts" in pulls["unavailable"]["merged_size_lines"]
+    assert pulls["unavailable"]["merged_size_lines"] == (
+        "N/A - ADO does not report lines changed per PR."
+    )
     titles = [signal.title for signal in delivery_signals(None, report)]
     assert "Changes merge without independent review" in titles
     assert "Pull requests are often very large" not in titles
     tile = next(row for row in shop_profile(None, report) if row["id"] == "pr-size")
-    assert tile["value"] == "Not measured" and "0 lines" not in tile["detail"]
+    assert tile["value"] == "N/A - ADO does not report lines changed per PR."
+    assert "0 lines" not in tile["detail"]
 
     rendered = render_brief({"brief": build_brief([], hosted=report), "hosted": report})
     assert "Pull-request size (azure-devops)" in rendered

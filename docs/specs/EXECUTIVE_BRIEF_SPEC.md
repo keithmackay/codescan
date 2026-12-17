@@ -51,8 +51,8 @@ Every number that turns a measurement into a grade, signal or tile colour is an 
 | Module map | on (also with `--minimal`) | none; reads import statements of files already in scope | module names, relative paths, counts |
 | Pull-request and issue flow | off; `--hosted github` | GitHub GraphQL API at `api.github.com`; sends owner/repository name and a read token (`GITHUB_TOKEN`, `GH_TOKEN` or the `gh` login) | counts and durations |
 | Pull-request and work-item flow | off; `--hosted azure-devops` (repeatable or comma list with `github`) | Azure DevOps REST API 7.1 at `dev.azure.com`; sends organization, project and repository names, pull-request ids, a WIQL query naming the project and excluded types, and `ADO_TOKEN` (Basic) or an `az` CLI Entra token (Bearer) | counts and durations |
-| AI review | off; `--llm claude-cli` (`--llm-model` optional) | model provider via the signed-in `claude` CLI | model text labelled AI-written |
-| AI review with excerpts | off; `--llm claude-cli --llm-excerpts` | as above plus bounded excerpts | as above |
+| AI review | off; `--llm claude-cli` or `--llm anthropic-api` (`--llm-model` optional) | model provider via the signed-in `claude` CLI, or `api.anthropic.com` with `ANTHROPIC_API_KEY` | model text labelled AI-written |
+| AI review with excerpts | off; `--llm claude-cli --llm-excerpts` or `--llm anthropic-api --llm-excerpts` | as above plus bounded excerpts | as above |
 
 Requirements:
 
@@ -99,7 +99,7 @@ Open and not delivered (tracked in the ledger, P37 items 9-15):
 - The plain CLI does not use the prepared OSV binary automatically, and CodeScan's own dependency inventory has no Cargo.lock, yarn.lock or uv.lock parsers.
 - Threshold values are not validated against benchmarks; whether defaults suit different team sizes is open.
 - The module map uses line-anchored import patterns, not full parsing.
-- Only `claude-cli` exists; API and local model providers are not implemented.
+- Providers: `claude-cli` and `anthropic-api` (Messages API, standard library HTTPS, key from `ANTHROPIC_API_KEY` only, never stored or reported; default model `claude-sonnet-5-5`; one bounded retry on 429/5xx; fails before the scan starts without a key; a rejected key is a distinct `LlmAuthError`). The API provider is unit-tested with a fake transport and has not been exercised against the live API. Local model providers are not implemented.
 - The Markdown report (`report.md`) does not include the brief.
 - Merge to main and owner acceptance are pending, including acceptance of the opt-in wording and the commit-subject disclosure.
 - Ideas not implemented: model-proposed module boundaries, cycle-breaking suggestions, hidden-coupling explanations, test-quality and documentation-accuracy judgements, issue/pull-request theme clustering, data-layer privacy review. These all need excerpts or titles and bodies to be sent.

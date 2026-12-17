@@ -56,9 +56,13 @@ codescan scan PATH --output OUT --hosted azure-devops --hosted-review-threads 0
 # measured values and commit subjects, but no source text)
 codescan scan PATH --output OUT --llm claude-cli [--llm-model sonnet]
 
+# Or call the Anthropic Messages API directly with ANTHROPIC_API_KEY (api.anthropic.com);
+# --llm-model needs a full model id here (default claude-sonnet-5-5)
+codescan scan PATH --output OUT --llm anthropic-api [--llm-model claude-sonnet-5-5]
+
 # Also let the model see bounded, credential-masked source excerpts (separate opt-in,
 # requires --llm; enables security triage and code-aware summaries)
-codescan scan PATH --output OUT --llm claude-cli --llm-excerpts
+codescan scan PATH --output OUT --llm claude-cli --llm-excerpts   # or --llm anthropic-api
 
 # Leave out the Git working-practice insights
 codescan scan PATH --output OUT --no-insights
@@ -79,8 +83,8 @@ produced because they read only files already in scope.
 | Module map | on | import statements in source files | nothing | module names, relative paths, counts |
 | Pull requests and issues | off (`--hosted github`) | GitHub GraphQL API | owner/repository name and a read token (`GITHUB_TOKEN`, `GH_TOKEN` or the `gh` login) to `api.github.com` | counts and durations only |
 | Pull requests and work items | off (`--hosted azure-devops`) | Azure DevOps REST API 7.1: pull-request list, pull-request threads (capped), WIQL query and work-items batch | organization, project and repository names, pull-request ids, a work-item query naming the project and excluded types, and a credential (`ADO_TOKEN` personal access token as Basic auth, or an `az account get-access-token` Microsoft Entra token as Bearer) to `dev.azure.com` | counts and durations only |
-| AI review | off (`--llm claude-cli`) | file names, measured values and commit subjects; no source text | relative file paths, module names, sizes, dependency edges, measured values and up to 200 recent commit subjects, to the model provider | model text, labelled AI-written; `files_excerpted` is 0 |
-| AI review with excerpts | off (`--llm claude-cli --llm-excerpts`) | the above plus bounded source excerpts | the above plus excerpts from a few dozen files, with likely credentials masked | model text, labelled AI-written |
+| AI review | off (`--llm claude-cli` or `--llm anthropic-api`) | file names, measured values and commit subjects; no source text | relative file paths, module names, sizes, dependency edges, measured values and up to 200 recent commit subjects, to the model provider: Anthropic through the signed-in `claude` CLI, or `api.anthropic.com` with `ANTHROPIC_API_KEY` (never stored or reported) | model text, labelled AI-written; `files_excerpted` is 0 |
+| AI review with excerpts | off (`--llm claude-cli --llm-excerpts` or `--llm anthropic-api --llm-excerpts`) | the above plus bounded source excerpts | the above plus excerpts from a few dozen files, with likely credentials masked | model text, labelled AI-written |
 
 Author e-mail addresses are used in memory to count accounts and concentration. No name, e-mail,
 login, branch name, tag name, commit subject, pull-request title or issue title is written to any
@@ -172,8 +176,7 @@ DevOps application id, not a resource URI. The `azure-devops` CLI extension (`az
 used, and Microsoft's page for this command does not call for it. Entra tokens last about an
 hour. The Azure DevOps organization must be connected to the Microsoft Entra tenant, and the
 signed-in account must have access to the project. **Precedence:** a non-empty `ADO_TOKEN` is used
-first (Basic); only when it is unset or empty does CodeScan look for `az` on `PATH` (Bearer). The
-legacy `AZDO_TOKEN` is read only when `ADO_TOKEN` is empty or unset.
+first (Basic); only when it is unset or empty does CodeScan look for `az` on `PATH` (Bearer).
 
 ### What is collected and what is not
 
@@ -181,7 +184,7 @@ legacy `AZDO_TOKEN` is read only when `ADO_TOKEN` is empty or unset.
 |---|---|
 | Pull-request count, cycle time, open age, independent review, self-merged | measured |
 | Time to first review | heuristic, from comment threads of at most `--hosted-review-threads` newest merged pull requests; a review that only votes is not seen |
-| Pull-request size | not available (the API has no line counts); shown as "Not measured" |
+| Pull-request size | not available (the API has no line counts); shown as "N/A - ADO does not report lines changed per PR." |
 | Work items | stand in for issues: type, dates, comment count only; no titles, bodies or names stored |
 
 Sent to `dev.azure.com`: organization, project and repository names, pull-request ids, a
@@ -247,7 +250,7 @@ With `--hosted azure-devops` the same reducers run on normalized Azure DevOps re
 | Independent review share | measured | a non-zero vote (approve, approve with suggestions, wait for author, reject) from an individual reviewer other than the author. Group reviewers are skipped because member votes roll up into them. Votes are final state with no timestamp |
 | Self-merged without review | measured | the account in `closedBy` is the author and no independent vote exists. An auto-completed pull request may record a different completer |
 | Time to first review | partial, heuristic | earliest `text` comment by someone other than the author before completion, read from the threads of at most `--hosted-review-threads` newest merged pull requests. A review that only votes is not seen. When more merged pull requests exist than the limit, the repository is `partial` |
-| Pull-request size and the large pull-request signal | unavailable | the API has no line counts. Stored as `null` with a reason under `pull_requests.unavailable`, never as zero; the size tile reads "Not measured" and the large pull-request signal cannot fire |
+| Pull-request size and the large pull-request signal | unavailable | the API has no line counts. Stored as `null` with a reason under `pull_requests.unavailable`, never as zero; the size tile reads "N/A - ADO does not report lines changed per PR." and the large pull-request signal cannot fire |
 | Linked issues, bot-authored count | unavailable | not collected; stored as `null` with a reason |
 | Work-item resolution, backlog age, stale share, reply share | measured | WIQL ids (newest 1,000 by creation date, excluding the `Removed` state and test-management and review-request types) then `workitemsbatch` with only type, created, changed, closed date and comment count. Closed means `Microsoft.VSTS.Common.ClosedDate` is set |
 | Bug/feature mix | measured | from the work-item type name, not labels: Bug is a bug; User Story, Product Backlog Item, Requirement, Feature and Epic are features; other types are other. Work items are project-wide, so repositories in one project share them |

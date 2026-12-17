@@ -739,7 +739,7 @@ def _azure_work_items(
     return nodes, note
 
 
-_AZURE_SIZE_UNAVAILABLE = "Azure DevOps does not report changed line counts for pull requests."
+_AZURE_SIZE_UNAVAILABLE = "N/A - ADO does not report lines changed per PR."
 _AZURE_PULL_BASIS = (
     "Completed pull requests count as merged and abandoned ones as closed without merge. "
     "Independent review means a non-zero vote from an individual reviewer other than the "

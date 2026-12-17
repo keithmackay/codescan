@@ -28,6 +28,7 @@ from codescan.insights.enrich import InsightOptions
 from codescan.insights.hosted import DEFAULT_REVIEW_THREAD_LIMIT
 from codescan.insights.hosted import PROVIDERS as HOSTED_PROVIDERS
 from codescan.insights.llm import PROVIDERS as LLM_PROVIDERS
+from codescan.insights.llm import missing_credentials_message as llm_credentials_problem
 from codescan.insights.thresholds import ThresholdsError, load_thresholds
 from codescan.integrations.azure_boards import collect_azure_boards
 from codescan.integrations.azure_devops_git import collect_azure_devops_git
@@ -195,7 +196,9 @@ def build_parser() -> argparse.ArgumentParser:
         "without it no source text is sent and security triage is skipped",
     )
     scan.add_argument(
-        "--llm-model", help="model name or alias passed to the --llm provider (default: sonnet)"
+        "--llm-model",
+        help="model passed to the --llm provider; claude-cli accepts names or aliases (default: "
+        "sonnet), anthropic-api needs a full model id (default: claude-sonnet-5-5)",
     )
     scan.add_argument(
         "--no-insights",
@@ -997,6 +1000,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 2
         if args.llm_excerpts and not args.llm:
             print("codescan: --llm-excerpts requires --llm", file=sys.stderr)
+            return 2
+        credentials_problem = llm_credentials_problem(args.llm)
+        if credentials_problem:
+            print(f"codescan: {credentials_problem}", file=sys.stderr)
             return 2
         if (
             args.resolve_github_handles or args.developer_handle_mapping

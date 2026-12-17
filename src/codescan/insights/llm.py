@@ -12,23 +12,37 @@ limited, and always labelled as model-generated in reports.
 from __future__ import annotations
 
 import hashlib
+import http.client
 import json
 import os
 import re
 import shutil
 import subprocess
 import tempfile
+import time
+import urllib.error
+import urllib.request
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, NoReturn, Protocol
 
 from codescan.composition_graph import _read_source
+from codescan.network_tls import client_tls_context
 
 CONTRACT_VERSION = "1.0"
-PROVIDERS = ("claude-cli",)
+PROVIDERS = ("claude-cli", "anthropic-api")
 DEFAULT_MODEL = "sonnet"
+# The CLI accepts aliases such as `sonnet`; the Messages API needs a full model id.
+DEFAULT_MODELS = {"claude-cli": DEFAULT_MODEL, "anthropic-api": "claude-sonnet-5-5"}
+API_KEY_ENV = "ANTHROPIC_API_KEY"
+API_URL = "https://api.anthropic.com/v1/messages"
+API_VERSION = "2023-06-01"
+API_MAX_TOKENS = 8192
+API_MAX_RESPONSE_BYTES = 1024 * 1024
+API_RETRY_WAIT_SECONDS = 2.0
+API_RETRY_WAIT_CAP_SECONDS = 5.0
 CALL_TIMEOUT_SECONDS = 240
 MAX_PROMPT_CHARS = 60_000
 MODULE_LIMIT = 24
@@ -87,6 +101,10 @@ class LlmError(Exception):
 
 class LlmParseError(LlmError):
     """The provider answered, but not with the requested JSON object."""
+
+
+class LlmAuthError(LlmError):
+    """The provider rejected, or has no usable, credential; a caller may re-prompt for one."""
 
 
 class LlmProvider(Protocol):
@@ -152,10 +170,175 @@ class ClaudeCliProvider:
         return result
 
 
+def anthropic_api_key() -> str | None:
+    """The Anthropic API key, or None. The single place the key is looked up.
+
+    It is never stored on a provider, logged or put in a result, cache key or error.
+    """
+    return os.environ.get(API_KEY_ENV, "").strip() or None
+
+
+def anthropic_api_key_available() -> bool:
+    return anthropic_api_key() is not None
+
+
+def missing_credentials_message(name: str | None) -> str | None:
+    """Why the selected provider cannot run yet, or None when it can start."""
+    if name == "anthropic-api" and not anthropic_api_key_available():
+        return (
+            f"--llm anthropic-api needs an API key in the {API_KEY_ENV} environment variable; "
+            "it is not set."
+        )
+    return None
+
+
+def default_model(name: str) -> str:
+    return DEFAULT_MODELS.get(name, DEFAULT_MODEL)
+
+
+_EFFORT_MODELS = re.compile(r"claude-(?:fable|mythos|opus|sonnet|haiku)-5(?:-\d+)?")
+_KEY_SHAPE = re.compile(r"[\x21-\x7e]+")
+
+
+def _api_error_text(error: urllib.error.HTTPError) -> str:
+    try:
+        payload = json.loads(error.read(4096))
+        message = payload["error"]["message"]
+    except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException):
+        return ""
+    return message.lower() if isinstance(message, str) else ""
+
+
+@dataclass
+class AnthropicApiProvider:
+    """Call the Anthropic Messages API directly: one tool-less, non-streaming request."""
+
+    model: str = DEFAULT_MODELS["anthropic-api"]
+    name: str = "anthropic-api"
+    destination: str = "anthropic-api (api.anthropic.com)"
+
+    def _body(self, system: str, prompt: str) -> bytes:
+        body: dict[str, Any] = {
+            "model": self.model,
+            "max_tokens": API_MAX_TOKENS,
+            "system": system,
+            "messages": [{"role": "user", "content": prompt}],
+        }
+        if _EFFORT_MODELS.fullmatch(self.model):
+            # Thinking is on by default on these models and counts toward max_tokens.
+            body["output_config"] = {"effort": "low"}
+        return json.dumps(body).encode()
+
+    def complete(self, system: str, prompt: str) -> str:
+        key = anthropic_api_key()
+        if key is None:
+            raise LlmAuthError(f"No API key is set; set the {API_KEY_ENV} environment variable.")
+        if not _KEY_SHAPE.fullmatch(key):
+            raise LlmAuthError(f"The {API_KEY_ENV} value is not a valid API key.")
+        body = self._body(system, prompt)
+        for attempt in (0, 1):
+            try:
+                return self._send(key, body)
+            except _Retryable as retry:
+                if attempt:
+                    raise LlmError(retry.message) from None
+                time.sleep(retry.wait)
+        raise AssertionError("unreachable")  # pragma: no cover
+
+    def _send(self, key: str, body: bytes) -> str:
+        request = urllib.request.Request(
+            API_URL,
+            data=body,
+            method="POST",
+            headers={
+                "x-api-key": key,
+                "anthropic-version": API_VERSION,
+                "content-type": "application/json",
+                "user-agent": "CodeScan",
+            },
+        )
+        try:
+            with urllib.request.urlopen(
+                request, timeout=CALL_TIMEOUT_SECONDS, context=client_tls_context()
+            ) as response:
+                raw = response.read(API_MAX_RESPONSE_BYTES + 1)
+        except urllib.error.HTTPError as exc:
+            self._raise_for_status(exc)
+        except (OSError, TimeoutError, http.client.HTTPException, ValueError):
+            raise LlmError("The Anthropic API request failed or timed out.") from None
+        if len(raw) > API_MAX_RESPONSE_BYTES:
+            raise LlmError("The Anthropic API response exceeded the size limit.")
+        try:
+            payload = json.loads(raw)
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            raise LlmError("The Anthropic API returned a non-JSON response.") from None
+        if not isinstance(payload, dict):
+            raise LlmError("The Anthropic API returned an unexpected response shape.")
+        if payload.get("stop_reason") == "refusal":
+            raise LlmError("The model declined to answer this request.")
+        blocks = payload.get("content")
+        text = "".join(
+            block["text"]
+            for block in (blocks if isinstance(blocks, list) else [])
+            if isinstance(block, dict)
+            and block.get("type") == "text"
+            and isinstance(block.get("text"), str)
+        )
+        if payload.get("stop_reason") == "max_tokens":
+            raise LlmError("The model response was cut off at the length limit.")
+        if not text.strip():
+            raise LlmError("The model returned no text content.")
+        return text
+
+    @staticmethod
+    def _raise_for_status(error: urllib.error.HTTPError) -> NoReturn:
+        code = error.code
+        if code == 401:
+            raise LlmAuthError(
+                f"The Anthropic API rejected the API key; it may be invalid, revoked or expired. "
+                f"Check {API_KEY_ENV}."
+            ) from None
+        if code == 403:
+            raise LlmAuthError(
+                "The Anthropic API denied access; the API key is not permitted to use this "
+                "model or organization."
+            ) from None
+        if code == 429 or code >= 500:
+            try:
+                wait = float(error.headers.get("retry-after", ""))
+            except (TypeError, ValueError):
+                wait = API_RETRY_WAIT_SECONDS
+            wait = min(max(wait, 0.0), API_RETRY_WAIT_CAP_SECONDS)
+            message = (
+                "The Anthropic API rate limit was reached; try again later."
+                if code == 429
+                else f"The Anthropic API is unavailable or overloaded (HTTP {code})."
+            )
+            raise _Retryable(message, wait) from None
+        if code == 402:
+            raise LlmError("The Anthropic account has a billing problem (HTTP 402).") from None
+        if code == 404:
+            raise LlmError("The Anthropic API did not find the model; check --llm-model.") from None
+        if code == 413:
+            raise LlmError("The Anthropic API rejected the request as too large.") from None
+        if code == 400 and "credit balance" in _api_error_text(error):
+            raise LlmError("The Anthropic account's credit balance is too low.") from None
+        raise LlmError(f"The Anthropic API request failed with HTTP {code}.") from None
+
+
+class _Retryable(Exception):
+    def __init__(self, message: str, wait: float) -> None:
+        super().__init__(message)
+        self.message = message
+        self.wait = wait
+
+
 def create_provider(name: str, model: str | None = None) -> LlmProvider:
-    if name != "claude-cli":
-        raise ValueError(f"unsupported LLM provider: {name}")
-    return ClaudeCliProvider(model or DEFAULT_MODEL)
+    if name == "claude-cli":
+        return ClaudeCliProvider(model or default_model(name))
+    if name == "anthropic-api":
+        return AnthropicApiProvider(model or default_model(name))
+    raise ValueError(f"unsupported LLM provider: {name}")
 
 
 def redact(text: str) -> str:
@@ -535,6 +718,7 @@ def run_llm_analysis(
     Source excerpts are read and sent only when `send_excerpts` is true.
     """
     session = _Session(provider, root, cache_dir, excerpts=send_excerpts)
+    destination = getattr(provider, "destination", provider.name)
     source = [row for row in files if row.get("file_category") == "source_code"]
     report: dict[str, Any] = {
         "version": CONTRACT_VERSION,
@@ -553,7 +737,7 @@ def run_llm_analysis(
     produced = any(report[key] for key in ("modules", "hotspots", "security_triage", "narrative"))
     if send_excerpts:
         transfer = (
-            f"Sent {session.characters_sent:,} characters to {provider.name} in {session.calls} "
+            f"Sent {session.characters_sent:,} characters to {destination} in {session.calls} "
             f"request(s): relative file paths, measured values, recent commit subjects and "
             f"bounded excerpts from {len(session.excerpted)} source file(s), with likely "
             "credentials masked. Cached responses were reused without a new request."
@@ -574,7 +758,7 @@ def run_llm_analysis(
         ]
     else:
         transfer = (
-            f"Sent {session.characters_sent:,} characters to {provider.name} in {session.calls} "
+            f"Sent {session.characters_sent:,} characters to {destination} in {session.calls} "
             "request(s): relative file paths, module names, sizes, dependency edges, measured "
             "values and recent commit subjects. No source text was sent (files_excerpted is 0). "
             "Cached responses were reused without a new request."

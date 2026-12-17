@@ -35,7 +35,7 @@ A later phase is specified in the [delivery evidence and quarterly work classifi
 the biggest risks and a numbered fix list. The full assessment stays one click away. The brief
 adds local Git working-practice insights (branch lifetime, review flow, knowledge concentration,
 change hotspots) and a module dependency map. Two opt-in flags add more: `--hosted github` pulls
-pull-request and issue flow, and `--llm claude-cli` adds an AI review that sends file paths, measured
+pull-request and issue flow, and `--llm claude-cli` or `--llm anthropic-api` adds an AI review that sends file paths, measured
 values and commit subjects to the model provider (add `--llm-excerpts` to also send bounded source excerpts). See [executive brief, insights and AI review](docs/EXECUTIVE_BRIEF.md)
 for what each option reads, sends and stores.
 
@@ -81,8 +81,6 @@ codescan scan PATH --output OUT --hosted azure-devops
 Never commit the token or put it on a command line. To revoke it, return to **Personal access
 tokens**, select the token and choose **Revoke**. Organization policies can block PAT creation or
 set a maximum lifetime; if you cannot create one, ask an organization owner or use Option 2.
-The older name `AZDO_TOKEN` is still read when `ADO_TOKEN` is not set.
-
 ### Option 2: Azure CLI, no PAT
 
 Install the Azure CLI, then sign in:
@@ -112,7 +110,7 @@ to. If `ADO_TOKEN` is set it is used and the Azure CLI is not asked.
 
 ### What to expect
 
-Pull-request size is not available from Azure DevOps and is shown as "Not measured". Time to
+Pull-request size is not available from Azure DevOps and its tile reads "N/A - ADO does not report lines changed per PR.". Time to
 first review is a heuristic from comment threads of the newest merged pull requests
 (`--hosted-review-threads N`, default 50, 0 skips it). Work items stand in for issues. No source
 code is sent. This path is unit-tested but has not yet been verified against a live Azure DevOps
@@ -123,12 +121,16 @@ the endpoints, accepted remote URLs, troubleshooting and the older `codescan int
 
 ## Running With LLM Enhancements
 
-`--llm claude-cli` adds model-written interpretation to the report: a purpose for each module,
+`--llm claude-cli` or `--llm anthropic-api` adds model-written interpretation to the report: a purpose for each module,
 explanations of the riskiest functions, triage of security candidates, a work-type mix of recent
 commits, and a written summary with a 30/90-day plan. It supplements the measured values and never
 replaces them. It is off by default.
 
-**Prerequisites.** Install the Claude Code CLI and sign in once; see the
+Two providers are available. `claude-cli` uses the Claude Code CLI you are signed in to;
+`anthropic-api` calls the Anthropic Messages API (`api.anthropic.com`) with an API key, so it works
+without Claude Code. Everything below applies to both unless stated.
+
+**Prerequisites for `claude-cli`.** Install the Claude Code CLI and sign in once; see the
 [Claude Code setup guide](https://code.claude.com/docs/en/setup). For example:
 
 ```shell
@@ -142,11 +144,37 @@ On Windows PowerShell use `irm https://claude.ai/install.ps1 | iex`. Homebrew
 The account needs a plan that includes Claude Code. CodeScan runs `claude` with all tools
 disabled, no user or project settings and no saved session, from an empty temporary directory.
 
+**Prerequisites for `anthropic-api`.** You need an Anthropic API key in the `ANTHROPIC_API_KEY`
+environment variable; CodeScan reads no other source for it, and never logs, stores or reports it.
+To create a key, sign in to the [Claude Console](https://platform.claude.com/), open
+[API keys](https://platform.claude.com/keys/api-keys), choose **Create key**, name it and copy it
+when it is shown (the Console shows the full key only once). See Anthropic's
+[Get your Claude API key](https://platform.claude.com/docs/en/get-api-key). Set it for the current
+shell session only:
+
+```shell
+export ANTHROPIC_API_KEY="sk-ant-..."     # macOS, Linux, WSL (bash, zsh)
+```
+
+```powershell
+$env:ANTHROPIC_API_KEY = "sk-ant-..."     # Windows PowerShell
+```
+
+API usage is billed by Anthropic to the account that owns the key (spend limits are set in the
+Console); it is separate from any Claude Code login. A scan makes a handful of requests; the
+default model is `claude-sonnet-5-5`. Without a key, `--llm anthropic-api` stops before the scan
+starts. A rejected or expired key is reported as such in the AI review's failure list, and the rest
+of the report is still produced. The provider uses only the Python standard library for HTTPS and
+the operating system's trusted certificates. It sends one request per task with no tools and no
+streaming, and retries a rate-limit or server error once after a short wait.
+
 **Level 1: names and measurements, no source text.**
 
 ```shell
 codescan scan PATH --output OUT --llm claude-cli
 codescan scan PATH --output OUT --llm claude-cli --llm-model opus   # optional model name or alias
+codescan scan PATH --output OUT --llm anthropic-api                  # needs ANTHROPIC_API_KEY
+codescan scan PATH --output OUT --llm anthropic-api --llm-model claude-haiku-5-5   # full model id
 ```
 
 This sends relative file paths, module names, sizes, dependency edges, measured values and up to
@@ -157,6 +185,7 @@ text. Security triage is skipped in this mode.
 
 ```shell
 codescan scan PATH --output OUT --llm claude-cli --llm-excerpts
+codescan scan PATH --output OUT --llm anthropic-api --llm-excerpts
 ```
 
 This also sends short excerpts: the first lines of up to two files per module, the first 110 lines of
@@ -164,7 +193,10 @@ each of the 6 most complex functions, and the lines around up to 15 security can
 credentials and long opaque strings are masked first, but masking is pattern-based and cannot
 guarantee that nothing sensitive is sent. Security triage runs only in this mode.
 
-`--llm-model` accepts any model name or alias the `claude` CLI accepts; the default is `sonnet`.
+`--llm-model` overrides the model. With `claude-cli` it accepts any name or alias the `claude` CLI
+accepts (default `sonnet`). With `anthropic-api` it needs a full model id such as
+`claude-sonnet-5-5` (default) or `claude-haiku-5-5`, not an alias; check Anthropic's
+[models overview](https://platform.claude.com/docs/en/about-claude/models/overview) for current ids.
 `--llm-excerpts` without `--llm` is rejected.
 
 **Where it is recorded.** The AI review section of `report.html` states the provider, model, mode

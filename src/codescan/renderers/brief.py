@@ -702,7 +702,8 @@ def _model(model: Mapping[str, Any]) -> str:
         out.append(
             "<p class=brief-note><strong>Security triage skipped:</strong> it needs source "
             "excerpts, so this is not a finding of no issues. Re-run with "
-            "<code>--llm claude-cli --llm-excerpts</code> to enable it and send bounded, "
+            f"<code>--llm {_e(model.get('provider') or 'claude-cli')} --llm-excerpts</code> to "
+            "enable it and send bounded, "
             "credential-masked excerpts.</p>"
         )
     if not excerpts and model.get("modules"):
@@ -812,7 +813,9 @@ def render_brief(insights: Mapping[str, Any]) -> str:
             "(use --hosted github or --hosted azure-devops)."
         )
     if model.get("status") in {None, "not_requested"}:
-        hosted_notes.append("AI review was not requested (use --llm claude-cli).")
+        hosted_notes.append(
+            "AI review was not requested (use --llm claude-cli or --llm anthropic-api)."
+        )
     missing = "".join(f"<li>{_e(item)}</li>" for item in [*unmeasured, *hosted_notes])
     return (
         '<section class="brief" id="brief" aria-labelledby="brief-heading">'

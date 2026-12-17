@@ -876,14 +876,18 @@ def shop_profile(
                 else "ok",
             )
         else:
+            reason = str(
+                (pulls.get("unavailable") or {}).get("merged_size_lines")
+                or "Changed line counts were not available for merged pull requests."
+            )
+            azure = (host or {}).get("provider") == "azure-devops"
             tile(
                 "pr-size",
                 "Pull request size",
-                "Not measured",
-                str(
-                    (pulls.get("unavailable") or {}).get("merged_size_lines")
-                    or "Changed line counts were not available for merged pull requests."
-                ),
+                reason if azure else "Not measured",
+                "The large pull-request signal cannot fire without line counts."
+                if azure
+                else reason,
             )
     if issues.get("total"):
         resolution = issues.get("resolution_days") or {}

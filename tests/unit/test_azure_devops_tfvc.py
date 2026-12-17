@@ -12,7 +12,6 @@ from codescan.integrations.base import IntegrationConfig
 
 def test_tfvc_is_opt_in_and_validates_explicit_scope_and_host(monkeypatch):
     monkeypatch.delenv("ADO_TOKEN", raising=False)
-    monkeypatch.delenv("AZDO_TOKEN", raising=False)
     missing = collect_azure_devops_tfvc("org", "project")
     assert missing.status == "skipped"
     assert "ADO_TOKEN" in missing.message
