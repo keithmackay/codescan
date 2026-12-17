@@ -1,7 +1,7 @@
 # Executive brief, working-practice insights and optional AI review
 
-Status: implemented on the `feature/executive-brief` branch, not merged to main and awaiting
-owner acceptance. Recorded as the interstitial Drop-in phase P37 in
+Status: merged to main on 2026-12-17; the owner's review and acceptance of the scores and
+thresholds is pending. Recorded as the interstitial Drop-in phase P37 in
 [`docs/plans/PHASES_SUMMARY.md`](plans/PHASES_SUMMARY.md) and
 [`docs/plans/IMPLEMENTATION_PLAN.md`](plans/IMPLEMENTATION_PLAN.md); requirements are in
 [`docs/specs/EXECUTIVE_BRIEF_SPEC.md`](specs/EXECUTIVE_BRIEF_SPEC.md). Thresholds are open for review.

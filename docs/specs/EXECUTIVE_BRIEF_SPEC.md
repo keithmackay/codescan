@@ -1,6 +1,6 @@
 # Executive brief and working-practice insights specification
 
-Status: implemented on branch `feature/executive-brief` (commits 8dcfa3e and 7de4c4f plus later commits), 16 December 2026; not merged to main and not yet accepted by the owner. Recorded as the interstitial Drop-in phase P37 in [PHASES_SUMMARY.md](../plans/PHASES_SUMMARY.md) and [IMPLEMENTATION_PLAN.md](../plans/IMPLEMENTATION_PLAN.md#executive-brief-and-working-practice-insights-drop-in--p37-2026-12-16). Unlike a proposal, this describes behavior that exists on the branch; section 9 lists what does not. User guide: [EXECUTIVE_BRIEF.md](../EXECUTIVE_BRIEF.md). Per-language grading reference: `docs/GRADING_CRITERIA.md` (in progress on this branch).
+Status: implemented on branch `feature/executive-brief` (commits 8dcfa3e and 7de4c4f plus later commits), 16 December 2026; merged to main on 17 December 2026 (merge commit 9f455a8); scores and thresholds not yet reviewed and accepted by the owner. Recorded as the interstitial Drop-in phase P37 in [PHASES_SUMMARY.md](../plans/PHASES_SUMMARY.md) and [IMPLEMENTATION_PLAN.md](../plans/IMPLEMENTATION_PLAN.md#executive-brief-and-working-practice-insights-drop-in--p37-2026-12-16). Unlike a proposal, this describes behavior that exists on the branch; section 9 lists what does not. User guide: [EXECUTIVE_BRIEF.md](../EXECUTIVE_BRIEF.md). Per-language grading reference: `docs/GRADING_CRITERIA.md` (in progress on this branch).
 
 ## 1. Purpose and users
 
@@ -137,7 +137,7 @@ Open and not delivered (tracked in the ledger, P37 items 9-15):
 - The module map uses line-anchored import patterns, not full parsing.
 - Providers: `claude-cli` and `anthropic-api` (Messages API, standard library HTTPS, key from `ANTHROPIC_API_KEY` only, never stored or reported; default model `claude-sonnet-5-5`; one bounded retry on 429/5xx; fails before the scan starts without a key; a rejected key is a distinct `LlmAuthError`). The API provider is unit-tested with a fake transport and has not been exercised against the live API. Local model providers are not implemented.
 - The Markdown report (`report.md`) does not include the brief.
-- Merge to main and owner acceptance are pending, including acceptance of the opt-in wording and the commit-subject disclosure.
+- Merged to main on 2026-12-17; owner acceptance of scores and thresholds is pending, including acceptance of the opt-in wording and the commit-subject disclosure.
 - Ideas not implemented: model-proposed module boundaries, cycle-breaking suggestions, hidden-coupling explanations, test-quality and documentation-accuracy judgements, issue/pull-request theme clustering, data-layer privacy review. These all need excerpts or titles and bodies to be sent.
 
 ## 10. Verification evidence
