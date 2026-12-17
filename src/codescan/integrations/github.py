@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import json
-import os
 import re
 import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import UTC, datetime
 
+from codescan.env_file import credential
 from codescan.integrations.base import (
     HostedEvidence,
     IntegrationCapabilities,
@@ -244,5 +244,5 @@ def collect_github(
     """Run an explicit GitHub collection; default credential comes from environment."""
     return GitHubAdapter().collect(
         IntegrationConfig(target=target, since=since, until=until),
-        token or os.environ.get("GITHUB_TOKEN"),
+        token or credential("GITHUB_TOKEN"),
     )

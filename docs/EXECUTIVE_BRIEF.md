@@ -83,7 +83,7 @@ produced because they read only files already in scope.
 | Module map | on | import statements in source files | nothing | module names, relative paths, counts |
 | Pull requests and issues | off (`--hosted github`) | GitHub GraphQL API | owner/repository name and a read token (`GITHUB_TOKEN`, `GH_TOKEN` or the `gh` login) to `api.github.com` | counts and durations only |
 | Pull requests and work items | off (`--hosted azure-devops`) | Azure DevOps REST API 7.1: pull-request list, pull-request threads (capped), WIQL query and work-items batch | organization, project and repository names, pull-request ids, a work-item query naming the project and excluded types, and a credential (`ADO_TOKEN` personal access token as Basic auth, or an `az account get-access-token` Microsoft Entra token as Bearer) to `dev.azure.com` | counts and durations only |
-| AI review | off (`--llm claude-cli` or `--llm anthropic-api`) | file names, measured values and commit subjects; no source text | relative file paths, module names, sizes, dependency edges, measured values and up to 200 recent commit subjects, to the model provider: Anthropic through the signed-in `claude` CLI, or `api.anthropic.com` with `ANTHROPIC_API_KEY` (never stored or reported) | model text, labelled AI-written; `files_excerpted` is 0 |
+| AI review | off (`--llm claude-cli` or `--llm anthropic-api`) | file names, measured values and commit subjects; no source text | relative file paths, module names, sizes, dependency edges, measured values and up to 200 recent commit subjects, to the model provider: Anthropic through the signed-in `claude` CLI, or `api.anthropic.com` with `ANTHROPIC_API_KEY` (never reported; stored only if you save it in CodeScan's owner-only `.env`) | model text, labelled AI-written; `files_excerpted` is 0 |
 | AI review with excerpts | off (`--llm claude-cli --llm-excerpts` or `--llm anthropic-api --llm-excerpts`) | the above plus bounded source excerpts | the above plus excerpts from a few dozen files, with likely credentials masked | model text, labelled AI-written |
 
 Author e-mail addresses are used in memory to count accounts and concentration. No name, e-mail,
@@ -101,7 +101,9 @@ names, e-mail addresses and pull-request titles in the same responses; none of t
 The personal access token needs Code (Read) and Work Items (Read). Without `ADO_TOKEN`, CodeScan
 asks the signed-in Azure CLI for a token (`az account get-access-token --resource
 499b84ac-1321-427f-aa17-267ca6975798`, the resource id from Microsoft's "Use Microsoft Entra
-tokens" page). Tokens are only placed in the request header; they are never logged or stored.
+tokens" page). Tokens are only placed in the request header and are never logged or written to a
+report. CodeScan stores a token only when you save it, in its owner-only credentials file outside
+the scanned project (see [Saving the token or key](../README.md#saving-the-token-or-key-in-the-env-file)).
 
 Without `--llm-excerpts` no source text is sent. Commit subjects are not source code but are still
 sent, and can contain names or ticket text. The stored `llm` block records `excerpts_sent`, a
@@ -142,7 +144,18 @@ WIQL query is a `POST` that does not change work items.
 | `POST {project}/_apis/wit/wiql` ([reference](https://learn.microsoft.com/en-us/rest/api/azure/devops/wit/wiql/query-by-wiql?view=azure-devops-rest-7.1)) | ids of the newest 1,000 work items | `vso.work` |
 | `POST {project}/_apis/wit/workitemsbatch` ([reference](https://learn.microsoft.com/en-us/rest/api/azure/devops/wit/work-items/get-work-items-batch?view=azure-devops-rest-7.1)) | work-item fields in batches | `vso.work` |
 
-In the PAT scope list tick **Code: Read** and **Work Items: Read** and nothing else. The REST
+In the PAT scope list choose **Custom defined** and tick the required scopes below and nothing
+else. An optional scope, when one is listed, is only worth granting where it is marked as collected.
+The guided flow prints the same list.
+
+<!-- ado-pat-scopes:start (generated from ADO_PAT_SCOPES in src/codescan/integrations/azure_token.py) -->
+| Scope | Identifier | Required | What CodeScan learns | Collected today |
+|---|---|---|---|---|
+| **Code: Read** | `vso.code` | yes | pull requests, their comment threads and repository metadata (also used to check the token) | yes |
+| **Work Items: Read** | `vso.work` | yes | work-item types, dates and comment counts through a WIQL query and batch read | yes |
+<!-- ado-pat-scopes:end -->
+
+The REST
 pages name the OAuth identifiers `vso.code` and `vso.work`; Microsoft's pages fetched for this
 guide do not spell out the PAT picker's labels, so the labels above follow the names CodeScan has
 used since the standalone adapters and may differ slightly in your portal.
@@ -154,8 +167,10 @@ used since the standalone adapters and may differ slightly in your portal.
   dates (1 December 2026 and 27 January 2027), so create an organization-scoped one.
 - Microsoft recommends Microsoft Entra tokens over PATs where a tool supports them. That is the
   Azure CLI path in the README.
-- A PAT is sent as an HTTP Basic header with an empty user name. CodeScan never logs or stores it
-  and never accepts it as a command-line argument.
+- A PAT is sent as an HTTP Basic header with an empty user name. CodeScan never logs it and never
+  accepts it as a command-line argument. It is stored only if you save it, in the CodeScan config
+  directory's `.env` (owner-only; `codescan credentials remove ADO_TOKEN` removes it), never in the
+  scanned project, reports, run journals or support packages.
 - Revoke: user settings > **Personal access tokens** > select the token > **Revoke**.
 - Tenant administrators can restrict global and full-scoped PATs, set a maximum PAT lifetime and
   control automatic revocation of leaked PATs (Organization settings > Microsoft Entra), and
@@ -176,7 +191,27 @@ DevOps application id, not a resource URI. The `azure-devops` CLI extension (`az
 used, and Microsoft's page for this command does not call for it. Entra tokens last about an
 hour. The Azure DevOps organization must be connected to the Microsoft Entra tenant, and the
 signed-in account must have access to the project. **Precedence:** a non-empty `ADO_TOKEN` is used
-first (Basic); only when it is unset or empty does CodeScan look for `az` on `PATH` (Bearer).
+first (Basic), taken from the environment, else CodeScan's saved credentials file, else a `.env` in
+the launch folder (never one inside the scanned project); only when none is set does CodeScan look
+for `az` on `PATH` (Bearer).
+
+### Guided flow
+
+Select the **hosted-flow** section in `codescan start` (or a launcher). CodeScan adds Repository
+activity if needed, looks at the `origin` remotes and offers only the providers it finds. For Azure
+DevOps without a token and without an Azure CLI sign-in it prints the PAT steps (organization
+`ORG` only, Custom defined scopes **Code: Read** and **Work Items: Read**, shortest expiry, the
+Microsoft guide link and the `az login` alternative), then asks:
+
+```text
+Paste the Azure DevOps token (input hidden), or press Enter to skip:
+```
+
+The token is checked with one `GET {project}/_apis/git/repositories/{repo}` (Code: Read). HTTP 401,
+403, 404 or a sign-in page count as rejected and the prompt repeats; a network error, 429 or 5xx
+is "could not check" and the token is kept. An accepted or unchecked token is saved to the `.env`
+file. A saved token that is rejected, before or during the scan, is reported as invalid or expired
+and a new one is offered; the old value is replaced only when a new one is accepted.
 
 ### What is collected and what is not
 
@@ -198,7 +233,7 @@ Accepted remotes: `https://[user@]dev.azure.com/ORG/PROJECT/_git/REPO`,
 
 | Message in the report | Meaning and fix |
 |---|---|
-| `No Azure DevOps credential: set ADO_TOKEN ... or sign in with the Azure CLI.` | Neither `ADO_TOKEN` nor a working `az` login was found. Export the token in the same shell, or run `az login` and the `az account get-access-token` check above. |
+| `No Azure DevOps credential: set ADO_TOKEN ... or sign in with the Azure CLI.` | Neither `ADO_TOKEN` nor a working `az` login was found. Export the token in the same shell, save it with `codescan credentials set ADO_TOKEN`, or run `az login` and the `az account get-access-token` check above. |
 | `Azure DevOps denied access; check the credential's Code (Read) and Work Items (Read) scopes.` | HTTP 401 or 403: wrong or expired token, a scope missing, the PAT is for a different organization, or the account cannot see the project. |
 | `Azure DevOps project or repository was not found or is not accessible.` | HTTP 404: the remote names a project or repository the credential cannot see; check the `origin` URL spelling. |
 | `Azure DevOps returned a non-JSON response; the credential may be invalid or expired.` | Azure DevOps answered with its sign-in page. Create a new PAT or run `az login` again. |

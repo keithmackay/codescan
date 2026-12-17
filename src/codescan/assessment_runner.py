@@ -75,6 +75,7 @@ _OPTIONS = frozenset(
         "developer_handle_mapping_path",
         "resolve_github_handles",
         "external_tool_preparations",
+        "insight_options",
     }
 )
 _MESSAGES = {

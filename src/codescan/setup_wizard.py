@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import getpass
+import json
 import os
 import shlex
+import shutil
 import webbrowser
 from collections import Counter
 from collections.abc import Callable, Sequence
@@ -18,8 +21,15 @@ from codescan.assessment_store import (
     save_assessment_profile,
 )
 from codescan.contact_prompt import ContactPromptCancelled, collect_run_contact
+from codescan.credential_checks import (
+    CredentialCheck,
+    check_anthropic_api_key,
+    check_azure_devops_token,
+)
 from codescan.discovery import DiscoveredFile, detect_language, discover_files
+from codescan.env_file import credential, load_saved_credentials
 from codescan.file_classification import classify_file
+from codescan.insights.enrich import InsightOptions
 from codescan.languages.registry import manifest
 from codescan.project_preferences import (
     ProjectPreferences,
@@ -35,6 +45,7 @@ from codescan.sections import (
     choose_sections,
     needs_repository,
     needs_repository_scan,
+    normalize_sections,
 )
 from codescan.setup_preferences import (
     SetupPreferences,
@@ -323,6 +334,230 @@ def _recommend(root: Path) -> list[dict[str, Any]]:
     return recommend_tools(root)
 
 
+def _hosted_remotes(
+    root: Path, discovery: SubprojectDiscovery
+) -> dict[str, tuple[str, str, str] | None]:
+    """Supported providers among the repository remotes; ADO maps to its first target."""
+    from codescan.insights.hosted import (
+        PROVIDERS,
+        azure_devops_target,
+        discover_remote,
+        provider_name,
+    )
+
+    found: dict[str, tuple[str, str, str] | None] = {}
+    for path in (".", *(project.path for project in discovery.projects)):
+        remote = discover_remote(root, path)
+        provider = provider_name(remote)
+        if provider in PROVIDERS and remote:
+            target = azure_devops_target(remote) if provider == "azure-devops" else None
+            found[provider] = found.get(provider) or target
+    return found
+
+
+def _azure_cli_signed_in() -> bool:
+    from codescan.insights.hosted import azure_cli_authorization
+
+    return azure_cli_authorization() is not None
+
+
+def _github_token_available() -> bool:
+    from codescan.insights.hosted import resolve_github_token
+
+    return resolve_github_token() is not None
+
+
+def _claude_installed() -> bool:
+    return shutil.which("claude") is not None
+
+
+def _check_azure(target: tuple[str, str, str], token: str) -> CredentialCheck:
+    return check_azure_devops_token(target, token)
+
+
+def _check_anthropic(key: str) -> CredentialCheck:
+    return check_anthropic_api_key(key)
+
+
+_AI_PROVIDERS = {
+    "claude-cli": "claude-cli",
+    "cli": "claude-cli",
+    "claude": "claude-cli",
+    "1": "claude-cli",
+    "anthropic-api": "anthropic-api",
+    "api": "anthropic-api",
+    "2": "anthropic-api",
+}
+
+
+def _choose_hosted(
+    root: Path,
+    discovery: SubprojectDiscovery,
+    tell: Output,
+    secret: Input,
+) -> tuple[tuple[str, ...], tuple[str, str, str] | None]:
+    from codescan.credential_prompts import ensure_azure_devops_token
+
+    remotes = _hosted_remotes(root, discovery)
+    if not remotes:
+        tell(
+            "Hosted pull-request flow: no GitHub or Azure DevOps remote was found here, so it "
+            "is skipped."
+        )
+        return (), None
+    if "github" in remotes:
+        tell(
+            "Hosted flow (GitHub): sends owner/repository names and a read token to "
+            "api.github.com. No source code is sent."
+        )
+        if not _github_token_available():
+            tell(
+                "No GitHub token was found: run `gh auth login`, or save one with "
+                "`codescan credentials set GITHUB_TOKEN`. GitHub flow will be reported "
+                "as unavailable."
+            )
+    target = remotes.get("azure-devops")
+    if "azure-devops" in remotes:
+        tell(
+            "Hosted flow (Azure DevOps): sends organization, project and repository names, "
+            "pull-request ids, a work-item query and your Azure DevOps credential to "
+            "dev.azure.com. No source code is sent."
+        )
+        if target is None:
+            tell("The Azure DevOps remote is not in a supported form; it will be reported.")
+        else:
+            ensure_azure_devops_token(
+                target[0],
+                tell,
+                secret,
+                check=lambda token: _check_azure(target, token),
+                azure_cli_signed_in=_azure_cli_signed_in,
+                scan_root=root,
+            )
+    return tuple(name for name in ("github", "azure-devops") if name in remotes), target
+
+
+def _choose_ai_review(
+    root: Path,
+    saved_profile: ProjectAssessmentProfile | None,
+    ask: Input,
+    tell: Output,
+    secret: Input,
+) -> tuple[str | None, bool]:
+    from codescan.credential_prompts import CLAUDE_CLI_INSTRUCTIONS, ensure_anthropic_api_key
+
+    tell(
+        "AI review sends relative file paths, module names, sizes, measured values and up to "
+        "200 recent commit subjects to the provider you choose. Measured results are unchanged."
+    )
+    default = (saved_profile.ai_provider if saved_profile else None) or "claude-cli"
+    while True:
+        answer = _answer(
+            ask,
+            "AI provider: claude-cli (your Claude Code sign-in), anthropic-api (an API key), "
+            f"or skip [{default}]: ",
+        ).casefold()
+        if answer in {"skip", "none", "no", "n"}:
+            tell("AI review skipped for this scan.")
+            return None, False
+        provider = _AI_PROVIDERS.get(answer or default)
+        if provider:
+            break
+        tell("Enter claude-cli, anthropic-api, or skip.")
+    if provider == "claude-cli":
+        while not _claude_installed():
+            for line in CLAUDE_CLI_INSTRUCTIONS:
+                tell(line)
+            if _answer(
+                ask, "Press Enter after installing to check again, or type skip: "
+            ).casefold() in {"skip", "s", "n", "no"}:
+                tell("AI review skipped for this scan.")
+                return None, False
+    elif not ensure_anthropic_api_key(tell, secret, check=_check_anthropic, scan_root=root):
+        return None, False
+    excerpts = _yes_no(
+        ask,
+        tell,
+        "Also send short source excerpts (likely credentials masked) so the AI can triage "
+        "security findings? This sends some source text.",
+        bool(saved_profile and saved_profile.ai_provider and saved_profile.ai_excerpts),
+    )
+    return provider, excerpts
+
+
+def _results_documents(output: Path) -> list[dict[str, Any]]:
+    documents = []
+    for path in (output / "results.json", *sorted(output.glob("*/results.json"))):
+        try:
+            value = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, ValueError):
+            continue
+        if isinstance(value, dict):
+            documents.append(value)
+    return documents
+
+
+def _rejected_credentials(output: Path) -> set[str]:
+    """Credential names whose use the finished scan recorded as refused."""
+    from codescan.insights.hosted import AZURE_CREDENTIAL_REJECTED
+    from codescan.insights.llm import CREDENTIAL_REJECTED
+
+    rejected: set[str] = set()
+    for document in _results_documents(output):
+        insights = document.get("insights")
+        if not isinstance(insights, dict):
+            continue
+        hosted = insights.get("hosted")
+        rows = hosted.get("repositories") if isinstance(hosted, dict) else None
+        for row in rows if isinstance(rows, list) else []:
+            reason = row.get("reason") if isinstance(row, dict) else None
+            if (
+                isinstance(reason, str)
+                and row.get("provider") == "azure-devops"
+                and any(marker in reason for marker in AZURE_CREDENTIAL_REJECTED)
+            ):
+                rejected.add("ADO_TOKEN")
+        model = insights.get("llm")
+        if isinstance(model, dict) and model.get("provider") == "anthropic-api":
+            failures = model.get("failures")
+            if any(
+                isinstance(item, str) and any(marker in item for marker in CREDENTIAL_REJECTED)
+                for item in (failures if isinstance(failures, list) else [])
+            ):
+                rejected.add("ANTHROPIC_API_KEY")
+    return rejected
+
+
+def _after_scan_credentials(
+    output: Path,
+    root: Path,
+    ado_target: tuple[str, str, str] | None,
+    tell: Output,
+    secret: Input,
+) -> None:
+    from codescan.credential_prompts import offer_replacement
+
+    rejected = _rejected_credentials(output)
+    if "ADO_TOKEN" in rejected:
+        if credential("ADO_TOKEN") is None:
+            tell(
+                "Azure DevOps refused the Azure CLI sign-in. Run `az login` again before the "
+                "next scan."
+            )
+        elif ado_target is not None:
+            target = ado_target
+            offer_replacement(
+                "ADO_TOKEN",
+                tell,
+                secret,
+                check=lambda token: _check_azure(target, token),
+                scan_root=root,
+                organization=target[0],
+            )
+    if "ANTHROPIC_API_KEY" in rejected:
+        offer_replacement("ANTHROPIC_API_KEY", tell, secret, check=_check_anthropic, scan_root=root)
+
+
 def _run_website_only(
     ask: Input,
     tell: Output,
@@ -396,17 +631,23 @@ def run_setup_wizard(
     output_fn: Output | None = None,
     browse_fn: Callable[[], str | None] | None = None,
     open_fn: Callable[[str], bool] | None = None,
+    secret_fn: Input | None = None,
 ) -> int:
     """Run the same short setup on every platform; return a normal CLI exit code."""
     ask, tell = input_fn or input, output_fn or print
+    secret = secret_fn or getpass.getpass
     tell(
         "CodeScan — choose report sections, then run analysis and open the report. Enter q to cancel."
     )
     try:
         sections = choose_sections(ask, tell)
+        if "hosted-flow" in sections and "repository" not in sections:
+            # Hosted collection runs for the Git repositories that section discovers.
+            sections = normalize_sections((*sections, "repository"))
+            tell("Hosted pull-request flow uses the repository activity section; it is included.")
         if "website" in sections and not needs_repository(sections):
             return _run_website_only(ask, tell, open_fn)
-        if not needs_repository(sections):
+        if not needs_repository_scan(sections):
             tell("Choose at least one repository section, or use codescan web --interactive.")
             return 2
         try:
@@ -415,6 +656,9 @@ def run_setup_wizard(
             tell("Saved setup choices could not be read; starting with fresh choices.")
             saved = SetupPreferences()
         root = _choose_folder(initial_path, saved, ask, tell, browse_fn or _browse_folder)
+        # Never from a .env inside the chosen project; values stay in this process.
+        for warning in load_saved_credentials(root):
+            tell(warning)
         try:
             saved_profile = load_assessment_profile(root)
         except AssessmentStoreError:
@@ -485,6 +729,26 @@ def run_setup_wizard(
                 "Include selected online dependency and license checks?",
                 project_saved.online_metadata,
             )
+        hosted: tuple[str, ...] = ()
+        ado_target: tuple[str, str, str] | None = None
+        if "hosted-flow" in sections:
+            hosted, ado_target = _choose_hosted(root, discovery, tell, secret)
+        ai_provider: str | None = None
+        ai_excerpts = False
+        if "ai-review" in sections:
+            ai_provider, ai_excerpts = _choose_ai_review(root, saved_profile, ask, tell, secret)
+        insight_options = (
+            InsightOptions(hosted=hosted, llm_provider=ai_provider, llm_excerpts=ai_excerpts)
+            if hosted or ai_provider
+            else None
+        )
+        remembered_ai = (
+            (ai_provider, ai_excerpts)
+            if ai_provider
+            else (saved_profile.ai_provider, saved_profile.ai_excerpts)
+            if saved_profile
+            else (None, False)
+        )
         dialect = _sql_choice(files, ask, tell)
         prepared: list[dict[str, Any]] = []
         requested = (*selected, *(("osv",) if online and metadata_sections else ()))
@@ -600,6 +864,8 @@ def run_setup_wizard(
                     online_metadata=effective_online,
                     report_layout=reporting.report_layout,
                     activity_view=reporting.activity_view,
+                    ai_provider=remembered_ai[0],
+                    ai_excerpts=remembered_ai[1],
                 ),
             )
         except (SetupPreferencesError, ProjectPreferencesError, AssessmentStoreError):
@@ -619,6 +885,7 @@ def run_setup_wizard(
             "external_tools": selected,
             "external_tool_preparations": tuple(prepared),
             "run_contact": contact,
+            **({"insight_options": insight_options} if insight_options else {}),
         }
         if websites:
             from codescan.assessment_models import AssessmentPlan
@@ -672,6 +939,7 @@ def run_setup_wizard(
                 external_tools=tuple(selected),
                 external_tool_preparations=tuple(prepared),
                 run_contact=contact,
+                insight_options=insight_options,
             )
             report = output / "report.html"
             if not report.is_file():
@@ -683,6 +951,8 @@ def run_setup_wizard(
             opened = False
         if not opened:
             tell("Open the report path above in your browser.")
+        if insight_options:
+            _after_scan_credentials(output, root, ado_target, tell, secret)
         return 0
     except (
         EOFError,

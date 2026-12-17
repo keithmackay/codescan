@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import Any, NoReturn, Protocol
 
 from codescan.composition_graph import _read_source
+from codescan.env_file import credential
 from codescan.network_tls import client_tls_context
 
 CONTRACT_VERSION = "1.0"
@@ -93,6 +94,10 @@ _SECRET = re.compile(
 )
 _LONG_LITERAL = re.compile(r"[A-Za-z0-9+/=_\-]{40,}")
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
+
+
+# Failure prefixes that mean the Anthropic API refused the key itself.
+CREDENTIAL_REJECTED = ("The Anthropic API rejected the API key", "The Anthropic API denied access")
 
 
 class LlmError(Exception):
@@ -173,9 +178,10 @@ class ClaudeCliProvider:
 def anthropic_api_key() -> str | None:
     """The Anthropic API key, or None. The single place the key is looked up.
 
-    It is never stored on a provider, logged or put in a result, cache key or error.
+    It comes from the environment or CodeScan's saved credentials file, and is never
+    stored on a provider, logged or put in a result, cache key or error.
     """
-    return os.environ.get(API_KEY_ENV, "").strip() or None
+    return credential(API_KEY_ENV)
 
 
 def anthropic_api_key_available() -> bool:

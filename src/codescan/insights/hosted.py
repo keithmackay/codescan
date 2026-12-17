@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import base64
 import json
-import os
 import re
 import shutil
 import subprocess
@@ -27,6 +26,7 @@ from pathlib import Path
 from statistics import median
 from typing import Any
 
+from codescan.env_file import credential
 from codescan.insights.thresholds import Thresholds, default_thresholds
 from codescan.integrations.azure_devops_git import API_VERSION as AZURE_API_VERSION
 from codescan.integrations.azure_token import azure_devops_token
@@ -122,6 +122,13 @@ Transport = Callable[[str, Mapping[str, Any], str], Mapping[str, Any]]
 AzureTransport = Callable[[str, str, Mapping[str, Any] | None, str], Mapping[str, Any]]
 
 
+# Reason prefixes that mean Azure DevOps refused the credential itself.
+AZURE_CREDENTIAL_REJECTED = (
+    "Azure DevOps denied access",
+    "Azure DevOps returned a non-JSON response",
+)
+
+
 class HostedError(Exception):
     """A sanitized, user-presentable collection failure."""
 
@@ -186,8 +193,9 @@ def provider_name(remote_url: str | None) -> str:
 def resolve_github_token() -> str | None:
     """Prefer an explicit environment token, then the signed-in GitHub CLI."""
     for name in ("GITHUB_TOKEN", "GH_TOKEN"):
-        if os.environ.get(name):
-            return os.environ[name]
+        value = credential(name)
+        if value:
+            return value
     executable = shutil.which("gh")
     if not executable:
         return None
@@ -214,6 +222,11 @@ def resolve_azure_authorization() -> str | None:
     token = azure_devops_token()
     if token:
         return azure_basic_authorization(token)
+    return azure_cli_authorization()
+
+
+def azure_cli_authorization() -> str | None:
+    """A bearer token from the signed-in Azure CLI, or None."""
     executable = shutil.which("az")
     if not executable:
         return None
@@ -987,7 +1000,8 @@ def collect_hosted_activity(
             if not github_token:
                 entry.update(
                     status="unavailable",
-                    reason="No GitHub token: set GITHUB_TOKEN or sign in with the GitHub CLI.",
+                    reason="No GitHub token: set GITHUB_TOKEN, save one with codescan "
+                    "credentials set GITHUB_TOKEN, or sign in with the GitHub CLI.",
                 )
             else:
                 contacted.append("github")
@@ -1000,7 +1014,8 @@ def collect_hosted_activity(
                 entry.update(
                     status="unavailable",
                     reason="No Azure DevOps credential: set ADO_TOKEN to a personal access "
-                    "token with Code (Read) and Work Items (Read), or sign in with the Azure CLI.",
+                    "token with Code (Read) and Work Items (Read), save one with "
+                    "codescan credentials set ADO_TOKEN, or sign in with the Azure CLI.",
                 )
             else:
                 contacted.append("azure-devops")

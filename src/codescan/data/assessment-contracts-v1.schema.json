@@ -134,13 +134,17 @@
               "documentation",
               "architecture",
               "repository",
+              "delivery-work",
+              "issue-tracker",
               "developers",
               "website",
-              "extras"
+              "extras",
+              "hosted-flow",
+              "ai-review"
             ]
           },
           "uniqueItems": true,
-          "maxItems": 12,
+          "maxItems": 16,
           "minItems": 1
         },
         "selected_tools": {
@@ -199,6 +203,17 @@
             "aggregate",
             "separate"
           ]
+        },
+        "ai_provider": {
+          "description": "Remembered AI-review provider choice; never a credential.",
+          "enum": [
+            "claude-cli",
+            "anthropic-api"
+          ]
+        },
+        "ai_excerpts": {
+          "description": "Remembered choice to allow bounded source excerpts in the AI review.",
+          "type": "boolean"
         }
       },
       "required": [
@@ -451,8 +466,12 @@
                         "documentation",
                         "architecture",
                         "repository",
+                        "delivery-work",
+                        "issue-tracker",
                         "developers",
-                        "extras"
+                        "extras",
+                        "hosted-flow",
+                        "ai-review"
                       ]
                     }
                   }

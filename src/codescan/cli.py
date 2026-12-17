@@ -22,6 +22,8 @@ from codescan.contact_prompt import (
     require_saved_run_contact,
 )
 from codescan.container_runtime import check_container_runtimes, render_preflight_text
+from codescan.credential_prompts import add_credentials_command
+from codescan.env_file import EnvFileError, env_file_path, load_saved_credentials
 from codescan.identity_crypto import decrypt_identity_map, encrypt_identity_map
 from codescan.identity_mapping import load_identity_mapping
 from codescan.insights.enrich import InsightOptions
@@ -33,6 +35,7 @@ from codescan.insights.thresholds import ThresholdsError, load_thresholds
 from codescan.integrations.azure_boards import collect_azure_boards
 from codescan.integrations.azure_devops_git import collect_azure_devops_git
 from codescan.integrations.azure_devops_tfvc import collect_azure_devops_tfvc
+from codescan.integrations.azure_token import azure_devops_token
 from codescan.integrations.base import IntegrationResult
 from codescan.integrations.bitbucket import collect_bitbucket_cloud
 from codescan.integrations.github import collect_github
@@ -52,7 +55,7 @@ from codescan.project_preferences import (
 )
 from codescan.run_contact import RunContact
 from codescan.scan import _atomic_write_artifacts, write_scan
-from codescan.sections import SECTION_IDS
+from codescan.sections import ONLINE_FEATURE_SECTIONS, SECTION_IDS
 from codescan.subprojects import SubprojectDiscovery, discover_subprojects
 from codescan.tool_catalog import ToolCatalogError, create_tool_list, render_tool_list_text
 from codescan.tool_recommendations import RecommendationError, create_recommendation_plan
@@ -106,6 +109,7 @@ def build_parser() -> argparse.ArgumentParser:
     from codescan.support_cli import add_support_commands
 
     add_support_commands(commands)
+    add_credentials_command(commands)
     start = commands.add_parser("start", help="choose a working folder and run the guided setup")
     start.add_argument("path", metavar="PATH", type=Path, nargs="?", help="optional working folder")
     scan = commands.add_parser("scan", help="scan a local project folder")
@@ -113,7 +117,11 @@ def build_parser() -> argparse.ArgumentParser:
     scan.add_argument(
         "--section",
         action="append",
-        choices=tuple(section for section in SECTION_IDS if section != "website"),
+        choices=tuple(
+            section
+            for section in SECTION_IDS
+            if section != "website" and section not in ONLINE_FEATURE_SECTIONS
+        ),
         help="include only this report section; repeat for a composed repository report (default: all legacy sections)",
     )
     contact = scan.add_argument_group(
@@ -793,6 +801,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         from codescan.delivery_cli import run_delivery_command
 
         return run_delivery_command(args)
+    if args.command == "credentials":
+        from codescan.credential_prompts import run_credentials_command
+
+        return run_credentials_command(args)
+    if args.command != "start":
+        # The guided flow loads these after the project folder is chosen.
+        scan_root = getattr(args, "path", None)
+        for warning in load_saved_credentials(scan_root if isinstance(scan_root, Path) else None):
+            print(f"codescan: {warning}", file=sys.stderr)
     if args.command == "start" or (args.command is None and sys.stdin.isatty()):
         if not sys.stdin.isatty():
             print(
@@ -1003,8 +1020,25 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 2
         credentials_problem = llm_credentials_problem(args.llm)
         if credentials_problem:
-            print(f"codescan: {credentials_problem}", file=sys.stderr)
+            try:
+                saved_in = (
+                    f" or save it in {env_file_path()} (codescan credentials set ANTHROPIC_API_KEY)"
+                )
+            except EnvFileError:
+                saved_in = ""
+            print(f"codescan: {credentials_problem}{saved_in}", file=sys.stderr)
             return 2
+        hosted_requested = {name for group in args.hosted or () for name in group}
+        if "azure-devops" in hosted_requested and azure_devops_token() is None:
+            try:
+                saved_file = f" or {env_file_path()}"
+            except EnvFileError:
+                saved_file = ""
+            print(
+                f"codescan: ADO_TOKEN was not found in the environment{saved_file}; "
+                "the Azure CLI sign-in will be tried instead",
+                file=sys.stderr,
+            )
         if (
             args.resolve_github_handles or args.developer_handle_mapping
         ) and not args.developer_decoder:

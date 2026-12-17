@@ -50,7 +50,16 @@ codescan scan PATH --output OUT --hosted azure-devops
 ```
 
 CodeScan reads the repository's `origin` remote to learn the organization, project and
-repository. It uses `ADO_TOKEN` if that is set and otherwise asks the Azure CLI for a token.
+repository. It uses `ADO_TOKEN` (from the environment or CodeScan's saved credentials file, below)
+and otherwise asks the Azure CLI for a token.
+
+In the guided flow (`codescan start` or the launchers), select the **hosted-flow** section. CodeScan
+offers it only for a GitHub or Azure DevOps remote it finds. If no `ADO_TOKEN` is available and the
+Azure CLI is not signed in, it shows the steps below, asks for the token with hidden input and checks
+it with one read of the detected repository. Press Enter to skip; the report then shows Azure DevOps
+flow as unavailable. An accepted token is saved so later runs do not ask again. If a saved token is
+rejected (for example after it expires), the guided flow says so and asks for a new one; a network
+error, rate limit or server error does not count as a rejection, and nothing is ever deleted.
 
 ### Option 1: personal access token
 
@@ -77,6 +86,35 @@ codescan scan PATH --output OUT --hosted azure-devops
 $env:ADO_TOKEN = "paste-token-here"
 codescan scan PATH --output OUT --hosted azure-devops
 ```
+
+### Saving the token or key in the `.env` file
+
+Instead of exporting it in every shell, you can keep `ADO_TOKEN` (and `ANTHROPIC_API_KEY`,
+`GITHUB_TOKEN` or `GH_TOKEN`) in CodeScan's saved credentials file. The guided flow writes it there
+when you enter a token, or you can run `codescan credentials set ADO_TOKEN` (hidden entry, never on
+the command line). The file is a plain `KEY=value` list:
+
+| System | Saved credentials file |
+|---|---|
+| macOS | `~/Library/Application Support/CodeScan/.env` |
+| Windows | `%APPDATA%\CodeScan\.env` |
+| Linux | `$XDG_CONFIG_HOME/codescan/.env`, else `~/.config/codescan/.env` |
+
+If `CODESCAN_CONFIG_DIR` is set, the file is `$CODESCAN_CONFIG_DIR/.env`. CodeScan writes it
+atomically with owner-only permissions (`0600`) on macOS and Linux; on Windows it relies on your
+user profile folder's access control, as for CodeScan's other private settings. It keeps any other
+lines you add. The value is stored as plain text, so protect your user account and do not sync or
+share that folder. `codescan credentials status` lists which names are set and where (never the
+values); `codescan credentials remove ADO_TOKEN` removes the line. You can also edit or delete the
+file yourself.
+
+CodeScan also reads (but never writes) a `.env` in the folder you start it from, so a `.env` next to
+the launcher works. It never reads or writes a `.env` inside the project being scanned, even when
+you start CodeScan from that folder. Only the four names above are read; other lines are ignored.
+Precedence: a variable set in your environment wins, then the saved credentials file, then the
+launch-folder `.env`. Saved values stay inside CodeScan and are not passed to Git, OSV-Scanner,
+optional tools or the `claude` command. They never appear in reports, `results.json`, run journals
+or support packages.
 
 Never commit the token or put it on a command line. To revoke it, return to **Personal access
 tokens**, select the token and choose **Revoke**. Organization policies can block PAT creation or
@@ -145,7 +183,10 @@ The account needs a plan that includes Claude Code. CodeScan runs `claude` with 
 disabled, no user or project settings and no saved session, from an empty temporary directory.
 
 **Prerequisites for `anthropic-api`.** You need an Anthropic API key in the `ANTHROPIC_API_KEY`
-environment variable; CodeScan reads no other source for it, and never logs, stores or reports it.
+environment variable or in CodeScan's saved credentials file (see
+[Saving the token or key in the `.env` file](#saving-the-token-or-key-in-the-env-file)); it is never
+read from the scanned project. CodeScan never logs or reports it, and stores it only in that file
+when you ask it to.
 To create a key, sign in to the [Claude Console](https://platform.claude.com/), open
 [API keys](https://platform.claude.com/keys/api-keys), choose **Create key**, name it and copy it
 when it is shown (the Console shows the full key only once). See Anthropic's
@@ -160,10 +201,20 @@ export ANTHROPIC_API_KEY="sk-ant-..."     # macOS, Linux, WSL (bash, zsh)
 $env:ANTHROPIC_API_KEY = "sk-ant-..."     # Windows PowerShell
 ```
 
+Or save it for later runs without exporting it: `codescan credentials set ANTHROPIC_API_KEY`.
+
+**In the guided flow** select the **ai-review** section, then choose `claude-cli` or
+`anthropic-api` and whether short source excerpts may be sent (default no); the choices are
+remembered for the project. For `anthropic-api` without a usable key, the steps above are shown and
+the key is asked for with hidden input; press Enter to skip the AI review. An entered key is checked
+by listing one model (no model request is made) and saved to the `.env` file. A key rejected by that
+check or during the scan is reported as invalid or expired and you are offered to enter a new one.
+For `claude-cli`, the flow checks that `claude` is installed and points to the setup guide if not.
+
 API usage is billed by Anthropic to the account that owns the key (spend limits are set in the
 Console); it is separate from any Claude Code login. A scan makes a handful of requests; the
 default model is `claude-sonnet-5-5`. Without a key, `--llm anthropic-api` stops before the scan
-starts. A rejected or expired key is reported as such in the AI review's failure list, and the rest
+starts and names the variable and the saved credentials file; the advanced CLI never prompts. A rejected or expired key is reported as such in the AI review's failure list, and the rest
 of the report is still produced. The provider uses only the Python standard library for HTTPS and
 the operating system's trusted certificates. It sends one request per task with no tools and no
 streaming, and retries a rate-limit or server error once after a short wait.
