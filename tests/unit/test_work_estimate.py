@@ -625,3 +625,9 @@ def test_palettes_follow_the_category_order_with_neutral_unclassified():
     assert TYPE_COLORS["other"] == PURPOSE_COLORS["unclassified"] == WORK_COLORS["other"]
     for kind in ("feature", "fix", "refactor", "test", "docs", "chore"):
         assert TYPE_COLORS[kind] == WORK_COLORS[kind]
+
+
+def test_estimate_donut_slices_carry_their_category_names():
+    html = render_work_estimate(build_work_estimate([Repo(".", _repo_commits())]))
+    assert 'data-label="' in html and 'data-share="' in html
+    assert re.search(r"<title>[^<]+: [\d,]+ (changed lines|commits) \(\d+\.\d%\)</title>", html)
