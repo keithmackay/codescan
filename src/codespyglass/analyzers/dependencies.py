@@ -7,11 +7,12 @@ import re
 import tomllib
 import xml.etree.ElementTree as ET
 from collections.abc import Callable
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any
 
 from codespyglass.analyzers.pnpm import parse_pnpm_lock
+from codespyglass.file_classification import counts_as_team_code
 from codespyglass.languages.source_origin import is_declared_vendored
 from codespyglass.scope import scoped_files
 
@@ -421,6 +422,27 @@ def origin_for_paths(paths: tuple[str, ...] | list[str]) -> str:
     if paths and all(is_declared_vendored(path) for path in paths):
         return "vendored"
     return "first_party"
+
+
+def team_dependencies(dependencies: list[Dependency]) -> tuple[list[Dependency], int]:
+    """Dependencies the team itself declares, for evidence that describes the team's stack.
+
+    A record declared only in generated or vendored manifests is left out (and
+    counted); a record also declared by the team cites the team's manifest. The
+    dependency inventory and advisory checks still use every record.
+    """
+    kept: list[Dependency] = []
+    left_out = 0
+    for dependency in dependencies:
+        paths = [path for path in (dependency.source_path, *dependency.source_paths) if path]
+        team_paths = [path for path in paths if counts_as_team_code(path)]
+        if paths and not team_paths:
+            left_out += 1
+        elif dependency.source_path and dependency.source_path not in team_paths:
+            kept.append(replace(dependency, source_path=team_paths[0]))
+        else:
+            kept.append(dependency)
+    return kept, left_out
 
 
 def is_supported_manifest(path: Path) -> bool:

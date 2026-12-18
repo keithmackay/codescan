@@ -15,6 +15,7 @@ from typing import TypedDict, cast
 
 from codespyglass.analyzers.inventory import FileInventory
 from codespyglass.discovery import is_excluded_path
+from codespyglass.file_classification import counts_as_team_code, not_graded_line
 from codespyglass.languages.base import FunctionMetric, MetricValue, SecurityRule, SecuritySignal
 from codespyglass.languages.profiles import (
     MetricSummary,
@@ -529,13 +530,28 @@ def analyzer_statuses(results: Sequence[SourceAnalysis]) -> list[AnalyzerStatus]
     ]
 
 
+def _is_hotspot(value: FunctionMetric) -> bool:
+    return value.cyclomatic > 10 or value.physical_lines > 50 or value.nesting > 4
+
+
 def pack_findings(
     results: Sequence[SourceAnalysis], *, include_security: bool = True
 ) -> list[Finding]:
+    """Findings judge the team's code only; generated and vendored files are not graded.
+
+    Each finding may carry one informational limitation counting what was left out,
+    which never changes its severity. Raw per-file records stay in the results.
+    """
     findings = []
     for language_id in PACK_IDS:
-        files = [item for item in results if item.language == language_id]
+        files: list[SourceAnalysis] = []
+        others: list[SourceAnalysis] = []
+        for item in results:
+            if item.language == language_id:
+                team = counts_as_team_code(item.path, item.source_origin)
+                (files if team else others).append(item)
         skipped = [item for item in files if item.status != "completed"]
+        skipped_elsewhere = sum(item.status != "completed" for item in others)
         if skipped:
             findings.append(
                 Finding(
@@ -546,7 +562,14 @@ def pack_findings(
                     evidence=[
                         Evidence("unparsed_source_file", item.path, item.reason) for item in skipped
                     ],
-                    limitations=[LIMITATIONS],
+                    limitations=[
+                        LIMITATIONS,
+                        *(
+                            [not_graded_line(skipped_elsewhere, "file(s)")]
+                            if skipped_elsewhere
+                            else []
+                        ),
+                    ],
                 )
             )
         # Preserve legacy Python finding IDs; structured shared metrics still include Python.
@@ -563,8 +586,11 @@ def pack_findings(
             )
             for item in files
             for value in (item.functions or [])
-            if value.cyclomatic > 10 or value.physical_lines > 50 or value.nesting > 4
+            if _is_hotspot(value)
         ]
+        hotspots_elsewhere = sum(
+            _is_hotspot(value) for item in others for value in (item.functions or [])
+        )
         if hotspots:
             findings.append(
                 Finding(
@@ -573,7 +599,14 @@ def pack_findings(
                     f"{manifest(language_id)['name']} function review thresholds exceeded",
                     f"{len(hotspots)} function(s) exceed cyclomatic >10, lines >50 or nesting >4.",
                     evidence=hotspots,
-                    limitations=[LIMITATIONS],
+                    limitations=[
+                        LIMITATIONS,
+                        *(
+                            [not_graded_line(hotspots_elsewhere, "function(s)")]
+                            if hotspots_elsewhere
+                            else []
+                        ),
+                    ],
                 )
             )
         if not include_security:
@@ -588,6 +621,10 @@ def pack_findings(
                         f"line {signal.line}; rule {signal.rule_id}",
                     )
                 )
+        elsewhere: dict[str, int] = defaultdict(int)
+        for item in others:
+            for signal in item.security or []:
+                elsewhere[signal.rule_id] += 1
         for rule in rules(language_id):
             if by_rule[rule.id]:
                 findings.append(
@@ -604,6 +641,11 @@ def pack_findings(
                             "Syntax-only review prompt, not proof of vulnerability or exploitability.",
                             f"Rule reference: {rule.reference}",
                             LIMITATIONS,
+                            *(
+                                [not_graded_line(elsewhere[rule.id], "candidate(s)")]
+                                if elsewhere[rule.id]
+                                else []
+                            ),
                         ],
                     )
                 )

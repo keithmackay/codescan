@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from codespyglass.file_classification import counts_as_team_code
 from codespyglass.insights import llm
 from codespyglass.insights.brief import build_brief
 from codespyglass.insights.delivery import (
@@ -54,7 +55,9 @@ class InsightOptions:
 def _function_metrics(language_files: Sequence[Mapping[str, Any]]) -> dict[str, int]:
     worst: dict[str, int] = {}
     for row in language_files:
-        if row.get("source_origin") != "project":
+        if row.get("source_origin") != "project" or not counts_as_team_code(
+            str(row.get("path") or ""), "project"
+        ):
             continue
         scores = [
             int(function.get("cyclomatic") or 0)
