@@ -8,6 +8,7 @@ without ``client_tls_context()`` fails there with CERTIFICATE_VERIFY_FAILED.
 from __future__ import annotations
 
 import ast
+import http.client
 import ssl
 import urllib.error
 import urllib.request
@@ -15,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from codespyglass import developer_decoder, optional_tools
+from codespyglass import developer_decoder, network_tls, optional_tools
 from codespyglass.insights import hosted
 from codespyglass.insights.hosted import (
     HostedError,
@@ -185,3 +186,125 @@ def test_hosted_timeouts_are_still_reported_as_timeouts(monkeypatch, reason):
     monkeypatch.setattr(hosted.urllib.request, "urlopen", fail)
     with pytest.raises(HostedError, match="failed or timed out"):
         _post("query{}", {}, TOKEN)
+
+
+class _Ok:
+    status = 200
+
+    def __init__(self):
+        self.headers: dict[str, str] = {}
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc):
+        return False
+
+    def read(self, _limit=-1):
+        return b'{"data": {}}'
+
+
+def _handshake_error() -> urllib.error.URLError:
+    return urllib.error.URLError(ssl.SSLError(1, "[SSL: UNEXPECTED_EOF] secret.example"))
+
+
+@pytest.fixture
+def scripted(monkeypatch):
+    """urlopen that raises or returns the scripted outcomes in order; sleeps are recorded."""
+    state: dict[str, list[object]] = {"outcomes": [], "calls": [], "sleeps": []}
+
+    def urlopen(request, timeout, context):
+        assert isinstance(context, ssl.SSLContext)
+        state["calls"].append(request.get_method())
+        outcome = state["outcomes"].pop(0)
+        if isinstance(outcome, BaseException):
+            raise outcome
+        return outcome
+
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(network_tls, "_sleep", state["sleeps"].append)
+    return state
+
+
+def _get() -> urllib.request.Request:
+    return urllib.request.Request("https://api.example.test/x")
+
+
+@pytest.mark.parametrize(
+    "first",
+    [
+        _handshake_error(),
+        ssl.SSLEOFError(8, "EOF occurred in violation of protocol"),
+        ConnectionResetError(54, "Connection reset by peer"),
+        http.client.RemoteDisconnected("Remote end closed connection without response"),
+    ],
+)
+def test_one_transient_handshake_failure_is_retried_once_after_a_delay(scripted, first):
+    response = _Ok()
+    scripted["outcomes"] = [first, response]
+    assert network_tls.urlopen_verified(_get(), timeout=30) is response
+    assert scripted["calls"] == ["GET", "GET"]
+    assert scripted["sleeps"] == [network_tls.RETRY_DELAY_SECONDS]
+    assert 1 <= network_tls.RETRY_DELAY_SECONDS <= 2
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        _cert_error(),
+        urllib.error.HTTPError("https://api.example.test/x", 403, "Forbidden", {}, None),  # type: ignore[arg-type]
+        urllib.error.URLError(TimeoutError("timed out")),
+        TimeoutError("The handshake operation timed out"),
+        ConnectionRefusedError(61, "refused"),
+    ],
+)
+def test_certificate_http_and_timeout_failures_are_never_retried(scripted, error):
+    scripted["outcomes"] = [error, _Ok()]
+    with pytest.raises(OSError):
+        network_tls.urlopen_verified(_get(), timeout=30)
+    assert scripted["calls"] == ["GET"]
+    assert scripted["sleeps"] == []
+
+
+def test_only_idempotent_or_read_only_requests_are_retried(scripted):
+    post = urllib.request.Request("https://api.example.test/x", data=b"{}", method="POST")
+    scripted["outcomes"] = [_handshake_error(), _Ok()]
+    with pytest.raises(urllib.error.URLError):
+        network_tls.urlopen_verified(post, timeout=30)
+    assert scripted["calls"] == ["POST"]
+    scripted["outcomes"], scripted["calls"] = [_handshake_error(), _Ok()], []
+    network_tls.urlopen_verified(post, timeout=30, read_only=True)
+    assert scripted["calls"] == ["POST", "POST"]
+
+
+def test_no_retry_once_the_first_attempt_used_the_time_limit(scripted, monkeypatch):
+    ticks = iter([0.0, 29.0])
+    monkeypatch.setattr(network_tls, "_clock", lambda: next(ticks))
+    scripted["outcomes"] = [_handshake_error(), _Ok()]
+    with pytest.raises(urllib.error.URLError):
+        network_tls.urlopen_verified(_get(), timeout=30)
+    assert scripted["calls"] == ["GET"]
+
+
+def test_hosted_graphql_recovers_from_one_handshake_failure(scripted):
+    scripted["outcomes"] = [_handshake_error(), _Ok()]
+    assert _post("query{}", {}, TOKEN) == {"data": {}}
+    assert scripted["calls"] == ["POST", "POST"]
+
+
+def test_hosted_reports_the_handshake_reason_after_two_failures(scripted):
+    scripted["outcomes"] = [_handshake_error(), _handshake_error()]
+    with pytest.raises(HostedHttpError) as raised:
+        _github_request("GET", "https://api.github.com/repos/o/r/deployments", None, TOKEN)
+    assert str(raised.value).startswith("GitHub API request failed: the TLS handshake")
+    assert "secret" not in str(raised.value)
+    assert len(scripted["calls"]) == 2
+    assert len(scripted["sleeps"]) == 1
+
+
+def test_hosted_certificate_failure_is_not_retried(scripted):
+    scripted["outcomes"] = [_cert_error(), _Ok()]
+    with pytest.raises(HostedHttpError, match="TLS certificate could not be verified"):
+        _github_request("GET", "https://api.github.com/repos/o/r", None, TOKEN)
+    assert scripted["calls"] == ["GET"]
+    assert scripted["sleeps"] == []

@@ -16,7 +16,7 @@ from codespyglass.integrations.base import (
     IntegrationConfig,
     IntegrationResult,
 )
-from codespyglass.network_tls import client_tls_context, tls_failure_message
+from codespyglass.network_tls import tls_failure_message, urlopen_verified
 
 MAX_PAGES = 20
 PAGE_SIZE = 100
@@ -204,9 +204,7 @@ class AzureDevOpsGitAdapter:
             },
         )
         try:
-            with urllib.request.urlopen(
-                request, timeout=TIMEOUT_SECONDS, context=client_tls_context()
-            ) as response:
+            with urlopen_verified(request, timeout=TIMEOUT_SECONDS) as response:
                 raw = response.read(MAX_RESPONSE_BYTES + 1)
             if len(raw) > MAX_RESPONSE_BYTES:
                 return {}, "partial", "Azure DevOps response exceeded the configured size limit."

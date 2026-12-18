@@ -7,8 +7,11 @@ without injecting into ssl, changing trust stores or accepting invalid peers.
 from __future__ import annotations
 
 import ssl
+import time
 import urllib.error
 import urllib.request
+from collections.abc import Callable
+from typing import Any
 
 import truststore
 
@@ -49,3 +52,48 @@ def tls_failure_message(service: str, error: BaseException) -> str | None:
 def https_handler() -> urllib.request.HTTPSHandler:
     """An opener handler that verifies peers against the operating system's roots."""
     return urllib.request.HTTPSHandler(context=client_tls_context())
+
+
+RETRY_DELAY_SECONDS = 1.5
+_IDEMPOTENT_METHODS = frozenset({"GET", "HEAD"})
+_sleep: Callable[[float], None] = time.sleep
+_clock: Callable[[], float] = time.monotonic
+
+
+def transient_connection_failure(error: BaseException) -> bool:
+    """A TLS handshake failure or connection reset that a single retry may clear.
+
+    Certificate-verification failures, HTTP error responses and timeouts are not
+    transient in this sense and are never retried.
+    """
+    if isinstance(error, urllib.error.HTTPError):
+        return False
+    reason = error.reason if isinstance(error, urllib.error.URLError) else error
+    if isinstance(reason, ssl.SSLCertVerificationError):
+        return False
+    # http.client.RemoteDisconnected is a ConnectionResetError.
+    return isinstance(reason, (ssl.SSLError, ConnectionResetError))
+
+
+def urlopen_verified(
+    request: urllib.request.Request, *, timeout: float, read_only: bool = False
+) -> Any:
+    """``urlopen`` with the OS trust store and one retry of a transient handshake failure.
+
+    Only GET/HEAD, or a POST the caller marks ``read_only`` (a query such as GraphQL
+    or WIQL), is retried, once, after ``RETRY_DELAY_SECONDS``, and only while the
+    first attempt left the request's time limit unspent.
+    """
+    retryable = read_only or request.get_method() in _IDEMPOTENT_METHODS
+    started = _clock()
+    try:
+        return urllib.request.urlopen(request, timeout=timeout, context=client_tls_context())
+    except OSError as error:
+        if (
+            not retryable
+            or not transient_connection_failure(error)
+            or _clock() - started + RETRY_DELAY_SECONDS >= timeout
+        ):
+            raise
+    _sleep(RETRY_DELAY_SECONDS)
+    return urllib.request.urlopen(request, timeout=timeout, context=client_tls_context())

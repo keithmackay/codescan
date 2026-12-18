@@ -32,7 +32,7 @@ from codespyglass.env_file import credential
 from codespyglass.insights.thresholds import Thresholds, default_thresholds
 from codespyglass.integrations.azure_devops_git import API_VERSION as AZURE_API_VERSION
 from codespyglass.integrations.azure_token import azure_devops_token
-from codespyglass.network_tls import client_tls_context, tls_failure_message
+from codespyglass.network_tls import tls_failure_message, urlopen_verified
 from codespyglass.repository_activity import _git
 
 CONTRACT_VERSION = "1.0"
@@ -289,8 +289,11 @@ def _azure_request(
         },
     )
     try:
-        with urllib.request.urlopen(
-            request, timeout=TIMEOUT_SECONDS, context=client_tls_context()
+        with urlopen_verified(
+            # Every Azure DevOps POST here is a WIQL query or a work-item batch read.
+            request,
+            timeout=TIMEOUT_SECONDS,
+            read_only=True,
         ) as response:
             raw = response.read(MAX_RESPONSE_BYTES + 1)
             throttled = response.headers.get("Retry-After") is not None
@@ -356,9 +359,7 @@ def _post(query: str, variables: Mapping[str, Any], token: str) -> Mapping[str, 
         },
     )
     try:
-        with urllib.request.urlopen(
-            request, timeout=TIMEOUT_SECONDS, context=client_tls_context()
-        ) as response:
+        with urlopen_verified(request, timeout=TIMEOUT_SECONDS, read_only=True) as response:
             raw = response.read(MAX_RESPONSE_BYTES + 1)
     except urllib.error.HTTPError as exc:
         if exc.code in {401, 403}:
@@ -434,8 +435,8 @@ def _github_request(
         },
     )
     try:
-        with urllib.request.urlopen(
-            request, timeout=TIMEOUT_SECONDS, context=client_tls_context()
+        with urlopen_verified(
+            request, timeout=TIMEOUT_SECONDS, read_only=url == GRAPHQL_URL
         ) as response:
             raw = response.read(MAX_RESPONSE_BYTES + 1)
             status = response.status

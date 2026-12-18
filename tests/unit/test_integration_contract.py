@@ -127,3 +127,21 @@ def test_provider_timeouts_stay_timeouts(module, invoke, monkeypatch):
     _, status, message = invoke()
     assert status == "partial"
     assert "failed or timed out" in message
+
+
+@pytest.mark.parametrize(("module", "invoke"), PROVIDERS, ids=PROVIDER_IDS)
+def test_provider_handshake_failure_is_retried_once_then_named(module, invoke, monkeypatch):
+    calls = []
+
+    def fail(request, timeout, context):
+        calls.append(request.get_method())
+        raise urllib.error.URLError(ssl.SSLError(1, "secret handshake failure"))
+
+    sleeps = []
+    monkeypatch.setattr(f"{module}.urllib.request.urlopen", fail)
+    monkeypatch.setattr("codespyglass.network_tls._sleep", sleeps.append)
+    _, status, message = invoke()
+    assert len(calls) == 2 and len(sleeps) == 1
+    assert status == "partial"
+    assert "tls handshake" in message.casefold()
+    assert "secret" not in message.casefold()
