@@ -89,6 +89,14 @@ overlap. Additive `language_activity` rows contain `repository`, `developer_id`,
 records path-only classification, unknown formats, history status, row limits
 and omitted counters. Binary entries have unknown line changes and contribute
 no numeric text counts; zero text counts do not mean unchanged binary content.
+On a partial clone (`git clone --filter=blob:none`) CodeSpyglass never fetches the
+missing file contents, so it reads changed paths without them: commits,
+developers, dates and file-change entries stay measured, the repository is
+`partial` with a reason, and every row (repository, totals, developer, area,
+language, month, omitted counters) that includes such entries carries
+`line_unmeasured_file_entries` with `additions` and `deletions` set to null,
+never zero. Renamed files then count as one deletion and one addition. The
+private identity map omits line counts it could not measure.
 The collection contract remains 1.0 with additive fields; older evidence may
 omit them. See [definitions, private decoder and limits](DEVELOPER_ACTIVITY.md).
 

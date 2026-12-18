@@ -18,8 +18,15 @@ from statistics import median
 from typing import Any
 
 from codespyglass.developer_report import _AI_COAUTHOR_EMAILS
+from codespyglass.git_partial_clone import (
+    PARTIAL_CLONE_REASON,
+    is_partial_clone,
+    parse_raw_line,
+    raw_fallback_args,
+    unreadable_reason,
+)
 from codespyglass.insights.thresholds import Thresholds, default_thresholds
-from codespyglass.repository_activity import _git
+from codespyglass.repository_activity import _git, _GitResult
 
 CONTRACT_VERSION = "1.0"
 COMMIT_LIMIT = 20_000
@@ -111,6 +118,9 @@ class _Commit:
     # for the work-mix estimate.
     numstat: list[tuple[str, int | None, int | None]] = field(default_factory=list)
     created: set[str] = field(default_factory=set)
+    # False when the changed paths came from a partial clone without file contents:
+    # the per-file line counts above are then placeholders, never measurements.
+    lines_measured: bool = True
 
 
 @dataclass
@@ -203,6 +213,17 @@ def _parse_log(text: str) -> list[_Commit]:
             if line.startswith(" create mode "):
                 commit.created.add(line[1:].split(" ", 3)[-1])
                 continue
+            if line.startswith(":"):
+                raw = parse_raw_line(line)
+                if raw is None:
+                    continue
+                status, path = raw
+                commit.lines_measured = False
+                commit.files.append((path, 0))
+                commit.numstat.append((path, None, None))
+                if status == "A":
+                    commit.created.add(path)
+                continue
             parts = line.split("\t")
             if len(parts) != 3:
                 continue
@@ -272,17 +293,27 @@ def _collect_repo(root: Path, path: str, since: str | None, until: str | None, n
         args.append(f"--since={since}")
     if until:
         args.append(f"--until={until}")
-    result = _git(
-        directory, *args, "HEAD", "--", timeout=GIT_TIMEOUT_SECONDS, max_output_bytes=MAX_LOG_BYTES
-    )
+
+    def run(*command: str, output_limit: int = MAX_REF_BYTES) -> _GitResult:
+        return _git(directory, *command, timeout=GIT_TIMEOUT_SECONDS, max_output_bytes=output_limit)
+
+    result = run(*args, "HEAD", "--", output_limit=MAX_LOG_BYTES)
+    partial_clone = False
+    # Exit status None means a timeout or output limit; retrying would not help.
+    if result.returncode not in (0, None) and is_partial_clone(run):
+        result = run(*raw_fallback_args(args), "HEAD", "--", output_limit=MAX_LOG_BYTES)
+        partial_clone = True
     if result.returncode != 0:
-        return _Repo(path, "unavailable", result.reason or "Git history could not be read.")
+        return _Repo(path, "unavailable", result.reason or unreadable_reason(result.category))
     repo = _Repo(path, "completed", commits=_parse_log(result.stdout))
+    reasons = [PARTIAL_CLONE_REASON] if partial_clone else []
     if len(repo.commits) > COMMIT_LIMIT:
         repo.commits = repo.commits[:COMMIT_LIMIT]
         repo.truncated = True
+        reasons.append(f"History was limited to the newest {COMMIT_LIMIT} commits.")
+    if reasons:
         repo.status = "partial"
-        repo.reason = f"History was limited to the newest {COMMIT_LIMIT} commits."
+        repo.reason = " ".join(reasons)
     _analyze_branches(repo)
     refs = _git(
         directory,
@@ -400,7 +431,15 @@ def _summarize(repos: Sequence[_Repo], now: int, thresholds: Thresholds) -> dict
     )
 
     sizes_files = [len(commit.files) for commit in changes if commit.files]
-    sizes_lines = [sum(lines for _, lines in commit.files) for commit in changes if commit.files]
+    # Partial-clone commits have no line counts; they are left out, never counted as zero.
+    sizes_lines = [
+        sum(lines for _, lines in commit.files)
+        for commit in changes
+        if commit.files and commit.lines_measured
+    ]
+    unmeasured_line_commits = sum(
+        bool(commit.files) and not commit.lines_measured for commit in changes
+    )
     large = sum(lines > large_lines for lines in sizes_lines)
 
     types = Counter(commit_type(commit.subject) for commit in changes)
@@ -442,7 +481,8 @@ def _summarize(repos: Sequence[_Repo], now: int, thresholds: Thresholds) -> dict
         last_seen[commit.author] = max(last_seen.get(commit.author, 0), commit.committed)
     lines_by_author: Counter[str] = Counter()
     for commit in changes:
-        lines_by_author[commit.author] += min(sum(lines for _, lines in commit.files), 5000)
+        if commit.lines_measured:
+            lines_by_author[commit.author] += min(sum(lines for _, lines in commit.files), 5000)
     inactive_cutoff = last - inactive_days * 86400
     all_lines = sum(lines_by_author.values())
     inactive_lines = sum(
@@ -502,6 +542,14 @@ def _summarize(repos: Sequence[_Repo], now: int, thresholds: Thresholds) -> dict
             "median_lines": _round(median(sizes_lines) if sizes_lines else None, 0),
             "p90_lines": _round(_percentile(sizes_lines, 0.9), 0),
             "over_500_lines_share": _share(large, len(sizes_lines)),
+            **(
+                {
+                    "line_counts": "partial" if sizes_lines else "unavailable",
+                    "commits_without_line_counts": unmeasured_line_commits,
+                }
+                if unmeasured_line_commits
+                else {}
+            ),
         },
         "work_mix": {
             "types": dict(sorted(types.items())),

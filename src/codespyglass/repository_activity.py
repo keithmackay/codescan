@@ -19,6 +19,15 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Literal
 
+from codespyglass.git_partial_clone import (
+    PARTIAL_CLONE_REASON,
+    RAW_CHANGE_ARGS,
+    failure_category,
+    is_partial_clone,
+    parse_raw_line,
+    unreadable_reason,
+)
+
 ActivityState = Literal["completed", "partial", "skipped"]
 ActivityMode = Literal["separate", "aggregate"]
 HISTORY_COMMIT_LIMIT = 10_000
@@ -118,6 +127,11 @@ class _GitResult:
     returncode: int | None
     stdout: str = ""
     reason: str | None = None
+    # A fixed, sanitized description of why Git failed; never raw stderr text.
+    category: str | None = None
+
+
+MAX_GIT_ERROR_BYTES = 64 * 1024
 
 
 def _git(root: Path, *args: str, timeout: float, max_output_bytes: int) -> _GitResult:
@@ -163,12 +177,14 @@ def _git(root: Path, *args: str, timeout: float, max_output_bytes: int) -> _GitR
     try:
         with (
             tempfile.TemporaryFile() as output,
-            subprocess.Popen(
-                command, stdout=output, stderr=subprocess.DEVNULL, env=environment
-            ) as process,
+            tempfile.TemporaryFile() as errors,
+            subprocess.Popen(command, stdout=output, stderr=errors, env=environment) as process,
         ):
             while process.poll() is None:
-                if os.fstat(output.fileno()).st_size > max_output_bytes:
+                if (
+                    os.fstat(output.fileno()).st_size > max_output_bytes
+                    or os.fstat(errors.fileno()).st_size > max_output_bytes
+                ):
                     process.kill()
                     process.wait()
                     return _GitResult(None, reason="Git output exceeded the collection limit.")
@@ -179,10 +195,15 @@ def _git(root: Path, *args: str, timeout: float, max_output_bytes: int) -> _GitR
                 time.sleep(0.01)
             if os.fstat(output.fileno()).st_size > max_output_bytes:
                 return _GitResult(None, reason="Git output exceeded the collection limit.")
+            errors.seek(0)
+            category = failure_category(
+                errors.read(MAX_GIT_ERROR_BYTES).decode("utf-8", "replace"), process.returncode
+            )
             output.seek(0)
             return _GitResult(
                 process.returncode,
                 output.read(max_output_bytes).decode("utf-8"),
+                category=category,
             )
     except UnicodeDecodeError:
         return _GitResult(None, reason="Git output used unsupported or invalid UTF-8 text.")
@@ -220,8 +241,15 @@ def _repository_path(root: Path, value: str | Path, index: int) -> tuple[Path | 
 
 
 def _parse_history(
-    output: str, path: str, name: str, *, shallow: bool | None, commit_limit: int
+    output: str,
+    path: str,
+    name: str,
+    *,
+    shallow: bool | None,
+    commit_limit: int,
+    line_counts: bool = True,
 ) -> RepositoryActivity:
+    """Parse numstat records, or blob-free raw records when ``line_counts`` is False."""
     accounts: Counter[str] = Counter()
     years: Counter[int] = Counter()
     files_by_year: Counter[int] = Counter()
@@ -258,10 +286,18 @@ def _parse_history(
             observed_dates.append(timestamp.isoformat().replace("+00:00", "Z"))
             years[current_year] += 1
             accounts_by_year.setdefault(current_year, Counter())[account] += 1
+        elif line.startswith(":") and not line_counts:
+            if current_commit and parse_raw_line(line) is not None:
+                file_entries += 1
+                if current_year is not None:
+                    files_by_year[current_year] += 1
+            else:
+                malformed += 1
         elif line:
             parts = line.split("\t", 2)
             if (
-                current_commit
+                line_counts
+                and current_commit
                 and len(parts) == 3
                 and parts[2]
                 and all(value == "-" or value.isascii() and value.isdigit() for value in parts[:2])
@@ -274,6 +310,8 @@ def _parse_history(
     commits = sum(accounts.values())
     limited = commits >= commit_limit
     reasons = []
+    if not line_counts:
+        reasons.append(PARTIAL_CLONE_REASON)
     if shallow:
         reasons.append("The local clone is shallow; earlier history is unavailable.")
     if shallow is None:
@@ -372,19 +410,27 @@ def _collect_one(
     window = [f"--since={since}T00:00:00Z"] if since else []
     if until:
         window.append(f"--until={until}T23:59:59Z")
-    history = run(
+    log_args = [
         "log",
         *window,
         f"--max-count={commit_limit}",
         "--format=%x00%H%x1f%an%x1f%ae%x1f%cI",
-        "--numstat",
-        "--no-ext-diff",
-        "--no-textconv",
-    )
+    ]
+    history = run(*log_args, "--numstat", "--no-ext-diff", "--no-textconv")
+    line_counts = True
+    # Exit status None means a timeout or output limit; retrying would not help.
+    if history.returncode not in (0, None) and is_partial_clone(run):
+        history = run(*log_args, *RAW_CHANGE_ARGS, "--no-ext-diff", "--no-textconv")
+        line_counts = False
     if history.returncode != 0:
-        return unavailable(history.reason or "The selected local Git history could not be read.")
+        return unavailable(history.reason or unreadable_reason(history.category))
     return _parse_history(
-        history.stdout, relative, name, shallow=shallow, commit_limit=commit_limit
+        history.stdout,
+        relative,
+        name,
+        shallow=shallow,
+        commit_limit=commit_limit,
+        line_counts=line_counts,
     )
 
 

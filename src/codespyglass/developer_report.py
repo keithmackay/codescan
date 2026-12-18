@@ -13,7 +13,7 @@ import re
 import secrets
 import time
 import unicodedata
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from functools import lru_cache
@@ -23,6 +23,13 @@ from typing import Any
 from codespyglass.analyzers.inventory import FileInventory
 from codespyglass.discovery import detect_language, is_excluded_path
 from codespyglass.file_classification import classify_file
+from codespyglass.git_partial_clone import (
+    PARTIAL_CLONE_REASON,
+    is_partial_clone,
+    raw_change_status,
+    raw_fallback_args,
+    unreadable_reason,
+)
 from codespyglass.identity_crypto import developer_id
 from codespyglass.identity_mapping import AuthorPair, IdentityMapping
 from codespyglass.models import Evidence, Finding
@@ -49,7 +56,17 @@ MAX_PATH_LENGTH = 4_096
 MAX_COAUTHOR_METADATA_LENGTH = 16_384
 MAX_COAUTHOR_TRAILERS = 64
 _SHA = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
-_COUNTERS = ("commits", "file_change_entries", "additions", "deletions", "binary_file_entries")
+# File changes from a partial clone, whose line counts could not be read. Rows with any
+# such entry publish additions/deletions as None (unavailable), never as zero.
+_LINE_UNMEASURED = "line_unmeasured_file_entries"
+_COUNTERS = (
+    "commits",
+    "file_change_entries",
+    "additions",
+    "deletions",
+    "binary_file_entries",
+    _LINE_UNMEASURED,
+)
 _CHANGE_COUNTERS = tuple(metric for metric in _COUNTERS if metric != "commits")
 _CONTRIBUTION_KINDS = ("no_ai_coauthor_recorded", "ai_coauthored", "unknown")
 # Exact identity addresses, not display-name or prose matching. The references
@@ -76,6 +93,16 @@ class DeveloperCollection:
 
 def _counts() -> dict[str, int]:
     return dict.fromkeys(_COUNTERS, 0)
+
+
+def _public_counts(row: Mapping[str, Any], prefix: str = "") -> dict[str, Any]:
+    """Drop the internal unmeasured counter unless used; then lines are unavailable."""
+    unmeasured = row.get(prefix + _LINE_UNMEASURED, 0)
+    published = {key: value for key, value in row.items() if key != prefix + _LINE_UNMEASURED}
+    if unmeasured:
+        published[prefix + "additions"] = published[prefix + "deletions"] = None
+        published[prefix + _LINE_UNMEASURED] = unmeasured
+    return published
 
 
 def _contribution_kind(trailers: str) -> str:
@@ -258,8 +285,15 @@ class _Accumulator:
         return token
 
     def parse(
-        self, output: str, repository: str, since: str | None, until: str | None
+        self,
+        output: str,
+        repository: str,
+        since: str | None,
+        until: str | None,
+        *,
+        line_counts: bool = True,
     ) -> tuple[dict[str, int], list[str], int]:
+        """Parse ``--numstat -z`` output, or blob-free ``--raw -z`` when not ``line_counts``."""
         counts = _counts()
         reasons: set[str] = set()
         tokens = output.split("\0")
@@ -350,8 +384,18 @@ class _Accumulator:
                     )
                 continue
             # Git adds one formatting newline before the first numstat entry.
-            fields = token.removeprefix("\n").split("\t", 2)
-            if (
+            entry = token.removeprefix("\n")
+            raw_status = None if line_counts else raw_change_status(entry)
+            if raw_status is not None:
+                # With -z a raw record is: meta<NUL>path<NUL>.
+                if index >= len(tokens):
+                    reasons.add("Some file-change metadata was malformed or incomplete.")
+                    break
+                fields = ["-", "-", tokens[index]]
+                index += 1
+            else:
+                fields = entry.split("\t", 2)
+            if raw_status is None and (
                 len(fields) != 3
                 or not all(
                     value == "-" or len(value) <= 20 and value.isascii() and value.isdigit()
@@ -365,6 +409,11 @@ class _Accumulator:
                 current_year = None
                 continue
             raw_path = fields[2]
+            if raw_status is not None and not raw_path:
+                reasons.add("Some file-change metadata was malformed or incomplete.")
+                current = None
+                current_year = None
+                continue
             if not raw_path:
                 # With -z a rename is: counts<TAB><NUL>old<NUL>new<NUL>.
                 if index + 2 > len(tokens):
@@ -382,14 +431,16 @@ class _Accumulator:
                 reasons.add(
                     "Some unsafe or control-bearing file paths were omitted from area breakdowns."
                 )
-            binary = fields[0] == "-" or fields[1] == "-"
+            unmeasured = raw_status is not None
+            binary = not unmeasured and (fields[0] == "-" or fields[1] == "-")
             if current_year is not None:
                 self.developers[current]["activity_by_year"][current_year]["files_changed"] += 1
             delta = {
                 "file_change_entries": 1,
-                "additions": 0 if binary else int(fields[0]),
-                "deletions": 0 if binary else int(fields[1]),
+                "additions": 0 if binary or unmeasured else int(fields[0]),
+                "deletions": 0 if binary or unmeasured else int(fields[1]),
                 "binary_file_entries": int(binary),
+                _LINE_UNMEASURED: int(unmeasured),
             }
             for target in (
                 counts,
@@ -578,6 +629,7 @@ def collect_developer_report(
             record.update(status="partial", reason=head.reason)
             continue
         output = ""
+        line_counts = True
         if head.returncode:
             refs = run("for-each-ref", "--count=1", "--format=%(refname)")
             if refs.returncode != 0 or refs.stdout.strip():
@@ -591,7 +643,7 @@ def collect_developer_report(
             window = [f"--since-as-filter={since}T00:00:00Z"] if since else []
             if until:
                 window.append(f"--until={until}T23:59:59Z")
-            history = run(
+            log_args = (
                 "-c",
                 "log.mailmap=false",
                 "-c",
@@ -611,15 +663,24 @@ def collect_developer_report(
                 "--no-notes",
                 "--diff-merges=off",
             )
+            history = run(*log_args)
+            # Exit status None means a timeout or output limit; retrying would not help.
+            if history.returncode not in (0, None) and is_partial_clone(run):
+                history = run(*raw_fallback_args(log_args))
+                line_counts = False
             if history.returncode != 0:
                 record.update(
                     status="partial",
-                    reason=history.reason or "The selected local Git history could not be read.",
+                    reason=history.reason or unreadable_reason(history.category),
                 )
                 continue
             output = history.stdout
-        counts, reasons, headers = accumulator.parse(output, relative, since, until)
-        record.update(counts)
+        counts, reasons, headers = accumulator.parse(
+            output, relative, since, until, line_counts=line_counts
+        )
+        if not line_counts:
+            reasons.insert(0, PARTIAL_CLONE_REASON)
+        record.update(_public_counts(counts))
         record["commit_limit_reached"] = headers >= HISTORY_COMMIT_LIMIT
         if record["commit_limit_reached"]:
             reasons.append(
@@ -648,7 +709,7 @@ def collect_developer_report(
             {
                 "id": identifier,
                 "label": label,
-                **{metric: private[metric] for metric in _COUNTERS},
+                **_public_counts({metric: private[metric] for metric in _COUNTERS}),
                 "first_commit_at": private["first_commit_at"],
                 "last_commit_at": private["last_commit_at"],
                 "repository_count": len(private["repositories"]),
@@ -670,13 +731,19 @@ def collect_developer_report(
         if seed is not None:
             stable_identifier = developer_id(private["name"], private["email"], seed)
             yearly = private["activity_by_year"]
+            lines_measured = not private[_LINE_UNMEASURED]
+            # Unavailable line counts are omitted from the private map, never zero.
+            line_fields: dict[str, str | int] = (
+                {"additions": private["additions"], "deletions": private["deletions"]}
+                if lines_measured
+                else {}
+            )
             identity_map[stable_identifier] = {
                 "name": private["name"],
                 "email": private["email"],
                 "commits": private["commits"],
                 "files_changed": private["file_change_entries"],
-                "additions": private["additions"],
-                "deletions": private["deletions"],
+                **line_fields,
                 "activity_by_year": json.dumps(yearly, sort_keys=True, separators=(",", ":")),
                 "aliases": json.dumps(
                     sorted(private["aliases"]), ensure_ascii=False, separators=(",", ":")
@@ -694,7 +761,12 @@ def collect_developer_report(
                     detail=(
                         f"{stable_identifier} ({label}): {private['commits']} commit(s), "
                         f"{private['file_change_entries']} file change(s), "
-                        f"+{private['additions']}/-{private['deletions']} lines; by year {yearly_summary}"
+                        + (
+                            f"+{private['additions']}/-{private['deletions']} lines"
+                            if lines_measured
+                            else "line counts unavailable"
+                        )
+                        + f"; by year {yearly_summary}"
                     ),
                 )
             )
@@ -722,7 +794,7 @@ def collect_developer_report(
         "first_commit_at": min(observed_dates) if observed_dates else None,
         "last_commit_at": max(observed_dates) if observed_dates else None,
         "totals": {
-            **accumulator.totals,
+            **_public_counts(accumulator.totals),
             "commits": accumulator.totals["commits"] if measured else None,
             "developers": len(developers),
             "repositories": measured,
@@ -745,7 +817,7 @@ def collect_developer_report(
             {
                 "repository": repository,
                 "developer_id": aliases[token],
-                **counts,
+                **_public_counts(counts),
                 "first_commit_at": accumulator.repository_developer_dates[(repository, token)][0],
                 "last_commit_at": accumulator.repository_developer_dates[(repository, token)][1],
             }
@@ -755,7 +827,12 @@ def collect_developer_report(
             )
         ],
         "areas": [
-            {"repository": repository, "developer_id": aliases[token], "area": area, **counts}
+            {
+                "repository": repository,
+                "developer_id": aliases[token],
+                "area": area,
+                **_public_counts(counts),
+            }
             for (repository, token, area), counts in sorted(
                 accumulator.areas.items(),
                 key=lambda item: (item[0][0], item[0][2], aliases[item[0][1]]),
@@ -768,9 +845,11 @@ def collect_developer_report(
                 "language": language,
                 "year": year,
                 "contribution_kind": contribution_kind,
-                **{key: value for key, value in counts.items() if key != "monthly_changes"},
+                **_public_counts(
+                    {key: value for key, value in counts.items() if key != "monthly_changes"}
+                ),
                 "monthly_changes": [
-                    {"month": month, **changes}
+                    {"month": month, **_public_counts(changes)}
                     for month, changes in sorted(counts["monthly_changes"].items())
                 ],
             }
@@ -798,20 +877,24 @@ def collect_developer_report(
             "classification": "Deterministic inventory extension mapping and file-format name/path rules applied to the recorded Git path; no historical source or current working-tree files are read.",
             "file_change_entries": accumulator.totals["file_change_entries"],
             "binary_file_entries": accumulator.totals["binary_file_entries"],
+            **(
+                {_LINE_UNMEASURED: accumulator.totals[_LINE_UNMEASURED]}
+                if accumulator.totals[_LINE_UNMEASURED]
+                else {}
+            ),
             "classified_file_change_entries": accumulator.language_classified_entries,
             "unclassified_file_change_entries": accumulator.language_unclassified_entries,
             "reported_file_change_entries": (
                 accumulator.totals["file_change_entries"]
                 - accumulator.language_activity_omitted["file_change_entries"]
             ),
-            "omitted_file_change_entries": accumulator.language_activity_omitted[
-                "file_change_entries"
-            ],
-            "omitted_additions": accumulator.language_activity_omitted["additions"],
-            "omitted_deletions": accumulator.language_activity_omitted["deletions"],
-            "omitted_binary_file_entries": accumulator.language_activity_omitted[
-                "binary_file_entries"
-            ],
+            **_public_counts(
+                {
+                    "omitted_" + metric: value
+                    for metric, value in accumulator.language_activity_omitted.items()
+                },
+                prefix="omitted_",
+            ),
             "row_limit": MAX_LANGUAGE_ACTIVITY_RECORDS,
             "row_limit_reached": accumulator.language_activity_limit_reached,
             "maximum_months_per_row": 12,
