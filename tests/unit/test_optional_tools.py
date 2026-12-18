@@ -15,8 +15,8 @@ from pathlib import Path
 
 import pytest
 
-import codescan.optional_tools as tools
-from codescan.optional_tool_adapters import normalize_tool_output
+import codespyglass.optional_tools as tools
+from codespyglass.optional_tool_adapters import normalize_tool_output
 
 
 def _fixture_analyzer_script():
@@ -84,7 +84,7 @@ def test_prepare_then_run_uses_only_owned_snapshot_and_normalized_evidence(monke
     assert run["scanned_files"] == run["matched_files"] == 2
     assert run["findings"][0]["path"] == "main.py"
     assert run["findings"][0]["message"] == "Undefined name."
-    assert run["provenance"]["profile_id"] == "codescan.native-static-v1.ruff"
+    assert run["provenance"]["profile_id"] == "codespyglass.native-static-v1.ruff"
     assert len(run["provenance"]["expected_asset_sha256"]) == 64
     assert len(run["provenance"]["actual_executable_sha256"]) == 64
     assert len(run["provenance"]["profile_implementation_sha256"]) == 64
@@ -574,7 +574,7 @@ def test_offline_preparation_reuses_verified_cache_and_never_fetches_missing_too
     monkeypatch, tmp_path
 ):
     cache, executable = _prepared(monkeypatch, tmp_path)
-    monkeypatch.setenv("CODESCAN_OFFLINE", "1")
+    monkeypatch.setenv("CODESPYGLASS_OFFLINE", "1")
     monkeypatch.setattr(tools, "_download", lambda *args: pytest.fail("offline setup downloaded"))
     ready, missing = tools.prepare_tools(["ruff", "gitleaks"], cache_dir=cache)
     assert ready["status"] == "ready" and ready["executable"] == str(executable)

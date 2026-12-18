@@ -3,21 +3,21 @@ from collections import Counter
 
 import pytest
 
-from codescan.insights import dependency_usage as usage_module
-from codescan.insights import module_graph
-from codescan.insights.dependency_usage import (
+from codespyglass.insights import dependency_usage as usage_module
+from codespyglass.insights import module_graph
+from codespyglass.insights.dependency_usage import (
     build_dependency_usage,
     responsible_examples,
     usage_key,
     usage_statement,
 )
-from codescan.insights.enrich import InsightOptions, build_insights
-from codescan.insights.module_graph import build_module_graph, collect_imports
-from codescan.remediation import apply_remediation_review, build_remediation_plan
-from codescan.renderers.brief import _action
-from codescan.renderers.markdown import _responsible_lines
-from codescan.renderers.remediation import render_remediation_report
-from codescan.renderers.vulnerability_evidence import render_vulnerability_evidence
+from codespyglass.insights.enrich import InsightOptions, build_insights
+from codespyglass.insights.module_graph import build_module_graph, collect_imports
+from codespyglass.remediation import apply_remediation_review, build_remediation_plan
+from codespyglass.renderers.brief import _action
+from codespyglass.renderers.markdown import _responsible_lines
+from codespyglass.renderers.remediation import render_remediation_report
+from codespyglass.renderers.vulnerability_evidence import render_vulnerability_evidence
 
 PNPM = """lockfileVersion: '9.0'
 importers:
@@ -299,7 +299,7 @@ def test_insights_survive_a_usage_failure(tmp_path, monkeypatch):
     def boom(*_args):
         raise RuntimeError("secret detail")
 
-    monkeypatch.setattr("codescan.insights.enrich.build_dependency_usage", boom)
+    monkeypatch.setattr("codespyglass.insights.enrich.build_dependency_usage", boom)
     insights = build_insights(tmp_path, payload, [], InsightOptions(delivery=False))
     assert insights["dependency_usage"]["status"] == "failed"
     assert "secret" not in insights["dependency_usage"]["reason"]

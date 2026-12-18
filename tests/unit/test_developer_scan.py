@@ -3,8 +3,8 @@ import json
 import os
 import subprocess
 
-from codescan.cli import main
-from codescan.scan import write_scan
+from codespyglass.cli import main
+from codespyglass.scan import write_scan
 
 
 def _repository(path, *, identity="Private Author", email="private@example.invalid"):
@@ -87,7 +87,7 @@ def test_cli_minimal_can_explicitly_enable_scan_local_developers_without_seed_pr
     root = tmp_path / "repo"
     _repository(root)
     monkeypatch.setattr(
-        "codescan.cli._prompt_seed",
+        "codespyglass.cli._prompt_seed",
         lambda _: (_ for _ in ()).throw(AssertionError("unexpected seed prompt")),
     )
     output = tmp_path / "out"
@@ -147,7 +147,7 @@ def test_failed_developer_collection_keeps_unknown_totals_and_sanitizes_exceptio
     def fail(*args, **kwargs):
         raise RuntimeError("private identity payload")
 
-    monkeypatch.setattr("codescan.scan.collect_developer_report", fail)
+    monkeypatch.setattr("codespyglass.scan.collect_developer_report", fail)
     output = tmp_path / "out"
     write_scan(
         root,

@@ -13,19 +13,19 @@ from types import SimpleNamespace
 
 import pytest
 
-from codescan import assessment_runner as runner
-from codescan.assessment_inputs import (
+from codespyglass import assessment_runner as runner
+from codespyglass.assessment_inputs import (
     AssessmentInputError,
     AssessmentInputSnapshot,
 )
-from codescan.assessment_inputs import (
+from codespyglass.assessment_inputs import (
     create_input_snapshot as real_create_input_snapshot,
 )
-from codescan.assessment_models import AssessmentPlan, ProjectAssessmentProfile, WebsiteTarget
-from codescan.assessment_report import publish_assessment_report as real_publish
-from codescan.assessment_sessions import load_session, record_stage
-from codescan.run_contact import RunContact, run_contact_to_dict
-from codescan.web_assessment import write_website_report as real_write_website_report
+from codespyglass.assessment_models import AssessmentPlan, ProjectAssessmentProfile, WebsiteTarget
+from codespyglass.assessment_report import publish_assessment_report as real_publish
+from codespyglass.assessment_sessions import load_session, record_stage
+from codespyglass.run_contact import RunContact, run_contact_to_dict
+from codespyglass.web_assessment import write_website_report as real_write_website_report
 
 
 def _plan(
@@ -107,7 +107,7 @@ def backend(monkeypatch):
             (child / "results.json").write_text(json.dumps(_repository_payload(root, kwargs)))
             (child / "report.html").write_text("<!doctype html><title>Application</title>")
             collection = {
-                "artifact_type": "codescan.collection",
+                "artifact_type": "codespyglass.collection",
                 "collection_contract_version": "1.0",
                 "root_label": root.name,
                 "report_layout": kwargs["report_layout"],
@@ -209,7 +209,7 @@ def backend(monkeypatch):
     monkeypatch.setattr(runner, "assess_website", assess)
     monkeypatch.setattr(runner, "write_website_report", write_website)
     monkeypatch.setattr(runner, "publish_assessment_report", publish)
-    monkeypatch.setattr("codescan.optional_tools.prepare_tools", forbidden_native_preparation)
+    monkeypatch.setattr("codespyglass.optional_tools.prepare_tools", forbidden_native_preparation)
     return state
 
 
@@ -224,7 +224,7 @@ def _latest(plan, stage):
 
 
 def _persisted_bytes(plan):
-    roots = (plan.output, Path(os.environ["CODESCAN_CONFIG_DIR"]))
+    roots = (plan.output, Path(os.environ["CODESPYGLASS_CONFIG_DIR"]))
     return b"\n".join(
         path.read_bytes()
         for root in roots
@@ -817,7 +817,7 @@ def test_given_hosted_key_cannot_be_persisted_in_a_frozen_plan(tmp_path, backend
     assert caught.value.code == "invalid_input"
     assert key not in str(caught.value)
     assert not plan.output.exists() and not backend.calls
-    assert not Path(os.environ["CODESCAN_CONFIG_DIR"]).exists()
+    assert not Path(os.environ["CODESPYGLASS_CONFIG_DIR"]).exists()
 
 
 @pytest.mark.parametrize("source_changed", [False, True])
@@ -1092,8 +1092,8 @@ def test_reserved_repository_options_cannot_override_frozen_permissions(tmp_path
 
 
 def _every_option(tmp_path):
-    from codescan.insights.enrich import InsightOptions
-    from codescan.subprojects import SubprojectDiscovery
+    from codespyglass.insights.enrich import InsightOptions
+    from codespyglass.subprojects import SubprojectDiscovery
 
     return {
         "identity_seed": "SEED_SENTINEL",

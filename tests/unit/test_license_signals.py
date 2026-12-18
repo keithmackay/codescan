@@ -1,5 +1,5 @@
-from codescan.analyzers.license_files import analyze_license_files
-from codescan.renderers.markdown import render_report
+from codespyglass.analyzers.license_files import analyze_license_files
+from codespyglass.renderers.markdown import render_report
 
 
 def test_license_file_detection_only_reports_presence_and_path(tmp_path):

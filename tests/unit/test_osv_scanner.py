@@ -3,7 +3,7 @@ import subprocess
 
 import pytest
 
-from codescan.analyzers.osv_scanner import normalize_osv_results, run_osv_scanner
+from codespyglass.analyzers.osv_scanner import normalize_osv_results, run_osv_scanner
 
 
 def test_normalization_keeps_advisory_provenance_and_relative_paths(tmp_path):
@@ -101,10 +101,10 @@ def test_missing_scanner_is_skipped_not_zero_vulnerability_claim(tmp_path, monke
 
 
 def test_license_fallback_never_queries_non_registry_even_with_version_like_selector(monkeypatch):
-    from codescan.analyzers.dependencies import Dependency
-    from codescan.analyzers.osv_scanner import _deps_dev_http_batch_fallback
+    from codespyglass.analyzers.dependencies import Dependency
+    from codespyglass.analyzers.osv_scanner import _deps_dev_http_batch_fallback
 
-    monkeypatch.setattr("codescan.analyzers.osv_scanner.shutil.which", lambda _: "curl")
+    monkeypatch.setattr("codespyglass.analyzers.osv_scanner.shutil.which", lambda _: "curl")
     monkeypatch.setattr(
         subprocess,
         "run",
@@ -147,7 +147,7 @@ def test_online_mode_is_only_selected_explicitly_and_accepts_findings_exit(tmp_p
 
 
 def test_license_normalization_preserves_package_and_license_evidence(tmp_path):
-    from codescan.analyzers.osv_scanner import normalize_osv_licenses
+    from codespyglass.analyzers.osv_scanner import normalize_osv_licenses
 
     payload = {
         "results": [
@@ -194,8 +194,8 @@ def test_license_mode_adds_explicit_scanner_option(tmp_path, monkeypatch):
 
 
 def test_package_license_evidence_reaches_scan_artifacts(tmp_path, monkeypatch):
-    from codescan.analyzers.osv_scanner import OsvScanResult, PackageLicense
-    from codescan.scan import write_scan
+    from codespyglass.analyzers.osv_scanner import OsvScanResult, PackageLicense
+    from codespyglass.scan import write_scan
 
     license_result = PackageLicense(
         package="example",
@@ -206,7 +206,7 @@ def test_package_license_evidence_reaches_scan_artifacts(tmp_path, monkeypatch):
         source_path="package-lock.json",
     )
     monkeypatch.setattr(
-        "codescan.scan.run_osv_scanner",
+        "codespyglass.scan.run_osv_scanner",
         lambda *_args, **_kwargs: OsvScanResult(
             "completed", "online", "2.0.0", licenses=[license_result]
         ),
@@ -222,11 +222,11 @@ def test_package_license_evidence_reaches_scan_artifacts(tmp_path, monkeypatch):
 
 
 def test_offline_results_do_not_claim_freshness_when_database_age_is_unknown(tmp_path, monkeypatch):
-    from codescan.analyzers.osv_scanner import OsvScanResult
-    from codescan.scan import write_scan
+    from codespyglass.analyzers.osv_scanner import OsvScanResult
+    from codespyglass.scan import write_scan
 
     monkeypatch.setattr(
-        "codescan.scan.run_osv_scanner",
+        "codespyglass.scan.run_osv_scanner",
         lambda *_args, **_kwargs: OsvScanResult("completed", "offline", "2.0.0"),
     )
     output = tmp_path / "output"
@@ -245,8 +245,8 @@ def test_offline_results_do_not_claim_freshness_when_database_age_is_unknown(tmp
 def test_http_license_fallback_requires_an_identifier_for_complete_coverage(
     monkeypatch, identifiers, expected_status
 ):
-    from codescan.analyzers.dependencies import Dependency
-    from codescan.analyzers.osv_scanner import _deps_dev_http_batch_fallback
+    from codespyglass.analyzers.dependencies import Dependency
+    from codespyglass.analyzers.osv_scanner import _deps_dev_http_batch_fallback
 
     version_key = {"system": "NPM", "name": "example", "version": "1.0.0"}
     response = {
@@ -264,7 +264,7 @@ def test_http_license_fallback_requires_an_identifier_for_complete_coverage(
         assert command[-1] == "https://api.deps.dev/v3alpha/versionbatch"
         return subprocess.CompletedProcess(command, 0, json.dumps(response) + "\n200", "")
 
-    monkeypatch.setattr("codescan.analyzers.osv_scanner.shutil.which", lambda _: "curl")
+    monkeypatch.setattr("codespyglass.analyzers.osv_scanner.shutil.which", lambda _: "curl")
     monkeypatch.setattr(subprocess, "run", fake_run)
     licenses, status, message = _deps_dev_http_batch_fallback(
         [Dependency("npm", "example", "1.0.0", "package-lock.json")]
@@ -283,8 +283,8 @@ def test_http_license_fallback_requires_an_identifier_for_complete_coverage(
 def test_http_license_fallback_queries_exact_requirements_pin_and_preserves_declaration(
     monkeypatch, tmp_path
 ):
-    from codescan.analyzers.dependencies import discover_dependencies
-    from codescan.analyzers.osv_scanner import _deps_dev_http_batch_fallback
+    from codespyglass.analyzers.dependencies import discover_dependencies
+    from codespyglass.analyzers.osv_scanner import _deps_dev_http_batch_fallback
 
     (tmp_path / "requirements.txt").write_text("requests==2.31.0\n", encoding="utf-8")
     dependencies, errors = discover_dependencies(tmp_path, include_errors=True)
@@ -305,7 +305,7 @@ def test_http_license_fallback_queries_exact_requirements_pin_and_preserves_decl
         }
         return subprocess.CompletedProcess(command, 0, json.dumps(payload) + "\n200", "")
 
-    monkeypatch.setattr("codescan.analyzers.osv_scanner.shutil.which", lambda _: "curl")
+    monkeypatch.setattr("codespyglass.analyzers.osv_scanner.shutil.which", lambda _: "curl")
     monkeypatch.setattr(subprocess, "run", fake_run)
     licenses, status, _ = _deps_dev_http_batch_fallback(dependencies)
 
@@ -313,7 +313,7 @@ def test_http_license_fallback_queries_exact_requirements_pin_and_preserves_decl
     assert licenses[0].licenses == ["Apache-2.0"]
     assert licenses[0].version == dependency.version == "==2.31.0"
     assert licenses[0].source_path == "requirements.txt"
-    assert licenses[0].source == "deps.dev v3alpha HTTP batch via CodeScan"
+    assert licenses[0].source == "deps.dev v3alpha HTTP batch via CodeSpyglass"
 
 
 @pytest.mark.parametrize(
@@ -332,10 +332,10 @@ def test_http_license_fallback_queries_exact_requirements_pin_and_preserves_decl
 def test_http_license_fallback_does_not_query_nonexact_or_nonregistry_equality(
     monkeypatch, ecosystem, version, version_kind
 ):
-    from codescan.analyzers.dependencies import Dependency
-    from codescan.analyzers.osv_scanner import _deps_dev_http_batch_fallback
+    from codespyglass.analyzers.dependencies import Dependency
+    from codespyglass.analyzers.osv_scanner import _deps_dev_http_batch_fallback
 
-    monkeypatch.setattr("codescan.analyzers.osv_scanner.shutil.which", lambda _: "curl")
+    monkeypatch.setattr("codespyglass.analyzers.osv_scanner.shutil.which", lambda _: "curl")
     monkeypatch.setattr(
         subprocess, "run", lambda *args, **kwargs: pytest.fail("Nonexact selector was queried")
     )
@@ -361,8 +361,8 @@ def test_http_license_fallback_does_not_query_nonexact_or_nonregistry_equality(
 def test_http_license_fallback_rejects_missing_or_mismatched_version_identity(
     monkeypatch, returned_version_key
 ):
-    from codescan.analyzers.dependencies import Dependency
-    from codescan.analyzers.osv_scanner import _deps_dev_http_batch_fallback
+    from codespyglass.analyzers.dependencies import Dependency
+    from codespyglass.analyzers.osv_scanner import _deps_dev_http_batch_fallback
 
     requested_key = {"system": "NPM", "name": "example", "version": "1.0.0"}
     version_metadata = {"licenses": ["MIT"]}
@@ -376,7 +376,7 @@ def test_http_license_fallback_rejects_missing_or_mismatched_version_identity(
         assert json.loads(kwargs["input"])["requests"] == [{"versionKey": requested_key}]
         return subprocess.CompletedProcess(command, 0, json.dumps(response) + "\n200", "")
 
-    monkeypatch.setattr("codescan.analyzers.osv_scanner.shutil.which", lambda _: "curl")
+    monkeypatch.setattr("codespyglass.analyzers.osv_scanner.shutil.which", lambda _: "curl")
     monkeypatch.setattr(subprocess, "run", fake_run)
 
     licenses, status, message = _deps_dev_http_batch_fallback(
@@ -409,8 +409,8 @@ def test_http_license_fallback_rejects_missing_or_mismatched_version_identity(
 def test_http_license_fallback_accepts_only_documented_canonical_identities(
     monkeypatch, ecosystem, name, version, system, canonical_name, canonical_version
 ):
-    from codescan.analyzers.dependencies import Dependency
-    from codescan.analyzers.osv_scanner import _deps_dev_http_batch_fallback
+    from codespyglass.analyzers.dependencies import Dependency
+    from codespyglass.analyzers.osv_scanner import _deps_dev_http_batch_fallback
 
     canonical_key = {"system": system, "name": canonical_name, "version": canonical_version}
     # The API can echo the original spelling while its metadata uses the
@@ -428,7 +428,7 @@ def test_http_license_fallback_accepts_only_documented_canonical_identities(
         assert json.loads(kwargs["input"])["requests"] == [{"versionKey": canonical_key}]
         return subprocess.CompletedProcess(command, 0, json.dumps(response) + "\n200", "")
 
-    monkeypatch.setattr("codescan.analyzers.osv_scanner.shutil.which", lambda _: "curl")
+    monkeypatch.setattr("codespyglass.analyzers.osv_scanner.shutil.which", lambda _: "curl")
     monkeypatch.setattr(subprocess, "run", fake_run)
     licenses, status, message = _deps_dev_http_batch_fallback(
         [Dependency(ecosystem, name, version, "package-manifest")]
@@ -475,8 +475,8 @@ def test_http_license_fallback_accepts_only_documented_canonical_identities(
 def test_http_license_normalization_does_not_merge_other_packages_or_versions(
     monkeypatch, ecosystem, name, version, returned_key
 ):
-    from codescan.analyzers.dependencies import Dependency
-    from codescan.analyzers.osv_scanner import _deps_dev_http_batch_fallback
+    from codespyglass.analyzers.dependencies import Dependency
+    from codespyglass.analyzers.osv_scanner import _deps_dev_http_batch_fallback
 
     def fake_run(command, **kwargs):
         requested = json.loads(kwargs["input"])["requests"][0]
@@ -487,7 +487,7 @@ def test_http_license_normalization_does_not_merge_other_packages_or_versions(
         }
         return subprocess.CompletedProcess(command, 0, json.dumps(response) + "\n200", "")
 
-    monkeypatch.setattr("codescan.analyzers.osv_scanner.shutil.which", lambda _: "curl")
+    monkeypatch.setattr("codespyglass.analyzers.osv_scanner.shutil.which", lambda _: "curl")
     monkeypatch.setattr(subprocess, "run", fake_run)
     licenses, status, message = _deps_dev_http_batch_fallback(
         [Dependency(ecosystem, name, version, "package-manifest")]
@@ -523,11 +523,11 @@ def test_exit_128_without_lockfiles_is_skipped_not_unusable_or_clean(tmp_path, m
     assert result.vulnerabilities == []
     assert "no supported lockfiles" in (result.message or "")
     assert "unusable" not in (result.message or "")
-    assert len(calls) == 2  # version + one scan; no retry when CodeScan found no manifests
+    assert len(calls) == 2  # version + one scan; no retry when CodeSpyglass found no manifests
 
 
 def test_exit_128_with_known_manifests_retries_without_gitignore(tmp_path, monkeypatch):
-    from codescan.analyzers.dependencies import Dependency
+    from codespyglass.analyzers.dependencies import Dependency
 
     calls = []
     ok = subprocess.CompletedProcess([], 1, '{"results": []}', "")
@@ -543,7 +543,7 @@ def test_exit_128_with_known_manifests_retries_without_gitignore(tmp_path, monke
 
 
 def test_exit_128_still_empty_after_retry_with_manifests_is_partial(tmp_path, monkeypatch):
-    from codescan.analyzers.dependencies import Dependency
+    from codespyglass.analyzers.dependencies import Dependency
 
     calls = []
     _fake_osv(monkeypatch, calls, first=_no_sources())
@@ -575,12 +575,12 @@ def test_missing_scanner_message_names_the_fixing_command(tmp_path, monkeypatch)
 
     monkeypatch.setattr(subprocess, "run", missing)
     result = run_osv_scanner(tmp_path, executable="missing-osv-scanner", mode="online")
-    assert "codescan tools prepare osv" in (result.message or "")
+    assert "codespyglass tools prepare osv" in (result.message or "")
     assert result.executable_source == "explicit"
 
 
 def test_resolution_order_and_explicit_always_wins(tmp_path, monkeypatch):
-    from codescan import optional_tools as tools
+    from codespyglass import optional_tools as tools
 
     prepared = tmp_path / "bin" / "osv-scanner"
     prepared.parent.mkdir()
@@ -602,7 +602,7 @@ def test_resolution_order_and_explicit_always_wins(tmp_path, monkeypatch):
 
 
 def test_run_uses_prepared_binary_by_default_and_reports_path_free_source(tmp_path, monkeypatch):
-    from codescan import optional_tools as tools
+    from codespyglass import optional_tools as tools
 
     prepared = tmp_path / "prepared-osv"
     monkeypatch.setattr(tools, "prepared_osv_executable", lambda cache_dir=None: prepared)
@@ -667,7 +667,7 @@ def test_no_scope_filter_keeps_everything(tmp_path, monkeypatch):
 
 
 def test_scope_filter_also_applies_after_no_ignore_retry(tmp_path, monkeypatch):
-    from codescan.analyzers.dependencies import Dependency
+    from codespyglass.analyzers.dependencies import Dependency
 
     payload = {
         "results": [
@@ -691,7 +691,7 @@ def test_scope_filter_also_applies_after_no_ignore_retry(tmp_path, monkeypatch):
 
 
 def test_osv_scope_paths_honours_excludes_hidden_and_build_output(tmp_path):
-    from codescan.scan import osv_scope_paths
+    from codespyglass.scan import osv_scope_paths
 
     for relative in (
         "app/package-lock.json",

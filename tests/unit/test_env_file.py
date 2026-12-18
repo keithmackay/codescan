@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from codescan import env_file
-from codescan.env_file import (
+from codespyglass import env_file
+from codespyglass.env_file import (
     EnvFileError,
     credential,
     credential_source,
@@ -87,7 +87,7 @@ def test_save_is_owner_only_atomic_and_preserves_other_lines(tmp_path):
 def test_new_file_gets_a_header_and_private_mode():
     path = save_credential("GITHUB_TOKEN", "ghp_examplevalue1234")
     lines = path.read_text().splitlines()
-    assert lines[0].startswith("# CodeScan saved credentials")
+    assert lines[0].startswith("# CodeSpyglass saved credentials")
     assert lines[1] == "GITHUB_TOKEN=ghp_examplevalue1234"
     if sys.platform != "win32":
         assert stat.S_IMODE(path.stat().st_mode) == 0o600
@@ -172,7 +172,7 @@ def test_config_directory_inside_scanned_root_is_neither_read_nor_written(tmp_pa
     config = root / "settings"
     config.mkdir(parents=True)
     (config / ".env").write_text(f"ADO_TOKEN={SECRET}\n")
-    monkeypatch.setenv("CODESCAN_CONFIG_DIR", str(config))
+    monkeypatch.setenv("CODESPYGLASS_CONFIG_DIR", str(config))
     load_saved_credentials(root)
     assert credential("ADO_TOKEN") is None
     with pytest.raises(EnvFileError):
@@ -218,7 +218,7 @@ def test_symlinked_or_shared_files_are_reported(tmp_path, monkeypatch):
 
 
 def test_relative_config_override_is_a_warning_not_a_crash(monkeypatch):
-    monkeypatch.setenv("CODESCAN_CONFIG_DIR", "relative/path")
+    monkeypatch.setenv("CODESPYGLASS_CONFIG_DIR", "relative/path")
     warnings = load_saved_credentials()
     assert warnings and "absolute" in warnings[0]
     with pytest.raises(EnvFileError):

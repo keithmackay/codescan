@@ -2,12 +2,12 @@
 
 **Current contract:** `2.0` · **Legacy contract:** `1.0` remains accepted.
 
-The [capability-profile specification](CAPABILITY_PROFILES.md) defines current declaration, output, aggregation and validation behavior. [Enterprise pack coverage](ENTERPRISE_PACK_ROADMAP.md) lists the 16 language families, seven infrastructure packs and explicit gaps. A pack does not imply that every CodeScan analyzer supports its language or framework.
+The [capability-profile specification](CAPABILITY_PROFILES.md) defines current declaration, output, aggregation and validation behavior. [Enterprise pack coverage](ENTERPRISE_PACK_ROADMAP.md) lists the 16 language families, seven infrastructure packs and explicit gaps. A pack does not imply that every CodeSpyglass analyzer supports its language or framework.
 
 ## Layout
 
 ```text
-src/codescan/languages/<id>/
+src/codespyglass/languages/<id>/
     __init__.py
     bundle.json       # detection, parser pin/license, profile, capabilities, limits
     complexity.py    # imperative callable measurement only
@@ -42,12 +42,12 @@ Never execute project imports/builds, SQL, package managers, shells, Terraform/H
 ## Contributor gate
 
 ```shell
-python -m codescan packs list
-python -m codescan packs validate
-python -m codescan packs validate sql --format json
+python -m codespyglass packs list
+python -m codespyglass packs validate
+python -m codespyglass packs validate sql --format json
 ```
 
-`languages` remains a compatible alias. Exit codes are 0 pass, 1 conformance failure, 2 invalid CLI arguments. Fixtures stay in a trusted source checkout, not runtime wheels; installed validation can use `--fixtures-root /path/to/codescan/tests/fixtures/languages`.
+`languages` remains a compatible alias. Exit codes are 0 pass, 1 conformance failure, 2 invalid CLI arguments. Fixtures stay in a trusted source checkout, not runtime wheels; installed validation can use `--fixtures-root /path/to/codespyglass/tests/fixtures/languages`.
 
 Five fixture kinds are required: positive, negative, malformed, ambiguity and portable. Every rule needs positive coverage and meaningful negative tests. Every supported SQL dialect needs a case. Imperative portable cases independently assert complexity 5/nesting 3; SQL/infrastructure assert exact normalized profile metrics, including unknown/unsupported/N/A states. Partial cases may retain measured subsets with reasons. Unit tests must go beyond self-consistent golden output to cover independent formulas, nested scopes, malformed/unsupported forms, routing/privacy and no-execution boundaries.
 

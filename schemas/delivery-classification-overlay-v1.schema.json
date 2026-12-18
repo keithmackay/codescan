@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://codescan.local/schemas/delivery-classification-overlay-v1.schema.json",
-  "title": "CodeScan delivery-work classification overlay",
+  "$id": "https://codespyglass.local/schemas/delivery-classification-overlay-v1.schema.json",
+  "title": "CodeSpyglass delivery-work classification overlay",
   "type": "object",
   "additionalProperties": false,
   "required": ["schema_version", "events"],

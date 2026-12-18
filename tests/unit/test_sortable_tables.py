@@ -6,7 +6,7 @@ import subprocess
 
 import pytest
 
-from codescan.renderers.sortable_tables import (
+from codespyglass.renderers.sortable_tables import (
     _CONTROLLER,
     SORTABLE_TABLE_STYLE,
     render_sortable_tables_script,

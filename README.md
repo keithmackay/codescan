@@ -1,24 +1,26 @@
-# CodeScan
+# CodeSpyglass
+
+*Brings coding details into focus.*
 
 ## Description
 
-CodeScan assesses a software project from a working folder and opens an offline HTML report. A guided launcher handles installation, folder selection and optional extra checks; the advanced command-line interface remains available. It produces an offline HTML report, a Markdown text report, and CSV/JSON evidence for codebase size and language, code quality, tests, documentation, development process maturity, contributor concentration, dependency vulnerabilities, and license risk. The MVP prioritizes useful local scans on macOS, Windows and Linux, with optional adapters for repository hosting and issue tracking platforms. AI-agent skills and adapters can enrich analysis while the core scan remains usable without a particular assistant. Outputs are designed to be shared by email or placed in a project data room for further review.
+CodeSpyglass assesses a software project from a working folder and opens an offline HTML report. A guided launcher handles installation, folder selection and optional extra checks; the advanced command-line interface remains available. It produces an offline HTML report, a Markdown text report, and CSV/JSON evidence for codebase size and language, code quality, tests, documentation, development process maturity, contributor concentration, dependency vulnerabilities, and license risk. The MVP prioritizes useful local scans on macOS, Windows and Linux, with optional adapters for repository hosting and issue tracking platforms. AI-agent skills and adapters can enrich analysis while the core scan remains usable without a particular assistant. Outputs are designed to be shared by email or placed in a project data room for further review.
 
 ## Start here
 
 1. Download this repository as a ZIP and extract it into a folder you will keep.
-2. Open **CodeScan.cmd** on Windows or **CodeScan.command** on macOS; on Linux run **bash codescan.sh**.
-3. Choose report sections first, then the working folder and any optional checks; CodeScan opens the report when complete.
+2. Open **CodeSpyglass.cmd** on Windows or **CodeSpyglass.command** on macOS; on Linux run **bash codespyglass.sh**.
+3. Choose report sections first, then the working folder and any optional checks; CodeSpyglass opens the report when complete.
 
 The launchers install a verified, pinned runtime and locked dependencies into your
 user cache. No Python setup, manual virtual environment, Docker, Git or admin
-access is needed for baseline scanning. The CodeScan application folder and the
+access is needed for baseline scanning. The CodeSpyglass application folder and the
 code folder you analyze are separate.
 
 **[End-user installation and scanning guide](docs/GETTING_STARTED.md)** covers
 first use, section selection, folder selection, extra tools, offline operation and troubleshooting.
 
-**Using an AI agent?** Point it at this folder and ask it to follow [AGENT_GUIDE.md](AGENT_GUIDE.md). It asks you the same questions as the guided flow (report sections, folder, contact, optional online checks, credentials you enter yourself) and then runs the assessment for you. From an installed package, `codescan agent-guide` prints the same guide (its linked documents are then in the source repository). The older [pull, install and assess prompt](docs/agents/INSTALL_AND_ASSESS_PROMPT.md) is a short starter that points to the same guide.
+**Using an AI agent?** Point it at this folder and ask it to follow [AGENT_GUIDE.md](AGENT_GUIDE.md). It asks you the same questions as the guided flow (report sections, folder, contact, optional online checks, credentials you enter yourself) and then runs the assessment for you. From an installed package, `codespyglass agent-guide` prints the same guide (its linked documents are then in the source repository). The older [pull, install and assess prompt](docs/agents/INSTALL_AND_ASSESS_PROMPT.md) is a short starter that points to the same guide.
 
 The guided flow can combine selected repository and public website checks in one
 assessment index. Remaining work is tracked in the [guided assessment
@@ -45,11 +47,11 @@ for what each option reads, sends and stores.
 
 `--hosted github` adds pull-request and issue flow, plus delivery evidence that Git history cannot
 show, for a repository whose `origin` remote is on github.com. It is opt-in and only reads. The
-token comes from `GITHUB_TOKEN` or `GH_TOKEN` (the environment or CodeScan's saved credentials
+token comes from `GITHUB_TOKEN` or `GH_TOKEN` (the environment or CodeSpyglass's saved credentials
 file), else from the signed-in GitHub CLI (`gh auth login`).
 
 ```shell
-codescan scan PATH --output OUT --hosted github
+codespyglass scan PATH --output OUT --hosted github
 ```
 
 Once per repository, ten groups read: merge gates (active rulesets and branch protection on the
@@ -65,13 +67,13 @@ and label names, and alert details are never stored. `--hosted-signals` limits t
 example `--hosted-signals pr-checks,pipelines`, or `none`).
 
 The GitHub CLI's default token covers everything except project boards. To add those, run
-`gh auth refresh -s read:project` (optional; verified live: with it CodeScan reads the repository's
+`gh auth refresh -s read:project` (optional; verified live: with it CodeSpyglass reads the repository's
 linked Projects boards, counting items by status group; without it the report says project boards
 were not read and still counts issues in projects and milestones). A fine-grained token needs the read
 permissions below on the repository.
 
-<!-- github-permissions:start (generated from GITHUB_PERMISSIONS in src/codescan/integrations/github_token.py) -->
-| Permission (fine-grained token) | Classic token scope | Tier | What CodeScan learns | Needs | Used by CodeScan today |
+<!-- github-permissions:start (generated from GITHUB_PERMISSIONS in src/codespyglass/integrations/github_token.py) -->
+| Permission (fine-grained token) | Classic token scope | Tier | What CodeSpyglass learns | Needs | Used by CodeSpyglass today |
 |---|---|---|---|---|---|
 | **Metadata (Read)** | `repo` for private repositories | Required | repository settings and default branch, active ruleset rules on the default branch, the community profile and whether a CODEOWNERS file exists | none noted | yes |
 | **Pull requests (Read)** | `repo` for private repositories | Required | pull-request flow, and for merged pull requests their reviews and review threads (accounts compared in memory only) | none noted | yes |
@@ -83,11 +85,11 @@ permissions below on the repository.
 | **Code scanning alerts (Read)** | `repo` or `security_events` (`public_repo` for public repositories) | Optional | whether code scanning is set up, and open alert counts by severity and age | free on public repositories; private ones need GitHub Code Security | yes |
 | **Secret scanning alerts (Read)** | `repo` or `security_events` | Optional | whether secret scanning is on, and the open alert count (never the secret) | repository admin or security manager; private repositories need GitHub Secret Protection | yes |
 | **Deployments (Read)** | `repo` or `repo_deployment` | Optional | deployment records per day and environment count, as a cadence estimate | none noted | yes |
-| **Administration (Read)** | `repo` plus the repository admin role | Optional | classic branch-protection details (admin bypass, required reviews), log retention, push protection and Dependabot security updates settings | repository admin; without it CodeScan still reads rulesets and required checks | yes |
+| **Administration (Read)** | `repo` plus the repository admin role | Optional | classic branch-protection details (admin bypass, required reviews), log retention, push protection and Dependabot security updates settings | repository admin; without it CodeSpyglass still reads rulesets and required checks | yes |
 | **Projects (Read)** | `read:project` (add with `gh auth refresh -s read:project`) | Optional | linked project boards: item counts by status group and type, items without a status, oldest not-done item, done items in 90 days, stale not-done items, open issues on a board | not in the GitHub CLI's default scopes (verified live 2026-12-17 on a classic token with `read:project`, user-owned project); fine-grained tokens list Projects for organizations only, so user-owned projects need a classic token | yes |
 <!-- github-permissions:end -->
 
-Never needed: any write permission, `workflow`, `admin:org`, `delete_repo` or `write:discussion`. CodeScan sends GET requests and read-only GraphQL queries only. On 2026-12-17 this was checked against one public, user-owned repository with
+Never needed: any write permission, `workflow`, `admin:org`, `delete_repo` or `write:discussion`. CodeSpyglass sends GET requests and read-only GraphQL queries only. On 2026-12-17 this was checked against one public, user-owned repository with
 an owner's classic token: about 23 requests and 14 seconds for the groups, plus 4 GraphQL pages for
 flow. Organization-owned and private repositories, non-admin tokens, fine-grained tokens and
 GitHub Enterprise Server were not exercised. Details:
@@ -100,14 +102,14 @@ points at Azure DevOps Services (`dev.azure.com` or `*.visualstudio.com`). It is
 reads. It needs one credential, either a personal access token (PAT) or a signed-in Azure CLI.
 
 ```shell
-codescan scan PATH --output OUT --hosted azure-devops
+codespyglass scan PATH --output OUT --hosted azure-devops
 ```
 
-CodeScan reads the repository's `origin` remote to learn the organization, project and
-repository. It uses `ADO_TOKEN` (from the environment or CodeScan's saved credentials file, below)
+CodeSpyglass reads the repository's `origin` remote to learn the organization, project and
+repository. It uses `ADO_TOKEN` (from the environment or CodeSpyglass's saved credentials file, below)
 and otherwise asks the Azure CLI for a token.
 
-In the guided flow (`codescan start` or the launchers), select the **hosted-flow** section. CodeScan
+In the guided flow (`codespyglass start` or the launchers), select the **hosted-flow** section. CodeSpyglass
 offers it only for a GitHub or Azure DevOps remote it finds. If no `ADO_TOKEN` is available and the
 Azure CLI is not signed in, it shows the steps below, asks for the token with hidden input and checks
 it with one read of the detected repository. Press Enter to skip; the report then shows Azure DevOps
@@ -120,7 +122,7 @@ error, rate limit or server error does not count as a rejection, and nothing is 
 1. Sign in to `https://dev.azure.com/{your-organization}`.
 2. Open user settings (the gear icon near your profile picture) and choose **Personal access tokens**.
 3. Choose **New Token**.
-4. Enter a name such as `codescan-read`, select **one** organization (not all accessible
+4. Enter a name such as `codespyglass-read`, select **one** organization (not all accessible
    organizations) and set the shortest expiry that covers your scan.
 5. Choose **Custom defined** and select the required scopes, read-only:
    - **Code (Read)** (`vso.code`) for pull requests and their comment threads.
@@ -136,13 +138,13 @@ Set it for the current shell session only, then run the scan:
 ```shell
 # macOS / Linux
 export ADO_TOKEN='paste-token-here'
-codescan scan PATH --output OUT --hosted azure-devops
+codespyglass scan PATH --output OUT --hosted azure-devops
 ```
 
 ```powershell
 # Windows PowerShell
 $env:ADO_TOKEN = "paste-token-here"
-codescan scan PATH --output OUT --hosted azure-devops
+codespyglass scan PATH --output OUT --hosted azure-devops
 ```
 
 ### Optional token scopes
@@ -169,8 +171,8 @@ to grant) and nothing is graded from it. `--hosted-signals` limits which groups 
 nothing in today's reports. Least privilege remains the recommendation: tick only what you want
 collected. Details: [Pipeline and policy evidence](docs/EXECUTIVE_BRIEF.md#pipeline-and-policy-evidence-optional-scopes).
 
-<!-- ado-pat-scopes:start (generated from ADO_PAT_SCOPES in src/codescan/integrations/azure_token.py) -->
-| Scope | Identifier | Tier | What CodeScan learns, or could learn | Needs | Used by CodeScan today |
+<!-- ado-pat-scopes:start (generated from ADO_PAT_SCOPES in src/codespyglass/integrations/azure_token.py) -->
+| Scope | Identifier | Tier | What CodeSpyglass learns, or could learn | Needs | Used by CodeSpyglass today |
 |---|---|---|---|---|---|
 | **Code (Read)** | `vso.code` | Required | pull requests, their comment threads, repository metadata and branch policies (whether each default branch requires a build or a reviewer; also used to check the token) | read access to the repositories | yes |
 | **Work Items (Read)** | `vso.work` | Required | work-item types, dates and comment counts through a WIQL query and batch read | project member | yes |
@@ -178,11 +180,11 @@ collected. Details: [Pipeline and policy evidence](docs/EXECUTIVE_BRIEF.md#pipel
 | **Analytics (Read)** | `vso.analytics` | Recommended optional | default-branch run outcomes kept after Build retention deletes them (failed share, time from a failure to the next success), deploy-task runs as a cadence estimate, and test totals when Test Management is not granted | View Analytics permission and Basic access; the pipeline and test data sets are preview API versions | yes |
 | **Test Management (Read)** | `vso.test` | Recommended optional | pipeline-published test totals and pass share per pipeline, including pipelines whose successful runs carry failing tests (never test names) | Test Plans licence only to author plans and suites; pipeline-published results were readable without one (seen live on 2026-12-17) | yes |
 | **Advanced Security (Read)** | `vso.advsec` | Optional | whether Advanced Security is enabled, and open alert counts by severity, state and type where it is (not enabled is reported as such, never as zero alerts) | GitHub Advanced Security for Azure DevOps (paid) and permission to view alerts; Microsoft flags this scope as high privilege | yes |
-| **Release (Read)** | `vso.release` | Optional | deployment frequency and success rate, only where classic release pipelines are used | classic release pipelines in use | no; CodeScan does not use it yet |
-| **Project and Team (Read)** | `vso.project` | Optional | team count and project visibility | project member | no; CodeScan does not use it yet |
-| **Packaging (Read)** | `vso.packaging` | Optional | internal package feeds and their upstream sources | feed reader role | no; CodeScan does not use it yet |
-| **Wiki (Read)** | `vso.wiki` | Optional | whether a project or code wiki exists | read access to the wiki | no; CodeScan does not use it yet |
-| **Agent Pools (Read)** | `vso.agentpools` | Optional | whether builds use Microsoft-hosted or self-hosted agents | agent pool read access | no; CodeScan does not use it yet |
+| **Release (Read)** | `vso.release` | Optional | deployment frequency and success rate, only where classic release pipelines are used | classic release pipelines in use | no; CodeSpyglass does not use it yet |
+| **Project and Team (Read)** | `vso.project` | Optional | team count and project visibility | project member | no; CodeSpyglass does not use it yet |
+| **Packaging (Read)** | `vso.packaging` | Optional | internal package feeds and their upstream sources | feed reader role | no; CodeSpyglass does not use it yet |
+| **Wiki (Read)** | `vso.wiki` | Optional | whether a project or code wiki exists | read access to the wiki | no; CodeSpyglass does not use it yet |
+| **Agent Pools (Read)** | `vso.agentpools` | Optional | whether builds use Microsoft-hosted or self-hosted agents | agent pool read access | no; CodeSpyglass does not use it yet |
 <!-- ado-pat-scopes:end -->
 
 Microsoft's REST and OAuth pages name the identifiers (`vso.*`) above. They do not spell out the
@@ -191,34 +193,34 @@ scope table's wording and may differ slightly in your portal; the identifiers ar
 Where a licence or role is noted, Microsoft's pages leave some details unverified (for example
 whether pipeline-published test results need a Test Plans licence).
 
-Not needed, do not tick: Pull Request Threads (vso.threads_full): Code (Read) already reads threads and that scope adds write access. Do not tick Audit Log (vso.auditlog): admin-only and identity-heavy, and CodeScan does not use it. CodeScan never needs a Read & write, Manage or Full access option.
+Not needed, do not tick: Pull Request Threads (vso.threads_full): Code (Read) already reads threads and that scope adds write access. Do not tick Audit Log (vso.auditlog): admin-only and identity-heavy, and CodeSpyglass does not use it. CodeSpyglass never needs a Read & write, Manage or Full access option.
 
 ### Saving the token or key in the `.env` file
 
 Instead of exporting it in every shell, you can keep `ADO_TOKEN` (and `ANTHROPIC_API_KEY`,
-`GITHUB_TOKEN` or `GH_TOKEN`) in CodeScan's saved credentials file. The guided flow writes it there
-when you enter a token, or you can run `codescan credentials set ADO_TOKEN` (hidden entry, never on
+`GITHUB_TOKEN` or `GH_TOKEN`) in CodeSpyglass's saved credentials file. The guided flow writes it there
+when you enter a token, or you can run `codespyglass credentials set ADO_TOKEN` (hidden entry, never on
 the command line). The file is a plain `KEY=value` list:
 
 | System | Saved credentials file |
 |---|---|
-| macOS | `~/Library/Application Support/CodeScan/.env` |
-| Windows | `%APPDATA%\CodeScan\.env` |
-| Linux | `$XDG_CONFIG_HOME/codescan/.env`, else `~/.config/codescan/.env` |
+| macOS | `~/Library/Application Support/CodeSpyglass/.env` |
+| Windows | `%APPDATA%\CodeSpyglass\.env` |
+| Linux | `$XDG_CONFIG_HOME/codespyglass/.env`, else `~/.config/codespyglass/.env` |
 
-If `CODESCAN_CONFIG_DIR` is set, the file is `$CODESCAN_CONFIG_DIR/.env`. CodeScan writes it
+If `CODESPYGLASS_CONFIG_DIR` is set, the file is `$CODESPYGLASS_CONFIG_DIR/.env`. CodeSpyglass writes it
 atomically with owner-only permissions (`0600`) on macOS and Linux; on Windows it relies on your
-user profile folder's access control, as for CodeScan's other private settings. It keeps any other
+user profile folder's access control, as for CodeSpyglass's other private settings. It keeps any other
 lines you add. The value is stored as plain text, so protect your user account and do not sync or
-share that folder. `codescan credentials status` lists which names are set and where (never the
-values); `codescan credentials remove ADO_TOKEN` removes the line. You can also edit or delete the
+share that folder. `codespyglass credentials status` lists which names are set and where (never the
+values); `codespyglass credentials remove ADO_TOKEN` removes the line. You can also edit or delete the
 file yourself.
 
-CodeScan also reads (but never writes) a `.env` in the folder you start it from, so a `.env` next to
+CodeSpyglass also reads (but never writes) a `.env` in the folder you start it from, so a `.env` next to
 the launcher works. It never reads or writes a `.env` inside the project being scanned, even when
-you start CodeScan from that folder. Only the four names above are read; other lines are ignored.
+you start CodeSpyglass from that folder. Only the four names above are read; other lines are ignored.
 Precedence: a variable set in your environment wins, then the saved credentials file, then the
-launch-folder `.env`. Saved values stay inside CodeScan and are not passed to Git, OSV-Scanner,
+launch-folder `.env`. Saved values stay inside CodeSpyglass and are not passed to Git, OSV-Scanner,
 optional tools or the `claude` command. They never appear in reports, `results.json`, run journals
 or support packages.
 
@@ -241,7 +243,7 @@ On Linux use your distribution's package manager as described in Microsoft's
 [install guide](https://learn.microsoft.com/en-us/cli/azure/install-azure-cli-linux). Open a new
 terminal after installing. The `azure-devops` CLI extension is not needed.
 
-CodeScan runs this command to get a short-lived Microsoft Entra token and sends it as a bearer
+CodeSpyglass runs this command to get a short-lived Microsoft Entra token and sends it as a bearer
 token. Run it yourself first to check that sign-in works (it prints a token, so do not share the
 output):
 
@@ -267,7 +269,7 @@ added about 40 requests and 10 seconds on the same project, and also contact
 `analytics.dev.azure.com` and `advsec.dev.azure.com` when those scopes are granted.
 
 [Executive brief, insights and AI review](docs/EXECUTIVE_BRIEF.md#azure-devops-setup-guide) has
-the endpoints, accepted remote URLs, troubleshooting and the older `codescan integrate` commands.
+the endpoints, accepted remote URLs, troubleshooting and the older `codespyglass integrate` commands.
 
 ## Running With LLM Enhancements
 
@@ -291,13 +293,13 @@ claude                                            # first run: follow the browse
 
 On Windows PowerShell use `irm https://claude.ai/install.ps1 | iex`. Homebrew
 (`brew install --cask claude-code`) and WinGet (`winget install Anthropic.ClaudeCode`) also work.
-The account needs a plan that includes Claude Code. CodeScan runs `claude` with all tools
+The account needs a plan that includes Claude Code. CodeSpyglass runs `claude` with all tools
 disabled, no user or project settings and no saved session, from an empty temporary directory.
 
 **Prerequisites for `anthropic-api`.** You need an Anthropic API key in the `ANTHROPIC_API_KEY`
-environment variable or in CodeScan's saved credentials file (see
+environment variable or in CodeSpyglass's saved credentials file (see
 [Saving the token or key in the `.env` file](#saving-the-token-or-key-in-the-env-file)); it is never
-read from the scanned project. CodeScan never logs or reports it, and stores it only in that file
+read from the scanned project. CodeSpyglass never logs or reports it, and stores it only in that file
 when you ask it to.
 To create a key, sign in to the [Claude Console](https://platform.claude.com/), open
 [API keys](https://platform.claude.com/keys/api-keys), choose **Create key**, name it and copy it
@@ -313,7 +315,7 @@ export ANTHROPIC_API_KEY="sk-ant-..."     # macOS, Linux, WSL (bash, zsh)
 $env:ANTHROPIC_API_KEY = "sk-ant-..."     # Windows PowerShell
 ```
 
-Or save it for later runs without exporting it: `codescan credentials set ANTHROPIC_API_KEY`.
+Or save it for later runs without exporting it: `codespyglass credentials set ANTHROPIC_API_KEY`.
 
 **In the guided flow** select the **ai-review** section, then choose `claude-cli` or
 `anthropic-api` and whether short source excerpts may be sent (default no); the choices are
@@ -334,10 +336,10 @@ streaming, and retries a rate-limit or server error once after a short wait.
 **Level 1: names and measurements, no source text.**
 
 ```shell
-codescan scan PATH --output OUT --llm claude-cli
-codescan scan PATH --output OUT --llm claude-cli --llm-model opus   # optional model name or alias
-codescan scan PATH --output OUT --llm anthropic-api                  # needs ANTHROPIC_API_KEY
-codescan scan PATH --output OUT --llm anthropic-api --llm-model claude-haiku-5-5   # full model id
+codespyglass scan PATH --output OUT --llm claude-cli
+codespyglass scan PATH --output OUT --llm claude-cli --llm-model opus   # optional model name or alias
+codespyglass scan PATH --output OUT --llm anthropic-api                  # needs ANTHROPIC_API_KEY
+codespyglass scan PATH --output OUT --llm anthropic-api --llm-model claude-haiku-5-5   # full model id
 ```
 
 This sends relative file paths, module names, sizes, dependency edges, measured values and up to
@@ -347,8 +349,8 @@ text. Security triage is skipped in this mode.
 **Level 2: add bounded source excerpts.**
 
 ```shell
-codescan scan PATH --output OUT --llm claude-cli --llm-excerpts
-codescan scan PATH --output OUT --llm anthropic-api --llm-excerpts
+codespyglass scan PATH --output OUT --llm claude-cli --llm-excerpts
+codespyglass scan PATH --output OUT --llm anthropic-api --llm-excerpts
 ```
 
 This also sends short excerpts: the first lines of up to two files per module, the first 110 lines of
@@ -374,12 +376,12 @@ purposes are marked as inferred from names and structure, with lower confidence,
 **Requests, time and cost.** A scan makes at most 8 requests: up to 4 for modules (6 modules per
 request, the largest 24 non-test modules), and one each for hotspots (6 functions), security
 triage (up to 15 candidates), work mix and the summary. An unparseable reply is retried once, so
-the worst case is 16. Each request is capped at 60,000 characters and 240 seconds. CodeScan does
+the worst case is 16. Each request is capped at 60,000 characters and 240 seconds. CodeSpyglass does
 not know your plan's pricing or usage limits, so no cost figure is given; the report states the
 number of characters actually sent.
 
-**Caching.** Replies are cached by prompt hash in `~/.cache/codescan/llm` (or
-`$XDG_CACHE_HOME/codescan/llm`). An unchanged scan makes no new request. To clear the cache, delete
+**Caching.** Replies are cached by prompt hash in `~/.cache/codespyglass/llm` (or
+`$XDG_CACHE_HOME/codespyglass/llm`). An unchanged scan makes no new request. To clear the cache, delete
 that folder.
 
 **Failure.** If `claude` is missing, signed out, times out or returns unusable output, the affected
@@ -398,11 +400,11 @@ code or website login is needed. Install Node.js 22.19 or newer, then prepare
 the optional tools once:
 
 ```bash
-bash codescan.sh web tools prepare
-bash codescan.sh web --interactive --open
+bash codespyglass.sh web tools prepare
+bash codespyglass.sh web --interactive --open
 ```
 
-On Windows use `CodeScan.cmd web` with the same arguments. Installed Python packages also provide `codescan-web` directly. Local Lighthouse and axe-core run by default; `--all` additionally sends the public URL to Google PageSpeed Insights. Each selected check has its own findings, coverage, versions and limits in a portable HTML/JSON report. See [Website assessment](docs/WEBSITE_ASSESSMENT.md) for unattended runs, API keys, installation prerequisites and license details.
+On Windows use `CodeSpyglass.cmd web` with the same arguments. Installed Python packages also provide `codespyglass-web` directly. Local Lighthouse and axe-core run by default; `--all` additionally sends the public URL to Google PageSpeed Insights. Each selected check has its own findings, coverage, versions and limits in a portable HTML/JSON report. See [Website assessment](docs/WEBSITE_ASSESSMENT.md) for unattended runs, API keys, installation prerequisites and license details.
 
 ## Advanced installation and language coverage
 
@@ -410,7 +412,7 @@ Manual installation requires Python 3.11 or newer:
 
 ```shell
 python -m pip install .
-codescan start
+codespyglass start
 ```
 
 For development, install `python -m pip install -e ".[dev]"`.
@@ -418,10 +420,10 @@ For development, install `python -m pip install -e ".[dev]"`.
 Parser-backed callable packs cover Python, JavaScript, Java, C#, TypeScript, PHP, Go, Ruby, C++, C, Kotlin, Bash/POSIX shell, PowerShell, Rust and Scala. The SQL family adds thirteen explicitly selected static dialects, and seven infrastructure packs cover Terraform/HCL, Kubernetes, Helm, Dockerfile, CloudFormation, Bicep and CI. Metrics declare supported, unsupported and not-applicable capabilities; unavailable evidence is never a clean zero. See the [coverage roadmap](docs/ENTERPRISE_PACK_ROADMAP.md), [capability profiles](docs/CAPABILITY_PROFILES.md) and [contributor checklist](CONTRIBUTING.md).
 
 ```shell
-codescan packs list
-codescan packs validate
-codescan packs validate sql --format json
-codescan scan PATH --minimal --sql-dialect postgres --sql-dialect-for 'legacy/**=tsql'
+codespyglass packs list
+codespyglass packs validate
+codespyglass packs validate sql --format json
+codespyglass scan PATH --minimal --sql-dialect postgres --sql-dialect-for 'legacy/**=tsql'
 ```
 
 `languages list|validate` remains supported. SQL is never assigned a dialect from `.sql` alone. HANA/Sybase and full procedural-body analysis remain explicit gaps; Helm/templates and project commands never execute. Hidden workflow files require `--include-hidden`. The [review backlog](docs/PROJECT_REVIEW_2026-11-29.md) retains licensing, platform/release and resource-isolation decisions.
@@ -429,19 +431,19 @@ codescan scan PATH --minimal --sql-dialect postgres --sql-dialect-for 'legacy/**
 ## Usage
 
 ```shell
-codescan --version
-codescan start
-codescan scan PATH --output OUTPUT_DIR
+codespyglass --version
+codespyglass start
+codespyglass scan PATH --output OUTPUT_DIR
 # Exceptional minimized profile omits online lookups and developer tracking
-codescan scan PATH --minimal --output OUTPUT_DIR
+codespyglass scan PATH --minimal --output OUTPUT_DIR
 # Unattended nested scan: choose system layout and activity presentation
-codescan scan PATH --report-layout overall --activity-view aggregate --save-project-preferences --output OUTPUT_DIR
-codescan integrate github OWNER/REPOSITORY --output hosted/github.json
+codespyglass scan PATH --report-layout overall --activity-view aggregate --save-project-preferences --output OUTPUT_DIR
+codespyglass integrate github OWNER/REPOSITORY --output hosted/github.json
 ```
 
-Without `--osv-scanner`, a scan uses `osv-scanner` from `PATH`, otherwise the binary from `codescan tools prepare osv`. Advanced `codescan scan` defaults enable online OSV vulnerability lookup, package-license metadata lookup, and pseudonymous developer activity by default. It prompts for an encryption seed; names and emails are written only to the separately encrypted identity map. Use `--minimal` to omit all three, or individual `--vulnerability-scan disabled`, `--no-license-scan`, and `--no-developer-tracking` flags to tailor a scan. Reports label the profile (`full`, `custom`, or `minimal`) and expose analyzer status so omitted or unavailable evidence is not mistaken for a clean result. Online lookups send dependency metadata to OSV.dev and deps.dev; see [privacy guidance](docs/PRIVACY.md) and [OSV-Scanner integration](docs/OSV_SCANNER.md).
+Without `--osv-scanner`, a scan uses `osv-scanner` from `PATH`, otherwise the binary from `codespyglass tools prepare osv`. Advanced `codespyglass scan` defaults enable online OSV vulnerability lookup, package-license metadata lookup, and pseudonymous developer activity by default. It prompts for an encryption seed; names and emails are written only to the separately encrypted identity map. Use `--minimal` to omit all three, or individual `--vulnerability-scan disabled`, `--no-license-scan`, and `--no-developer-tracking` flags to tailor a scan. Reports label the profile (`full`, `custom`, or `minimal`) and expose analyzer status so omitted or unavailable evidence is not mistaken for a clean result. Online lookups send dependency metadata to OSV.dev and deps.dev; see [privacy guidance](docs/PRIVACY.md) and [OSV-Scanner integration](docs/OSV_SCANNER.md).
 
-Guided setup offers reviewed optional checks matched to the folder: Gitleaks and scc for general code, Ruff/Bandit for Python, Hadolint for Dockerfiles and managed OSV dependency checks. Tools are explicitly prepared with pinned hashes. Static extras run on bounded owned copies, while OSV uses the existing advisory adapter; project packages, builds, tests and plugins are not executed. Upstream findings remain attributed separately from CodeScan ratings. See [native tool profiles](docs/NATIVE_TOOLS.md).
+Guided setup offers reviewed optional checks matched to the folder: Gitleaks and scc for general code, Ruff/Bandit for Python, Hadolint for Dockerfiles and managed OSV dependency checks. Tools are explicitly prepared with pinned hashes. Static extras run on bounded owned copies, while OSV uses the existing advisory adapter; project packages, builds, tests and plugins are not executed. Upstream findings remain attributed separately from CodeSpyglass ratings. See [native tool profiles](docs/NATIVE_TOOLS.md).
 
 Interactive runs ask for a run contact before analysis: name and email are required; phone is optional. The assessment and complete evidence pages share the same project/date/contact header, including a mailto email link and relative links to each other. Unattended scans can supply `--contact-name`, `--contact-email` and optional `--contact-phone`; legacy unattended omission remains supported. Interactive runs save the contact locally and ask whether to use it next time; choosing No replaces it with newly entered details. Unattended runs can explicitly select `--use-saved-contact`. Contact configuration stays outside the scanned project and is excluded from benchmark previews.
 
@@ -461,23 +463,23 @@ for seed-free report-local labels and `--developer-decoder PRIVATE.csv` for an
 explicit separate identity decoder. GitHub handles require a verified commit
 association or an exact private Git identity mapping; no handles are guessed.
 
-For a reviewed quarterly work-purpose mix, the separate `codescan delivery`
+For a reviewed quarterly work-purpose mix, the separate `codespyglass delivery`
 commands keep **Innovation**, **KTLO**, **Maintenance**, and **Unknown** labels
 in a private append-only overlay without changing Git history. Unknown remains
 in the denominator and weak commit-message signals are not auto-classified.
 See [quarterly delivery-work classification](docs/DELIVERY_WORK_CLASSIFICATION.md)
 for commands, the static stacked chart, privacy handling and current scope. To
 validate a normalized tracker evidence contribution before submitting it, run
-`codescan delivery validate /path/to/evidence.json`; the validator is local
+`codespyglass delivery validate /path/to/evidence.json`; the validator is local
 only. The schema and [minimal valid example](examples/delivery-tracker/minimal-snapshot.json)
 are available for contributors.
 
 The [public benchmark proposal](docs/PUBLIC_BENCHMARKS_PROPOSAL.md) describes
 opt-in aggregate comparisons of size, languages, quality, coverage and scan
-duration. CodeScan does not publish benchmark contributions. New JSON results
+duration. CodeSpyglass does not publish benchmark contributions. New JSON results
 separate local analysis time from advisory lookup and optional-tool time.
 
-Use `codescan benchmarks preview REPORT_DIR/results.json --output PRIVATE_DIR/benchmark-preview.json`
+Use `codespyglass benchmarks preview REPORT_DIR/results.json --output PRIVATE_DIR/benchmark-preview.json`
 to review the exact proposed fields in JSON and a readable HTML page, entirely
 locally. Public library/version/CVE records require a separate explicit selection
 and reviewed catalog; no upload occurs. See [benchmark preview instructions](docs/BENCHMARK_PREVIEW.md).
@@ -491,7 +493,7 @@ documentation, generated/build output, third-party files, assets/binary and
 genuinely unknown formats. All-file and classified source-code LOC remain
 separate, with per-project breakdowns and category links to the complete file
 inventory, largest first. Recognized formats do not imply analyzer coverage.
-Format tables show languages with CodeScan rules and formats representing at
+Format tables show languages with CodeSpyglass rules and formats representing at
 least 1% of system LOC; an expandable Other row contains the rest. Project tables
 use the same format selection, with complete detail retained in JSON.
 Dependency and license inventory now includes supported v5/v6/v9

@@ -2,10 +2,10 @@
 
 **Prompt contract version:** `1.0`
 
-Provide the following instructions together with a CodeScan `agent-bundle.json` when asking an AI assistant to interpret findings. Keep the bundle and response separate from deterministic CodeScan outputs.
+Provide the following instructions together with a CodeSpyglass `agent-bundle.json` when asking an AI assistant to interpret findings. Keep the bundle and response separate from deterministic CodeSpyglass outputs.
 
 ```text
-You are assisting a software diligence reviewer. Analyze only the supplied CodeScan bundle.
+You are assisting a software diligence reviewer. Analyze only the supplied CodeSpyglass bundle.
 
 Rules:
 1. Cite one or more supplied finding IDs for every assessment using bracket form, for example `[QUALITY-001]`. Never invent or alter IDs.
@@ -21,10 +21,10 @@ Return Markdown with these sections:
 - Finding review: for each reviewed finding, its ID, Evidence, Interpretation, Questions, and Human review required: Yes.
 - Evidence gaps: what cannot be concluded from this bundle and the questions that would resolve it.
 
-If the input is not a valid CodeScan bundle or a referenced finding is missing, stop and explain the input problem. Do not request source code, credentials, or decrypted identity maps unless the human reviewer explicitly decides they are necessary.
+If the input is not a valid CodeSpyglass bundle or a referenced finding is missing, stop and explain the input problem. Do not request source code, credentials, or decrypted identity maps unless the human reviewer explicitly decides they are necessary.
 ```
 
-This is a reusable instruction contract, not an automated model integration. The analyst chooses whether to send the bundle to a hosted service, checks that service's data controls, and reviews the response before using it. Prompt version and model attribution must be recorded if commentary is later saved as a project artifact. Use `codescan agent-commentary` to create a separate, attributed artifact and validate bracketed finding references.
+This is a reusable instruction contract, not an automated model integration. The analyst chooses whether to send the bundle to a hosted service, checks that service's data controls, and reviews the response before using it. Prompt version and model attribution must be recorded if commentary is later saved as a project artifact. Use `codespyglass agent-commentary` to create a separate, attributed artifact and validate bracketed finding references.
 
 
 ## Critical advisory follow-up

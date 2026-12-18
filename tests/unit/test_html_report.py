@@ -3,11 +3,11 @@ import re
 from datetime import UTC, datetime
 from html.parser import HTMLParser
 
-from codescan.analyzers.dependencies import Dependency
-from codescan.analyzers.inventory import FileInventory
-from codescan.analyzers.osv_scanner import PackageLicense, Vulnerability
-from codescan.analyzers.package_licenses import DeclaredPackageLicense
-from codescan.models import (
+from codespyglass.analyzers.dependencies import Dependency
+from codespyglass.analyzers.inventory import FileInventory
+from codespyglass.analyzers.osv_scanner import PackageLicense, Vulnerability
+from codespyglass.analyzers.package_licenses import DeclaredPackageLicense
+from codespyglass.models import (
     AnalyzerStatus,
     Evidence,
     Finding,
@@ -15,7 +15,7 @@ from codescan.models import (
     MetricCoverage,
     ScanScope,
 )
-from codescan.renderers.html import render_html_report
+from codespyglass.renderers.html import render_html_report
 
 
 def _static_html(report):
@@ -34,10 +34,15 @@ def test_assessment_header_keeps_project_source_date_and_sibling_pages():
     header = re.search(r"<header\b[^>]*>(.*?)</header>", report, flags=re.DOTALL).group(1)
     text = re.sub(r"<[^>]+>", " ", header)
     assert text.split() == [
-        "CodeScan",
+        "CodeSpyglass",
         "assessment",
         "sample-project",
         "2026-01-02",
+        "Brings",
+        "coding",
+        "details",
+        "into",
+        "focus",
         "Assessment",
         "Complete",
         "evidence",
@@ -135,8 +140,8 @@ def test_html_report_renders_taxonomy_evidence_and_offline_links():
     assert 'class="investor-table"' in report
     assert 'data-label="What to confirm"' in report
     assert ".investor-table td::before{content:attr(data-label)" in report
-    assert 'id="codescan-evidence-data"' in report
-    assert 'id="codescan-evidence-controller"' in report
+    assert 'id="codespyglass-evidence-data"' in report
+    assert 'id="codespyglass-evidence-controller"' in report
     assert "<script src=" not in report
     assert "<script" not in _static_html(report)
     assert 'href="#evidence-explorer"' in report
@@ -157,7 +162,7 @@ def test_html_report_escapes_project_controlled_values_and_keeps_evidence_expand
         findings=[finding],
     )
 
-    assert "<title>CodeScan report — &lt;b&gt;project&lt;/b&gt;</title>" in report
+    assert "<title>CodeSpyglass report — &lt;b&gt;project&lt;/b&gt;</title>" in report
     assert "&lt;img src=x onerror=&quot;alert(1)&quot;&gt;" in report
     assert "&lt;/article&gt;&lt;script&gt;alert(&#x27;x&#x27;)&lt;/script&gt;" in report
     assert "src/&lt;script&gt;.py" in report
@@ -449,7 +454,7 @@ def test_critical_cve_links_and_all_evidence_are_available_in_report():
     assert 'data-explorer-severity="critical"' in static
     assert 'href="https://nvd.nist.gov/vuln/detail/CVE-2026-1234&quot;' not in static
     data = re.search(
-        r'<script[^>]+id="codescan-evidence-data"[^>]*>(.*?)</script>', report, re.DOTALL
+        r'<script[^>]+id="codespyglass-evidence-data"[^>]*>(.*?)</script>', report, re.DOTALL
     )
     assert data
     payload = json.loads(data.group(1))

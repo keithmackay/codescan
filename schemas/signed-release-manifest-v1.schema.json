@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://codescan.invalid/schemas/signed-release-manifest-v1.schema.json",
-  "title": "CodeScan signed release envelope 1.0",
+  "$id": "https://codespyglass.invalid/schemas/signed-release-manifest-v1.schema.json",
+  "title": "CodeSpyglass signed release envelope 1.0",
   "type": "object",
   "additionalProperties": false,
   "required": [

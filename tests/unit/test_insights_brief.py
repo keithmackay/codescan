@@ -1,10 +1,10 @@
 from html.parser import HTMLParser
 
-from codescan.insights.brief import build_brief
-from codescan.insights.enrich import InsightOptions, build_insights
-from codescan.renderers.brief import render_brief
-from codescan.renderers.website import render_website_report
-from codescan.renderers.website_brief import build_website_brief
+from codespyglass.insights.brief import build_brief
+from codespyglass.insights.enrich import InsightOptions, build_insights
+from codespyglass.renderers.brief import render_brief
+from codespyglass.renderers.website import render_website_report
+from codespyglass.renderers.website_brief import build_website_brief
 
 
 def _priority(metric_id, level, title="Title", action="Do the fix"):
@@ -112,9 +112,9 @@ def test_insights_run_locally_by_default_and_never_contact_services(tmp_path, mo
     def forbidden(*_args, **_kwargs):
         raise AssertionError("network or model access without an explicit opt-in")
 
-    monkeypatch.setattr("codescan.insights.hosted._post", forbidden)
-    monkeypatch.setattr("codescan.insights.hosted.resolve_github_token", forbidden)
-    monkeypatch.setattr("codescan.insights.llm.create_provider", forbidden)
+    monkeypatch.setattr("codespyglass.insights.hosted._post", forbidden)
+    monkeypatch.setattr("codespyglass.insights.hosted.resolve_github_token", forbidden)
+    monkeypatch.setattr("codespyglass.insights.llm.create_provider", forbidden)
     (tmp_path / "a").mkdir()
     (tmp_path / "a/x.py").write_text("import os\n", encoding="utf-8")
     payload = {
@@ -164,7 +164,7 @@ def test_website_brief_orders_fixes_by_severity_without_a_combined_score():
 def test_scan_report_opens_with_the_brief_and_keeps_full_detail_collapsed(tmp_path):
     import json
 
-    from codescan.scan import write_scan
+    from codespyglass.scan import write_scan
 
     project = tmp_path / "project"
     project.mkdir()

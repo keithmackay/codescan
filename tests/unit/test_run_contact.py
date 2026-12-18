@@ -6,7 +6,7 @@ from urllib.parse import unquote
 
 import pytest
 
-from codescan.run_contact import (
+from codespyglass.run_contact import (
     RunContact,
     RunContactError,
     mailto_href,

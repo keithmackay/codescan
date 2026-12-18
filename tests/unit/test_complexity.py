@@ -1,4 +1,4 @@
-from codescan.analyzers.complexity import analyze_python_complexity
+from codespyglass.analyzers.complexity import analyze_python_complexity
 
 
 def test_python_ast_complexity_reports_evidence_for_complex_function(tmp_path):

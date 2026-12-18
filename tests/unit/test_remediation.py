@@ -4,10 +4,10 @@ import json
 
 import pytest
 
-from codescan.analyzers.osv_scanner import OsvScanResult, Vulnerability
-from codescan.remediation import apply_remediation_review, build_remediation_plan
-from codescan.renderers.remediation import render_remediation_report
-from codescan.scan import write_scan
+from codespyglass.analyzers.osv_scanner import OsvScanResult, Vulnerability
+from codespyglass.remediation import apply_remediation_review, build_remediation_plan
+from codespyglass.renderers.remediation import render_remediation_report
+from codespyglass.scan import write_scan
 
 
 def _payload():
@@ -141,7 +141,7 @@ def test_scan_automatically_writes_and_links_plan_then_removes_stale_page(tmp_pa
     )
     current = [vulnerability]
     monkeypatch.setattr(
-        "codescan.scan.run_osv_scanner",
+        "codespyglass.scan.run_osv_scanner",
         lambda *a, **k: OsvScanResult("completed", "online", vulnerabilities=list(current)),
     )
     output = tmp_path / "report"

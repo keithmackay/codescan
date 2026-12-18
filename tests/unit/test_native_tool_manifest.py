@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 
 import pytest
 
-MANIFEST = json.loads(files("codescan").joinpath("data/native-tools-v1.json").read_text())
+MANIFEST = json.loads(files("codespyglass").joinpath("data/native-tools-v1.json").read_text())
 TOOLS = {tool["id"]: tool for tool in MANIFEST["tools"]}
 UPSTREAM = {
     "osv": ("google/osv-scanner", "2.7.1", "v2.7.1"),

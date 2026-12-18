@@ -14,7 +14,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
-from codescan.network_tls import client_tls_context
+from codespyglass.network_tls import client_tls_context
 
 
 def test_native_context_keeps_peer_verification_without_global_injection() -> None:
@@ -29,7 +29,7 @@ def test_native_context_keeps_peer_verification_without_global_injection() -> No
 def test_native_trust_enforces_certificate_and_hostname(tmp_path: Path) -> None:
     now = datetime.now(UTC)
     authority_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    authority_name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "CodeScan fixture CA")])
+    authority_name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "CodeSpyglass fixture CA")])
     authority = (
         x509.CertificateBuilder()
         .subject_name(authority_name)

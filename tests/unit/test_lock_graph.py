@@ -2,8 +2,8 @@ import json
 
 import pytest
 
-from codescan.analyzers import lock_graph
-from codescan.analyzers.lock_graph import build_lock_graph, ecosystem_key, name_key
+from codespyglass.analyzers import lock_graph
+from codespyglass.analyzers.lock_graph import build_lock_graph, ecosystem_key, name_key
 
 
 def _write(tmp_path, files):

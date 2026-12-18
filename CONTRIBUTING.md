@@ -1,6 +1,6 @@
-# Contributing to CodeScan
+# Contributing to CodeSpyglass
 
-CodeScan has a documented engineering path for language-pack contributions. Public-release licensing and inbound contribution policy still need maintainer decisions: `pyproject.toml` currently declares `Proprietary`. This guide does not change that declaration or grant a license.
+CodeSpyglass has a documented engineering path for language-pack contributions. Public-release licensing and inbound contribution policy still need maintainer decisions: `pyproject.toml` currently declares `Proprietary`. This guide does not change that declaration or grant a license.
 
 Read [AGENTS.md](AGENTS.md), the [phase ledger](docs/plans/PHASES_SUMMARY.md), [metric standards](docs/METRIC_STANDARDS.md), [language contract](docs/LANGUAGE_BUNDLE_SPEC.md), and an existing pack README. Assisted contributions can use the [agent template](contrib/templates/language-bundle-agent.md); hosted adapters have a separate [contract](docs/ADAPTER_CONTRIBUTION.md).
 
@@ -10,7 +10,7 @@ Use Python 3.11+ in a virtual environment:
 
 ```shell
 python -m pip install -e ".[dev]"
-python -m codescan packs validate
+python -m codespyglass packs validate
 python -m pytest
 ruff check .
 ruff format --check .
@@ -22,7 +22,7 @@ The validator and ordinary tests run offline after dependency installation. Linu
 ## Additional language pack task list
 
 - [ ] Propose ID, language/syntax versions, extensions/ambiguity, parser pin/license, official references, unsupported constructs, resource bounds and privacy impact. Obtain maintainer review for new dependencies or changed metric/core contracts.
-- [ ] Add `bundle.json`, `complexity.py`, `security.py`, `__init__.py` and `README.md` under `src/codescan/languages/<id>/`. Use shared types and the chosen capability profile; keep language/provider-specific logic in its pack. SQL/infrastructure use parser.py and metrics.py rather than inventing callable metrics.
+- [ ] Add `bundle.json`, `complexity.py`, `security.py`, `__init__.py` and `README.md` under `src/codespyglass/languages/<id>/`. Use shared types and the chosen capability profile; keep language/provider-specific logic in its pack. SQL/infrastructure use parser.py and metrics.py rather than inventing callable metrics.
 - [ ] Register the ID in `languages/registry.py`, add a grammar factory in `treesitter.py` if needed, and pin the reviewed dependency. Never enable project-provided plugins or scan-time installations.
 - [ ] Measure executable callable bodies with isolated nested scopes. Give every security rule a stable ID, official reference, severity/confidence, exact syntax scope and limitations. Do not infer taint, vulnerability or a quality grade from keyword/API presence.
 - [ ] Author synthetic positive, negative, malformed, ambiguity and portable fixtures with exact `conformance.json` expectations, including metric states and SQL dialect where applicable. Imperative portable fixtures assert5/3; SQL/infrastructure use independent profile-specific expectations. Every rule needs a positive match and meaningful negative tests; include comments/strings, modern syntax, nested callables, encoding and line boundaries.

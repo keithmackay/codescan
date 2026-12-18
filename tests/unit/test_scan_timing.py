@@ -4,9 +4,9 @@ import json
 
 import pytest
 
-from codescan.analyzers.osv_scanner import OsvScanResult
-from codescan.renderers.json import render_results
-from codescan.scan import write_scan
+from codespyglass.analyzers.osv_scanner import OsvScanResult
+from codespyglass.renderers.json import render_results
+from codespyglass.scan import write_scan
 
 
 @pytest.mark.parametrize("extras", [False, True])
@@ -15,12 +15,12 @@ def test_runtime_boundaries_reconcile_and_survive_in_embedded_json(tmp_path, mon
     root.mkdir()
     (root / "example.py").write_text("print('inert input')\n")
     clock = iter([100.0, 110.0, 130.0, 150.0, 180.0, 200.0])
-    monkeypatch.setattr("codescan.scan.perf_counter", lambda: next(clock))
+    monkeypatch.setattr("codespyglass.scan.perf_counter", lambda: next(clock))
     monkeypatch.setattr(
-        "codescan.scan.run_osv_scanner",
+        "codespyglass.scan.run_osv_scanner",
         lambda *args, **kwargs: OsvScanResult("partial", "online", message="fixture lookup"),
     )
-    monkeypatch.setattr("codescan.optional_tools.run_optional_tools", lambda *a, **kw: [])
+    monkeypatch.setattr("codespyglass.optional_tools.run_optional_tools", lambda *a, **kw: [])
     output = tmp_path / "output"
     write_scan(
         root,

@@ -17,7 +17,7 @@ A separately supplied **run contact** is intentionally visible: name, email and
 optional phone appear in the assessment/evidence headers and local JSON/Markdown.
 It is not inferred from Git identities, account profiles or private decoders and
 is not linked to generic contributor IDs. Interactive runs save validated details
-in a separate local `contact/contact.json` under CodeScan's user configuration
+in a separate local `contact/contact.json` under CodeSpyglass's user configuration
 and ask whether to use them on later runs. Choosing No collects and saves a
 replacement; cancellation preserves the previous profile. Unattended runs do not
 silently reuse or update it: saved-contact use requires `--use-saved-contact`.
@@ -25,7 +25,7 @@ The file contains personal details in plain JSON, outside the scanned project,
 with private POSIX permissions or inherited Windows user-folder access controls.
 See [contact storage and removal](GETTING_STARTED.md#who-to-contact-about-a-run).
 Benchmark previews exclude contact fields in every profile.
-Email is a mailto link only; CodeScan performs no contact lookup or email send.
+Email is a mailto link only; CodeSpyglass performs no contact lookup or email send.
 Include these supplied personal details in your artifact-sharing review.
 
 The standard local diligence scan makes online vulnerability and package-license lookups and prompts for an encryption seed for pseudonymous developer tracking. It does not execute project code. `--minimal` selects the exception profile that omits these three areas; individual flags can disable them for a custom profile. Reports disclose the selected profile and each analyzer's status. Review the output bundle before sharing it because filenames and project structure can still be sensitive.
@@ -34,11 +34,11 @@ Symlinks are skipped and common generated/vendor directories are excluded. Neste
 
 Dependency discovery is currently offline and parses supported files as static text/XML/JSON/TOML. It does not run package managers and does not contact vulnerability databases. Package names and versions are included in `results.json` and summarized in the Markdown report.
 
-OSV-Scanner vulnerability scanning and deps.dev package-license lookup are enabled by default. Online mode sends package names, versions, and ecosystems to OSV.dev; license lookup sends package metadata to deps.dev through OSV-Scanner. If its gRPC license lookup fails, CodeScan may repeat exact package coordinates/versions through deps.dev's HTTP batch API when `curl` is available. No source code is intentionally transmitted by CodeScan. `--vulnerability-scan offline` reads a pre-existing local advisory database only; add `--no-license-scan` because deps.dev lookup is online-only. `--vulnerability-scan disabled` omits vulnerability matching, and `--no-license-scan` independently omits package-license metadata. `--minimal` disables both lookups and developer tracking. Local license-file detection only records common filenames and makes no legal determination. CodeScan never invokes OSV-Scanner remediation. See [OSV-Scanner integration](OSV_SCANNER.md) for executable behavior and upstream privacy references.
+OSV-Scanner vulnerability scanning and deps.dev package-license lookup are enabled by default. Online mode sends package names, versions, and ecosystems to OSV.dev; license lookup sends package metadata to deps.dev through OSV-Scanner. If its gRPC license lookup fails, CodeSpyglass may repeat exact package coordinates/versions through deps.dev's HTTP batch API when `curl` is available. No source code is intentionally transmitted by CodeSpyglass. `--vulnerability-scan offline` reads a pre-existing local advisory database only; add `--no-license-scan` because deps.dev lookup is online-only. `--vulnerability-scan disabled` omits vulnerability matching, and `--no-license-scan` independently omits package-license metadata. `--minimal` disables both lookups and developer tracking. Local license-file detection only records common filenames and makes no legal determination. CodeSpyglass never invokes OSV-Scanner remediation. See [OSV-Scanner integration](OSV_SCANNER.md) for executable behavior and upstream privacy references.
 
 ## Nested scopes, activity and saved choices
 
-Report layout and activity presentation can be remembered for the canonical scan root. CodeScan stores only `schema_version`, `report_layout` and `activity_view` in a small local preference file keyed by a SHA-256 root-path hash. The target path, project name, findings and encryption seed are not stored in that file. Default storage is in CodeScan-owned user configuration outside the target; `CODESCAN_CONFIG_DIR` may select an absolute configuration folder. Locations inside the scanned checkout and linked preference files/directories are rejected. Interactive choices are remembered automatically; explicit flags are saved only when requested with `--save-project-preferences`. See [nested reporting](NESTED_PROJECTS.md).
+Report layout and activity presentation can be remembered for the canonical scan root. CodeSpyglass stores only `schema_version`, `report_layout` and `activity_view` in a small local preference file keyed by a SHA-256 root-path hash. The target path, project name, findings and encryption seed are not stored in that file. Default storage is in CodeSpyglass-owned user configuration outside the target; `CODESPYGLASS_CONFIG_DIR` may select an absolute configuration folder. Locations inside the scanned checkout and linked preference files/directories are rejected. Interactive choices are remembered automatically; explicit flags are saved only when requested with `--save-project-preferences`. See [nested reporting](NESTED_PROJECTS.md).
 
 Nested history collection reads each exact local Git worktree independently, including child repositories when no root history exists. Shareable evidence includes repository names/relative paths, date windows, observed commits/file-change entries and account counts/concentration. Author names, emails, commit hashes and stable author pseudonyms do not appear in this activity block. Raw Git identity metadata is used transiently to count accounts and is not persisted in the result. Aggregate account counts stay null rather than being added across repositories. Disabling identity-based developer tracking does not suppress these anonymous repository observations.
 
@@ -46,13 +46,13 @@ Separate or combined layouts produce more report bundles and a collection index.
 
 ## Developer identity pseudonymization
 
-Detailed developer activity is enabled by default for standard local scans. CodeScan prompts twice for a seed and never accepts it as a command-line argument. The seed derives stable, repository-independent pseudonymous IDs and encrypts a developer ID-to-name/email/activity map using PBKDF2-HMAC-SHA256 and Fernet authenticated encryption. A random salt is stored with the encrypted artifact at `developer-identities.enc.json`; the seed is not stored. The encrypted artifact is created with owner-only permissions where the operating system supports them. Use `--no-developer-tracking` or `--minimal` to omit this analysis.
+Detailed developer activity is enabled by default for standard local scans. CodeSpyglass prompts twice for a seed and never accepts it as a command-line argument. The seed derives stable, repository-independent pseudonymous IDs and encrypts a developer ID-to-name/email/activity map using PBKDF2-HMAC-SHA256 and Fernet authenticated encryption. A random salt is stored with the encrypted artifact at `developer-identities.enc.json`; the seed is not stored. The encrypted artifact is created with owner-only permissions where the operating system supports them. Use `--no-developer-tracking` or `--minimal` to omit this analysis.
 
 The Markdown and JSON scan reports contain developer IDs and aggregate activity only, including yearly commit and changed-file counts. They do not contain developer names or email addresses. Keep the seed separately and share it only with authorized reviewers. A weak or reused seed can make identity protection weaker; use a long, unique passphrase and retain it securely. If the seed is lost, the encrypted identity map cannot be recovered. The seed is not an encryption key backup mechanism.
 
-An optional user-supplied mapping file can explicitly consolidate known author aliases. It is accepted only with identity encryption enabled; if it is under the scan root, it is excluded from CodeScan file analyzers and its path is omitted from report scope. Original alias pairs are stored only in the encrypted identity map.
+An optional user-supplied mapping file can explicitly consolidate known author aliases. It is accepted only with identity encryption enabled; if it is under the scan root, it is excluded from CodeSpyglass file analyzers and its path is omitted from report scope. Original alias pairs are stored only in the encrypted identity map.
 
-To review identities, run `codescan decrypt-identities PATH/developer-identities.enc.json`. The tool prompts for the seed and writes decrypted CSV to standard output. Redirect that output only to a location approved for sensitive data. A wrong seed or modified artifact is rejected.
+To review identities, run `codespyglass decrypt-identities PATH/developer-identities.enc.json`. The tool prompts for the seed and writes decrypted CSV to standard output. Redirect that output only to a location approved for sensitive data. A wrong seed or modified artifact is rejected.
 
 ## Review before sharing report artifacts
 
@@ -80,7 +80,7 @@ The 2026-11-19 first-pass artifact check looked for email-like strings, home-dir
 ## Guided setup and optional native tools
 
 The launcher installs a pinned managed runtime and locked dependencies into
-CodeScan-owned user locations. The wizard remembers the last selected working
+CodeSpyglass-owned user locations. The wizard remembers the last selected working
 folder as an absolute path in its private local setup preferences, alongside
 selected tool IDs and the metadata choice. The guided setup also stores the
 selected report sections, selected/declined tool preferences, public website
@@ -97,7 +97,7 @@ selected plan (including the local project/output paths, contact, and any public
 website URLs), stage states, and verified artifact references. Repository input
 verification adds an aggregate digest and byte/file counts; it does not store
 source contents or individual filenames in the journal. These records stay on
-the computer and are excluded from support bundles. Deleting CodeScan's local
+the computer and are excluded from support bundles. Deleting CodeSpyglass's local
 assessment-session data removes unfinished run history; keep completed report
 folders separately if they are needed.
 

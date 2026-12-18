@@ -1,9 +1,9 @@
-from codescan.cli import main
+from codespyglass.cli import main
 
 
 def test_version_prints_version(capsys):
     assert main(["--version"]) == 0
-    assert capsys.readouterr().out.strip() == "codescan 0.1.0"
+    assert capsys.readouterr().out.strip() == "codespyglass 0.1.0"
 
 
 def test_scan_help_is_available(capsys):
@@ -14,10 +14,10 @@ def test_scan_help_is_available(capsys):
 def test_gitlab_integration_cli_writes_separate_json(tmp_path, monkeypatch, capsys):
     import json
 
-    from codescan.integrations.base import IntegrationCapabilities, IntegrationResult
+    from codespyglass.integrations.base import IntegrationCapabilities, IntegrationResult
 
     monkeypatch.setattr(
-        "codescan.cli.collect_gitlab",
+        "codespyglass.cli.collect_gitlab",
         lambda *args, **kwargs: IntegrationResult(
             "gitlab", "group/project", "completed", IntegrationCapabilities("gitlab", "test")
         ),
@@ -31,10 +31,10 @@ def test_gitlab_integration_cli_writes_separate_json(tmp_path, monkeypatch, caps
 def test_azure_devops_git_cli_writes_separate_json(tmp_path, monkeypatch, capsys):
     import json
 
-    from codescan.integrations.base import IntegrationCapabilities, IntegrationResult
+    from codespyglass.integrations.base import IntegrationCapabilities, IntegrationResult
 
     monkeypatch.setattr(
-        "codescan.cli.collect_azure_devops_git",
+        "codespyglass.cli.collect_azure_devops_git",
         lambda *args, **kwargs: IntegrationResult(
             "azure_devops_git",
             "org/project/repo",
@@ -54,10 +54,10 @@ def test_azure_devops_git_cli_writes_separate_json(tmp_path, monkeypatch, capsys
 def test_azure_boards_cli_writes_separate_json(tmp_path, monkeypatch, capsys):
     import json
 
-    from codescan.integrations.base import IntegrationCapabilities, IntegrationResult
+    from codespyglass.integrations.base import IntegrationCapabilities, IntegrationResult
 
     monkeypatch.setattr(
-        "codescan.cli.collect_azure_boards",
+        "codespyglass.cli.collect_azure_boards",
         lambda *args, **kwargs: IntegrationResult(
             "azure_boards",
             "org/project",
@@ -74,10 +74,10 @@ def test_azure_boards_cli_writes_separate_json(tmp_path, monkeypatch, capsys):
 def test_jira_cli_writes_separate_json(tmp_path, monkeypatch, capsys):
     import json
 
-    from codescan.integrations.base import IntegrationCapabilities, IntegrationResult
+    from codespyglass.integrations.base import IntegrationCapabilities, IntegrationResult
 
     monkeypatch.setattr(
-        "codescan.cli.collect_jira_cloud",
+        "codespyglass.cli.collect_jira_cloud",
         lambda *args, **kwargs: IntegrationResult(
             "jira_cloud", "PROJ", "completed", IntegrationCapabilities("jira_cloud", "test")
         ),
@@ -96,10 +96,10 @@ def test_jira_cli_writes_separate_json(tmp_path, monkeypatch, capsys):
 def test_bitbucket_cloud_cli_writes_separate_json(tmp_path, monkeypatch, capsys):
     import json
 
-    from codescan.integrations.base import IntegrationCapabilities, IntegrationResult
+    from codespyglass.integrations.base import IntegrationCapabilities, IntegrationResult
 
     monkeypatch.setattr(
-        "codescan.cli.collect_bitbucket_cloud",
+        "codespyglass.cli.collect_bitbucket_cloud",
         lambda *args, **kwargs: IntegrationResult(
             "bitbucket_cloud",
             "workspace/repo",
@@ -116,10 +116,10 @@ def test_bitbucket_cloud_cli_writes_separate_json(tmp_path, monkeypatch, capsys)
 def test_youtrack_cli_writes_separate_json(tmp_path, monkeypatch, capsys):
     import json
 
-    from codescan.integrations.base import IntegrationCapabilities, IntegrationResult
+    from codespyglass.integrations.base import IntegrationCapabilities, IntegrationResult
 
     monkeypatch.setattr(
-        "codescan.cli.collect_youtrack",
+        "codespyglass.cli.collect_youtrack",
         lambda *args, **kwargs: IntegrationResult(
             "youtrack", "PROJECT", "completed", IntegrationCapabilities("youtrack", "test")
         ),
@@ -145,10 +145,10 @@ def test_youtrack_cli_writes_separate_json(tmp_path, monkeypatch, capsys):
 def test_azure_devops_tfvc_cli_writes_separate_json(tmp_path, monkeypatch, capsys):
     import json
 
-    from codescan.integrations.base import IntegrationCapabilities, IntegrationResult
+    from codespyglass.integrations.base import IntegrationCapabilities, IntegrationResult
 
     monkeypatch.setattr(
-        "codescan.cli.collect_azure_devops_tfvc",
+        "codespyglass.cli.collect_azure_devops_tfvc",
         lambda *args, **kwargs: IntegrationResult(
             "azure_devops_tfvc",
             "org/project",
@@ -179,16 +179,16 @@ def test_hosted_integration_can_encrypt_reviewer_names_and_write_decryptable_map
 ):
     import json
 
-    from codescan.identity_crypto import decrypt_identity_map
-    from codescan.integrations.base import (
+    from codespyglass.identity_crypto import decrypt_identity_map
+    from codespyglass.integrations.base import (
         HostedEvidence,
         IntegrationCapabilities,
         IntegrationResult,
     )
 
-    monkeypatch.setattr("codescan.cli._prompt_seed", lambda _prompt: "test encryption seed")
+    monkeypatch.setattr("codespyglass.cli._prompt_seed", lambda _prompt: "test encryption seed")
     monkeypatch.setattr(
-        "codescan.cli.collect_github",
+        "codespyglass.cli.collect_github",
         lambda *args, **kwargs: IntegrationResult(
             "github",
             "owner/repo",
@@ -242,7 +242,7 @@ def test_hosted_identity_encryption_requires_interactive_nonempty_matching_seed(
     capsys, monkeypatch, tmp_path
 ):
     output = tmp_path / "github.json"
-    monkeypatch.setattr("codescan.cli.sys.stdin.isatty", lambda: False)
+    monkeypatch.setattr("codespyglass.cli.sys.stdin.isatty", lambda: False)
     assert (
         main(
             [
@@ -259,7 +259,7 @@ def test_hosted_identity_encryption_requires_interactive_nonempty_matching_seed(
     assert "interactive terminal" in capsys.readouterr().err
 
     prompts = iter(("", ""))
-    monkeypatch.setattr("codescan.cli._prompt_seed", lambda _prompt: next(prompts))
+    monkeypatch.setattr("codespyglass.cli._prompt_seed", lambda _prompt: next(prompts))
     assert (
         main(
             [
@@ -362,7 +362,7 @@ def test_scan_rejects_invalid_or_reversed_git_dates(capsys, tmp_path, monkeypatc
     project = tmp_path / "project"
     project.mkdir()
     monkeypatch.setattr(
-        "codescan.cli.write_scan",
+        "codespyglass.cli.write_scan",
         lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("scan should not run")),
     )
 
@@ -421,7 +421,7 @@ def test_scan_writes_report_csv_and_json(tmp_path, capsys):
     assert f"- Files inventoried: {len(csv_rows)}" in report
     from html import escape
 
-    from codescan.renderers.line_units import format_kloc
+    from codespyglass.renderers.line_units import format_kloc
 
     assert (
         "- Nonblank physical lines (LOC): "
@@ -451,7 +451,7 @@ def test_scan_writes_report_csv_and_json(tmp_path, capsys):
     assert payload["scope"]["history_until"] == "2026-12-31"
     layer = next(item for item in payload["application_layers"] if item["path"] == "main.py")
     assert layer["layer"] == "unknown"
-    assert layer["rule_id"].startswith("codescan.application_layer.path_rules.")
+    assert layer["rule_id"].startswith("codespyglass.application_layer.path_rules.")
     assert payload["application_layer_classifier"]["version"] == "1.0"
     assert "## Application layer context" in report
     assert f"Classified **0/{len(csv_rows)}** inventoried files" in report
@@ -471,13 +471,13 @@ def test_scan_writes_report_csv_and_json(tmp_path, capsys):
 def test_scan_isolates_analyzer_failure_and_writes_remaining_artifacts(tmp_path, monkeypatch):
     import json
 
-    from codescan.cli import main
+    from codespyglass.cli import main
 
     project = tmp_path / "project"
     project.mkdir()
     (project / "main.py").write_text("print('still scanned')\n", encoding="utf-8")
     monkeypatch.setattr(
-        "codescan.scan.analyze_repository",
+        "codespyglass.scan.analyze_repository",
         lambda *_args, **_kwargs: (_ for _ in ()).throw(
             RuntimeError("sensitive detail must not leak")
         ),
@@ -500,7 +500,7 @@ def test_scan_isolates_analyzer_failure_and_writes_remaining_artifacts(tmp_path,
 def test_scan_reports_unreadable_inventory_files_as_partial(tmp_path, monkeypatch):
     import json
 
-    from codescan.analyzers.inventory import inventory_file as real_inventory_file
+    from codespyglass.analyzers.inventory import inventory_file as real_inventory_file
 
     project = tmp_path / "project"
     project.mkdir()
@@ -513,7 +513,7 @@ def test_scan_reports_unreadable_inventory_files_as_partial(tmp_path, monkeypatc
             raise PermissionError("test-only permission failure")
         return real_inventory_file(path, root)
 
-    monkeypatch.setattr("codescan.scan.inventory_file", inventory_with_permission_error)
+    monkeypatch.setattr("codespyglass.scan.inventory_file", inventory_with_permission_error)
     output = tmp_path / "out"
     assert main(["scan", str(project), "--minimal", "--output", str(output)]) == 0
 
@@ -562,21 +562,23 @@ def test_installed_console_entrypoint_prints_version():
     import sys
     from pathlib import Path
 
-    executable = Path(sys.executable).with_name("codescan" + (".exe" if os.name == "nt" else ""))
+    executable = Path(sys.executable).with_name(
+        "codespyglass" + (".exe" if os.name == "nt" else "")
+    )
     if not executable.exists():
         import pytest
 
-        pytest.skip("CodeScan console entry point is not installed")
+        pytest.skip("CodeSpyglass console entry point is not installed")
 
     result = subprocess.run(
         [str(executable), "--version"], capture_output=True, text=True, check=False
     )
     assert result.returncode == 0
-    assert result.stdout.strip() == "codescan 0.1.0"
+    assert result.stdout.strip() == "codespyglass 0.1.0"
 
 
 def test_decrypt_identities_cli_prompts_and_emits_csv(tmp_path, capsys, monkeypatch):
-    from codescan.identity_crypto import encrypt_identity_map
+    from codespyglass.identity_crypto import encrypt_identity_map
 
     encrypted_path = tmp_path / "developers.enc.json"
     encrypted_path.write_text(
@@ -598,8 +600,8 @@ def test_decrypt_identities_cli_prompts_and_emits_csv(tmp_path, capsys, monkeypa
         def isatty():
             return True
 
-    monkeypatch.setattr("codescan.cli.sys.stdin", InteractiveInput())
-    monkeypatch.setattr("codescan.cli.getpass.getpass", lambda _prompt: "seed")
+    monkeypatch.setattr("codespyglass.cli.sys.stdin", InteractiveInput())
+    monkeypatch.setattr("codespyglass.cli.getpass.getpass", lambda _prompt: "seed")
 
     assert main(["decrypt-identities", str(encrypted_path)]) == 0
     output = capsys.readouterr().out
@@ -621,7 +623,7 @@ def test_scan_default_profile_keeps_online_lookups_and_encrypted_tracking(
 ):
     from inspect import signature
 
-    from codescan.scan import write_scan
+    from codespyglass.scan import write_scan
 
     project = tmp_path / "repo"
     project.mkdir()
@@ -635,8 +637,8 @@ def test_scan_default_profile_keeps_online_lookups_and_encrypted_tracking(
         prompts.append(prompt)
         return "synthetic-seed"
 
-    monkeypatch.setattr("codescan.cli.write_scan", capture_scan)
-    monkeypatch.setattr("codescan.cli._prompt_seed", prompt_seed)
+    monkeypatch.setattr("codespyglass.cli.write_scan", capture_scan)
+    monkeypatch.setattr("codespyglass.cli._prompt_seed", prompt_seed)
 
     assert main(["scan", str(project)]) == 0
     assert prompts == ["Encryption seed: ", "Confirm encryption seed: "]
@@ -651,11 +653,11 @@ def test_scan_rejects_empty_seed_before_running_scan(tmp_path, capsys, monkeypat
     project = tmp_path / "repo"
     project.mkdir()
     monkeypatch.setattr(
-        "codescan.cli.write_scan",
+        "codespyglass.cli.write_scan",
         lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("scan should not run")),
     )
     for seed in ("", "   "):
-        monkeypatch.setattr("codescan.cli._prompt_seed", lambda _prompt, seed=seed: seed)
+        monkeypatch.setattr("codespyglass.cli._prompt_seed", lambda _prompt, seed=seed: seed)
         assert main(["scan", str(project)]) == 2
         assert "encryption seed must not be empty" in capsys.readouterr().err
 
@@ -670,7 +672,7 @@ def test_developer_mapping_requires_tracking_and_valid_json(tmp_path, capsys, mo
     assert "requires developer tracking" in capsys.readouterr().err
 
     monkeypatch.setattr(
-        "codescan.cli.write_scan",
+        "codespyglass.cli.write_scan",
         lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("scan should not run")),
     )
     assert (
@@ -690,7 +692,7 @@ def test_developer_mapping_requires_tracking_and_valid_json(tmp_path, capsys, mo
 def test_online_vulnerability_mode_displays_transfer_notice(tmp_path, capsys, monkeypatch):
     project = tmp_path / "repo"
     project.mkdir()
-    monkeypatch.setattr("codescan.cli.write_scan", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr("codespyglass.cli.write_scan", lambda *_args, **_kwargs: None)
 
     assert (
         main(["scan", str(project), "--no-developer-tracking", "--vulnerability-scan", "online"])
@@ -703,7 +705,7 @@ def test_license_scan_requires_online_mode(tmp_path, capsys, monkeypatch):
     project = tmp_path / "repo"
     project.mkdir()
     monkeypatch.setattr(
-        "codescan.cli.write_scan",
+        "codespyglass.cli.write_scan",
         lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("scan should not run")),
     )
     assert (
@@ -725,7 +727,7 @@ def test_license_scan_requires_online_mode(tmp_path, capsys, monkeypatch):
 def test_agent_commentary_cli_writes_separate_redacted_artifact(tmp_path, capsys):
     import json
 
-    from codescan.agent_bundle import create_agent_bundle
+    from codespyglass.agent_bundle import create_agent_bundle
 
     bundle = tmp_path / "bundle.json"
     bundle.write_text(
@@ -777,7 +779,7 @@ def test_agent_commentary_cli_writes_separate_redacted_artifact(tmp_path, capsys
 def test_agent_commentary_cli_rejects_invalid_reference_and_overwrite(tmp_path, capsys):
     import json
 
-    from codescan.agent_bundle import create_agent_bundle
+    from codespyglass.agent_bundle import create_agent_bundle
 
     bundle = tmp_path / "bundle.json"
     bundle.write_text(

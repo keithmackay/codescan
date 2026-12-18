@@ -9,13 +9,13 @@ import urllib.error
 
 import pytest
 
-from codescan import env_file
-from codescan import setup_wizard as wizard
-from codescan.assessment_store import load_assessment_profile
-from codescan.contact_config import save_saved_contact
-from codescan.credential_checks import check_anthropic_api_key, check_azure_devops_token
-from codescan.env_file import env_file_path, save_credential
-from codescan.run_contact import RunContact
+from codespyglass import env_file
+from codespyglass import setup_wizard as wizard
+from codespyglass.assessment_store import load_assessment_profile
+from codespyglass.contact_config import save_saved_contact
+from codespyglass.credential_checks import check_anthropic_api_key, check_azure_devops_token
+from codespyglass.env_file import env_file_path, save_credential
+from codespyglass.run_contact import RunContact
 
 TARGET = ("contoso", "Platform", "service")
 ADO_NEW = "PLANTEDadoNEWtoken0123456789abcdef"
@@ -30,8 +30,8 @@ def guided(tmp_path, monkeypatch):
     root = tmp_path / "project"
     root.mkdir()
     (root / "main.py").write_text("print('example')\n")
-    monkeypatch.setenv("CODESCAN_CONFIG_DIR", str(tmp_path / "settings"))
-    monkeypatch.delenv("CODESCAN_REPORTS_DIR", raising=False)
+    monkeypatch.setenv("CODESPYGLASS_CONFIG_DIR", str(tmp_path / "settings"))
+    monkeypatch.delenv("CODESPYGLASS_REPORTS_DIR", raising=False)
     save_saved_contact(RunContact("Report Contact", "contact@example.com"))
     state = {"calls": [], "statuses": {}, "checked": [], "results": None}
 
@@ -138,7 +138,7 @@ def test_ado_entry_is_explained_saved_privately_and_not_asked_again(guided):
     assert "analytics.dev.azure.com and advsec.dev.azure.com" in text
     assert "reduced to counts. No source code is sent." in text
     assert f"Saved ADO_TOKEN to {env_file_path()}" in text
-    assert "codescan credentials remove ADO_TOKEN" in text
+    assert "codespyglass credentials remove ADO_TOKEN" in text
     assert len(secret_prompts) == 1 and "hidden" in secret_prompts[0]
     assert f"ADO_TOKEN={ADO_NEW}" in _saved_text()
     if sys.platform != "win32":
@@ -239,7 +239,7 @@ def test_github_remote_is_offered_github_only(guided, monkeypatch):
     status, _, output, secret_prompts = _run(guided, "composition,hosted-flow")
     assert status == 0 and secret_prompts == []
     assert guided["calls"][0]["insight_options"].hosted == ("github",)
-    assert any("codescan credentials set GITHUB_TOKEN" in line for line in output)
+    assert any("codespyglass credentials set GITHUB_TOKEN" in line for line in output)
     assert not any(line.startswith(("Hosted flow (Azure", "Azure DevOps")) for line in output)
 
 
@@ -349,7 +349,7 @@ def test_planted_secrets_never_reach_output_reports_or_prompts_on_rejection_path
     tmp_path, monkeypatch
 ):
     """Real scan: ADO and the Anthropic API both refuse the saved credentials mid-scan."""
-    from codescan.insights import hosted, llm
+    from codespyglass.insights import hosted, llm
 
     root = tmp_path / "repo"
     root.mkdir()
@@ -362,8 +362,8 @@ def test_planted_secrets_never_reach_output_reports_or_prompts_on_rejection_path
         ["commit", "-qm", "init"],
     ):
         subprocess.run([*git, *command], check=True, capture_output=True, timeout=30)
-    monkeypatch.setenv("CODESCAN_CONFIG_DIR", str(tmp_path / "settings"))
-    monkeypatch.setenv("CODESCAN_REPORTS_DIR", str(tmp_path / "reports"))
+    monkeypatch.setenv("CODESPYGLASS_CONFIG_DIR", str(tmp_path / "settings"))
+    monkeypatch.setenv("CODESPYGLASS_REPORTS_DIR", str(tmp_path / "reports"))
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
     save_saved_contact(RunContact("Report Contact", "contact@example.com"))
     save_credential("ADO_TOKEN", ADO_OLD)
@@ -426,10 +426,14 @@ def test_planted_secrets_never_reach_output_reports_or_prompts_on_rejection_path
 
 
 def test_journal_and_support_bundle_never_hold_saved_credentials(tmp_path):
-    from codescan import __version__
-    from codescan.assessment_models import AssessmentPlan, ProjectAssessmentProfile
-    from codescan.assessment_sessions import create_session
-    from codescan.support_bundle import _json_bytes, build_support_bundle, render_support_preview
+    from codespyglass import __version__
+    from codespyglass.assessment_models import AssessmentPlan, ProjectAssessmentProfile
+    from codespyglass.assessment_sessions import create_session
+    from codespyglass.support_bundle import (
+        _json_bytes,
+        build_support_bundle,
+        render_support_preview,
+    )
 
     save_credential("ADO_TOKEN", ADO_NEW)
     save_credential("ANTHROPIC_API_KEY", API_NEW)
@@ -446,7 +450,7 @@ def test_journal_and_support_bundle_never_hold_saved_credentials(tmp_path):
         ),
     )
     create_session(plan)
-    bundle = build_support_bundle(plan, [], codescan_version=__version__)
+    bundle = build_support_bundle(plan, [], codespyglass_version=__version__)
     exported = _json_bytes(bundle) + render_support_preview(bundle).encode()
     stored = [
         path.read_bytes()
@@ -460,7 +464,7 @@ def test_journal_and_support_bundle_never_hold_saved_credentials(tmp_path):
 
 
 def test_all_sections_never_selects_online_features_implicitly():
-    from codescan.sections import ONLINE_FEATURE_SECTIONS, choose_sections
+    from codespyglass.sections import ONLINE_FEATURE_SECTIONS, choose_sections
 
     for answer in ("all", "all sections", ""):
         chosen = choose_sections(lambda prompt, value=answer: value, lambda line: None)

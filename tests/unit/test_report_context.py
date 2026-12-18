@@ -2,11 +2,11 @@ from dataclasses import replace
 
 import pytest
 
-from codescan.analyzers.inventory import FileInventory
-from codescan.languages.runner import analyze_source
-from codescan.models import AnalyzerStatus, Evidence, Finding
-from codescan.report_context import build_report_context
-from codescan.subprojects import Subproject, SubprojectDiscovery
+from codespyglass.analyzers.inventory import FileInventory
+from codespyglass.languages.runner import analyze_source
+from codespyglass.models import AnalyzerStatus, Evidence, Finding
+from codespyglass.report_context import build_report_context
+from codespyglass.subprojects import Subproject, SubprojectDiscovery
 
 
 def _discovery(projects=(), root_is_git=False):

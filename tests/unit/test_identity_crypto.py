@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 
 import pytest
 
-from codescan.identity_crypto import decrypt_identity_map, developer_id, encrypt_identity_map
+from codespyglass.identity_crypto import decrypt_identity_map, developer_id, encrypt_identity_map
 
 
 def test_encrypt_decrypt_round_trip_and_wrong_seed_rejected():
@@ -36,8 +36,8 @@ def test_scan_writes_pseudonymous_activity_and_encrypted_map(tmp_path):
     import json
     import subprocess
 
-    from codescan.identity_mapping import load_identity_mapping
-    from codescan.scan import write_scan
+    from codespyglass.identity_mapping import load_identity_mapping
+    from codespyglass.scan import write_scan
 
     repo = tmp_path / "repo"
     repo.mkdir()
@@ -99,7 +99,7 @@ def test_scan_writes_pseudonymous_activity_and_encrypted_map(tmp_path):
 def test_explicit_mapping_groups_only_listed_author_aliases(tmp_path):
     import subprocess
 
-    from codescan.analyzers.developer_activity import analyze_developer_activity
+    from codespyglass.analyzers.developer_activity import analyze_developer_activity
 
     repo = tmp_path / "repo"
     repo.mkdir()

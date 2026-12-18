@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from codescan.languages.treesitter import parse_source
+from codespyglass.languages.treesitter import parse_source
 
 FIXTURES = Path(__file__).parents[1] / "fixtures" / "languages"
 
@@ -15,7 +15,7 @@ FIXTURES = Path(__file__).parents[1] / "fixtures" / "languages"
 def _measure(language, source):
     data = source.encode()
     root = parse_source(language, data)
-    module = importlib.import_module(f"codescan.languages.{language}.complexity")
+    module = importlib.import_module(f"codespyglass.languages.{language}.complexity")
     return module.measure_functions(root, data)
 
 
@@ -23,8 +23,8 @@ def _measure(language, source):
 def test_conformance_cases_have_exact_locations_and_private_evidence(language):
     folder = FIXTURES / language
     cases = json.loads((folder / "conformance.json").read_text())["cases"]
-    complexity = importlib.import_module(f"codescan.languages.{language}.complexity")
-    security = importlib.import_module(f"codescan.languages.{language}.security")
+    complexity = importlib.import_module(f"codespyglass.languages.{language}.complexity")
+    security = importlib.import_module(f"codespyglass.languages.{language}.security")
     for case in cases:
         source = (folder / case["path"]).read_bytes()
         if case["status"] == "partial":
@@ -125,7 +125,7 @@ def test_security_recognizes_fully_qualified_shapes_without_emitting_arguments(
 ):
     data = source.encode()
     root = parse_source(language, data)
-    module = importlib.import_module(f"codescan.languages.{language}.security")
+    module = importlib.import_module(f"codespyglass.languages.{language}.security")
     signals = module.find_signals(root, data)
     assert {signal.rule_id for signal in signals} == expected
     assert "command" not in repr(signals)

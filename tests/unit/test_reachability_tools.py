@@ -8,7 +8,7 @@ from importlib import resources
 
 import pytest
 
-from codescan.reachability_tools import (
+from codespyglass.reachability_tools import (
     GROUPS,
     MIN_LANGUAGE_SHARE_PERCENT,
     load_reachability_catalog,
@@ -17,17 +17,17 @@ from codescan.reachability_tools import (
     relevant_reachability_tools,
     scan_signals,
 )
-from codescan.remediation import apply_remediation_review, build_remediation_plan
-from codescan.renderers.reachability_tools import (
+from codespyglass.remediation import apply_remediation_review, build_remediation_plan
+from codespyglass.renderers.reachability_tools import (
     render_reachability_pointer,
     render_reachability_section,
 )
-from codescan.renderers.remediation import render_remediation_report
-from codescan.renderers.vulnerability_evidence import render_vulnerability_evidence
+from codespyglass.renderers.remediation import render_remediation_report
+from codespyglass.renderers.vulnerability_evidence import render_vulnerability_evidence
 
 
 def _raw():
-    text = resources.files("codescan").joinpath("data/reachability-tools-v1.json").read_text()
+    text = resources.files("codespyglass").joinpath("data/reachability-tools-v1.json").read_text()
     return json.loads(text)
 
 
@@ -108,8 +108,8 @@ def test_go_project_shows_govulncheck_first_with_licence_links_and_verbatim_comm
     for tool in (items[0].tool,):
         for url in (tool.docs_url, tool.source_url, tool.license_url, tool.privacy_url):
             assert f'rel="noopener noreferrer" target="_blank" href="{url}"' in page
-    assert "Not evaluated by CodeScan — your mileage may vary." in page
-    assert page.count("Not evaluated by CodeScan") == 1
+    assert "Not evaluated by CodeSpyglass — your mileage may vary." in page
+    assert page.count("Not evaluated by CodeSpyglass") == 1
 
 
 def test_project_without_go_never_mentions_go_or_govulncheck():
@@ -282,7 +282,7 @@ def test_invalid_catalog_yields_no_tools_and_so_no_section(monkeypatch):
     def broken():
         raise ValueError("Invalid reachability tool catalog")
 
-    monkeypatch.setattr("codescan.reachability_tools.load_reachability_catalog", broken)
+    monkeypatch.setattr("codespyglass.reachability_tools.load_reachability_catalog", broken)
     assert relevant_reachability_tools(_scan(languages=["Go"])) == ()
 
 

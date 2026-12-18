@@ -1,10 +1,10 @@
 import json
 
-from codescan.analyzers.inventory import FileInventory
-from codescan.languages.runner import analyze_source
-from codescan.renderers.json import render_results
-from codescan.renderers.markdown import render_report
-from codescan.subprojects import Subproject, build_project_composition
+from codespyglass.analyzers.inventory import FileInventory
+from codespyglass.languages.runner import analyze_source
+from codespyglass.renderers.json import render_results
+from codespyglass.renderers.markdown import render_report
+from codespyglass.subprojects import Subproject, build_project_composition
 
 
 def _fixture():

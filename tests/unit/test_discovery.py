@@ -1,7 +1,7 @@
 import pytest
 
-from codescan.analyzers.inventory import inventory_file
-from codescan.discovery import discover_files
+from codespyglass.analyzers.inventory import inventory_file
+from codespyglass.discovery import discover_files
 
 
 def test_discovery_excludes_hidden_paths_by_default_and_can_include_them(tmp_path):

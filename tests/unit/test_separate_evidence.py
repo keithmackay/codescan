@@ -10,16 +10,16 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
-from codescan.renderers.evidence_explorer import (
+from codespyglass.renderers.evidence_explorer import (
     _CONTROLLER,
     _FILTER_STATE,
     evidence_url,
     link_separate_evidence,
     render_evidence_report,
 )
-from codescan.renderers.html import render_html_report
-from codescan.renderers.line_units import KLOC_JS
-from codescan.scan import write_scan
+from codespyglass.renderers.html import render_html_report
+from codespyglass.renderers.line_units import KLOC_JS
+from codespyglass.scan import write_scan
 
 
 class PageAudit(HTMLParser):
@@ -69,7 +69,7 @@ def test_separate_page_retains_lossless_payload_and_return_links_without_main_du
     raw = json.dumps(payload)
     page = render_evidence_report(raw)
     audit = _audit(page)
-    assert json.loads(audit.scripts["codescan-evidence-data"]) == payload
+    assert json.loads(audit.scripts["codespyglass-evidence-data"]) == payload
     assert len(audit.ids) == len(set(audit.ids))
     assert all("src" not in link for link in audit.links)
     assert {"report.html", "remediation.html", "results.json"} <= {
@@ -80,15 +80,15 @@ def test_separate_page_retains_lossless_payload_and_return_links_without_main_du
     assert "Download shown scan JSON" in page
     assert "<img" not in page
     main = render_html_report("sample", [], results_json=raw, separate_evidence_page=True)
-    assert "codescan-evidence-data" not in main
-    assert "codescan-evidence-controller" not in main
+    assert "codespyglass-evidence-data" not in main
+    assert "codespyglass-evidence-controller" not in main
     assert 'id="evidence-explorer"' not in main
-    assert 'id="codescan-nearby-controller"' in main
+    assert 'id="codespyglass-nearby-controller"' in main
     assert 'href="evidence.html"' in main
     assert len(main) < len(page)
     assert json.loads(raw) == payload
     legacy = render_html_report("sample", [], results_json=raw)
-    assert json.loads(_audit(legacy).scripts["codescan-evidence-data"]) == payload
+    assert json.loads(_audit(legacy).scripts["codespyglass-evidence-data"]) == payload
     assert 'href="#evidence-explorer"' in legacy
 
 
@@ -170,7 +170,7 @@ def test_actual_filter_controller_applies_only_known_routes_and_options():
     assert rows[3]["project"] == rows[3]["category"] == rows[3]["size"] == ""
     assert rows[4]["section"] == rows[5]["section"] == "vulnerabilities"
     controller = _audit(render_evidence_report(json.dumps({"schema_version": "1.0"}))).scripts[
-        "codescan-evidence-controller"
+        "codespyglass-evidence-controller"
     ]
     subprocess.run(
         [node, "--check"], input=controller, text=True, capture_output=True, check=True, timeout=10
@@ -189,10 +189,12 @@ def test_scan_reserves_and_excludes_evidence_artifact_even_when_output_is_target
     saved = json.loads((root / "results.json").read_text())
     assert [row["path"] for row in saved["files"]] == ["main.py"]
     assert (
-        json.loads(_audit((root / "evidence.html").read_text()).scripts["codescan-evidence-data"])
+        json.loads(
+            _audit((root / "evidence.html").read_text()).scripts["codespyglass-evidence-data"]
+        )
         == saved
     )
-    assert "codescan-evidence-data" not in (root / "report.html").read_text()
+    assert "codespyglass-evidence-data" not in (root / "report.html").read_text()
     assert source.read_bytes() == b"value = 1\n"
 
 

@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://codescan.local/schemas/language-bundle-v2.schema.json",
-  "title": "CodeScan capability-profile pack v2",
-  "description": "Versioned syntax, SQL and infrastructure capability metadata. Semantic checks, installed pins, detection conflicts, dialect fixtures and exact numeric applicability are enforced by codescan languages validate; contributor implementation code is imported, not sandboxed.",
+  "$id": "https://codespyglass.local/schemas/language-bundle-v2.schema.json",
+  "title": "CodeSpyglass capability-profile pack v2",
+  "description": "Versioned syntax, SQL and infrastructure capability metadata. Semantic checks, installed pins, detection conflicts, dialect fixtures and exact numeric applicability are enforced by codespyglass languages validate; contributor implementation code is imported, not sandboxed.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -131,7 +131,7 @@
               },
               "implementation": {
                 "type": "string",
-                "pattern": "^codescan\\.languages\\.[a-z][a-z0-9_]*\\.(complexity|security|metrics)$"
+                "pattern": "^codespyglass\\.languages\\.[a-z][a-z0-9_]*\\.(complexity|security|metrics)$"
               }
             }
           },

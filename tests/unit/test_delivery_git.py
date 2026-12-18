@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from codescan.delivery_git import collect_delivery_history
+from codespyglass.delivery_git import collect_delivery_history
 
 
 def _run(root: Path, *args: str, env: dict[str, str] | None = None) -> str:

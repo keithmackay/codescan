@@ -16,14 +16,14 @@ from urllib.parse import unquote, urlsplit
 
 import pytest
 
-from codescan.assessment_report import (
+from codespyglass.assessment_report import (
     ArtifactReference,
     AssessmentReportError,
     CollectionReference,
     UnavailablePart,
     publish_assessment_report,
 )
-from codescan.run_contact import RunContact
+from codespyglass.run_contact import RunContact
 
 
 def _sha(content: bytes) -> str:
@@ -109,11 +109,11 @@ def _child(root: Path, directory: str, payload: dict, *, provenance="recorded_ch
     )
 
 
-def _collection(root: Path):
+def _collection(root: Path, artifact_type: str = "codespyglass.collection"):
     folder = root / "code"
     folder.mkdir(parents=True, exist_ok=True)
     collection = {
-        "artifact_type": "codescan.collection",
+        "artifact_type": artifact_type,
         "collection_contract_version": "1.0",
         "root_label": "Private nested project",
         "status": "partial",
@@ -224,6 +224,16 @@ def test_publish_nested_collection_without_inventing_combined_ratings(tmp_path):
     assert "PRIVATE" not in rendered
     evidence = report.with_name("evidence.html").read_text()
     assert "Collection JSON" in evidence
+
+
+def test_collection_written_before_the_rename_still_verifies_and_publishes(tmp_path):
+    root = tmp_path / "nested-assessment"
+    root.mkdir(mode=0o700)
+    # The recorded digests cover the stored bytes, which keep the former artifact type.
+    collection = _collection(root, artifact_type="codescan.collection")
+    report = publish_assessment_report(root, collection=collection)
+    assert json.loads((root / "assessment.json").read_text())["collection"]["projects"] == 2
+    assert "Open project collection" in report.read_text()
 
 
 def test_collection_digest_mismatch_prevents_publication(tmp_path):
@@ -692,7 +702,7 @@ def test_pointer_publication_failure_leaves_prior_authoritative_generation(artif
             raise OSError("PRIVATE_PUBLISH_ERROR")
         return replace(source, destination, *args, **kwargs)
 
-    monkeypatch.setattr("codescan.assessment_report.os.replace", fail_pointer)
+    monkeypatch.setattr("codespyglass.assessment_report.os.replace", fail_pointer)
     with pytest.raises(AssessmentReportError) as caught:
         publish_assessment_report(root, repository=repository, websites=(website,), overwrite=True)
     assert intercepted
@@ -735,8 +745,8 @@ def test_cleanup_failure_cannot_replace_sanitized_publication_error(artifacts, m
             raise OSError("PRIVATE_CLEANUP_ERROR")
         return path_unlink(path, *args, **kwargs)
 
-    monkeypatch.setattr("codescan.assessment_report.os.replace", fail_pointer)
-    monkeypatch.setattr("codescan.assessment_report.os.unlink", fail_unlink)
+    monkeypatch.setattr("codespyglass.assessment_report.os.replace", fail_pointer)
+    monkeypatch.setattr("codespyglass.assessment_report.os.unlink", fail_unlink)
     monkeypatch.setattr(Path, "unlink", fail_path_unlink)
     with pytest.raises(AssessmentReportError) as caught:
         publish_assessment_report(root, repository=repository, overwrite=True)
@@ -749,7 +759,7 @@ def test_existing_temporary_index_is_never_deleted_by_failed_exclusive_open(arti
     generation = uuid.UUID("01234567-89ab-4cde-8fab-0123456789ab")
     unrelated = root / (".assessment-index-" + str(generation))
     unrelated.write_bytes(b"FOREIGN_OWNERSHIP_SENTINEL")
-    monkeypatch.setattr("codescan.assessment_report.uuid.uuid4", lambda: generation)
+    monkeypatch.setattr("codespyglass.assessment_report.uuid.uuid4", lambda: generation)
     with pytest.raises(AssessmentReportError):
         publish_assessment_report(root, repository=repository)
     assert unrelated.read_bytes() == b"FOREIGN_OWNERSHIP_SENTINEL"
@@ -782,7 +792,7 @@ def test_failed_staging_open_never_traverses_replacement_symlink_during_cleanup(
             swapped.append(True)
         return actual_open(path, flags, *args, **kwargs)
 
-    monkeypatch.setattr("codescan.assessment_report.os.open", replace_before_open)
+    monkeypatch.setattr("codespyglass.assessment_report.os.open", replace_before_open)
     with pytest.raises(AssessmentReportError):
         publish_assessment_report(root, repository=repository)
     assert swapped
@@ -809,7 +819,7 @@ def test_post_rename_directory_fsync_failure_preserves_ready_generation(artifact
             raise OSError("PRIVATE_DIRECTORY_FSYNC_ERROR")
         return actual_fsync(directory)
 
-    monkeypatch.setattr("codescan.assessment_report.os.fsync", fail_ready_generation)
+    monkeypatch.setattr("codespyglass.assessment_report.os.fsync", fail_ready_generation)
     with pytest.raises(AssessmentReportError) as caught:
         publish_assessment_report(root, repository=repository)
     assert intercepted

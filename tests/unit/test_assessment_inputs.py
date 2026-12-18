@@ -6,8 +6,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from codescan import assessment_inputs as inputs
-from codescan.discovery import DiscoveredFile
+from codespyglass import assessment_inputs as inputs
+from codespyglass.discovery import DiscoveredFile
 
 
 @pytest.fixture

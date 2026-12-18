@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from codescan.languages.treesitter import parse_source
+from codespyglass.languages.treesitter import parse_source
 
 _LANGUAGES = ("go", "rust", "c", "cpp")
 _FIXTURES = Path(__file__).parents[1] / "fixtures" / "languages"
@@ -16,8 +16,8 @@ _FIXTURES = Path(__file__).parents[1] / "fixtures" / "languages"
 def _analysis(language, source):
     data = source.encode()
     root = parse_source(language, data)
-    complexity = importlib.import_module(f"codescan.languages.{language}.complexity")
-    security = importlib.import_module(f"codescan.languages.{language}.security")
+    complexity = importlib.import_module(f"codespyglass.languages.{language}.complexity")
+    security = importlib.import_module(f"codespyglass.languages.{language}.security")
     return complexity.measure_functions(root, data), security.find_signals(root, data)
 
 
@@ -107,7 +107,7 @@ def test_rust_unsafe_and_ffi_are_low_severity_review_boundaries_only():
         "SEC-RUST-UNSAFE-001",
         "SEC-RUST-UNSAFE-001",
     ]
-    from codescan.languages.rust.security import RULES
+    from codespyglass.languages.rust.security import RULES
 
     assert all(rule.severity == "low" and "vulnerability" in rule.limitation for rule in RULES)
 

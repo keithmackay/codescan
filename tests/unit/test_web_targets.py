@@ -12,7 +12,7 @@ from urllib.parse import urlsplit
 
 import pytest
 
-from codescan import web_targets as web
+from codespyglass import web_targets as web
 
 
 @pytest.mark.parametrize(

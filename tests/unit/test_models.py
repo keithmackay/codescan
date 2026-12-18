@@ -3,13 +3,13 @@ from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
 
-from codescan.models import AnalyzerStatus, Evidence, Finding, ScanResult, serialize_result
+from codespyglass.models import AnalyzerStatus, Evidence, Finding, ScanResult, serialize_result
 
 
 def test_result_serializes_versioned_contract():
     result = ScanResult(
         scan_id="scan-1",
-        codescan_version="0.1.0",
+        codespyglass_version="0.1.0",
         started_at=datetime(2026, 1, 1, tzinfo=UTC),
         root_label="sample-project",
         finished_at=datetime(2026, 1, 1, 0, 1, tzinfo=UTC),
@@ -47,7 +47,7 @@ def test_analyzer_status_rejects_unknown_state():
 def test_result_normalizes_offsets_and_validates_run_metadata():
     result = ScanResult(
         scan_id="scan-2",
-        codescan_version="0.1.0",
+        codespyglass_version="0.1.0",
         started_at=datetime(2026, 1, 1, 1, tzinfo=timezone(timedelta(hours=1))),
         finished_at=datetime(2026, 1, 1, 2, tzinfo=timezone(timedelta(hours=1))),
         root_label="sample-project",
@@ -60,7 +60,7 @@ def test_result_normalizes_offsets_and_validates_run_metadata():
 def test_result_rejects_unknown_schema_and_invalid_timestamps():
     base = {
         "scan_id": "scan-3",
-        "codescan_version": "0.1.0",
+        "codespyglass_version": "0.1.0",
         "started_at": datetime(2026, 1, 1, tzinfo=UTC),
         "root_label": "sample-project",
     }

@@ -6,12 +6,12 @@ contacts are fictitious. They describe the current typed contract, not release
 or whole-workflow acceptance.
 
 The canonical wheel-packaged schema is
-[`assessment-contracts-v1.schema.json`](../../src/codescan/data/assessment-contracts-v1.schema.json).
+[`assessment-contracts-v1.schema.json`](../../src/codespyglass/data/assessment-contracts-v1.schema.json).
 Individual contracts are under `$defs/Profile`, `$defs/Plan`,
 `$defs/WebsiteTarget`, `$defs/StageResult` and `$defs/SupportBundle`; complete
 example files use `$defs/AssessmentExample`. The typed models additionally
 validate URL policy, path relationships, ordering/chronology and contact syntax.
-No JSON Schema dependency is needed to run CodeScan.
+No JSON Schema dependency is needed to run CodeSpyglass.
 
 Run the deterministic model/schema-parity and support-export checks locally:
 

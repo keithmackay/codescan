@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from codescan.renderers.nearby_details import NEARBY_CONTROLLER
+from codespyglass.renderers.nearby_details import NEARBY_CONTROLLER
 
 
 def test_nearby_panels_restore_nodes_focus_and_native_navigation():

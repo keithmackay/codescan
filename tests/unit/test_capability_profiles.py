@@ -4,14 +4,14 @@ from copy import deepcopy
 
 import pytest
 
-from codescan.languages.base import FunctionMetric, MetricValue
-from codescan.languages.profiles import (
+from codespyglass.languages.base import FunctionMetric, MetricValue
+from codespyglass.languages.profiles import (
     CALLABLE_METRICS,
     normalize_metrics,
     summarize_metrics,
     unavailable_metrics,
 )
-from codescan.languages.registry import manifest
+from codespyglass.languages.registry import manifest
 
 
 @pytest.mark.parametrize(
@@ -85,7 +85,7 @@ def test_normalization_rejects_an_undeclared_metric():
 
 
 def test_declared_unsupported_does_not_invoke_its_implementation(monkeypatch):
-    from codescan.languages import runner
+    from codespyglass.languages import runner
 
     config = deepcopy(manifest("python"))
     for declaration in config["metrics"]:

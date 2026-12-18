@@ -9,8 +9,8 @@ from dataclasses import asdict, replace
 
 import pytest
 
-from codescan.languages import runner, validation
-from codescan.languages.base import MetricValue
+from codespyglass.languages import runner, validation
+from codespyglass.languages.base import MetricValue
 
 
 @pytest.fixture
@@ -90,7 +90,7 @@ def test_v1_and_v2_syntax_and_dialect_profiles_validate_together():
                 "complexity.nesting.syntax",
                 status="unsupported",
                 reason="Not implemented",
-                implementation="codescan.languages.ruby.complexity",
+                implementation="codespyglass.languages.ruby.complexity",
             ),
             "requires a reason",
         ),
@@ -99,7 +99,7 @@ def test_v1_and_v2_syntax_and_dialect_profiles_validate_together():
                 config,
                 "complexity.nesting.syntax",
                 status="supported",
-                implementation="codescan.languages.python.complexity",
+                implementation="codespyglass.languages.python.complexity",
             ),
             "implementation module",
         ),
@@ -240,7 +240,7 @@ def test_declarative_profiles_cannot_claim_callable_complexity(monkeypatch, sql_
             config,
             "complexity.cyclomatic.syntax",
             status="supported",
-            implementation="codescan.languages.sql.complexity",
+            implementation="codespyglass.languages.sql.complexity",
         ),
     )
     assert "require not_applicable callable" in _errors(

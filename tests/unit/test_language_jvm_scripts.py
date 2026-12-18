@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from codescan.languages.treesitter import parse_source
+from codespyglass.languages.treesitter import parse_source
 
 LANGUAGES = ("ruby", "kotlin", "scala", "bash", "powershell")
 FIXTURES = Path(__file__).parents[1] / "fixtures" / "languages"
@@ -14,7 +14,7 @@ FIXTURES = Path(__file__).parents[1] / "fixtures" / "languages"
 def _measure(language, source):
     encoded = source.encode()
     root = parse_source(language, encoded)
-    return import_module(f"codescan.languages.{language}.complexity").measure_functions(
+    return import_module(f"codespyglass.languages.{language}.complexity").measure_functions(
         root, encoded
     )
 
@@ -22,7 +22,7 @@ def _measure(language, source):
 def _signals(language, source):
     encoded = source.encode()
     root = parse_source(language, encoded)
-    return import_module(f"codescan.languages.{language}.security").find_signals(root, encoded)
+    return import_module(f"codespyglass.languages.{language}.security").find_signals(root, encoded)
 
 
 @pytest.mark.parametrize("language", LANGUAGES)
@@ -37,10 +37,12 @@ def test_authored_conformance_expectations(language, kind):
             parse_source(language, source)
         return
     root = parse_source(language, source)
-    functions = import_module(f"codescan.languages.{language}.complexity").measure_functions(
+    functions = import_module(f"codespyglass.languages.{language}.complexity").measure_functions(
         root, source
     )
-    signals = import_module(f"codescan.languages.{language}.security").find_signals(root, source)
+    signals = import_module(f"codespyglass.languages.{language}.security").find_signals(
+        root, source
+    )
     assert [asdict(value) for value in functions] == case["functions"]
     assert [asdict(value) for value in signals] == case["security"]
     assert "SYNTHETIC_LITERAL_MUST_STAY_PRIVATE" not in repr(functions) + repr(signals)

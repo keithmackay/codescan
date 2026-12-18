@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from codescan.identity_mapping import load_identity_mapping
+from codespyglass.identity_mapping import load_identity_mapping
 
 
 def test_loads_explicit_author_alias_mapping_case_insensitively(tmp_path):

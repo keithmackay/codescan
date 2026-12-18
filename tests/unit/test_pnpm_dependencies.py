@@ -8,9 +8,9 @@ from pathlib import Path
 import pytest
 import yaml
 
-from codescan.analyzers import pnpm
-from codescan.analyzers.dependencies import discover_dependencies, is_supported_manifest
-from codescan.analyzers.pnpm import parse_pnpm_lock
+from codespyglass.analyzers import pnpm
+from codespyglass.analyzers.dependencies import discover_dependencies, is_supported_manifest
+from codespyglass.analyzers.pnpm import parse_pnpm_lock
 
 
 def _write(tmp_path: Path, document: dict, name="pnpm-lock.yaml") -> Path:

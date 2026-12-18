@@ -7,8 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from codescan.delivery_git import CommitObservation, DeliveryHistory
-from codescan.delivery_work import (
+from codespyglass.delivery_git import CommitObservation, DeliveryHistory
+from codespyglass.delivery_work import (
     ClassificationEvent,
     DeliveryWorkError,
     append_classification,
@@ -133,7 +133,7 @@ def test_overlay_storage_is_private_separate_and_append_only(
     root = tmp_path / "project"
     root.mkdir()
     config = tmp_path / "private-config"
-    monkeypatch.setenv("CODESCAN_CONFIG_DIR", str(config))
+    monkeypatch.setenv("CODESPYGLASS_CONFIG_DIR", str(config))
     commit = _commit("a" * 64, "1" * 40, "2025-01-01T00:00:00Z")
 
     overlay_path, first = append_classification(

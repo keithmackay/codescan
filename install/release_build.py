@@ -7,9 +7,9 @@ import argparse
 import json
 from pathlib import Path
 
-from codescan.release import ReleaseError
-from codescan.release_artifacts import build_development_bundle
-from codescan.release_launchers import write_development_launchers
+from codespyglass.release import ReleaseError
+from codespyglass.release_artifacts import build_development_bundle
+from codespyglass.release_launchers import write_development_launchers
 
 
 def main() -> int:

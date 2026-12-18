@@ -7,10 +7,10 @@ from pathlib import Path
 
 import pytest
 
-import codescan.developer_report as activity
-from codescan.developer_report import collect_developer_report
-from codescan.identity_crypto import developer_id
-from codescan.repository_activity import _GitResult
+import codespyglass.developer_report as activity
+from codespyglass.developer_report import collect_developer_report
+from codespyglass.identity_crypto import developer_id
+from codespyglass.repository_activity import _GitResult
 
 
 def _git(repo: Path, *args: str, env=None) -> str:

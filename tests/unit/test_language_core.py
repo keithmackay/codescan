@@ -7,9 +7,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from codescan.analyzers.inventory import FileInventory
-from codescan.languages.registry import PACK_IDS, language_for_suffix
-from codescan.languages.runner import (
+from codespyglass.analyzers.inventory import FileInventory
+from codespyglass.languages.registry import PACK_IDS, language_for_suffix
+from codespyglass.languages.runner import (
     MAX_SOURCE_BYTES,
     analyze_languages,
     analyze_source,
@@ -41,7 +41,7 @@ def test_oversized_source_is_unknown_and_never_calls_parser(monkeypatch):
     def unexpected_parse(*_args, **_kwargs):
         raise AssertionError("oversized source must not reach the parser")
 
-    monkeypatch.setattr("codescan.languages.runner.parse_source", unexpected_parse)
+    monkeypatch.setattr("codespyglass.languages.runner.parse_source", unexpected_parse)
     result = analyze_source("javascript", b" " * (MAX_SOURCE_BYTES + 1))
 
     assert result.status == "partial"
@@ -69,7 +69,7 @@ def test_completed_zero_and_unavailable_metrics_stay_distinct():
 
 @pytest.mark.parametrize("failure_type", [RuntimeError, ValueError, RecursionError])
 def test_pack_implementation_failure_is_isolated_and_sanitized(monkeypatch, failure_type):
-    from codescan.languages import runner
+    from codespyglass.languages import runner
 
     real_import = runner.import_module
 
@@ -77,7 +77,7 @@ def test_pack_implementation_failure_is_isolated_and_sanitized(monkeypatch, fail
         raise failure_type("PRIVATE_SOURCE_MARKER must never enter reports")
 
     def import_with_broken_pack(name):
-        if name == "codescan.languages.javascript.complexity":
+        if name == "codespyglass.languages.javascript.complexity":
             return SimpleNamespace(measure_functions=fail_measurement)
         return real_import(name)
 
@@ -96,7 +96,7 @@ def test_pack_implementation_failure_is_isolated_and_sanitized(monkeypatch, fail
 
 
 def test_missing_parser_distribution_does_not_abort_other_languages(monkeypatch):
-    from codescan.languages import runner
+    from codespyglass.languages import runner
 
     real_version = runner.metadata.version
 
@@ -230,7 +230,7 @@ def test_unreadable_source_is_partial_without_source_or_error_payload(tmp_path, 
     def read_without_private_error(*_args, **_kwargs):
         raise PermissionError("PRIVATE_PATH_MARKER")
 
-    monkeypatch.setattr("codescan.languages.runner._read_source", read_without_private_error)
+    monkeypatch.setattr("codespyglass.languages.runner._read_source", read_without_private_error)
     results = analyze_languages(tmp_path, [FileInventory("unreadable.py", "Python", 1, 0, 1, 1)])
 
     assert results[0].status == "partial"
@@ -241,8 +241,8 @@ def test_unreadable_source_is_partial_without_source_or_error_payload(tmp_path, 
 
 @pytest.mark.parametrize("python_candidate", [False, True])
 def test_python_assessment_excludes_other_language_security_findings(python_candidate):
-    from codescan.assessments import build_metric_assessments
-    from codescan.models import AnalyzerStatus, Finding
+    from codespyglass.assessments import build_metric_assessments
+    from codespyglass.models import AnalyzerStatus, Finding
 
     findings = [Finding("SEC-JS-EVAL-001", "security", "JavaScript candidate", "Syntax only")]
     if python_candidate:
@@ -266,7 +266,7 @@ def test_python_assessment_excludes_other_language_security_findings(python_cand
 def test_legacy_python_findings_use_the_same_hidden_source_scope_as_inventory(
     tmp_path, include_hidden
 ):
-    from codescan.scan import write_scan
+    from codespyglass.scan import write_scan
 
     root = tmp_path / "project"
     root.mkdir()

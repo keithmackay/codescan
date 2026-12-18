@@ -4,10 +4,10 @@ from pathlib import Path
 
 import pytest
 
-from codescan.discovery import is_excluded_path
-from codescan.scan import collect_inventory
-from codescan.scan_collection import _mapped_globs, _Plan, write_scan_collection
-from codescan.subprojects import Subproject, SubprojectDiscovery
+from codespyglass.discovery import is_excluded_path
+from codespyglass.scan import collect_inventory
+from codespyglass.scan_collection import _mapped_globs, _Plan, write_scan_collection
+from codespyglass.subprojects import Subproject, SubprojectDiscovery
 
 
 def _discovery(*paths):
@@ -354,7 +354,7 @@ def test_empty_root_still_gets_a_root_report(tmp_path):
 def test_large_child_json_summary_is_explicitly_partial(tmp_path, monkeypatch):
     root, output = tmp_path / "system", tmp_path / "reports"
     _file(root, "app/main.py")
-    monkeypatch.setattr("codescan.scan_collection.MAX_INDEX_RESULT_BYTES", 1)
+    monkeypatch.setattr("codespyglass.scan_collection.MAX_INDEX_RESULT_BYTES", 1)
     payload = _run(root, output, _discovery("app"), [])
     assert payload["reports"][0]["status"] == "completed"
     assert payload["reports"][0]["analysis_coverage"] == "partial"
@@ -371,7 +371,7 @@ def test_collection_project_limit_fails_before_writes(tmp_path):
 
 @pytest.mark.parametrize("layout", ["subprojects", "both"])
 def test_real_minimal_collection_produces_complete_child_artifacts(tmp_path, layout):
-    from codescan.scan import write_scan
+    from codespyglass.scan import write_scan
 
     root, output = tmp_path / "system", tmp_path / "reports"
     _file(root, "README.md", "Collection fixture\n")
@@ -409,7 +409,7 @@ def test_real_minimal_collection_produces_complete_child_artifacts(tmp_path, lay
 def test_collection_inventories_each_projects_manifests_once_and_skips_hidden_copies(
     tmp_path, layout
 ):
-    from codescan.scan import write_scan
+    from codespyglass.scan import write_scan
 
     root, output = tmp_path / "system", tmp_path / "reports"
     _file(root, "app/main.py", "def useful(value):\n    return value\n")

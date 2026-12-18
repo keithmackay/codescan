@@ -1,6 +1,6 @@
 # Capability profiles and contributor contract 2.0
 
-CodeScan now has **16 language families and seven infrastructure packs**. Contract 2.0 separates the applicability of a metric from whether a particular file was measured. Existing version 1.0 packs and their historical metric definitions remain supported.
+CodeSpyglass now has **16 language families and seven infrastructure packs**. Contract 2.0 separates the applicability of a metric from whether a particular file was measured. Existing version 1.0 packs and their historical metric definitions remain supported.
 
 ## Profiles and stable IDs
 
@@ -19,7 +19,7 @@ These are static facts/candidates under named definitions. A resource declaratio
 A v2 `bundle.json` declares every ID required by its profile exactly once:
 
 ```json
-{"id":"sql.query.joins.count","status":"supported","implementation":"codescan.languages.sql.metrics"}
+{"id":"sql.query.joins.count","status":"supported","implementation":"codespyglass.languages.sql.metrics"}
 ```
 
 An unsupported or inapplicable metric requires a reason and must omit the implementation:
@@ -53,8 +53,8 @@ Summary counts sum measured values. Per-callable complexity, span and nesting us
 Language extensions select reviewed grammars. `.C` follows the conventional C++ interpretation; `.h` stays ambiguous unless `--c-header-language c|cpp` is supplied. `.sql` does not select a dialect:
 
 ```shell
-codescan scan PROJECT --minimal --sql-dialect postgres
-codescan scan PROJECT --minimal --sql-dialect postgres --sql-dialect-for 'legacy/**=tsql'
+codespyglass scan PROJECT --minimal --sql-dialect postgres
+codespyglass scan PROJECT --minimal --sql-dialect postgres --sql-dialect-for 'legacy/**=tsql'
 ```
 
 Infrastructure uses explicit filename/path or recognized schema context. Generic YAML/JSON is not automatically Kubernetes, CI or CloudFormation. Helm chart context comes from inventoried `Chart.yaml`; raw templates remain partial and are never rendered. Hidden inputs follow scan scope: use `--include-hidden` to include `.github/workflows` and hidden CI files. No target-provided plugin, configuration script or template is loaded as executable code.
@@ -62,9 +62,9 @@ Infrastructure uses explicit filename/path or recognized schema context. Generic
 ## Contributor validation
 
 ```shell
-python -m codescan packs list --format json
-python -m codescan packs validate
-python -m codescan packs validate sql --format json
+python -m codespyglass packs list --format json
+python -m codespyglass packs validate
+python -m codespyglass packs validate sql --format json
 ```
 
 `languages` remains an alias. All packs use `tests/fixtures/languages/<id>/conformance.json`; installed wheels can pass an explicit `--fixtures-root` pointing to a trusted source checkout. Exit codes remain 0 pass, 1 validation failure, 2 invalid CLI input.

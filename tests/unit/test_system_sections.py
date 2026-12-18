@@ -3,18 +3,18 @@ from dataclasses import asdict
 from html import escape
 from html.parser import HTMLParser
 
-from codescan.analyzers.inventory import FileInventory
-from codescan.languages.runner import SourceAnalysis, analyze_source
-from codescan.models import AnalyzerStatus, Evidence, Finding
-from codescan.priorities import build_priority_assessments
-from codescan.renderers.markdown import render_report
-from codescan.renderers.system_sections import (
+from codespyglass.analyzers.inventory import FileInventory
+from codespyglass.languages.runner import SourceAnalysis, analyze_source
+from codespyglass.models import AnalyzerStatus, Evidence, Finding
+from codespyglass.priorities import build_priority_assessments
+from codespyglass.renderers.markdown import render_report
+from codespyglass.renderers.system_sections import (
     render_language_scorecards,
     render_missing_evidence,
     render_repository_activity,
     render_system_overview,
 )
-from codescan.subprojects import Subproject, build_project_composition
+from codespyglass.subprojects import Subproject, build_project_composition
 
 
 def _e(value):

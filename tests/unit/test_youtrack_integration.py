@@ -3,8 +3,8 @@ import urllib.error
 import urllib.parse
 from datetime import UTC, datetime
 
-from codescan.integrations.base import IntegrationConfig
-from codescan.integrations.youtrack import YouTrackAdapter, collect_youtrack
+from codespyglass.integrations.base import IntegrationConfig
+from codespyglass.integrations.youtrack import YouTrackAdapter, collect_youtrack
 
 
 def test_youtrack_is_opt_in_and_requires_safe_explicit_target():
@@ -105,7 +105,7 @@ def test_youtrack_http_errors_and_oversized_responses_are_sanitized(monkeypatch)
     def denied(*_args, **_kwargs):
         raise urllib.error.HTTPError("https://example", 403, "private body", {}, None)
 
-    monkeypatch.setattr("codescan.integrations.youtrack.urllib.request.urlopen", denied)
+    monkeypatch.setattr("codespyglass.integrations.youtrack.urllib.request.urlopen", denied)
     _, status, message = YouTrackAdapter("https://youtrack.example.com")._get_issues(
         "https://youtrack.example.com/api/issues", "super-secret"
     )
@@ -125,7 +125,7 @@ def test_youtrack_http_errors_and_oversized_responses_are_sanitized(monkeypatch)
             return b"x" * limit
 
     monkeypatch.setattr(
-        "codescan.integrations.youtrack.urllib.request.urlopen",
+        "codespyglass.integrations.youtrack.urllib.request.urlopen",
         lambda *_args, **_kwargs: LargeResponse(),
     )
     _, status, message = YouTrackAdapter("https://youtrack.example.com")._get_issues(
@@ -154,7 +154,7 @@ def test_youtrack_authentication_uses_bearer_header_and_page_limit(monkeypatch):
         captured["timeout"] = timeout
         return Response()
 
-    monkeypatch.setattr("codescan.integrations.youtrack.urllib.request.urlopen", success)
+    monkeypatch.setattr("codespyglass.integrations.youtrack.urllib.request.urlopen", success)
     _, status, _ = YouTrackAdapter("https://youtrack.example.com")._get_issues(
         "https://youtrack.example.com/api/issues", "private-token"
     )
@@ -164,7 +164,7 @@ def test_youtrack_authentication_uses_bearer_header_and_page_limit(monkeypatch):
     assert captured["timeout"] == 15
 
     adapter = YouTrackAdapter("https://youtrack.example.com")
-    monkeypatch.setattr("codescan.integrations.youtrack.MAX_PAGES", 1)
+    monkeypatch.setattr("codespyglass.integrations.youtrack.MAX_PAGES", 1)
     monkeypatch.setattr(
         adapter,
         "_get_issues",

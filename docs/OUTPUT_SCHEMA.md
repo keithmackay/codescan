@@ -2,6 +2,8 @@
 
 An overall scan writes five UTF-8 files. A scan with developer identity encryption also writes a separate encrypted identity map. Subproject-only and combined layouts add a collection index and child bundles as described under [nested project artifacts](#nested-project-artifacts).
 
+Results written before the product rename (2026-12-18) carry `codescan_version` instead of `codespyglass_version`, `codescan.*` classifier/rule identifiers and, for collections, `artifact_type: "codescan.collection"`. The outer schema stays 1.0: the key holds the same value, every CodeSpyglass reader accepts the former spelling, and new output never writes it.
+
 - `report.html`: self-contained offline reader report organized as **1. Composition; 2. Analysis; 3. What is missing**. System/project/language composition and LOC percentages appear before five-point metric priorities. Grades 1–3 show the observed problem, next action and drilldown; grades 4–5 and supporting technical records start collapsed; information gaps are collected in the third section. Metric details include conditional improvement targets, five criteria, coverage and at most ten path/measurement/package examples. There is no blended score. The main page keeps selected component datasets and nearby metric/finding detail. Its top navigation uses existing five-point rating colors for the most urgent rated metric in each supported section; descriptive/unrated sections are grey. Complete data exploration is on the linked evidence page. The static priority overview remains readable with JavaScript disabled.
 - `evidence.html`: self-contained offline complete evidence browser, embedding the exact normalized JSON with search, filters, paging, structured details, local JSON loading/reset and downloads. Main-report dataset links can select a section/filter through a safe encoded URL fragment. No sibling JSON fetch or external assets are required; Assessment and Action plan links return to the report bundle.
 - `report.md`: text presentation of the same three-part flow, with system/project/language composition first, priorities and language-specific metric rows second, and missing evidence third; supporting findings, scope/profile, per-artifact coverage, dependency/advisory/license summaries, analyzer outcomes and limitations follow. It preserves grade labels and ungraded evidence gaps without deriving a separate score.
@@ -62,7 +64,7 @@ and severity, relative path/line, overview references, metrics, status/reason,
 preparation outcome, elapsed time, input coverage and execution/configuration
 provenance. No raw logs, secret matches, source snippets or private executable
 paths are intended in shareable records. Missing/incomplete tools do not become
-clean results or contribute to native CodeScan grades. OSV uses its existing
+clean results or contribute to native CodeSpyglass grades. OSV uses its existing
 advisory/license evidence rather than duplicating findings. See [native tool
 profiles](NATIVE_TOOLS.md).
 
@@ -103,7 +105,7 @@ of no AI. See [rate formulas and interpretation](DEVELOPER_ACTIVITY.md).
 
 ## Local benchmark preview contract 1.0
 
-`codescan benchmarks preview` creates a separate JSON envelope and HTML field
+`codespyglass benchmarks preview` creates a separate JSON envelope and HTML field
 preview. It never uploads. The envelope contains `version`,
 `publication_enabled: false`, `outgoing_payload`, `field_manifest` and
 `local_only`. Only the allowlisted `outgoing_payload` is candidate future
@@ -115,7 +117,7 @@ separate explicit selection. See the [complete field contract and exclusions](BE
 
 ## File classification contract 1.0
 
-`category_classifier` identifies `codescan.file-classification` version `1.0`, its
+`category_classifier` identifies `codespyglass.file-classification` version `1.0`, its
 filename/path method and limitations. Every file retains its original measured
 `language` and adds `file_format`, `file_category`, `file_category_label` and
 `classification_basis`. Format recognition is independent of analyzer support;
@@ -152,7 +154,7 @@ An `overall` report contains the standard four artifacts, plus `remediation.html
 
 Each child bundle has its own normal report/CSV/JSON outputs and optional encrypted identity map. File/evidence paths are relative to that child scan; collection references retain the child's relative path from the original root. Deeper boundaries are excluded from a parent scope. Root collection `files.csv` and composition assign each file once, avoiding duplicate inventory totals. Shared dependency coordinates can still appear in several independent child results; do not sum those records into a supposedly deduplicated system inventory.
 
-`collection.json` uses `artifact_type: "codescan.collection"` and `collection_contract_version: "1.0"`. It records root label, selected layout/activity view, timestamps, report-generation `status`, `analysis_coverage`, composition, child `reports`, `failed_projects`, limitations and an allowlisted scope. No seed or absolute target path is included. Each child reference contains its ID/path/name, relative `report_path` and `results_path`, generation status, analysis coverage, file/LOC totals, separate priority counts, missing metrics, coverage gaps and scope reconciliation. A written report can still have partial analysis; generation status is not a product grade. A child result exceeding the 128 MiB collection-summary limit keeps its own full report while the index summary is explicitly partial. Collections accept at most one hundred scopes including shared files.
+`collection.json` uses `artifact_type: "codespyglass.collection"` and `collection_contract_version: "1.0"`. It records root label, selected layout/activity view, timestamps, report-generation `status`, `analysis_coverage`, composition, child `reports`, `failed_projects`, limitations and an allowlisted scope. No seed or absolute target path is included. Each child reference contains its ID/path/name, relative `report_path` and `results_path`, generation status, analysis coverage, file/LOC totals, separate priority counts, missing metrics, coverage gaps and scope reconciliation. A written report can still have partial analysis; generation status is not a product grade. A child result exceeding the 128 MiB collection-summary limit keeps its own full report while the index summary is explicitly partial. Collections accept at most one hundred scopes including shared files.
 
 ## Project structure contract 1.0
 
@@ -248,7 +250,7 @@ CVE recognition uses an exact, case-insensitive ASCII `CVE-[0-9]{4}-[0-9]{4,}` m
 
 The separate evidence.html browser reads the same normalized result used for the static report. Friendly dataset views, search/filter counts, pagination and record details let readers inspect every supplied record without parsing JSON syntax. The raw JSON view is secondary. Complete nested structures remain accessible even when no specialized table covers a field.
 
-An optional file picker can read a reader-selected local CodeScan `results.json` of up to 100 MiB into the browser. This is a local display operation: it performs no upload, modifies no scan artifact and triggers no new analysis. Invalid or unsupported result files are rejected without discarding the current evidence. Loading another result identifies its project/scan and explains that the static priority overview still belongs to the original report. A reset returns to embedded evidence; opening a static overview evidence link also restores that report’s original dataset before filtering. The report and JSON carry the same full evidence exposure; see [privacy and sharing](PRIVACY.md).
+An optional file picker can read a reader-selected local CodeSpyglass `results.json` of up to 100 MiB into the browser. This is a local display operation: it performs no upload, modifies no scan artifact and triggers no new analysis. Invalid or unsupported result files are rejected without discarding the current evidence. Loading another result identifies its project/scan and explains that the static priority overview still belongs to the original report. A reset returns to embedded evidence; opening a static overview evidence link also restores that report’s original dataset before filtering. The report and JSON carry the same full evidence exposure; see [privacy and sharing](PRIVACY.md).
 
 ## Priority assessment contract 1.0
 
@@ -313,7 +315,7 @@ scans always select the separate page and emit both artifacts.
 
 ## Independent website assessments
 
-`codescan-web` writes a separate `results.json` with `schema_version: "1.0"`,
+`codespyglass-web` writes a separate `results.json` with `schema_version: "1.0"`,
 `target.url`, UTC `started_at`/`finished_at`, optional validated `run_contact`,
 `device`, overall `status`, selected-tool `runs` and explicit `limitations`.
 This is a website artifact, separate from the repository result contract.

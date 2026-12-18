@@ -1,12 +1,12 @@
 # Review exactly what benchmark sharing would include
 
-CodeScan can generate a **local preview** of proposed benchmark data. It does not
+CodeSpyglass can generate a **local preview** of proposed benchmark data. It does not
 upload anything, create a Cloudflare database or record consent to publication.
 Future sharing will require a separate explicit action. Normal advisory/license
 network choices are unchanged.
 
 ```shell
-codescan benchmarks preview REPORT_DIR/results.json --output PRIVATE_DIR/benchmark-preview.json
+codespyglass benchmarks preview REPORT_DIR/results.json --output PRIVATE_DIR/benchmark-preview.json
 ```
 
 Open the sibling `benchmark-preview.html`. It lists every outgoing field, its
@@ -32,7 +32,7 @@ Selection means inclusion in this local preview, not agreement to publish it.
 
 | Object | Exact included fields |
 |---|---|
-| `core.definitions` | `codescan_version`, `priority_contract_version`, `language_contract_version`, `pack_versions` (`id`, `version`), `line_unit`, `language_share_rounding_percent` |
+| `core.definitions` | `codespyglass_version`, `priority_contract_version`, `language_contract_version`, `pack_versions` (`id`, `version`), `line_unit`, `language_share_rounding_percent` |
 | `core.project` | `observation_year`, `profile`, `size_kloc_band`, `file_count_band`, `contributor_count_band`, `history_additions_band`, `history_deletions_band`, `history_status`, `inventory_status` |
 | `core.languages[]` | `language`, `share_percent` (rounded to five percentage points; shares may not total exactly 100) |
 | `core.quality[]` | Known `metric_id`, `level` or null, `confidence`; no finding text or file locations |
@@ -50,7 +50,7 @@ automatically copied into a preview.
 ## Separately select public libraries
 
 ```shell
-codescan benchmarks preview REPORT_DIR/results.json --output PRIVATE_DIR/benchmark-preview.json --include-libraries --library-catalog REVIEWED_PUBLIC_CATALOG.json
+codespyglass benchmarks preview REPORT_DIR/results.json --output PRIVATE_DIR/benchmark-preview.json --include-libraries --library-catalog REVIEWED_PUBLIC_CATALOG.json
 ```
 
 Both options are required to include libraries. The catalog is an explicit

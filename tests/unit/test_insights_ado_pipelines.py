@@ -13,8 +13,8 @@ from datetime import UTC, datetime
 
 import pytest
 
-from codescan.cli import build_parser
-from codescan.insights.ado_pipelines import (
+from codespyglass.cli import build_parser
+from codespyglass.insights.ado_pipelines import (
     _AZURE_THROTTLED,
     AZURE_CONTINUATION,
     GROUPS,
@@ -24,18 +24,18 @@ from codescan.insights.ado_pipelines import (
     policy_scope_covers,
     summarize_default_branch,
 )
-from codescan.insights.brief import Signal, build_brief
-from codescan.insights.brief_pipelines import (
+from codespyglass.insights.brief import Signal, build_brief
+from codespyglass.insights.brief_pipelines import (
     annotate_ci_evidence,
     pipeline_signals,
     pipeline_tiles,
     unmeasured_notes,
 )
-from codescan.insights.github_signals import ALL_GROUPS
-from codescan.insights.hosted import HostedHttpError, HostedRateLimited, collect_hosted_activity
-from codescan.insights.thresholds import ThresholdsError, merge_overrides
-from codescan.renderers.brief import render_brief
-from codescan.renderers.priority_dashboard import priority_anchor
+from codespyglass.insights.github_signals import ALL_GROUPS
+from codespyglass.insights.hosted import HostedHttpError, HostedRateLimited, collect_hosted_activity
+from codespyglass.insights.thresholds import ThresholdsError, merge_overrides
+from codespyglass.renderers.brief import render_brief
+from codespyglass.renderers.priority_dashboard import priority_anchor
 
 NOW = datetime(2026, 12, 17, 12, tzinfo=UTC)
 TOKEN = "pat-secret-123"
@@ -778,7 +778,7 @@ def test_transport_keeps_the_error_type_and_continuation_but_no_body(monkeypatch
     import io
     import urllib.error
 
-    from codescan.insights.hosted import _azure_request
+    from codespyglass.insights.hosted import _azure_request
 
     body = b'{"message": "secret detail", "typeKey": "AdvSecNotEnabledException"}'
 
@@ -787,14 +787,14 @@ def test_transport_keeps_the_error_type_and_continuation_but_no_body(monkeypatch
             "https://advsec.dev.azure.com/x", 400, "x", {}, io.BytesIO(body)
         )
 
-    monkeypatch.setattr("codescan.insights.hosted.urllib.request.urlopen", fail)
+    monkeypatch.setattr("codespyglass.insights.hosted.urllib.request.urlopen", fail)
     with pytest.raises(HostedHttpError) as raised:
         _azure_request("GET", "https://advsec.dev.azure.com/o/p/_apis/x", None, "Basic x")
     assert raised.value.status == 400 and raised.value.type_key == "AdvSecNotEnabledException"
     assert "secret" not in str(raised.value)
 
     monkeypatch.setattr(
-        "codescan.insights.hosted.urllib.request.urlopen",
+        "codespyglass.insights.hosted.urllib.request.urlopen",
         lambda *_a, **_k: _Response(b'{"value": []}', {"x-ms-continuationtoken": "abc"}),
     )
     assert (
@@ -806,7 +806,7 @@ def test_transport_keeps_the_error_type_and_continuation_but_no_body(monkeypatch
 
 
 def test_local_repository_facts_count_source_files_and_ci_configuration():
-    from codescan.insights.enrich import _local_repository_facts
+    from codespyglass.insights.enrich import _local_repository_facts
 
     files = [
         {"path": "web/src/app.py", "file_category": "source_code"},

@@ -10,28 +10,28 @@ from pathlib import Path
 
 import pytest
 
-from codescan import release_loader as loader
-from codescan.release_artifacts import RELEASE_GUIDE_FILES, build_development_bundle
+from codespyglass import release_loader as loader
+from codespyglass.release_artifacts import RELEASE_GUIDE_FILES, build_development_bundle
 
 
 @pytest.fixture
 def payload(tmp_path):
     source = tmp_path / "source"
     source.mkdir()
-    (source / "src/codescan").mkdir(parents=True)
+    (source / "src/codespyglass").mkdir(parents=True)
     (source / "install").mkdir()
     (source / "docs").mkdir()
     for name in [
         "pyproject.toml",
         "uv.lock",
         "README.md",
-        "CodeScan.cmd",
-        "CodeScan.command",
-        "codescan.sh",
+        "CodeSpyglass.cmd",
+        "CodeSpyglass.command",
+        "codespyglass.sh",
         "install/bootstrap.sh",
         "install/bootstrap.ps1",
         "install/uv-pins.tsv",
-        "src/codescan/__init__.py",
+        "src/codespyglass/__init__.py",
         *RELEASE_GUIDE_FILES,
     ]:
         (source / name).write_text("authored inert fixture\n")
@@ -86,7 +86,7 @@ def test_development_payload_cannot_be_used_by_default_production_path(payload, 
         )
 
 
-def test_helper_runs_under_isolated_python_without_codescan_imports(payload, tmp_path):
+def test_helper_runs_under_isolated_python_without_codespyglass_imports(payload, tmp_path):
     root = tmp_path / "applications"
     result = subprocess.run(
         [

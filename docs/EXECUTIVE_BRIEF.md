@@ -39,7 +39,7 @@ there, collapsed under **Show the full assessment**.
 
 The report ends, after the full assessment, with **Thresholds used in this report**.
 
-The website report (`codescan-web`) opens the same way: upstream scores as tiles, what is good,
+The website report (`codespyglass-web`) opens the same way: upstream scores as tiles, what is good,
 biggest risks, and findings in fix order. It still shows no combined score.
 
 Every statement is labelled by basis. Unlabelled statements are measured counts. **Inferred**
@@ -57,49 +57,49 @@ charts; the rule-based purpose chart stays.
 
 ```shell
 # Local only: brief, Git working-practice insights and module map
-codescan scan PATH --output OUT
+codespyglass scan PATH --output OUT
 
 # Add pull-request and issue flow from GitHub (opt-in, network)
-codescan scan PATH --output OUT --hosted github
+codespyglass scan PATH --output OUT --hosted github
 
 # Add pull-request and work-item flow from Azure DevOps Services (opt-in, network)
-ADO_TOKEN=... codescan scan PATH --output OUT --hosted azure-devops
+ADO_TOKEN=... codespyglass scan PATH --output OUT --hosted azure-devops
 
 # Both providers: repeat the flag or use a comma list. Only selected providers are contacted.
-codescan scan PATH --output OUT --hosted github,azure-devops
+codespyglass scan PATH --output OUT --hosted github,azure-devops
 
 # Azure DevOps: read the threads of at most N newest merged pull requests per repository for
 # time to first review and the self-merge share (one request each; default 50; 0 skips both)
-codescan scan PATH --output OUT --hosted azure-devops --hosted-review-threads 0
+codespyglass scan PATH --output OUT --hosted azure-devops --hosted-review-threads 0
 
 # Choose the delivery-evidence groups (default all; once per Azure DevOps project or GitHub
 # repository; each needs its own read permission, and one the token lacks is reported as not
 # collected). pr-checks, reviews, projects and governance are GitHub only.
-codescan scan PATH --output OUT --hosted azure-devops --hosted-signals branch-policies,pipelines
-codescan scan PATH --output OUT --hosted github --hosted-signals pr-checks,advanced-security
-codescan scan PATH --output OUT --hosted azure-devops --hosted-signals none
+codespyglass scan PATH --output OUT --hosted azure-devops --hosted-signals branch-policies,pipelines
+codespyglass scan PATH --output OUT --hosted github --hosted-signals pr-checks,advanced-security
+codespyglass scan PATH --output OUT --hosted azure-devops --hosted-signals none
 
 # Add AI interpretation through the signed-in Claude Code CLI (opt-in; sends file paths,
 # measured values and commit subjects, but no source text)
-codescan scan PATH --output OUT --llm claude-cli [--llm-model sonnet]
+codespyglass scan PATH --output OUT --llm claude-cli [--llm-model sonnet]
 
 # Or call the Anthropic Messages API directly with ANTHROPIC_API_KEY (api.anthropic.com);
 # --llm-model needs a full model id here (default claude-sonnet-5-5)
-codescan scan PATH --output OUT --llm anthropic-api [--llm-model claude-sonnet-5-5]
+codespyglass scan PATH --output OUT --llm anthropic-api [--llm-model claude-sonnet-5-5]
 
 # Also let the model see bounded, credential-masked source excerpts (separate opt-in,
 # requires --llm; enables security triage and code-aware summaries)
-codescan scan PATH --output OUT --llm claude-cli --llm-excerpts   # or --llm anthropic-api
+codespyglass scan PATH --output OUT --llm claude-cli --llm-excerpts   # or --llm anthropic-api
 
 # Leave file types out of the estimated work mix's default view (report checkboxes can add
 # them back); tool-generated selects the report's preset
-codescan scan /path/to/project --work-mix-exclude HTML,CSS --work-mix-exclude tool-generated
+codespyglass scan /path/to/project --work-mix-exclude HTML,CSS --work-mix-exclude tool-generated
 
 # Leave out the Git working-practice insights
-codescan scan PATH --output OUT --no-insights
+codespyglass scan PATH --output OUT --no-insights
 
 # Change the thresholds behind grades and signals
-codescan scan PATH --output OUT --thresholds my-thresholds.json
+codespyglass scan PATH --output OUT --thresholds my-thresholds.json
 ```
 
 `--minimal` also omits the Git working-practice insights. The brief and module map are still
@@ -116,7 +116,7 @@ produced because they read only files already in scope.
 | GitHub delivery evidence | with `--hosted github` (narrow with `--hosted-signals`) | GitHub REST and GraphQL: repository settings, rulesets and branch protection, workflows and runs, checks on merged pull requests and default-branch commits, environments, deployments, releases, security alert lists, community profile, projects and milestones | the same token plus the owner/repository name, the default branch name, workflow ids and fixed read queries to `api.github.com` | counts, shares, durations, dates, enabled flags and GitHub's own enumerations only |
 | Pull requests and work items | off (`--hosted azure-devops`) | Azure DevOps REST API 7.1: pull-request list, pull-request threads (capped), WIQL query and work-items batch | organization, project and repository names, pull-request ids, a work-item query naming the project and excluded types, and a credential (`ADO_TOKEN` personal access token as Basic auth, or an `az account get-access-token` Microsoft Entra token as Bearer) to `dev.azure.com` | counts and durations only |
 | Pipeline and policy evidence | with `--hosted azure-devops` (narrow with `--hosted-signals`) | Azure DevOps branch policies, pipeline definitions and runs, Analytics OData, test runs, approvals and run timelines (sampled), Advanced Security enablement and alerts | the credential plus repository, pipeline and run ids and fixed queries to `dev.azure.com`; OData queries naming Microsoft pipeline, task and test fields, Microsoft deploy task names and a start date to `analytics.dev.azure.com`; repository ids to `advsec.dev.azure.com` | counts, shares, durations, dates and Microsoft task names only |
-| AI review | off (`--llm claude-cli` or `--llm anthropic-api`) | file names, measured values and commit subjects; no source text | relative file paths, module names, sizes, dependency edges, measured values and up to 200 recent commit subjects, to the model provider: Anthropic through the signed-in `claude` CLI, or `api.anthropic.com` with `ANTHROPIC_API_KEY` (never reported; stored only if you save it in CodeScan's owner-only `.env`) | model text, labelled AI-written; `files_excerpted` is 0 |
+| AI review | off (`--llm claude-cli` or `--llm anthropic-api`) | file names, measured values and commit subjects; no source text | relative file paths, module names, sizes, dependency edges, measured values and up to 200 recent commit subjects, to the model provider: Anthropic through the signed-in `claude` CLI, or `api.anthropic.com` with `ANTHROPIC_API_KEY` (never reported; stored only if you save it in CodeSpyglass's owner-only `.env`) | model text, labelled AI-written; `files_excerpted` is 0 |
 | AI review with excerpts | off (`--llm claude-cli --llm-excerpts` or `--llm anthropic-api --llm-excerpts`) | the above plus bounded source excerpts | the above plus excerpts from a few dozen files, with likely credentials masked | model text, labelled AI-written |
 
 Author e-mail addresses are used in memory to count accounts and concentration. No name, e-mail,
@@ -133,11 +133,11 @@ once per project) and the brief reads that instead of the single busiest reposit
 Azure DevOps account ids from `createdBy`, reviewers and thread comments are compared
 in memory to tell the author from reviewers and are then discarded. The API returns display
 names, e-mail addresses and pull-request titles in the same responses; none of them is stored.
-The personal access token needs Code (Read) and Work Items (Read). Without `ADO_TOKEN`, CodeScan
+The personal access token needs Code (Read) and Work Items (Read). Without `ADO_TOKEN`, CodeSpyglass
 asks the signed-in Azure CLI for a token (`az account get-access-token --resource
 499b84ac-1321-427f-aa17-267ca6975798`, the resource id from Microsoft's "Use Microsoft Entra
 tokens" page). Tokens are only placed in the request header and are never logged or written to a
-report. CodeScan stores a token only when you save it, in its owner-only credentials file outside
+report. CodeSpyglass stores a token only when you save it, in its owner-only credentials file outside
 the scanned project (see [Saving the token or key](../README.md#saving-the-token-or-key-in-the-env-file)).
 
 Without `--llm-excerpts` no source text is sent. Commit subjects are not source code but are still
@@ -151,7 +151,7 @@ are masked. This is pattern-based and cannot guarantee that nothing sensitive is
 do not use `--llm-excerpts` on code you may not share with the provider. The `claude` CLI runs with tools
 disabled, without user or project settings, from an empty directory. Model replies are parsed as
 JSON, reduced to expected fields, length-limited and HTML-escaped. Replies are cached under
-`~/.cache/codescan/llm` (or `XDG_CACHE_HOME`) by prompt hash, so an unchanged scan makes no new
+`~/.cache/codespyglass/llm` (or `XDG_CACHE_HOME`) by prompt hash, so an unchanged scan makes no new
 request. In a nested scan the model runs once, on the overall report.
 
 ## Azure DevOps setup guide
@@ -186,8 +186,8 @@ out is reported as not collected and nothing is graded from it. The other option
 nothing in today's reports. The guided flow prints the required scopes and the three recommended
 optional ones, and points to the README for the rest.
 
-<!-- ado-pat-scopes:start (generated from ADO_PAT_SCOPES in src/codescan/integrations/azure_token.py) -->
-| Scope | Identifier | Tier | What CodeScan learns, or could learn | Needs | Used by CodeScan today |
+<!-- ado-pat-scopes:start (generated from ADO_PAT_SCOPES in src/codespyglass/integrations/azure_token.py) -->
+| Scope | Identifier | Tier | What CodeSpyglass learns, or could learn | Needs | Used by CodeSpyglass today |
 |---|---|---|---|---|---|
 | **Code (Read)** | `vso.code` | Required | pull requests, their comment threads, repository metadata and branch policies (whether each default branch requires a build or a reviewer; also used to check the token) | read access to the repositories | yes |
 | **Work Items (Read)** | `vso.work` | Required | work-item types, dates and comment counts through a WIQL query and batch read | project member | yes |
@@ -195,11 +195,11 @@ optional ones, and points to the README for the rest.
 | **Analytics (Read)** | `vso.analytics` | Recommended optional | default-branch run outcomes kept after Build retention deletes them (failed share, time from a failure to the next success), deploy-task runs as a cadence estimate, and test totals when Test Management is not granted | View Analytics permission and Basic access; the pipeline and test data sets are preview API versions | yes |
 | **Test Management (Read)** | `vso.test` | Recommended optional | pipeline-published test totals and pass share per pipeline, including pipelines whose successful runs carry failing tests (never test names) | Test Plans licence only to author plans and suites; pipeline-published results were readable without one (seen live on 2026-12-17) | yes |
 | **Advanced Security (Read)** | `vso.advsec` | Optional | whether Advanced Security is enabled, and open alert counts by severity, state and type where it is (not enabled is reported as such, never as zero alerts) | GitHub Advanced Security for Azure DevOps (paid) and permission to view alerts; Microsoft flags this scope as high privilege | yes |
-| **Release (Read)** | `vso.release` | Optional | deployment frequency and success rate, only where classic release pipelines are used | classic release pipelines in use | no; CodeScan does not use it yet |
-| **Project and Team (Read)** | `vso.project` | Optional | team count and project visibility | project member | no; CodeScan does not use it yet |
-| **Packaging (Read)** | `vso.packaging` | Optional | internal package feeds and their upstream sources | feed reader role | no; CodeScan does not use it yet |
-| **Wiki (Read)** | `vso.wiki` | Optional | whether a project or code wiki exists | read access to the wiki | no; CodeScan does not use it yet |
-| **Agent Pools (Read)** | `vso.agentpools` | Optional | whether builds use Microsoft-hosted or self-hosted agents | agent pool read access | no; CodeScan does not use it yet |
+| **Release (Read)** | `vso.release` | Optional | deployment frequency and success rate, only where classic release pipelines are used | classic release pipelines in use | no; CodeSpyglass does not use it yet |
+| **Project and Team (Read)** | `vso.project` | Optional | team count and project visibility | project member | no; CodeSpyglass does not use it yet |
+| **Packaging (Read)** | `vso.packaging` | Optional | internal package feeds and their upstream sources | feed reader role | no; CodeSpyglass does not use it yet |
+| **Wiki (Read)** | `vso.wiki` | Optional | whether a project or code wiki exists | read access to the wiki | no; CodeSpyglass does not use it yet |
+| **Agent Pools (Read)** | `vso.agentpools` | Optional | whether builds use Microsoft-hosted or self-hosted agents | agent pool read access | no; CodeSpyglass does not use it yet |
 <!-- ado-pat-scopes:end -->
 
 Microsoft's REST and OAuth pages name the identifiers (`vso.*`) above. They do not spell out the
@@ -208,7 +208,7 @@ scope table's wording and may differ slightly in your portal; the identifiers ar
 Where a licence or role is noted, Microsoft's pages leave some details unverified (for example
 whether pipeline-published test results need a Test Plans licence).
 
-Not needed, do not tick: Pull Request Threads (vso.threads_full): Code (Read) already reads threads and that scope adds write access. Do not tick Audit Log (vso.auditlog): admin-only and identity-heavy, and CodeScan does not use it. CodeScan never needs a Read & write, Manage or Full access option.
+Not needed, do not tick: Pull Request Threads (vso.threads_full): Code (Read) already reads threads and that scope adds write access. Do not tick Audit Log (vso.auditlog): admin-only and identity-heavy, and CodeSpyglass does not use it. CodeSpyglass never needs a Read & write, Manage or Full access option.
 
 ### Token hygiene
 
@@ -217,9 +217,9 @@ Not needed, do not tick: Pull Request Threads (vso.threads_full): Code (Read) al
   dates (1 December 2026 and 27 January 2027), so create an organization-scoped one.
 - Microsoft recommends Microsoft Entra tokens over PATs where a tool supports them. That is the
   Azure CLI path in the README.
-- A PAT is sent as an HTTP Basic header with an empty user name. CodeScan never logs it and never
-  accepts it as a command-line argument. It is stored only if you save it, in the CodeScan config
-  directory's `.env` (owner-only; `codescan credentials remove ADO_TOKEN` removes it), never in the
+- A PAT is sent as an HTTP Basic header with an empty user name. CodeSpyglass never logs it and never
+  accepts it as a command-line argument. It is stored only if you save it, in the CodeSpyglass config
+  directory's `.env` (owner-only; `codespyglass credentials remove ADO_TOKEN` removes it), never in the
   scanned project, reports, run journals or support packages.
 - Revoke: user settings > **Personal access tokens** > select the token > **Revoke**.
 - Tenant administrators can restrict global and full-scoped PATs, set a maximum PAT lifetime and
@@ -230,7 +230,7 @@ Not needed, do not tick: Pull Request Threads (vso.threads_full): Code (Read) al
 ### Azure CLI path
 
 `az login` signs in. Add `--use-device-code` when no browser can open, or `--tenant` with a tenant
-id or `.onmicrosoft.com` domain to pick a tenant. CodeScan then runs, with a 20-second timeout:
+id or `.onmicrosoft.com` domain to pick a tenant. CodeSpyglass then runs, with a 20-second timeout:
 
 ```shell
 az account get-access-token --resource 499b84ac-1321-427f-aa17-267ca6975798 --query accessToken -o tsv
@@ -241,13 +241,13 @@ DevOps application id, not a resource URI. The `azure-devops` CLI extension (`az
 used, and Microsoft's page for this command does not call for it. Entra tokens last about an
 hour. The Azure DevOps organization must be connected to the Microsoft Entra tenant, and the
 signed-in account must have access to the project. **Precedence:** a non-empty `ADO_TOKEN` is used
-first (Basic), taken from the environment, else CodeScan's saved credentials file, else a `.env` in
-the launch folder (never one inside the scanned project); only when none is set does CodeScan look
+first (Basic), taken from the environment, else CodeSpyglass's saved credentials file, else a `.env` in
+the launch folder (never one inside the scanned project); only when none is set does CodeSpyglass look
 for `az` on `PATH` (Bearer).
 
 ### Guided flow
 
-Select the **hosted-flow** section in `codescan start` (or a launcher). CodeScan adds Repository
+Select the **hosted-flow** section in `codespyglass start` (or a launcher). CodeSpyglass adds Repository
 activity if needed, looks at the `origin` remotes and offers only the providers it finds. For Azure
 DevOps without a token and without an Azure CLI sign-in it prints the PAT steps (organization
 `ORG` only, Custom defined scopes **Code (Read)** and **Work Items (Read)**, shortest expiry, the
@@ -280,8 +280,8 @@ policy evidence below sends more, to two more hosts.
 ### Pipeline and policy evidence (optional scopes)
 
 Git history and pull requests cannot show whether merges are gated, whether CI really runs, or
-whether failing tests fail anything. With `--hosted azure-devops`, CodeScan also collects six
-signal groups, once per Azure DevOps project (`codescan.insights.ado_pipelines`). Repositories in
+whether failing tests fail anything. With `--hosted azure-devops`, CodeSpyglass also collects six
+signal groups, once per Azure DevOps project (`codespyglass.insights.ado_pipelines`). Repositories in
 different projects are collected separately and never pooled; project-wide numbers are labelled
 "project 1", "project 2" and so on, never by name. `--hosted-signals` picks the groups (`all`, the
 default; `none`; or a comma list), so a token with extra scopes does not force extra calls.
@@ -335,11 +335,11 @@ repositories with code"). Project-wide counts use repositories with a default br
 `merge_gates.min_repository_kb` (50 KB) in Azure DevOps, so empty or near-empty repositories do
 not dilute them. Thresholds are review prompts, listed in the report and in
 [GRADING_CRITERIA.md](GRADING_CRITERIA.md): `merge_gates.*`, `ci_runs.*`, `published_tests.*`,
-`deploy_approvals.*`, `pr_checks.*`, `review_concerns.*` and `security_alerts.*` in `src/codescan/data/insight-thresholds-v1.json`.
+`deploy_approvals.*`, `pr_checks.*`, `review_concerns.*` and `security_alerts.*` in `src/codespyglass/data/insight-thresholds-v1.json`.
 
 **Limits.** Merge gates are configuration, not proof that a check ran on each merge. Silent
 pipelines are a heuristic: some are retired on purpose. Run durations include approval waits (51
-of 151 probed runs took over 24 hours), so CodeScan reports gate waits, not build speed. Deploy
+of 151 probed runs took over 24 hours), so CodeSpyglass reports gate waits, not build speed. Deploy
 cadence is an estimate from Microsoft task names: script deploys are invisible and the target
 environment is unknown. A pipeline's own repository decides which branch is its default branch.
 Not built: joining pull-request validation runs to pull requests (the probed organization had
@@ -355,22 +355,22 @@ Accepted remotes: `https://[user@]dev.azure.com/ORG/PROJECT/_git/REPO`,
 
 | Message in the report | Meaning and fix |
 |---|---|
-| `No Azure DevOps credential: set ADO_TOKEN ... or sign in with the Azure CLI.` | Neither `ADO_TOKEN` nor a working `az` login was found. Export the token in the same shell, save it with `codescan credentials set ADO_TOKEN`, or run `az login` and the `az account get-access-token` check above. |
+| `No Azure DevOps credential: set ADO_TOKEN ... or sign in with the Azure CLI.` | Neither `ADO_TOKEN` nor a working `az` login was found. Export the token in the same shell, save it with `codespyglass credentials set ADO_TOKEN`, or run `az login` and the `az account get-access-token` check above. |
 | `Azure DevOps denied access; check the credential's Code (Read) and Work Items (Read) scopes.` | HTTP 401 or 403: wrong or expired token, a scope missing, the PAT is for a different organization, or the account cannot see the project. |
 | `Azure DevOps project or repository was not found or is not accessible.` | HTTP 404: the remote names a project or repository the credential cannot see; check the `origin` URL spelling. |
 | `Azure DevOps returned a non-JSON response; the credential may be invalid or expired.` | Azure DevOps answered with its sign-in page. Create a new PAT or run `az login` again. |
-| `Azure DevOps rate limit was reached` / `asked CodeScan to slow down` | The result is `partial`; only the newest records were collected. Re-run later or lower `--hosted-review-threads`. |
+| `Azure DevOps rate limit was reached` / `asked CodeSpyglass to slow down` | The result is `partial`; only the newest records were collected. Re-run later or lower `--hosted-review-threads`. |
 | `Not requested; add --hosted azure-devops to collect it.` | The remote is Azure DevOps but the flag was not given. |
 | `The azure-devops remote address is not in a supported form.` | Use one of the accepted remote forms above. Azure DevOps Server is not accepted. |
-| `Not collected: the credential does not grant Analytics (Read) ...` (or Build, Test Management, Advanced Security) | Code (Read) worked but that optional scope is missing. Add it to the token, or leave it out and accept the gap; `--hosted-signals` stops CodeScan from asking. |
+| `Not collected: the credential does not grant Analytics (Read) ...` (or Build, Test Management, Advanced Security) | Code (Read) worked but that optional scope is missing. Add it to the token, or leave it out and accept the gap; `--hosted-signals` stops CodeSpyglass from asking. |
 | `... cannot be told apart from an invalid or expired token.` | Nothing had succeeded with the credential yet; fix the token first. |
 | `Analytics (Read) was not granted; pipeline runs come from the Build API only (recent runs).` | No long-window pass rate; grant Analytics (Read) and the View Analytics permission. |
 
 ### Older standalone commands
 
-`codescan integrate azure-devops-git ORGANIZATION PROJECT REPOSITORY`,
-`codescan integrate azure-boards ORGANIZATION PROJECT` and
-`codescan integrate azure-devops-tfvc ORGANIZATION PROJECT [--host URL]` (each with `--output FILE`
+`codespyglass integrate azure-devops-git ORGANIZATION PROJECT REPOSITORY`,
+`codespyglass integrate azure-boards ORGANIZATION PROJECT` and
+`codespyglass integrate azure-devops-tfvc ORGANIZATION PROJECT [--host URL]` (each with `--output FILE`
 and optional `--since`/`--until`) read the same `ADO_TOKEN`. They need **Code (Read)** for the Git
 and TFVC commands and **Work Items (Read)** for Azure Boards. They do not use the Azure CLI
 fallback. See [INTEGRATIONS.md](INTEGRATIONS.md).
@@ -417,8 +417,8 @@ alerts, a project-level default-branch policy, more than one project, and thrott
 
 ## GitHub delivery evidence
 
-With `--hosted github`, CodeScan also collects up to ten signal groups once per GitHub repository
-(`codescan.insights.github_signals`), after the pull-request and issue flow. Group names match the
+With `--hosted github`, CodeSpyglass also collects up to ten signal groups once per GitHub repository
+(`codespyglass.insights.github_signals`), after the pull-request and issue flow. Group names match the
 Azure DevOps groups where the concept matches, and both providers fill the same per-repository
 facts (`merge_gates`, `pipelines`, `advanced_security`), so the brief grades them with one set of
 signals and thresholds; only the wording differs where the facts differ. Repositories are labelled
@@ -466,7 +466,7 @@ request titles, branch, workflow and label names found none introduced by this e
   to the repository; the owner's other user-owned projects are not returned (3 user-level boards, 1
   linked). Items carry `type` (issue, pull request or draft), `isArchived`, dates and `content`
   state. The single-select `Status` field is read with `fieldValueByName`; its option names are
-  user-authored, so CodeScan maps them to to do, in progress, done, other or none in memory and
+  user-authored, so CodeSpyglass maps them to to do, in progress, done, other or none in memory and
   stores counts only. Cost: 1 GraphQL point per query; 2 requests for the group. Items page by
   cursor (100 per page, at most 5 pages per board); a board larger than that reports the shortfall.
 - Without `read:project`, GraphQL answers HTTP 200 with an `INSUFFICIENT_SCOPES` error naming the
@@ -486,8 +486,8 @@ and the branch's required checks still count. Collection stops when GitHub repor
 requests or GraphQL points left (or a 403/429 rate limit), and the remaining groups are reported
 as stopped.
 
-<!-- github-permissions:start (generated from GITHUB_PERMISSIONS in src/codescan/integrations/github_token.py) -->
-| Permission (fine-grained token) | Classic token scope | Tier | What CodeScan learns | Needs | Used by CodeScan today |
+<!-- github-permissions:start (generated from GITHUB_PERMISSIONS in src/codespyglass/integrations/github_token.py) -->
+| Permission (fine-grained token) | Classic token scope | Tier | What CodeSpyglass learns | Needs | Used by CodeSpyglass today |
 |---|---|---|---|---|---|
 | **Metadata (Read)** | `repo` for private repositories | Required | repository settings and default branch, active ruleset rules on the default branch, the community profile and whether a CODEOWNERS file exists | none noted | yes |
 | **Pull requests (Read)** | `repo` for private repositories | Required | pull-request flow, and for merged pull requests their reviews and review threads (accounts compared in memory only) | none noted | yes |
@@ -499,11 +499,11 @@ as stopped.
 | **Code scanning alerts (Read)** | `repo` or `security_events` (`public_repo` for public repositories) | Optional | whether code scanning is set up, and open alert counts by severity and age | free on public repositories; private ones need GitHub Code Security | yes |
 | **Secret scanning alerts (Read)** | `repo` or `security_events` | Optional | whether secret scanning is on, and the open alert count (never the secret) | repository admin or security manager; private repositories need GitHub Secret Protection | yes |
 | **Deployments (Read)** | `repo` or `repo_deployment` | Optional | deployment records per day and environment count, as a cadence estimate | none noted | yes |
-| **Administration (Read)** | `repo` plus the repository admin role | Optional | classic branch-protection details (admin bypass, required reviews), log retention, push protection and Dependabot security updates settings | repository admin; without it CodeScan still reads rulesets and required checks | yes |
+| **Administration (Read)** | `repo` plus the repository admin role | Optional | classic branch-protection details (admin bypass, required reviews), log retention, push protection and Dependabot security updates settings | repository admin; without it CodeSpyglass still reads rulesets and required checks | yes |
 | **Projects (Read)** | `read:project` (add with `gh auth refresh -s read:project`) | Optional | linked project boards: item counts by status group and type, items without a status, oldest not-done item, done items in 90 days, stale not-done items, open issues on a board | not in the GitHub CLI's default scopes (verified live 2026-12-17 on a classic token with `read:project`, user-owned project); fine-grained tokens list Projects for organizations only, so user-owned projects need a classic token | yes |
 <!-- github-permissions:end -->
 
-Never needed: any write permission, `workflow`, `admin:org`, `delete_repo` or `write:discussion`. CodeScan sends GET requests and read-only GraphQL queries only.
+Never needed: any write permission, `workflow`, `admin:org`, `delete_repo` or `write:discussion`. CodeSpyglass sends GET requests and read-only GraphQL queries only.
 
 **Not exercised or not built.** Organization-owned and private repositories, non-admin and
 fine-grained tokens, GitHub Enterprise Server, repositories with environments, deployments, open
@@ -562,7 +562,7 @@ only source for that signal in those workflows.
 
 The **Work mix** section, tagged **Inferred**, estimates what kind of work the analysed history
 holds. It uses fixed rules, no model and no network. It is separate from the reviewed quarterly
-mix that `codescan delivery` produces (see
+mix that `codespyglass delivery` produces (see
 [DELIVERY_WORK_CLASSIFICATION.md](DELIVERY_WORK_CLASSIFICATION.md)), which never infers anything.
 
 It reads the same single, bounded `git log` call as the other Git signals (newest 20,000 commits
@@ -607,7 +607,7 @@ reviewed taxonomy's names where the meaning is the same:
 
 KTLO and Maintenance together are what people often call maintenance. A commit's own purpose,
 used for commit counts, is the purpose with the most changed lines among its product files. When
-the private `codescan delivery` overlay holds a reviewed label (Innovation, KTLO or Maintenance)
+the private `codespyglass delivery` overlay holds a reviewed label (Innovation, KTLO or Maintenance)
 for a commit, that label replaces the inferred purpose of the commit and its product files, and
 the section counts how many commits used one. Only the category per commit id is read from the
 overlay; reviewer names and rationales are never read into the report. Issue kinds (bug versus
@@ -623,7 +623,7 @@ types a group of commits touched, with a count), the quarter series, reviewed-la
 status, rules and limitations. No subject, path, branch or identity is stored.
 
 **File-type filters.** Under **Include file types** every file type the history changed has a
-checkbox (formats as CodeScan names them, lock files as "Dependency lock file", vendored or
+checkbox (formats as CodeSpyglass names them, lock files as "Dependency lock file", vendored or
 generated files of any format as "Vendored or generated files", the rarest folded into "Other
 types"), all checked by default. Unchecking recomputes both charts, the key, the totals and the
 headline in the browser from the embedded matrix. Lines and file changes are summed over the
@@ -700,7 +700,7 @@ The same data is in `results.json` under `insights.brief.areas[].to_reach_a` (`s
 ## Thresholds
 
 Every number that turns a measurement into a grade, signal or tile colour is listed in
-`src/codescan/data/insight-thresholds-v1.json`, with an id, default, unit, plain-language
+`src/codespyglass/data/insight-thresholds-v1.json`, with an id, default, unit, plain-language
 description and the grade, signal or tile it drives. The grade roll-up parameters are included.
 Collection limits (commit caps, time-outs, response sizes) are not thresholds and are not
 configurable here.

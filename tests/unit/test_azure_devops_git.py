@@ -3,8 +3,11 @@ import json
 import urllib.error
 from datetime import UTC, datetime
 
-from codescan.integrations.azure_devops_git import AzureDevOpsGitAdapter, collect_azure_devops_git
-from codescan.integrations.base import IntegrationConfig
+from codespyglass.integrations.azure_devops_git import (
+    AzureDevOpsGitAdapter,
+    collect_azure_devops_git,
+)
+from codespyglass.integrations.base import IntegrationConfig
 
 
 def test_azure_devops_git_is_opt_in_and_requires_explicit_target(monkeypatch):
@@ -78,8 +81,8 @@ def test_azure_devops_git_collects_pr_review_votes_and_date_window(monkeypatch):
 
 def test_azure_devops_git_handles_pagination_limit_and_api_failures(monkeypatch):
     adapter = AzureDevOpsGitAdapter()
-    monkeypatch.setattr("codescan.integrations.azure_devops_git.MAX_PAGES", 1)
-    monkeypatch.setattr("codescan.integrations.azure_devops_git.PAGE_SIZE", 1)
+    monkeypatch.setattr("codespyglass.integrations.azure_devops_git.MAX_PAGES", 1)
+    monkeypatch.setattr("codespyglass.integrations.azure_devops_git.PAGE_SIZE", 1)
     monkeypatch.setattr(
         adapter,
         "_get_json",
@@ -96,7 +99,9 @@ def test_azure_devops_git_handles_pagination_limit_and_api_failures(monkeypatch)
     def urlopen(*_args, **_kwargs):
         raise urllib.error.HTTPError("https://dev.azure.com", 401, "secret error", {}, None)
 
-    monkeypatch.setattr("codescan.integrations.azure_devops_git.urllib.request.urlopen", urlopen)
+    monkeypatch.setattr(
+        "codespyglass.integrations.azure_devops_git.urllib.request.urlopen", urlopen
+    )
     _, status, message = AzureDevOpsGitAdapter()._get_json(
         "https://dev.azure.com/org/project", "token"
     )
@@ -107,7 +112,7 @@ def test_azure_devops_git_handles_pagination_limit_and_api_failures(monkeypatch)
 
 def test_azure_devops_git_advances_skip_pages(monkeypatch):
     adapter = AzureDevOpsGitAdapter()
-    monkeypatch.setattr("codescan.integrations.azure_devops_git.PAGE_SIZE", 2)
+    monkeypatch.setattr("codespyglass.integrations.azure_devops_git.PAGE_SIZE", 2)
     requested = []
 
     def get_json(url, _token):
@@ -146,7 +151,9 @@ def test_azure_devops_token_is_sent_only_in_authorization_header(monkeypatch):
         captured["timeout"] = timeout
         return Response()
 
-    monkeypatch.setattr("codescan.integrations.azure_devops_git.urllib.request.urlopen", urlopen)
+    monkeypatch.setattr(
+        "codespyglass.integrations.azure_devops_git.urllib.request.urlopen", urlopen
+    )
     adapter = AzureDevOpsGitAdapter()
     _, status, _ = adapter._get_json("https://dev.azure.com/org/project", "private-token")
     assert status == "completed"

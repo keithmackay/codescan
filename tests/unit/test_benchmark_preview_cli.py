@@ -2,7 +2,7 @@
 
 import json
 
-from codescan.cli import main
+from codespyglass.cli import main
 
 
 def _input(tmp_path):

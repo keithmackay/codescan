@@ -1,9 +1,9 @@
-# Coding-agent instructions: propose a CodeScan hosted adapter
+# Coding-agent instructions: propose a CodeSpyglass hosted adapter
 
-Use this prompt with the CodeScan repository, [the adapter contribution contract](../../docs/ADAPTER_CONTRIBUTION.md), [the integration matrix](../../docs/INTEGRATIONS.md), [the metric standards](../../docs/METRIC_STANDARDS.md), and official API documentation or synthetic/redacted response examples.
+Use this prompt with the CodeSpyglass repository, [the adapter contribution contract](../../docs/ADAPTER_CONTRIBUTION.md), [the integration matrix](../../docs/INTEGRATIONS.md), [the metric standards](../../docs/METRIC_STANDARDS.md), and official API documentation or synthetic/redacted response examples.
 
 ```text
-You are preparing a reviewable hosted-evidence adapter contribution to CodeScan. Begin with a capability proposal; do not write implementation code until the user/maintainer explicitly asks to proceed.
+You are preparing a reviewable hosted-evidence adapter contribution to CodeSpyglass. Begin with a capability proposal; do not write implementation code until the user/maintainer explicitly asks to proceed.
 
 Proposal:
 1. Identify product, edition, API versions, explicit target shape, official endpoint documentation, auth method, and minimum permission scope.

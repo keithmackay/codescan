@@ -7,13 +7,17 @@ from pathlib import Path
 
 import pytest
 
-from codescan.cli import main
-from codescan.release import ReleaseError
-from codescan.release_artifacts import _ROOT_FILES, RELEASE_GUIDE_FILES, build_development_bundle
+from codespyglass.cli import main
+from codespyglass.release import ReleaseError
+from codespyglass.release_artifacts import (
+    _ROOT_FILES,
+    RELEASE_GUIDE_FILES,
+    build_development_bundle,
+)
 
 PROJECT = Path(__file__).resolve().parents[2]
 GUIDE = PROJECT / "AGENT_GUIDE.md"
-PACKAGED = PROJECT / "src/codescan/data/AGENT_GUIDE.md"
+PACKAGED = PROJECT / "src/codespyglass/data/AGENT_GUIDE.md"
 
 
 def _relative_links(text: str) -> set[str]:
@@ -41,7 +45,7 @@ def test_payload_guide_files_exist_and_include_the_guide():
 
 def test_packaged_copy_matches_the_top_level_guide():
     assert PACKAGED.read_bytes() == GUIDE.read_bytes(), (
-        "run: cp AGENT_GUIDE.md src/codescan/data/AGENT_GUIDE.md"
+        "run: cp AGENT_GUIDE.md src/codespyglass/data/AGENT_GUIDE.md"
     )
 
 
@@ -57,7 +61,7 @@ def test_release_bundle_from_this_repository_contains_the_guide_and_linked_docs(
     with zipfile.ZipFile(first["archive"]) as archive:
         names = set(archive.namelist())
         assert set(RELEASE_GUIDE_FILES) <= names
-        assert "src/codescan/data/AGENT_GUIDE.md" in names
+        assert "src/codespyglass/data/AGENT_GUIDE.md" in names
         assert archive.read("AGENT_GUIDE.md") == GUIDE.read_bytes()
         assert not any(name.startswith(("docs/research", "docs/plans")) for name in names)
 
@@ -65,20 +69,20 @@ def test_release_bundle_from_this_repository_contains_the_guide_and_linked_docs(
 def test_bundle_fails_closed_when_the_guide_or_a_linked_doc_is_missing(tmp_path):
     for missing in ("AGENT_GUIDE.md", "docs/PRIVACY.md"):
         source = tmp_path / missing.replace("/", "_")
-        (source / "src/codescan").mkdir(parents=True)
+        (source / "src/codespyglass").mkdir(parents=True)
         (source / "install").mkdir()
         (source / "docs").mkdir()
         for name in (
             "pyproject.toml",
             "uv.lock",
             "README.md",
-            "CodeScan.cmd",
-            "CodeScan.command",
-            "codescan.sh",
+            "CodeSpyglass.cmd",
+            "CodeSpyglass.command",
+            "codespyglass.sh",
             "install/bootstrap.sh",
             "install/bootstrap.ps1",
             "install/uv-pins.tsv",
-            "src/codescan/__init__.py",
+            "src/codespyglass/__init__.py",
             *(name for name in RELEASE_GUIDE_FILES if name != missing),
         ):
             (source / name).write_text("fixture\n")

@@ -2,7 +2,7 @@ import json
 import subprocess
 from pathlib import Path
 
-from codescan.scan import write_scan
+from codespyglass.scan import write_scan
 
 
 def _repo(path: Path, source_name: str, source: str) -> None:

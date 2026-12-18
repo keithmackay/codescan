@@ -8,15 +8,15 @@ from pathlib import Path
 
 import pytest
 
-import codescan.composition_graph as graph_module
-from codescan.analyzers.inventory import FileInventory, inventory_file
-from codescan.composition_graph import (
+import codespyglass.composition_graph as graph_module
+from codespyglass.analyzers.inventory import FileInventory, inventory_file
+from codespyglass.composition_graph import (
     assign_node_sizes,
     build_composition_graph,
     build_inventory_tree_files,
     module_purpose,
 )
-from codescan.languages.runner import analyze_languages
+from codespyglass.languages.runner import analyze_languages
 
 
 def _graph(tmp_path: Path, files: dict[str, str], projects: list[dict[str, str]] | None = None):

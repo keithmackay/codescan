@@ -3,7 +3,7 @@
 Generated file. Do not edit by hand; a test fails if it differs from the code. Regenerate with:
 
 ```shell
-uv run python -m codescan.insights.grading_doc > docs/GRADING_CRITERIA.md
+uv run python -m codespyglass.insights.grading_doc > docs/GRADING_CRITERIA.md
 ```
 
 Every metric is graded on a five-point level, 1 (worst) to 5 (best), shown as a letter (A = 5, B = 4, C = 3, D = 2, F = 1). The scale skips E: there is no E grade.
@@ -130,7 +130,7 @@ Four metrics depend on the language: complicated functions, long functions and d
 
 - Detected by: file extension. Extensions: `.sh`, `.bash`.
 - Parser: Tree-sitter Bash / POSIX shell. Metric profile: `syntax-decisions-v1`.
-- Details and limits: `src/codescan/languages/bash/README.md`.
+- Details and limits: `src/codespyglass/languages/bash/README.md`.
 - Not measured for this language: `security.taint_flow`, `complexity.control_flow_graph`, `coverage.runtime`, `observability.runtime`.
 
 #### Graded metrics
@@ -167,7 +167,7 @@ A match on a medium-severity rule gives C (candidates need contextual review). A
 
 - Detected by: file extension. Extensions: `.c`.
 - Parser: Tree-sitter C. Metric profile: `syntax-decisions-v1`.
-- Details and limits: `src/codescan/languages/c/README.md`.
+- Details and limits: `src/codespyglass/languages/c/README.md`.
 - Not measured for this language: `security.taint_flow`, `complexity.control_flow_graph`, `coverage.runtime`, `observability.runtime`.
 
 #### Graded metrics
@@ -206,7 +206,7 @@ A match on a medium-severity rule gives C (candidates need contextual review). A
 
 - Detected by: file extension. Extensions: `.cs`.
 - Parser: Tree-sitter C#. Metric profile: `syntax-decisions-v1`.
-- Details and limits: `src/codescan/languages/csharp/README.md`.
+- Details and limits: `src/codespyglass/languages/csharp/README.md`.
 - Not measured for this language: `security.taint_flow`, `complexity.control_flow_graph`, `coverage.runtime`, `observability.runtime`.
 
 #### Graded metrics
@@ -245,7 +245,7 @@ A match on a medium-severity rule gives C (candidates need contextual review). A
 
 - Detected by: file extension. Extensions: `.cc`, `.cpp`, `.cxx`, `.hpp`, `.hh`, `.hxx`.
 - Parser: Tree-sitter C++. Metric profile: `syntax-decisions-v1`.
-- Details and limits: `src/codescan/languages/cpp/README.md`.
+- Details and limits: `src/codespyglass/languages/cpp/README.md`.
 - Not measured for this language: `security.taint_flow`, `complexity.control_flow_graph`, `coverage.runtime`, `observability.runtime`.
 
 #### Graded metrics
@@ -284,7 +284,7 @@ A match on a medium-severity rule gives C (candidates need contextual review). A
 
 - Detected by: file extension. Extensions: `.go`.
 - Parser: Tree-sitter Go. Metric profile: `syntax-decisions-v1`.
-- Details and limits: `src/codescan/languages/go/README.md`.
+- Details and limits: `src/codespyglass/languages/go/README.md`.
 - Not measured for this language: `security.taint_flow`, `complexity.control_flow_graph`, `coverage.runtime`, `observability.runtime`.
 
 #### Graded metrics
@@ -322,7 +322,7 @@ A match on a medium-severity rule gives C (candidates need contextual review). A
 
 - Detected by: file extension. Extensions: `.java`.
 - Parser: Tree-sitter Java. Metric profile: `syntax-decisions-v1`.
-- Details and limits: `src/codescan/languages/java/README.md`.
+- Details and limits: `src/codespyglass/languages/java/README.md`.
 - Not measured for this language: `security.taint_flow`, `complexity.control_flow_graph`, `coverage.runtime`, `observability.runtime`.
 
 #### Graded metrics
@@ -361,7 +361,7 @@ A match on a medium-severity rule gives C (candidates need contextual review). A
 
 - Detected by: file extension. Extensions: `.js`, `.jsx`, `.mjs`, `.cjs`.
 - Parser: Tree-sitter JavaScript. Metric profile: `syntax-decisions-v1`.
-- Details and limits: `src/codescan/languages/javascript/README.md`.
+- Details and limits: `src/codespyglass/languages/javascript/README.md`.
 - Not measured for this language: `security.taint_flow`, `complexity.control_flow_graph`, `coverage.runtime`, `observability.runtime`.
 
 #### Graded metrics
@@ -400,7 +400,7 @@ A match on a medium-severity rule gives C (candidates need contextual review). A
 
 - Detected by: file extension. Extensions: `.kt`, `.kts`.
 - Parser: Tree-sitter Kotlin. Metric profile: `syntax-decisions-v1`.
-- Details and limits: `src/codescan/languages/kotlin/README.md`.
+- Details and limits: `src/codespyglass/languages/kotlin/README.md`.
 - Not measured for this language: `security.taint_flow`, `complexity.control_flow_graph`, `coverage.runtime`, `observability.runtime`.
 
 #### Graded metrics
@@ -437,7 +437,7 @@ A match on a medium-severity rule gives C (candidates need contextual review). A
 
 - Detected by: file extension. Extensions: `.php`.
 - Parser: Tree-sitter PHP. Metric profile: `syntax-decisions-v1`.
-- Details and limits: `src/codescan/languages/php/README.md`.
+- Details and limits: `src/codespyglass/languages/php/README.md`.
 - Not measured for this language: `security.taint_flow`, `complexity.control_flow_graph`, `coverage.runtime`, `observability.runtime`.
 
 #### Graded metrics
@@ -476,7 +476,7 @@ A match on a medium-severity rule gives C (candidates need contextual review). A
 
 - Detected by: file extension. Extensions: `.ps1`, `.psm1`, `.psd1`.
 - Parser: Tree-sitter PowerShell. Metric profile: `syntax-decisions-v1`.
-- Details and limits: `src/codescan/languages/powershell/README.md`.
+- Details and limits: `src/codespyglass/languages/powershell/README.md`.
 - Not measured for this language: `security.taint_flow`, `complexity.control_flow_graph`, `coverage.runtime`, `observability.runtime`.
 
 #### Graded metrics
@@ -513,7 +513,7 @@ A match on a medium-severity rule gives C (candidates need contextual review). A
 
 - Detected by: file extension. Extensions: `.py`, `.pyi`.
 - Parser: Python ast. Metric profile: `syntax-decisions-v1`.
-- Details and limits: `src/codescan/languages/python/README.md`.
+- Details and limits: `src/codespyglass/languages/python/README.md`.
 - Not measured for this language: `security.taint_flow`, `complexity.control_flow_graph`, `coverage.runtime`, `observability.runtime`.
 
 #### Graded metrics
@@ -557,7 +557,7 @@ A match on a medium-severity rule gives C (candidates need contextual review). A
 
 - Detected by: file extension. Extensions: `.rb`.
 - Parser: Tree-sitter Ruby. Metric profile: `syntax-decisions-v1`.
-- Details and limits: `src/codescan/languages/ruby/README.md`.
+- Details and limits: `src/codespyglass/languages/ruby/README.md`.
 - Not measured for this language: `security.taint_flow`, `complexity.control_flow_graph`, `coverage.runtime`, `observability.runtime`.
 
 #### Graded metrics
@@ -594,7 +594,7 @@ A match on a medium-severity rule gives C (candidates need contextual review). A
 
 - Detected by: file extension. Extensions: `.rs`.
 - Parser: Tree-sitter Rust. Metric profile: `syntax-decisions-v1`.
-- Details and limits: `src/codescan/languages/rust/README.md`.
+- Details and limits: `src/codespyglass/languages/rust/README.md`.
 - Not measured for this language: `security.taint_flow`, `complexity.control_flow_graph`, `coverage.runtime`, `observability.runtime`.
 
 #### Graded metrics
@@ -632,7 +632,7 @@ Every rule here is low severity, so a match alone gives B (low-severity review c
 
 - Detected by: file extension. Extensions: `.scala`.
 - Parser: Tree-sitter Scala. Metric profile: `syntax-decisions-v1`.
-- Details and limits: `src/codescan/languages/scala/README.md`.
+- Details and limits: `src/codespyglass/languages/scala/README.md`.
 - Not measured for this language: `security.taint_flow`, `complexity.control_flow_graph`, `coverage.runtime`, `observability.runtime`.
 
 #### Graded metrics
@@ -669,7 +669,7 @@ A match on a medium-severity rule gives C (candidates need contextual review). A
 
 - Detected by: file extension. Extensions: `.sql`, `.tsql`, `.pgsql`, `.psql`, `.pls`, `.plsql`, `.pks`, `.pkb`.
 - Parser: SQLFluff raw Lexer/Parser. Metric profile: `sql-static-v1`.
-- Details and limits: `src/codescan/languages/sql/README.md`.
+- Details and limits: `src/codespyglass/languages/sql/README.md`.
 - Counted but not graded: `sql.statements.count`, `sql.query.joins.count`, `sql.query.subqueries.count`, `sql.schema.tables.count`, `sql.schema.constraints.count`, `sql.routines.count`.
 - Not measured for this language: `security.taint_flow`, `complexity.control_flow_graph`, `sql.routine.control_flow`, `sql.execution.performance`, `sql.tenancy.enforcement`, `sql.dynamic_queries`, `sql.template.rendering`.
 
@@ -700,7 +700,7 @@ A match on a medium-severity rule gives C (candidates need contextual review). A
 
 - Detected by: file extension. Extensions: `.ts`, `.tsx`, `.mts`, `.cts`.
 - Parser: Tree-sitter TypeScript/TSX. Metric profile: `syntax-decisions-v1`.
-- Details and limits: `src/codescan/languages/typescript/README.md`.
+- Details and limits: `src/codespyglass/languages/typescript/README.md`.
 - Not measured for this language: `security.taint_flow`, `complexity.control_flow_graph`, `coverage.runtime`, `observability.runtime`.
 
 #### Graded metrics
@@ -739,7 +739,7 @@ A match on a medium-severity rule gives C (candidates need contextual review). A
 
 - Detected by: path context (the file name or location, not the extension alone). Extensions: `.bicep`.
 - Parser: Tree-sitter Bicep. Metric profile: `infrastructure-static-v1`.
-- Details and limits: `src/codescan/languages/bicep/README.md`.
+- Details and limits: `src/codespyglass/languages/bicep/README.md`.
 - Counted but not graded: `infrastructure.documents.count`, `infrastructure.resources.count`, `infrastructure.dependencies.count`.
 - Not measured for this language: `security.taint_flow`, `coverage.runtime`, `observability.runtime`.
 
@@ -769,7 +769,7 @@ A match on a medium-severity rule gives C (candidates need contextual review). A
 
 - Detected by: path context (the file name or location, not the extension alone). Extensions: `.yaml`, `.yml`.
 - Parser: PyYAML inert node composer. Metric profile: `infrastructure-static-v1`.
-- Details and limits: `src/codescan/languages/ci/README.md`.
+- Details and limits: `src/codespyglass/languages/ci/README.md`.
 - Counted but not graded: `infrastructure.documents.count`, `infrastructure.commands.count`, `infrastructure.dependencies.count`.
 - Not measured for this language: `security.taint_flow`, `coverage.runtime`, `observability.runtime`.
 
@@ -799,7 +799,7 @@ A match on a medium-severity rule gives C (candidates need contextual review). A
 
 - Detected by: path context (the file name or location, not the extension alone). Extensions: `.yaml`, `.yml`, `.json`, `.template`.
 - Parser: PyYAML inert node composer. Metric profile: `infrastructure-static-v1`.
-- Details and limits: `src/codescan/languages/cloudformation/README.md`.
+- Details and limits: `src/codespyglass/languages/cloudformation/README.md`.
 - Counted but not graded: `infrastructure.documents.count`, `infrastructure.resources.count`.
 - Not measured for this language: `security.taint_flow`, `coverage.runtime`, `observability.runtime`.
 
@@ -829,7 +829,7 @@ A match on a medium-severity rule gives C (candidates need contextual review). A
 
 - Detected by: path context (the file name or location, not the extension alone). Extensions: none.
 - Parser: Tree-sitter Dockerfile (bundled grammar). Metric profile: `infrastructure-static-v1`.
-- Details and limits: `src/codescan/languages/dockerfile/README.md`.
+- Details and limits: `src/codespyglass/languages/dockerfile/README.md`.
 - Counted but not graded: `infrastructure.documents.count`, `infrastructure.commands.count`, `infrastructure.dependencies.count`.
 - Not measured for this language: `security.taint_flow`, `coverage.runtime`, `observability.runtime`.
 
@@ -860,7 +860,7 @@ A match on a medium-severity rule gives C (candidates need contextual review). A
 
 - Detected by: path context (the file name or location, not the extension alone). Extensions: `.yaml`, `.yml`, `.tpl`, `.lock`.
 - Parser: PyYAML inert node composer. Metric profile: `infrastructure-static-v1`.
-- Details and limits: `src/codescan/languages/helm/README.md`.
+- Details and limits: `src/codespyglass/languages/helm/README.md`.
 - Counted but not graded: `infrastructure.documents.count`, `infrastructure.dependencies.count`.
 - Not measured for this language: `security.taint_flow`, `coverage.runtime`, `observability.runtime`.
 
@@ -890,7 +890,7 @@ A match on a medium-severity rule gives C (candidates need contextual review). A
 
 - Detected by: path context (the file name or location, not the extension alone). Extensions: `.yaml`, `.yml`, `.json`.
 - Parser: PyYAML inert node composer. Metric profile: `infrastructure-static-v1`.
-- Details and limits: `src/codescan/languages/kubernetes/README.md`.
+- Details and limits: `src/codespyglass/languages/kubernetes/README.md`.
 - Counted but not graded: `infrastructure.documents.count`, `infrastructure.resources.count`, `infrastructure.dependencies.count`.
 - Not measured for this language: `security.taint_flow`, `coverage.runtime`, `observability.runtime`.
 
@@ -920,7 +920,7 @@ A match on a medium-severity rule gives C (candidates need contextual review). A
 
 - Detected by: path context (the file name or location, not the extension alone). Extensions: `.tf`, `.json`, `.hcl`.
 - Parser: Tree-sitter HCL. Metric profile: `infrastructure-static-v1`.
-- Details and limits: `src/codescan/languages/terraform/README.md`.
+- Details and limits: `src/codespyglass/languages/terraform/README.md`.
 - Counted but not graded: `infrastructure.documents.count`, `infrastructure.resources.count`, `infrastructure.dependencies.count`.
 - Not measured for this language: `security.taint_flow`, `coverage.runtime`, `observability.runtime`.
 
@@ -948,7 +948,7 @@ A match on a medium-severity rule gives C (candidates need contextual review). A
 
 ## Derived signals in the executive brief
 
-These signals come from Git history, hosted pull-request and issue data, Azure DevOps and GitHub delivery evidence, and the module map, not from the metric rubrics above. Numbers are the defaults from `src/codescan/data/insight-thresholds-v1.json`. Any of them can be changed with `--thresholds FILE`; the report lists the values it used. A signal that does not meet any row below produces no grade.
+These signals come from Git history, hosted pull-request and issue data, Azure DevOps and GitHub delivery evidence, and the module map, not from the metric rubrics above. Numbers are the defaults from `src/codespyglass/data/insight-thresholds-v1.json`. Any of them can be changed with `--thresholds FILE`; the report lists the values it used. A signal that does not meet any row below produces no grade.
 
 ### Security
 

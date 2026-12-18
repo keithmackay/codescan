@@ -1,4 +1,4 @@
-# Public CodeScan benchmarks — proposal for discussion
+# Public CodeSpyglass benchmarks — proposal for discussion
 
 Status: proposed on 2026-12-04. No benchmark contributions are uploaded, no public
 benchmark database has been created, and scans do not send benchmark telemetry.
@@ -48,7 +48,7 @@ otherwise publish availability alone. Do not execute project tests to create it.
 
 Every measurement needs a unit, definition version, applicable/assessed counts,
 scope, and `measured`, `partial`, `not_applicable` or `unknown` state. Language
-pack version/capabilities, CodeScan version, scan profile, generated/vendor
+pack version/capabilities, CodeSpyglass version, scan profile, generated/vendor
 policy, SQL dialect and Git history bounds belong in comparability metadata.
 No universal quality score should conceal unsupported metrics.
 
@@ -80,7 +80,7 @@ cannot be relabeled as base scan time.
 
 ## Explicit opt-in: what leaves the computer
 
-The implemented `codescan benchmarks preview` command builds an allowlisted payload locally, displays every outgoing field in plain language in a sibling HTML page, and allows its download. See the [exact local field contract](BENCHMARK_PREVIEW.md). A future guided **Preview benchmark contribution** action can use the same helper. A separate **Share these statistics** action would submit that exact
+The implemented `codespyglass benchmarks preview` command builds an allowlisted payload locally, displays every outgoing field in plain language in a sibling HTML page, and allows its download. See the [exact local field contract](BENCHMARK_PREVIEW.md). A future guided **Preview benchmark contribution** action can use the same helper. A separate **Share these statistics** action would submit that exact
 preview to the chosen service. It must not submit `results.json` or HTML. No
 checkbox should be preselected; declining leaves local scans/reports usable. Selecting
 library sharing must be a separate choice because combinations of public
@@ -93,7 +93,7 @@ explicit library-inventory choice; every included subgroup is still listed:
 
 | Consent group | Fields sent to restricted intake | Public output after release review |
 |---|---|---|
-| Core: measurement definitions | Schema/consent-policy versions; CodeScan version; selected metric/profile/pack-definition versions; coarse observation year | Definitions and eligible sample counts |
+| Core: measurement definitions | Schema/consent-policy versions; CodeSpyglass version; selected metric/profile/pack-definition versions; coarse observation year | Definitions and eligible sample counts |
 | Core: project context | Fresh random submission ID; project size/contributor-count bands; generated/vendor policy; language names and coarsened shares | Cohort counts and distributions; never individual project rows or submission IDs |
 | Core: quality/test evidence | Allowlisted metric IDs, unit/definition, grade or coarsened measured value, applicability and coverage status; test-artifact availability and selected aggregate coverage band | Metric/coverage distributions with unknown and incomplete counts |
 | Core: history/runtime context | Coarse history span and partial/shallow/limited states; project-level additions/removals bands; runtime components in bands, profile, OS/architecture and coarse CPU-count band | Broad annual change/runtime distributions in compatible cohorts |

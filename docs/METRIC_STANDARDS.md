@@ -1,11 +1,11 @@
-# CodeScan metric standards
+# CodeSpyglass metric standards
 
 **Standards version:** `1.4` (structured developer activity and decoder identity provenance; existing metric IDs retain their meanings)
 **Applies to:** language bundles, local analyzers, hosted adapters, dependency analyzers, and report renderers.
 
-Research notes informing these conventions are in [`docs/research/`](research/README.md), especially the [maintainability and code-quality review](research/SOFTWARE_QUALITY_AND_MAINTAINABILITY.md), [delivery/review research](research/DELIVERY_AND_REVIEW.md), and [frontend accessibility/usability/performance research](research/FRONTEND_ACCESSIBILITY_USABILITY_PERFORMANCE.md). These sources inform metric selection and caveats; they do not by themselves validate CodeScan's implementations.
+Research notes informing these conventions are in [`docs/research/`](research/README.md), especially the [maintainability and code-quality review](research/SOFTWARE_QUALITY_AND_MAINTAINABILITY.md), [delivery/review research](research/DELIVERY_AND_REVIEW.md), and [frontend accessibility/usability/performance research](research/FRONTEND_ACCESSIBILITY_USABILITY_PERFORMANCE.md). These sources inform metric selection and caveats; they do not by themselves validate CodeSpyglass's implementations.
 
-This document defines how CodeScan names, calculates, and reports measurements. A metric is a reproducible measurement or detection rule; an interpretation is a reviewer conclusion based on one or more metrics. Keep those separate. Every metric record must identify its method, inputs, evidence, applicability, and limitations. Never convert unavailable evidence into zero, and do not compare unlike language implementations as if they were equivalent. The catalog includes security signals, observability evidence, standards usage, application-layer context, and data-layer evidence. These are review aids, not certifications or substitutes for specialist security, privacy, legal, or architecture review.
+This document defines how CodeSpyglass names, calculates, and reports measurements. A metric is a reproducible measurement or detection rule; an interpretation is a reviewer conclusion based on one or more metrics. Keep those separate. Every metric record must identify its method, inputs, evidence, applicability, and limitations. Never convert unavailable evidence into zero, and do not compare unlike language implementations as if they were equivalent. The catalog includes security signals, observability evidence, standards usage, application-layer context, and data-layer evidence. These are review aids, not certifications or substitutes for specialist security, privacy, legal, or architecture review.
 
 ## Metric definition record
 
@@ -93,7 +93,7 @@ limits](DEVELOPER_ACTIVITY.md).
 
 ### Security analysis metrics
 
-Security rules must be language- and framework-aware, cite the rule/source/version, and distinguish a syntactic match from an exploitable vulnerability. Prefer established static analyzers where practical; CodeScan rules must not claim general SAST coverage from a handful of patterns. Do not execute scanned code. Never emit matched secret values or source excerpts.
+Security rules must be language- and framework-aware, cite the rule/source/version, and distinguish a syntactic match from an exploitable vulnerability. Prefer established static analyzers where practical; CodeSpyglass rules must not claim general SAST coverage from a handful of patterns. Do not execute scanned code. Never emit matched secret values or source excerpts.
 
 | ID | Definition | Example | Caveat / unknown behavior |
 |---|---|---|---|
@@ -108,7 +108,7 @@ Code location should be contextualized using declared framework/project configur
 
 | ID | Definition | Example | Caveat / unknown behavior |
 |---|---|---|---|
-| `architecture.layer.classification` | Classify files/modules as frontend/UI, business/domain logic, data access/storage, configuration/infrastructure, or unknown using declared rules and evidence. | CodeScan `codescan.application_layer.path_rules` v1.0 identifies `.tsx` files as frontend and SQL files as data access; domain paths are medium-confidence clues. | Show rule ID/basis and classified/total denominator. Path/extension names are heuristics; conflicting and unsupported cases remain unknown. CodeScan's denominator currently includes every inventoried file, including documentation, assets, and binary files. |
+| `architecture.layer.classification` | Classify files/modules as frontend/UI, business/domain logic, data access/storage, configuration/infrastructure, or unknown using declared rules and evidence. | CodeSpyglass `codespyglass.application_layer.path_rules` v1.0 identifies `.tsx` files as frontend and SQL files as data access; domain paths are medium-confidence clues. | Show rule ID/basis and classified/total denominator. Path/extension names are heuristics; conflicting and unsupported cases remain unknown. CodeSpyglass's denominator currently includes every inventoried file, including documentation, assets, and binary files. |
 | `observability.logging.usage` | Detect recognized logging dependency/configuration evidence and supported Python logging call sites as distinct evidence types. | `structlog` is declared, `logging.yaml` is present, and `logger.info` is called in a Python module; each is separately labeled. | Dependency/config/call presence does not prove logs are useful, safe, retained, or emitted in production. This initial implementation does not inspect log payloads or establish PII safety. |
 | `observability.tracing.usage` | Detect selected tracing dependencies/config artifacts and supported Python tracing call sites as distinct evidence types. | OpenTelemetry SDK dependency and `start_as_current_span` call appear as separate records. | Library dependency alone is weaker evidence than calls. Do not infer end-to-end trace coverage; current source call-site support is limited to selected Python APIs. |
 | `observability.audit.usage` | Detect supported explicit audit-event call-name candidates separately from general application logs. | A call named `record_audit_event` is reported by path/line and API name without arguments. | This initial rule uses naming conventions only; it does not verify event semantics or completeness, tamper resistance, retention, or regulatory compliance. Other languages and audit schemas/configuration remain unsupported. |
@@ -120,7 +120,7 @@ Code location should be contextualized using declared framework/project configur
 
 ### Data-layer and database metrics
 
-Report database technologies from dependencies, connection/configuration references, ORM imports/models, migrations, and query APIs as separate evidence. The initial analyzer covers selected dependency names, selected Python imports, known configuration filenames, migration-directory paths, selected Python ORM declarations, line-pattern SQL column declarations, and explicit tenant keywords on common `filter`/`filter_by` calls. It reports SQL `ENABLE ROW LEVEL SECURITY` and `CREATE POLICY` statements as lexical evidence only. It does not read configuration values or establish runtime use. Tenant identifier, filter, and policy matches do not prove complete or safe tenant scoping. Selected JSON, array, vector, text, binary, and file-reference field declarations provide storage-shape clues, not workload evidence. Floating-point ORM/SQL fields assigned to monetary-looking names are flagged only as precision/rounding review candidates. SQL is not parsed with a dialect-aware parser; comments, multiline SQL, dynamic statements, and dialect variants may cause misses or false matches. Inferring tenant isolation or storage suitability requires broader design context; CodeScan may report evidence and review questions, but must not pronounce a design “single-tenant,” “multi-tenant,” or “wrong database” from a name alone.
+Report database technologies from dependencies, connection/configuration references, ORM imports/models, migrations, and query APIs as separate evidence. The initial analyzer covers selected dependency names, selected Python imports, known configuration filenames, migration-directory paths, selected Python ORM declarations, line-pattern SQL column declarations, and explicit tenant keywords on common `filter`/`filter_by` calls. It reports SQL `ENABLE ROW LEVEL SECURITY` and `CREATE POLICY` statements as lexical evidence only. It does not read configuration values or establish runtime use. Tenant identifier, filter, and policy matches do not prove complete or safe tenant scoping. Selected JSON, array, vector, text, binary, and file-reference field declarations provide storage-shape clues, not workload evidence. Floating-point ORM/SQL fields assigned to monetary-looking names are flagged only as precision/rounding review candidates. SQL is not parsed with a dialect-aware parser; comments, multiline SQL, dynamic statements, and dialect variants may cause misses or false matches. Inferring tenant isolation or storage suitability requires broader design context; CodeSpyglass may report evidence and review questions, but must not pronounce a design “single-tenant,” “multi-tenant,” or “wrong database” from a name alone.
 
 | ID | Definition | Example | Caveat / unknown behavior |
 |---|---|---|---|
@@ -136,7 +136,7 @@ When reporting a finding or aggregate, include a layer classification only when 
 
 ### Standalone URL assessment metrics
 
-URL measurements are produced by the separate `codescan-web` tool planned in Phase 10. They do not require or imply repository access and must not be mixed into the local source scan schema.
+URL measurements are produced by the separate `codespyglass-web` tool planned in Phase 10. They do not require or imply repository access and must not be mixed into the local source scan schema.
 
 | ID | Definition | Example | Caveat / unknown behavior |
 |---|---|---|---|

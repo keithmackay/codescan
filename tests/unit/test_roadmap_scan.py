@@ -7,9 +7,9 @@ from pathlib import Path
 
 import pytest
 
-from codescan.cli import main
-from codescan.languages.profiles import CALLABLE_METRICS
-from codescan.languages.registry import LANGUAGE_PACK_IDS, manifest
+from codespyglass.cli import main
+from codespyglass.languages.profiles import CALLABLE_METRICS
+from codespyglass.languages.registry import LANGUAGE_PACK_IDS, manifest
 
 FIXTURES = Path(__file__).parents[1] / "fixtures" / "languages"
 
@@ -231,7 +231,7 @@ def test_c_header_selection_is_explicit_and_uppercase_c_is_cpp(tmp_path):
 
 
 def test_source_read_error_preserves_profile_and_declared_unavailable_values(tmp_path, monkeypatch):
-    from codescan.languages import runner
+    from codespyglass.languages import runner
 
     project = tmp_path / "project"
     project.mkdir()

@@ -3,8 +3,8 @@
 from dataclasses import replace
 from html.parser import HTMLParser
 
-from codescan.priorities import build_priority_assessments
-from codescan.renderers.section_navigation import render_report_navigation
+from codespyglass.priorities import build_priority_assessments
+from codespyglass.renderers.section_navigation import render_report_navigation
 
 
 class _Links(HTMLParser):

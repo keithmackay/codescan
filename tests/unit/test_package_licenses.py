@@ -1,7 +1,7 @@
 import json
 
-from codescan.analyzers.package_licenses import discover_declared_package_licenses
-from codescan.scan import write_scan
+from codespyglass.analyzers.package_licenses import discover_declared_package_licenses
+from codespyglass.scan import write_scan
 
 
 def test_reads_supported_license_declarations_with_source_and_confidence(tmp_path):
@@ -66,7 +66,7 @@ def test_license_parse_failures_are_reported_as_partial_scan_evidence(tmp_path):
 
 
 def test_declarations_and_online_license_metadata_remain_separate(tmp_path, monkeypatch):
-    from codescan.analyzers.osv_scanner import OsvScanResult, PackageLicense
+    from codespyglass.analyzers.osv_scanner import OsvScanResult, PackageLicense
 
     (tmp_path / "package.json").write_text(
         json.dumps({"name": "web-app", "license": "MIT"}), encoding="utf-8"
@@ -80,7 +80,7 @@ def test_declarations_and_online_license_metadata_remain_separate(tmp_path, monk
         source_path="package-lock.json",
     )
     monkeypatch.setattr(
-        "codescan.scan.run_osv_scanner",
+        "codespyglass.scan.run_osv_scanner",
         lambda *_args, **_kwargs: OsvScanResult(
             "completed", "online", "2.0.0", licenses=[registry_license]
         ),

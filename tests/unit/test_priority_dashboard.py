@@ -2,9 +2,9 @@ import re
 from dataclasses import replace
 from html.parser import HTMLParser
 
-from codescan.priorities import PriorityAssessment, PriorityCriterion, PriorityExample
-from codescan.renderers.html import render_html_report
-from codescan.renderers.priority_dashboard import priority_anchor
+from codespyglass.priorities import PriorityAssessment, PriorityCriterion, PriorityExample
+from codespyglass.renderers.html import render_html_report
+from codespyglass.renderers.priority_dashboard import priority_anchor
 
 
 def _assessment(metric_id: str, level: int | None) -> PriorityAssessment:

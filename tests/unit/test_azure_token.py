@@ -2,9 +2,9 @@ import base64
 
 import pytest
 
-from codescan.insights.hosted import resolve_azure_authorization
-from codescan.integrations.azure_boards import collect_azure_boards
-from codescan.integrations.azure_token import azure_devops_token
+from codespyglass.insights.hosted import resolve_azure_authorization
+from codespyglass.integrations.azure_boards import collect_azure_boards
+from codespyglass.integrations.azure_token import azure_devops_token
 
 
 @pytest.fixture(autouse=True)
@@ -40,8 +40,8 @@ def test_standalone_adapter_names_ado_token_when_missing():
     assert "ADO_TOKEN" in missing.message
 
 
-def test_pat_scope_list_marks_exactly_the_scopes_codescan_reads_as_collected():
-    from codescan.integrations.azure_token import ADO_PAT_SCOPES
+def test_pat_scope_list_marks_exactly_the_scopes_codespyglass_reads_as_collected():
+    from codespyglass.integrations.azure_token import ADO_PAT_SCOPES
 
     required = [s for s in ADO_PAT_SCOPES if s.required]
     assert [(s.label, s.identifier, s.collected) for s in required] == [
@@ -79,14 +79,14 @@ def test_pat_scope_list_marks_exactly_the_scopes_codescan_reads_as_collected():
 
 
 def test_guided_scope_text_is_short_and_points_to_the_readme():
-    from codescan.integrations.azure_token import pat_scope_lines
+    from codespyglass.integrations.azure_token import pat_scope_lines
 
     lines = pat_scope_lines()
     assert lines[0] == "Required:"
     assert sum("vso.code" in x or "vso.work)" in x for x in lines) == 2
     text = "\n".join(lines)
     assert "Recommended optional (read-only; each adds pipeline evidence" in text
-    assert "not used by CodeScan yet" not in text
+    assert "not used by CodeSpyglass yet" not in text
     assert "Build (Read) (vso.build)" in text and "Analytics (Read) (vso.analytics)" in text
     assert "Test Management (Read) (vso.test)" in text
     assert "vso.advsec" not in text and "vso.wiki" not in text
@@ -94,7 +94,7 @@ def test_guided_scope_text_is_short_and_points_to_the_readme():
 
 
 def test_scope_table_marks_used_and_unused_optional_scopes():
-    from codescan.integrations.azure_token import ADO_PAT_SCOPES, pat_scope_table
+    from codespyglass.integrations.azure_token import ADO_PAT_SCOPES, pat_scope_table
 
     rows = pat_scope_table().splitlines()[2:]
     assert len(rows) == len(ADO_PAT_SCOPES)
@@ -103,15 +103,15 @@ def test_scope_table_marks_used_and_unused_optional_scopes():
     used = {"vso.code", "vso.work", "vso.build", "vso.analytics", "vso.test", "vso.advsec"}
     for row in rows:
         identifier = row.split("|")[2].strip().strip("`")
-        expected = "| yes |" if identifier in used else "| no; CodeScan does not use it yet |"
+        expected = "| yes |" if identifier in used else "| no; CodeSpyglass does not use it yet |"
         assert row.endswith(expected), identifier
 
 
 def test_guided_instructions_and_docs_tables_read_the_same_scope_list():
     from pathlib import Path
 
-    from codescan.credential_prompts import azure_instructions
-    from codescan.integrations.azure_token import pat_scope_lines, pat_scope_table
+    from codespyglass.credential_prompts import azure_instructions
+    from codespyglass.integrations.azure_token import pat_scope_lines, pat_scope_table
 
     text = "\n".join(azure_instructions("contoso"))
     assert all(line in text for line in pat_scope_lines("     "))

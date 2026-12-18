@@ -5,7 +5,7 @@ on:
   pull_request:
 
 concurrency:
-  group: codescan-ci-${{ github.ref }}
+  group: codespyglass-ci-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -19,7 +19,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22.19.0'
-      - run: node --test src/codescan/data/web_tools/test/runner.test.mjs
+      - run: node --test src/codespyglass/data/web_tools/test/runner.test.mjs
 
   quality:
     env:
@@ -48,43 +48,43 @@ jobs:
         if: runner.os == 'Windows' && matrix.python-version == '3.12'
         shell: pwsh
         env:
-          CODESCAN_NO_PAUSE: '1'
+          CODESPYGLASS_NO_PAUSE: '1'
         run: |
           Push-Location $env:RUNNER_TEMP
-          & "$env:GITHUB_WORKSPACE\CodeScan.cmd" --version
+          & "$env:GITHUB_WORKSPACE\CodeSpyglass.cmd" --version
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $env:CODESCAN_OFFLINE = '1'
-          & "$env:GITHUB_WORKSPACE\CodeScan.cmd" --version
+          $env:CODESPYGLASS_OFFLINE = '1'
+          & "$env:GITHUB_WORKSPACE\CodeSpyglass.cmd" --version
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $sample = Join-Path $env:RUNNER_TEMP 'CodeScan sample ü'
+          $sample = Join-Path $env:RUNNER_TEMP 'CodeSpyglass sample ü'
           New-Item -ItemType Directory -Path $sample -Force | Out-Null
           "print(1)" | Set-Content -LiteralPath (Join-Path $sample 'example.py') -Encoding utf8
           "export const value = 1;" | Set-Content -LiteralPath (Join-Path $sample 'example.ts') -Encoding utf8
           "FROM alpine:3.20`nRUN echo sample" | Set-Content -LiteralPath (Join-Path $sample 'Dockerfile') -Encoding utf8
-          $env:CODESCAN_OFFLINE = '0'
-          & "$env:GITHUB_WORKSPACE\CodeScan.cmd" tools prepare gitleaks scc ruff bandit hadolint osv --format json
+          $env:CODESPYGLASS_OFFLINE = '0'
+          & "$env:GITHUB_WORKSPACE\CodeSpyglass.cmd" tools prepare gitleaks scc ruff bandit hadolint osv --format json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $env:CODESCAN_OFFLINE = '1'
-          & "$env:GITHUB_WORKSPACE\CodeScan.cmd" scan $sample --minimal --developer-pseudonyms --extra-tool gitleaks --extra-tool scc --extra-tool ruff --extra-tool bandit --extra-tool hadolint --report-layout overall --activity-view aggregate --output (Join-Path $env:RUNNER_TEMP 'CodeScan sample report')
+          $env:CODESPYGLASS_OFFLINE = '1'
+          & "$env:GITHUB_WORKSPACE\CodeSpyglass.cmd" scan $sample --minimal --developer-pseudonyms --extra-tool gitleaks --extra-tool scc --extra-tool ruff --extra-tool bandit --extra-tool hadolint --report-layout overall --activity-view aggregate --output (Join-Path $env:RUNNER_TEMP 'CodeSpyglass sample report')
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $data = Get-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'CodeScan sample report/results.json') -Raw | ConvertFrom-Json
+          $data = Get-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'CodeSpyglass sample report/results.json') -Raw | ConvertFrom-Json
           if ($data.external_tool_runs.Count -ne 5 -or @($data.external_tool_runs | Where-Object { $_.status -notin @('completed','partial') }).Count -gt 0) { throw 'Managed optional checks did not all run.' }
           Pop-Location
 
       - run: pytest
-      - run: codescan packs validate --format json
+      - run: codespyglass packs validate --format json
 
       - name: Managed launcher from a different working directory (macOS/Linux)
         if: runner.os != 'Windows' && matrix.python-version == '3.12'
         shell: bash
         run: |
           cd "$RUNNER_TEMP"
-          bash "$GITHUB_WORKSPACE/codescan.sh" --version
-          CODESCAN_OFFLINE=1 bash "$GITHUB_WORKSPACE/codescan.sh" --version
-          mkdir -p 'CodeScan sample ü'
-          printf 'print(1)\n' > 'CodeScan sample ü/example.py'
-          printf 'export const value = 1;\n' > 'CodeScan sample ü/example.ts'
-          printf 'FROM alpine:3.20\nRUN echo sample\n' > 'CodeScan sample ü/Dockerfile'
-          bash "$GITHUB_WORKSPACE/codescan.sh" tools prepare gitleaks scc ruff bandit hadolint osv --format json
-          CODESCAN_OFFLINE=1 bash "$GITHUB_WORKSPACE/codescan.sh" scan "$RUNNER_TEMP/CodeScan sample ü" --minimal --developer-pseudonyms --extra-tool gitleaks --extra-tool scc --extra-tool ruff --extra-tool bandit --extra-tool hadolint --report-layout overall --activity-view aggregate --output "$RUNNER_TEMP/CodeScan sample report"
-          python -c 'import json,os,pathlib; p=json.loads((pathlib.Path(os.environ["RUNNER_TEMP"])/"CodeScan sample report"/"results.json").read_text()); runs=p["external_tool_runs"]; assert len(runs)==5 and all(r["status"] in {"completed","partial"} for r in runs), runs'
+          bash "$GITHUB_WORKSPACE/codespyglass.sh" --version
+          CODESPYGLASS_OFFLINE=1 bash "$GITHUB_WORKSPACE/codespyglass.sh" --version
+          mkdir -p 'CodeSpyglass sample ü'
+          printf 'print(1)\n' > 'CodeSpyglass sample ü/example.py'
+          printf 'export const value = 1;\n' > 'CodeSpyglass sample ü/example.ts'
+          printf 'FROM alpine:3.20\nRUN echo sample\n' > 'CodeSpyglass sample ü/Dockerfile'
+          bash "$GITHUB_WORKSPACE/codespyglass.sh" tools prepare gitleaks scc ruff bandit hadolint osv --format json
+          CODESPYGLASS_OFFLINE=1 bash "$GITHUB_WORKSPACE/codespyglass.sh" scan "$RUNNER_TEMP/CodeSpyglass sample ü" --minimal --developer-pseudonyms --extra-tool gitleaks --extra-tool scc --extra-tool ruff --extra-tool bandit --extra-tool hadolint --report-layout overall --activity-view aggregate --output "$RUNNER_TEMP/CodeSpyglass sample report"
+          python -c 'import json,os,pathlib; p=json.loads((pathlib.Path(os.environ["RUNNER_TEMP"])/"CodeSpyglass sample report"/"results.json").read_text()); runs=p["external_tool_runs"]; assert len(runs)==5 and all(r["status"] in {"completed","partial"} for r in runs), runs'

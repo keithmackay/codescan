@@ -2,7 +2,7 @@
   "schema_version": "1.0",
   "bundle_id": "diligence",
   "status": "proposal",
-  "description": "Non-executable proposal for optional repository analyzers. Candidate tools are not approved, pinned, or safe to run through CodeScan yet.",
+  "description": "Non-executable proposal for optional repository analyzers. Candidate tools are not approved, pinned, or safe to run through CodeSpyglass yet.",
   "platforms": [
     "linux/amd64",
     "linux/arm64"
@@ -211,7 +211,7 @@
       "version": "not-pinned",
       "license_review": {
         "software": "LGPL-2.1 engine",
-        "rules": ["Semgrep-maintained rules use Semgrep Rules License; do not include unless the use is reviewed and permitted", "Consider separately authored CodeScan rules"],
+        "rules": ["Semgrep-maintained rules use Semgrep Rules License; do not include unless the use is reviewed and permitted", "Consider separately authored CodeSpyglass rules"],
         "data": [],
         "review_status": "review-required",
         "notice_url": "https://semgrep.dev/legal/rules-license/"

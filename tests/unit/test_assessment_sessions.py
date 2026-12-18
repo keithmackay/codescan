@@ -9,8 +9,8 @@ from pathlib import Path
 
 import pytest
 
-from codescan.assessment_models import AssessmentPlan, ProjectAssessmentProfile
-from codescan.assessment_sessions import (
+from codespyglass.assessment_models import AssessmentPlan, ProjectAssessmentProfile
+from codespyglass.assessment_sessions import (
     AssessmentSessionError,
     create_session,
     load_session,
@@ -66,7 +66,9 @@ def test_create_and_append_only_stage_lifecycle(plan, project):
     assert len(session.events) == 3
     loaded = load_session(RUN_ID)
     assert loaded == session
-    path = next((Path(os.environ["CODESCAN_CONFIG_DIR"]) / "assessment-sessions").glob("*.json"))
+    path = next(
+        (Path(os.environ["CODESPYGLASS_CONFIG_DIR"]) / "assessment-sessions").glob("*.json")
+    )
     raw = path.read_text()
     # Input paths are permitted only in this private local journal. Compare in
     # JSON-escaped form so Windows backslashes match.
@@ -185,7 +187,7 @@ def test_session_is_not_overwritten_and_unknown_ids_do_not_create_state(plan):
 
 def test_loading_unknown_run_does_not_create_a_session_store(tmp_path, monkeypatch):
     store = tmp_path / "unused-config"
-    monkeypatch.setenv("CODESCAN_CONFIG_DIR", str(store))
+    monkeypatch.setenv("CODESPYGLASS_CONFIG_DIR", str(store))
     with pytest.raises(AssessmentSessionError) as missing:
         load_session(str(uuid.uuid4()))
     assert missing.value.code == "not_found"
@@ -193,7 +195,7 @@ def test_loading_unknown_run_does_not_create_a_session_store(tmp_path, monkeypat
 
 
 def test_session_root_must_keep_storage_outside_project(plan, project, monkeypatch):
-    monkeypatch.setenv("CODESCAN_CONFIG_DIR", str(project / "config"))
+    monkeypatch.setenv("CODESPYGLASS_CONFIG_DIR", str(project / "config"))
     with pytest.raises(AssessmentSessionError) as error:
         create_session(plan, at="2026-12-10T12:00:00Z")
     assert error.value.code == "unsafe_path"
@@ -202,7 +204,9 @@ def test_session_root_must_keep_storage_outside_project(plan, project, monkeypat
 
 def test_corrupt_and_unknown_session_records_fail_closed(plan):
     create_session(plan, at="2026-12-10T12:00:00Z")
-    path = next((Path(os.environ["CODESCAN_CONFIG_DIR"]) / "assessment-sessions").glob("*.json"))
+    path = next(
+        (Path(os.environ["CODESPYGLASS_CONFIG_DIR"]) / "assessment-sessions").glob("*.json")
+    )
     payload = json.loads(path.read_text())
     payload["unexpected"] = "private"
     path.write_text(json.dumps(payload))
@@ -215,7 +219,7 @@ def test_corrupt_and_unknown_session_records_fail_closed(plan):
 
 def test_session_symlink_is_never_read(project, plan, tmp_path):
     create_session(plan, at="2026-12-10T12:00:00Z")
-    path = Path(os.environ["CODESCAN_CONFIG_DIR"]) / "assessment-sessions" / f"{RUN_ID}.json"
+    path = Path(os.environ["CODESPYGLASS_CONFIG_DIR"]) / "assessment-sessions" / f"{RUN_ID}.json"
     protected = tmp_path / "protected.json"
     protected.write_text("protected")
     protected.chmod(0o600)

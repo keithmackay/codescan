@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://codescan.invalid/schemas/release-manifest-v1.schema.json",
-  "title": "CodeScan ReleaseManifest 1.0",
+  "$id": "https://codespyglass.invalid/schemas/release-manifest-v1.schema.json",
+  "title": "CodeSpyglass ReleaseManifest 1.0",
   "description": "Cross-field semantic validation, pinned digest/signature authentication, freshness/rollback rules and actual platform acceptance are additionally enforced by the release verifier. Development manifests cannot authorize production installs.",
   "type": "object",
   "additionalProperties": false,

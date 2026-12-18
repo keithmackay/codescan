@@ -4,7 +4,7 @@ from copy import deepcopy
 
 import pytest
 
-from codescan.delivery_report import DeliveryReportError, render_delivery_report
+from codespyglass.delivery_report import DeliveryReportError, render_delivery_report
 
 
 def _report() -> dict[str, object]:

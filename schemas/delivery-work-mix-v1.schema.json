@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://codescan.local/schemas/delivery-work-mix-v1.schema.json",
-  "title": "CodeScan quarterly delivery-work mix",
+  "$id": "https://codespyglass.local/schemas/delivery-work-mix-v1.schema.json",
+  "title": "CodeSpyglass quarterly delivery-work mix",
   "type": "object",
   "additionalProperties": false,
   "required": [

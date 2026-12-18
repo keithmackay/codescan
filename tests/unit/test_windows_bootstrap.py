@@ -34,8 +34,8 @@ def test_windows_offline_bootstrap_checks_hash_without_module_autoloading(tmp_pa
         ],
         env=os.environ
         | {
-            "CODESCAN_LAUNCHER_CACHE_DIR": str(cache),
-            "CODESCAN_OFFLINE": "1",
+            "CODESPYGLASS_LAUNCHER_CACHE_DIR": str(cache),
+            "CODESPYGLASS_OFFLINE": "1",
             "PSModulePath": str(modules),
             "PYTHONUTF8": "1",
         },

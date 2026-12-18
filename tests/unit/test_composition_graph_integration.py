@@ -6,8 +6,8 @@ from html.parser import HTMLParser
 
 import pytest
 
-from codescan.renderers.html import render_html_report
-from codescan.scan import write_scan
+from codespyglass.renderers.html import render_html_report
+from codespyglass.scan import write_scan
 
 
 class _ReportData(HTMLParser):
@@ -157,11 +157,11 @@ def test_nested_call_graph_reconciles_inventory_scopes_and_full_report_data(tmp_
     html = (output / "report.html").read_text(encoding="utf-8")
     audit = _ReportData()
     audit.feed(html)
-    assert "codescan-evidence-data" not in audit.scripts
+    assert "codespyglass-evidence-data" not in audit.scripts
     evidence_audit = _ReportData()
     evidence_audit.feed((output / "evidence.html").read_text(encoding="utf-8"))
-    assert json.loads(evidence_audit.scripts["codescan-evidence-data"]) == data
-    assert json.loads(audit.scripts["codescan-code-map-data"]) == graph
+    assert json.loads(evidence_audit.scripts["codespyglass-evidence-data"]) == data
+    assert json.loads(audit.scripts["codespyglass-code-map-data"]) == graph
     assert "what-it-is" in audit.element_sections["composition-code-map"]
     assert "what-it-is" in audit.element_sections["cg-file-tree"]
     assert "composition-code-map" in audit.element_sections["cg-file-tree"]
@@ -199,7 +199,7 @@ def test_nested_call_graph_reconciles_inventory_scopes_and_full_report_data(tmp_
     )
     hostile_audit = _ReportData()
     hostile_audit.feed(hostile_html)
-    assert json.loads(hostile_audit.scripts["codescan-code-map-data"]) == hostile_graph
+    assert json.loads(hostile_audit.scripts["codespyglass-code-map-data"]) == hostile_graph
     assert hostile_path in {row["path"] for row in hostile_graph["inventory_files"]}
     assert "<img src=x onerror=alert(1)>" not in hostile_html
 
@@ -212,7 +212,7 @@ def test_graph_failure_is_sanitized_and_does_not_stop_scan(tmp_path, monkeypatch
     def fail_graph(*args, **kwargs):
         raise RuntimeError("private source detail must not be included")
 
-    monkeypatch.setattr("codescan.scan.build_composition_graph", fail_graph)
+    monkeypatch.setattr("codespyglass.scan.build_composition_graph", fail_graph)
     output = tmp_path / "report"
     write_scan(root, output, vulnerability_mode=None, include_package_licenses=False)
     data = json.loads((output / "results.json").read_text(encoding="utf-8"))
@@ -253,7 +253,7 @@ def test_inventory_only_project_keeps_the_file_tree_without_callable_nodes(tmp_p
     audit = _ReportData()
     audit.feed((output / "report.html").read_text(encoding="utf-8"))
     assert "what-it-is" in audit.element_sections["cg-file-tree"]
-    assert json.loads(audit.scripts["codescan-code-map-data"]) == graph
+    assert json.loads(audit.scripts["codespyglass-code-map-data"]) == graph
 
 
 def test_standalone_html_recovers_graph_from_serialized_results(tmp_path):
@@ -273,6 +273,6 @@ def test_standalone_html_recovers_graph_from_serialized_results(tmp_path):
     audit = _ReportData()
     audit.feed(html)
     assert (
-        json.loads(audit.scripts["codescan-code-map-data"])
+        json.loads(audit.scripts["codespyglass-code-map-data"])
         == json.loads(serialized)["composition_graph"]
     )

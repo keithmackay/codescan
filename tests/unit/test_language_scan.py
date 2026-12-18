@@ -5,7 +5,7 @@ import shutil
 from html.parser import HTMLParser
 from pathlib import Path
 
-from codescan.cli import main
+from codespyglass.cli import main
 
 FIXTURES = Path(__file__).parents[1] / "fixtures" / "languages"
 PACK_NAMES = {
@@ -111,7 +111,7 @@ def test_six_language_cli_scan_reconciles_portable_metrics_and_reports(tmp_path)
         _portable(language, path)
         comment = "#" if language == "python" else "//"
         with path.open("a", encoding="utf-8") as stream:
-            stream.write(f"\n{comment} codescan-private-source-marker\n")
+            stream.write(f"\n{comment} codespyglass-private-source-marker\n")
     (project / "other.h").write_text("int ambiguous_header;\n", encoding="utf-8")
     output = tmp_path / "output"
     payload = _scan(project, output)
@@ -155,7 +155,7 @@ def test_six_language_cli_scan_reconciles_portable_metrics_and_reports(tmp_path)
         next(file for file in payload["files"] if file["path"] == "other.h")["language"] == "C/C++"
     )
     assert "other.h" not in {file["path"] for file in analysis["files"]}
-    assert "codescan-private-source-marker" not in json.dumps(payload)
+    assert "codespyglass-private-source-marker" not in json.dumps(payload)
     assert "not a control-flow-graph metric" in analysis["limitations"]
     assert payload["scope"]["analysis_profile"] == "minimal"
     _assert_report_table(output, analysis["summary"])
@@ -166,9 +166,9 @@ def test_malformed_and_binary_files_keep_unknowns_and_other_pack_results(tmp_pat
     project.mkdir()
     _portable("python", project / "valid.py")
     (project / "broken.ts").write_text(
-        "function broken( { const value = 'codescan-private-marker';", encoding="utf-8"
+        "function broken( { const value = 'codespyglass-private-marker';", encoding="utf-8"
     )
-    (project / "binary.ts").write_bytes(b"\x00codescan-private-binary-marker")
+    (project / "binary.ts").write_bytes(b"\x00codespyglass-private-binary-marker")
     output = tmp_path / "output"
     payload = _scan(project, output)
     analysis = payload["language_analysis"]
@@ -187,7 +187,7 @@ def test_malformed_and_binary_files_keep_unknowns_and_other_pack_results(tmp_pat
             assert file["reason"]
     inventory = {file["path"]: file for file in payload["files"]}
     assert inventory["binary.ts"]["is_binary"] is True
-    assert "codescan-private" not in json.dumps(payload)
+    assert "codespyglass-private" not in json.dumps(payload)
     statuses = {item["name"]: item["status"] for item in payload["analyzers"]}
     assert statuses["language.python"] == "completed"
     assert statuses["language.typescript"] == "partial"

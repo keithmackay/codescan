@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from codescan.languages.treesitter import parse_source
+from codespyglass.languages.treesitter import parse_source
 
 FIXTURES = Path(__file__).parents[1] / "fixtures" / "languages"
 
@@ -16,8 +16,8 @@ FIXTURES = Path(__file__).parents[1] / "fixtures" / "languages"
 def test_javascript_typescript_conformance(language):
     directory = FIXTURES / language
     contract = json.loads((directory / "conformance.json").read_text(encoding="utf-8"))
-    complexity = import_module(f"codescan.languages.{language}.complexity")
-    security = import_module(f"codescan.languages.{language}.security")
+    complexity = import_module(f"codespyglass.languages.{language}.complexity")
+    security = import_module(f"codespyglass.languages.{language}.security")
     for case in contract["cases"]:
         fixture = directory / case["path"]
         source = fixture.read_bytes()
@@ -42,7 +42,7 @@ def test_nested_functions_and_class_initializers_are_separate(language):
 }
 """
     root = parse_source(language, source)
-    complexity = import_module(f"codescan.languages.{language}.complexity")
+    complexity = import_module(f"codespyglass.languages.{language}.complexity")
     functions = complexity.measure_functions(root, source)
     assert [(item.line, item.cyclomatic, item.nesting) for item in functions] == [
         (1, 1, 0),
@@ -61,7 +61,7 @@ def test_switch_else_if_logical_and_nullish_profile(language):
 }
 """
     root = parse_source(language, source)
-    complexity = import_module(f"codescan.languages.{language}.complexity")
+    complexity = import_module(f"codespyglass.languages.{language}.complexity")
     functions = complexity.measure_functions(root, source)
     assert len(functions) == 1
     assert functions[0].cyclomatic == 7
@@ -88,7 +88,7 @@ obj.eval(value);
 obj.Function(value);
 """
     root = parse_source(language, source)
-    security = import_module(f"codescan.languages.{language}.security")
+    security = import_module(f"codespyglass.languages.{language}.security")
     signals = security.find_signals(root, source)
     assert [(item.rule_id, item.line) for item in signals] == [
         (f"SEC-{prefix}-SHELL-001", line) for line in range(6, 12)
@@ -102,7 +102,7 @@ type Maybe<T> = T extends string ? string : number;
 const plain = (value: number): number => value;
 """
     root = parse_source("typescript", source)
-    complexity = import_module("codescan.languages.typescript.complexity")
+    complexity = import_module("codespyglass.languages.typescript.complexity")
     functions = complexity.measure_functions(root, source)
     assert [asdict(item) for item in functions] == [
         {"line": 4, "end_line": 4, "cyclomatic": 1, "nesting": 0}

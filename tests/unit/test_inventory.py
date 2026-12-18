@@ -1,6 +1,6 @@
-from codescan.analyzers.inventory import inventory_file
-from codescan.discovery import detect_language, discover_files
-from codescan.renderers.csv import render_inventory_csv
+from codespyglass.analyzers.inventory import inventory_file
+from codespyglass.discovery import detect_language, discover_files
+from codespyglass.renderers.csv import render_inventory_csv
 
 
 def test_language_mapping_covers_initial_languages():
@@ -81,7 +81,7 @@ def test_discovery_skips_common_generated_folders_and_git(tmp_path):
 
 
 def test_inventory_csv_has_stable_columns_order_and_quotes_paths():
-    from codescan.analyzers.inventory import FileInventory
+    from codespyglass.analyzers.inventory import FileInventory
 
     items = [
         FileInventory("z.py", "Python", 1, 0, 1, 9),

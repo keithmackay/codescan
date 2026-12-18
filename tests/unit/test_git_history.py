@@ -2,8 +2,8 @@ import os
 import subprocess
 from pathlib import Path
 
-from codescan.analyzers.git_history import analyze_git_history
-from codescan.analyzers.process_artifacts import analyze_process_artifacts
+from codespyglass.analyzers.git_history import analyze_git_history
+from codespyglass.analyzers.process_artifacts import analyze_process_artifacts
 
 
 def make_repo(path: Path) -> None:
@@ -140,7 +140,7 @@ def test_git_timeout_returns_partial_status(tmp_path, monkeypatch):
     def timed_out(_root, *_args):
         raise subprocess.TimeoutExpired("git", timeout=20)
 
-    monkeypatch.setattr("codescan.analyzers.git_history._git", timed_out)
+    monkeypatch.setattr("codespyglass.analyzers.git_history._git", timed_out)
 
     findings, status = analyze_git_history(tmp_path)
 
@@ -149,7 +149,7 @@ def test_git_timeout_returns_partial_status(tmp_path, monkeypatch):
 
 
 def test_git_history_commit_limit_is_partial_and_reported(monkeypatch, tmp_path):
-    from codescan.analyzers.git_history import HISTORY_COMMIT_LIMIT
+    from codespyglass.analyzers.git_history import HISTORY_COMMIT_LIMIT
 
     author_line = "Test Dev\x1ftest@example.invalid\x1f2025-01-01T00:00:00+00:00"
 
@@ -161,7 +161,7 @@ def test_git_history_commit_limit_is_partial_and_reported(monkeypatch, tmp_path)
         assert f"--max-count={HISTORY_COMMIT_LIMIT}" in args
         return subprocess.CompletedProcess(args, 0, (author_line + "\n") * HISTORY_COMMIT_LIMIT, "")
 
-    monkeypatch.setattr("codescan.analyzers.git_history._git", bounded_git)
+    monkeypatch.setattr("codespyglass.analyzers.git_history._git", bounded_git)
 
     findings, status = analyze_git_history(tmp_path)
 

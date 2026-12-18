@@ -5,7 +5,7 @@ import os
 import subprocess
 from pathlib import Path
 
-from codescan.cli import main
+from codespyglass.cli import main
 
 
 def _git(root: Path, *args: str) -> str:
@@ -38,7 +38,7 @@ def test_delivery_commands_classify_append_and_write_quarterly_report(
     root = tmp_path / "project"
     oid = _repository(root)
     config = tmp_path / "config"
-    monkeypatch.setenv("CODESCAN_CONFIG_DIR", str(config))
+    monkeypatch.setenv("CODESPYGLASS_CONFIG_DIR", str(config))
     head_before = _git(root, "rev-parse", "HEAD")
     refs_before = _git(root, "show-ref")
 

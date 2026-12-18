@@ -4,20 +4,20 @@ import shlex
 
 import pytest
 
-from codescan import setup_wizard as wizard
-from codescan.assessment_models import AssessmentPlan, ProjectAssessmentProfile
-from codescan.assessment_runner import AssessmentRunnerError
-from codescan.assessment_sessions import create_session
-from codescan.assessment_store import load_assessment_profile, save_assessment_profile
-from codescan.contact_config import contact_config_path, load_saved_contact
-from codescan.project_preferences import (
+from codespyglass import setup_wizard as wizard
+from codespyglass.assessment_models import AssessmentPlan, ProjectAssessmentProfile
+from codespyglass.assessment_runner import AssessmentRunnerError
+from codespyglass.assessment_sessions import create_session
+from codespyglass.assessment_store import load_assessment_profile, save_assessment_profile
+from codespyglass.contact_config import contact_config_path, load_saved_contact
+from codespyglass.project_preferences import (
     ProjectPreferences,
     load_project_preferences,
     save_project_preferences,
 )
-from codescan.run_contact import RunContact
-from codescan.sections import DEFAULT_SECTIONS, REPOSITORY_SECTIONS
-from codescan.setup_preferences import (
+from codespyglass.run_contact import RunContact
+from codespyglass.sections import DEFAULT_SECTIONS, REPOSITORY_SECTIONS
+from codespyglass.setup_preferences import (
     SetupPreferences,
     load_setup_preferences,
     save_setup_preferences,
@@ -31,8 +31,8 @@ def session(tmp_path, monkeypatch):
     root = tmp_path / "客户 project"
     root.mkdir()
     (root / "main.py").write_text("print('example')\n")
-    monkeypatch.setenv("CODESCAN_CONFIG_DIR", str(tmp_path / "settings"))
-    monkeypatch.delenv("CODESCAN_REPORTS_DIR", raising=False)
+    monkeypatch.setenv("CODESPYGLASS_CONFIG_DIR", str(tmp_path / "settings"))
+    monkeypatch.delenv("CODESPYGLASS_REPORTS_DIR", raising=False)
     calls = []
 
     def scan(**kwargs):
@@ -194,7 +194,7 @@ def test_contact_cancellation_precedes_discovery_and_settings_writes(session, mo
 def test_first_preview_recognizes_formats_without_reading_source(session, monkeypatch):
     root, _ = session
     (root / "config.json").write_text("{}")
-    from codescan.discovery import discover_files
+    from codespyglass.discovery import discover_files
 
     files = discover_files(root)
 
@@ -426,8 +426,8 @@ def test_composed_run_failure_prints_safe_support_commands(session):
     assert wizard._runner_failure(output.append, plan, AssessmentRunnerError("run_failed")) == 1
     joined = "\n".join(output)
     assert plan.run_id in joined
-    assert f"codescan support preview {plan.run_id}" in joined
-    assert f"codescan support export {plan.run_id}" in joined
+    assert f"codespyglass support preview {plan.run_id}" in joined
+    assert f"codespyglass support export {plan.run_id}" in joined
     assert str(root) not in joined
 
 
@@ -435,7 +435,7 @@ def test_invalid_storage_inside_target_fails_once_without_installing_or_writing(
     session, monkeypatch
 ):
     root, calls = session
-    monkeypatch.setenv("CODESCAN_CONFIG_DIR", str(root / "settings"))
+    monkeypatch.setenv("CODESPYGLASS_CONFIG_DIR", str(root / "settings"))
     status, prompts, output, opened = _run([], initial=root)
     assert (
         status == 1
@@ -456,9 +456,9 @@ def test_actual_offline_wizard_browse_cancel_unicode_paths_and_native_evidence(
     (root / "main.py").write_text("def greet(name):\n    return 'Hello ' + name\n")
     (root / "README.md").write_text("# Example\nA tiny test project.\n")
     (root / "settings.json").write_text('{"theme":"light"}\n')
-    config = tmp_path / "用户 CodeScan settings"
-    monkeypatch.setenv("CODESCAN_CONFIG_DIR", str(config))
-    monkeypatch.delenv("CODESCAN_REPORTS_DIR", raising=False)
+    config = tmp_path / "用户 CodeSpyglass settings"
+    monkeypatch.setenv("CODESPYGLASS_CONFIG_DIR", str(config))
+    monkeypatch.delenv("CODESPYGLASS_REPORTS_DIR", raising=False)
 
     def snapshot():
         return {
@@ -556,7 +556,7 @@ def test_any_native_browse_failure_falls_back_to_plain_path_input(session):
 def test_section_question_is_first_and_can_cancel_before_reading_project(tmp_path, monkeypatch):
     root = tmp_path / "target"
     root.mkdir()
-    monkeypatch.setenv("CODESCAN_CONFIG_DIR", str(tmp_path / "settings"))
+    monkeypatch.setenv("CODESPYGLASS_CONFIG_DIR", str(tmp_path / "settings"))
     prompts = []
     status = wizard.run_setup_wizard(
         root,
@@ -650,7 +650,7 @@ def test_website_targets_validate_public_url_and_use_local_defaults():
 
 
 def test_pagespeed_is_added_only_after_explicit_per_run_consent():
-    from codescan.assessment_models import WebsiteTarget
+    from codespyglass.assessment_models import WebsiteTarget
 
     site = WebsiteTarget("website-01", "https://example.com/")
     no = wizard._with_pagespeed((site,), lambda prompt: "n", lambda line: None)
@@ -661,7 +661,7 @@ def test_pagespeed_is_added_only_after_explicit_per_run_consent():
 
 def _composed_backend(monkeypatch):
     """Stub only the heavy engines; the real option validation and publication run."""
-    from codescan import assessment_runner as runner
+    from codespyglass import assessment_runner as runner
 
     scans = []
 
@@ -719,7 +719,7 @@ def test_guided_repository_plus_website_run_completes_and_forwards_choices(sessi
 def test_guided_choices_reach_write_scan_identically_with_and_without_website(
     session, monkeypatch, sections, osv_ready
 ):
-    from codescan import assessment_runner as runner
+    from codespyglass import assessment_runner as runner
 
     root, calls = session
     executable = root.parent / "managed-tools" / "osv-scanner"

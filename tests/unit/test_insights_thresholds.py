@@ -5,18 +5,18 @@ from html.parser import HTMLParser
 
 import pytest
 
-from codescan.cli import main
-from codescan.insights.brief import build_brief
-from codescan.insights.enrich import InsightOptions, build_insights
-from codescan.insights.hosted import summarize_issues, summarize_pull_requests
-from codescan.insights.thresholds import (
+from codespyglass.cli import main
+from codespyglass.insights.brief import build_brief
+from codespyglass.insights.enrich import InsightOptions, build_insights
+from codespyglass.insights.hosted import summarize_issues, summarize_pull_requests
+from codespyglass.insights.thresholds import (
     ThresholdsError,
     catalog,
     default_thresholds,
     load_thresholds,
     merge_overrides,
 )
-from codescan.renderers.brief import render_brief, render_thresholds
+from codespyglass.renderers.brief import render_brief, render_thresholds
 
 SECRET = "sk-live-DO-NOT-ECHO"
 
@@ -263,7 +263,7 @@ def test_scorecard_and_thresholds_render_collapsed_and_escaped(tmp_path):
 
 
 def test_scorecard_tiles_center_grade_and_swap_toggle_label():
-    from codescan.renderers.brief import BRIEF_STYLE
+    from codespyglass.renderers.brief import BRIEF_STYLE
 
     brief = build_brief(PRIORITIES, hosted=HOSTED)
     rendered = render_brief({"brief": brief})
@@ -303,7 +303,7 @@ def test_scorecard_tiles_center_grade_and_swap_toggle_label():
 
 
 def test_insights_and_report_carry_effective_thresholds(tmp_path):
-    from codescan.scan import write_scan
+    from codespyglass.scan import write_scan
 
     project = tmp_path / "project"
     project.mkdir()

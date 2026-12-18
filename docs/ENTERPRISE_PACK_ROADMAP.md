@@ -1,6 +1,6 @@
 # Enterprise diligence pack coverage — 2026-11-30
 
-The ten recommended additions are implemented as nine imperative packs plus one SQL family. Existing Python, JavaScript, TypeScript, Java, C# and PHP packs remain available. Seven static infrastructure packs run alongside them. Code is organized under `src/codescan/languages/<id>/` by language/provider and metric family, with manifest, primary references, README and authored fixtures.
+The ten recommended additions are implemented as nine imperative packs plus one SQL family. Existing Python, JavaScript, TypeScript, Java, C# and PHP packs remain available. Seven static infrastructure packs run alongside them. Code is organized under `src/codespyglass/languages/<id>/` by language/provider and metric family, with manifest, primary references, README and authored fixtures.
 
 | New family | Delivered scope / principal limits |
 |---|---|
@@ -39,7 +39,7 @@ Document/resource/command/dependency metrics have explicit applicability per pac
 
 ## Contributor and verification path
 
-The [capability contract](CAPABILITY_PROFILES.md) defines supported/unsupported/not-applicable declarations and per-file unknowns. [CONTRIBUTING.md](../CONTRIBUTING.md) defines the PR checklist. Run `codescan packs validate` before submitting; the existing `codescan languages validate` command remains supported. Public contribution licensing, Linux/Windows release acceptance, worker/resource isolation and the wider [review backlog](PROJECT_REVIEW_2026-11-29.md) remain open. Swift, VB.NET, Groovy, Dart, Apex and other target-driven application packs have not been added by this roadmap.
+The [capability contract](CAPABILITY_PROFILES.md) defines supported/unsupported/not-applicable declarations and per-file unknowns. [CONTRIBUTING.md](../CONTRIBUTING.md) defines the PR checklist. Run `codespyglass packs validate` before submitting; the existing `codespyglass languages validate` command remains supported. Public contribution licensing, Linux/Windows release acceptance, worker/resource isolation and the wider [review backlog](PROJECT_REVIEW_2026-11-29.md) remain open. Swift, VB.NET, Groovy, Dart, Apex and other target-driven application packs have not been added by this roadmap.
 
 ## Local verification
 

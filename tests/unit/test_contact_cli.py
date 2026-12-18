@@ -4,9 +4,9 @@ import io
 
 import pytest
 
-from codescan import cli
-from codescan.contact_config import contact_config_path, load_saved_contact, save_saved_contact
-from codescan.run_contact import RunContact
+from codespyglass import cli
+from codespyglass.contact_config import contact_config_path, load_saved_contact, save_saved_contact
+from codespyglass.run_contact import RunContact
 
 
 class _InteractiveInput(io.StringIO):
@@ -22,7 +22,7 @@ def scan(tmp_path, monkeypatch):
     monkeypatch.setattr(cli.sys, "stdin", io.StringIO())
 
     def reporting(*args, **kwargs):
-        from codescan.project_preferences import ProjectPreferences
+        from codespyglass.project_preferences import ProjectPreferences
 
         events.append("discovery")
         return ProjectPreferences("overall", "aggregate"), None
@@ -77,7 +77,7 @@ def test_invalid_or_partial_unattended_contact_rejects_before_discovery(scan, ca
     arguments, calls, events = scan
     assert cli.main(arguments + fields) == 2
     assert calls == events == []
-    assert "codescan:" in capsys.readouterr().err
+    assert "codespyglass:" in capsys.readouterr().err
 
 
 def test_interactive_contact_retry_finishes_before_discovery(scan, monkeypatch):

@@ -10,8 +10,8 @@ from pathlib import Path
 
 import pytest
 
-from codescan.release import ReleaseError, load_release_manifest
-from codescan.release_artifacts import (
+from codespyglass.release import ReleaseError, load_release_manifest
+from codespyglass.release_artifacts import (
     RELEASE_GUIDE_FILES,
     build_development_bundle,
     extract_verified_zip,
@@ -20,27 +20,27 @@ from codescan.release_artifacts import (
 
 @pytest.fixture
 def source(tmp_path):
-    root = tmp_path / "CodeScan source ü"
+    root = tmp_path / "CodeSpyglass source ü"
     root.mkdir()
-    (root / "src/codescan").mkdir(parents=True)
+    (root / "src/codespyglass").mkdir(parents=True)
     (root / "install").mkdir()
     (root / "docs").mkdir()
     for path in [
         "pyproject.toml",
         "uv.lock",
         "README.md",
-        "CodeScan.cmd",
-        "CodeScan.command",
-        "codescan.sh",
+        "CodeSpyglass.cmd",
+        "CodeSpyglass.command",
+        "codespyglass.sh",
         "install/bootstrap.sh",
         "install/bootstrap.ps1",
         "install/uv-pins.tsv",
-        "src/codescan/__init__.py",
+        "src/codespyglass/__init__.py",
         *RELEASE_GUIDE_FILES,
     ]:
         (root / path).write_text("authored inert fixture\n")
     (root / ".env").write_text("PRIVATE_MARKER")
-    (root / "src/codescan/.env").write_text("PRIVATE_MARKER")
+    (root / "src/codespyglass/.env").write_text("PRIVATE_MARKER")
     (root / "docs/competitor-reports").mkdir(parents=True)
     (root / "docs/competitor-reports/private.pdf").write_bytes(b"PRIVATE_MARKER")
     return root
@@ -77,14 +77,14 @@ def test_development_bundle_is_deterministic_and_not_a_production_release(source
         expected_sha256=first["archive_sha256"],
         expected_size=first["archive_bytes"],
     )
-    assert "codescan.sh" in files
-    assert (installed / "codescan.sh").read_bytes() == (source / "codescan.sh").read_bytes()
+    assert "codespyglass.sh" in files
+    assert (installed / "codespyglass.sh").read_bytes() == (source / "codespyglass.sh").read_bytes()
     if os.name != "nt":  # Windows has no POSIX execute bit.
-        assert stat.S_IMODE((installed / "codescan.sh").stat().st_mode) & 0o100
+        assert stat.S_IMODE((installed / "codespyglass.sh").stat().st_mode) & 0o100
 
 
 def test_builder_rejects_symlinked_runtime_source(source, tmp_path):
-    (source / "src/codescan/private.py").symlink_to(source / ".env")
+    (source / "src/codespyglass/private.py").symlink_to(source / ".env")
     with pytest.raises(ReleaseError):
         build_development_bundle(
             source, tmp_path / "release", release_id="0.1.0-dev.1", source_revision="a" * 40

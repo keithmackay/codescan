@@ -1,19 +1,19 @@
 # Reviewed native optional tools
 
-The guided setup and `codescan tools available PATH` offer the reviewed native
+The guided setup and `codespyglass tools available PATH` offer the reviewed native
 subset, not every candidate in the broader tool catalog. The older container
 proposal stays inert. No catalog entry alone authorizes execution.
 
-`codescan tools prepare ID...` is an explicit download/installation step.
-`codescan scan PATH --extra-tool ID` runs only already prepared tools and never
+`codespyglass tools prepare ID...` is an explicit download/installation step.
+`codespyglass scan PATH --extra-tool ID` runs only already prepared tools and never
 downloads a missing executable. Missing, unsupported, invalid or incomplete
 tools yield visible status records while core analysis continues. With
-`CODESCAN_OFFLINE=1`, preparation reuses verified cached tools and never downloads
+`CODESPYGLASS_OFFLINE=1`, preparation reuses verified cached tools and never downloads
 missing ones. Advisory/license network choices remain explicit scan options.
 
 ## Pins and profiles
 
-`src/codescan/data/native-tools-v1.json` records exact versions, platform-specific
+`src/codespyglass/data/native-tools-v1.json` records exact versions, platform-specific
 official asset URLs/SHA-256 digests and upstream license references. Reviewed
 profiles currently use OSV-Scanner 2.7.1, Gitleaks 8.30.1, scc 4.1.0, Ruff 0.17.6,
 Hadolint 2.15.1 and Bandit 1.9.4. Bandit uses an isolated environment with the full
@@ -22,7 +22,7 @@ The bootstrap pins uv 0.13.10 and Python 3.12.12 separately.
 
 Only enumerated platform assets are installed. Native archive hashes are verified
 before extraction; subsequent use checks the executable/cache integrity marker.
-Bandit also checks its environment tree and the trusted CodeScan interpreter
+Bandit also checks its environment tree and the trusted CodeSpyglass interpreter
 reference. Neither versions nor architectures are silently substituted. Upstream
 license metadata is provenance, not legal approval of every component/rule.
 
@@ -33,14 +33,14 @@ license metadata is provenance, not legal approval of every component/rule.
 | Gitleaks | Current-file snapshot only, owned default-rules config and ignore policy, 100% output redaction, no archive/recursive decoding or credential verification |
 | scc | Owned snapshot, project ignore/config discovery disabled; independent scoped counts with built-in exclusions disclosed |
 | Hadolint | Owned settings, no suppression pragmas, JSON output; original Dockerfile/ShellCheck rule references retained |
-| OSV | Existing CodeScan advisory/license adapter and original coverage; no duplicate external findings |
+| OSV | Existing CodeSpyglass advisory/license adapter and original coverage; no duplicate external findings |
 
 The profile does not execute target packages, builds, tests, templates or plugins.
 Inputs are bounded regular text copies with relative paths; symlinks, oversized
 files, tool config/ignore policy and credential-file inputs outside the reviewed
 profile are not passed through. Each omission remains explicit. Target working
 files are never modified. Tool environments and output/temporary files are owned
-by CodeScan outside the selected folder.
+by CodeSpyglass outside the selected folder.
 
 Native processes retain host privileges. Clean environments, input copies and
 wall-time/output bounds (plus CPU/file-size bounds on POSIX) reduce exposure but
@@ -62,7 +62,7 @@ Adapters drop secret matches, source snippets, raw logs, private executable path
 and arbitrary interpolated diagnostic messages. Shareable descriptions come from
 owned rule/profile explanations. Complete normalized records remain available in
 the report evidence browser; previews are explicitly bounded. Original tool
-severities do not become CodeScan metric grades, and overlapping tools do not
+severities do not become CodeSpyglass metric grades, and overlapping tools do not
 silently inflate a blended score.
 
 ## Maintenance and verification
@@ -75,7 +75,7 @@ bounded process failures and truthful skipped/partial states. Run host smoke
 tests with synthetic code only; normal tests do not download or install tools.
 
 The CI managed-launcher job exercises first and cached/offline startup from a
-different working directory on Windows, macOS and Linux. The [verified matrix](https://github.com/keithmackay/codescan/actions/runs/47002930953)
+different working directory on Windows, macOS and Linux. The [verified matrix](https://github.com/keithmackay/codespyglass/actions/runs/47002930953)
 passes all three operating systems, six tool preparations and five static scans.
 Additional architectures/configurations still require actual execution evidence;
 a manifest entry alone is not proof of platform support.

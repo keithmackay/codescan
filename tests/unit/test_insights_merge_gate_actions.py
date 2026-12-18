@@ -1,7 +1,7 @@
 """Findings that all ask for one merge gate collapse into one action; signals stay separate."""
 
-from codescan.insights.brief import Signal, _merge_duplicate_actions, build_brief
-from codescan.renderers.brief import render_brief
+from codespyglass.insights.brief import Signal, _merge_duplicate_actions, build_brief
+from codespyglass.renderers.brief import render_brief
 
 GATE_TITLES = {
     "Require an approving review before merge",

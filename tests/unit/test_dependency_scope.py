@@ -5,12 +5,12 @@ from pathlib import Path
 
 import pytest
 
-from codescan.analyzers.dependencies import discover_dependencies
-from codescan.analyzers.lock_graph import build_lock_graph
-from codescan.analyzers.package_licenses import discover_declared_package_licenses
-from codescan.insights.dependency_usage import is_tooling_config
-from codescan.scan import osv_scope_paths, write_scan
-from codescan.scope import in_scope_paths
+from codespyglass.analyzers.dependencies import discover_dependencies
+from codespyglass.analyzers.lock_graph import build_lock_graph
+from codespyglass.analyzers.package_licenses import discover_declared_package_licenses
+from codespyglass.insights.dependency_usage import is_tooling_config
+from codespyglass.scan import osv_scope_paths, write_scan
+from codespyglass.scope import in_scope_paths
 
 LOCK = "demo-package==1.2.3\n"
 PKG = json.dumps({"name": "app", "license": "MIT"})

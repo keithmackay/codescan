@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:codescan:schema:analyzer-recommendation-plan:1.0",
-  "title": "CodeScan analyzer recommendation plan v1",
+  "$id": "urn:codespyglass:schema:analyzer-recommendation-plan:1.0",
+  "title": "CodeSpyglass analyzer recommendation plan v1",
   "description": "Inert, target-specific analyzer recommendations. This document never authorizes installation, network access, or execution.",
   "type": "object",
   "additionalProperties": false,

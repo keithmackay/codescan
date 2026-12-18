@@ -1,7 +1,7 @@
 import json
 
-from codescan.cli import main
-from codescan.scan import write_scan
+from codespyglass.cli import main
+from codespyglass.scan import write_scan
 
 
 def test_scan_consolidates_optional_evidence_without_installing_or_changing_native_grades(
@@ -33,9 +33,9 @@ def test_scan_consolidates_optional_evidence_without_installing_or_changing_nati
             }
         ]
 
-    monkeypatch.setattr("codescan.optional_tools.run_optional_tools", run)
+    monkeypatch.setattr("codespyglass.optional_tools.run_optional_tools", run)
     monkeypatch.setattr(
-        "codescan.optional_tools.prepare_tools",
+        "codespyglass.optional_tools.prepare_tools",
         lambda *args, **kwargs: (_ for _ in ()).throw(
             AssertionError("scans must not install tools")
         ),
@@ -107,6 +107,6 @@ def test_no_argument_cli_is_nonblocking_without_terminal_and_guided_with_termina
     called = []
     monkeypatch.setattr("sys.stdin.isatty", lambda: True)
     monkeypatch.setattr(
-        "codescan.setup_wizard.run_setup_wizard", lambda path: called.append(path) or 0
+        "codespyglass.setup_wizard.run_setup_wizard", lambda path: called.append(path) or 0
     )
     assert main([]) == 0 and called == [None]

@@ -4,8 +4,8 @@ from dataclasses import asdict
 
 import pytest
 
-from codescan.analyzers.inventory import FileInventory
-from codescan.file_classification import (
+from codespyglass.analyzers.inventory import FileInventory
+from codespyglass.file_classification import (
     CATEGORY_LABELS,
     aggregate_file_categories,
     category_classifier_metadata,
@@ -161,7 +161,7 @@ def test_categories_partition_all_files_and_reconcile_loc_bytes_and_denominators
 
 def test_metadata_states_descriptive_method_and_coverage_limitations():
     metadata = category_classifier_metadata()
-    assert metadata["id"] == "codescan.file-classification"
+    assert metadata["id"] == "codespyglass.file-classification"
     assert metadata["version"] == "1.0"
     assert "no target file contents" in metadata["method"]
     assert any("not an analyzer coverage denominator" in value for value in metadata["limitations"])

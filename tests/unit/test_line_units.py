@@ -7,7 +7,7 @@ import subprocess
 
 import pytest
 
-from codescan.renderers.line_units import KLOC_JS, format_kloc, format_line_prose
+from codespyglass.renderers.line_units import KLOC_JS, format_kloc, format_line_prose
 
 
 @pytest.mark.parametrize(

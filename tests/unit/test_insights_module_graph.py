@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from codescan.insights.module_graph import _expand_rust, _feedback_edges, build_module_graph
+from codespyglass.insights.module_graph import _expand_rust, _feedback_edges, build_module_graph
 
 STRUCTURE = {"projects": [{"id": "root", "path": "."}]}
 

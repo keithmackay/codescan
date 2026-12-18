@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from codescan.languages import treesitter
+from codespyglass.languages import treesitter
 
 
 def test_runtime_version_gates_the_upstream_progress_callback_bug():
@@ -85,7 +85,7 @@ def test_native_language_profiles_validate_in_fresh_subprocess():
     # paths on the supported CI interpreter matrix, not merely a mocked parser.
     program = """
 import json
-from codescan.languages.validation import validate_packs
+from codespyglass.languages.validation import validate_packs
 result = validate_packs([
     'javascript', 'typescript', 'java', 'csharp', 'php', 'ruby', 'kotlin',
     'scala', 'bash', 'powershell', 'go', 'c', 'cpp', 'rust', 'terraform', 'bicep'

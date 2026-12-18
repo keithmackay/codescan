@@ -4,14 +4,14 @@ import copy
 import json
 import re
 
-from codescan.insights.brief import (
+from codespyglass.insights.brief import (
     GRADE_LABELS,
     GRADE_ORDER,
     GRADES,
     build_brief,
     canonical_grade,
 )
-from codescan.renderers.brief import BRIEF_STYLE, _grade_class, render_brief
+from codespyglass.renderers.brief import BRIEF_STYLE, _grade_class, render_brief
 
 
 def _priority(metric_id, level, title="Title", action="Do the fix"):

@@ -2,8 +2,8 @@
 
 from pathlib import Path
 
-from codescan.insights.github_signals import GROUP_SPECS
-from codescan.integrations.github_token import (
+from codespyglass.insights.github_signals import GROUP_SPECS
+from codespyglass.integrations.github_token import (
     GITHUB_PERMISSIONS,
     NOT_NEEDED_NOTE,
     github_permission_table,

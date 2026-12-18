@@ -1,12 +1,12 @@
 import json
 
-from codescan.analyzers.application_layers import (
+from codespyglass.analyzers.application_layers import (
     application_layer_summary,
     classify_application_layers,
 )
-from codescan.analyzers.inventory import FileInventory
-from codescan.renderers.json import render_results
-from codescan.renderers.markdown import render_report
+from codespyglass.analyzers.inventory import FileInventory
+from codespyglass.renderers.json import render_results
+from codespyglass.renderers.markdown import render_report
 
 
 def _item(path: str, language: str = "Python", loc: int = 10, binary: bool = False):
@@ -58,7 +58,7 @@ def test_layer_summary_and_report_disclose_denominator_and_unknown(tmp_path):
     assert output["application_layers"][0] == {
         "path": "ui/Panel.tsx",
         "layer": "frontend",
-        "rule_id": "codescan.application_layer.path_rules.frontend.v1.0",
+        "rule_id": "codespyglass.application_layer.path_rules.frontend.v1.0",
         "confidence": "high",
         "basis": "recognized file extension or deployment manifest",
     }

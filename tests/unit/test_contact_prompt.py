@@ -2,14 +2,14 @@
 
 import pytest
 
-from codescan import contact_prompt
-from codescan.contact_config import contact_config_path, load_saved_contact, save_saved_contact
-from codescan.contact_prompt import (
+from codespyglass import contact_prompt
+from codespyglass.contact_config import contact_config_path, load_saved_contact, save_saved_contact
+from codespyglass.contact_prompt import (
     ContactPromptCancelled,
     collect_run_contact,
     require_saved_run_contact,
 )
-from codescan.run_contact import RunContact
+from codespyglass.run_contact import RunContact
 
 
 def _collect(answers, **supplied):
@@ -156,7 +156,7 @@ def test_corrupt_saved_contact_warns_without_echo_and_can_be_replaced():
 
 def test_save_failure_keeps_valid_contact_for_this_run(monkeypatch):
     def fail(*args, **kwargs):
-        from codescan.contact_config import ContactConfigError
+        from codespyglass.contact_config import ContactConfigError
 
         raise ContactConfigError("save_failed")
 
@@ -188,7 +188,7 @@ def test_explicit_interactive_saved_reuse_requires_existing_valid_contact():
 def test_repository_contact_storage_inside_target_is_not_read_or_written(tmp_path, monkeypatch):
     target = tmp_path / "target"
     target.mkdir()
-    monkeypatch.setenv("CODESCAN_CONFIG_DIR", str(target / "settings"))
+    monkeypatch.setenv("CODESPYGLASS_CONFIG_DIR", str(target / "settings"))
     result, _, messages = _collect(["New Owner", "new@example.com", ""], target_root=target)
     assert result == RunContact("New Owner", "new@example.com")
     assert list(target.iterdir()) == []

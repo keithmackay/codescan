@@ -65,13 +65,13 @@ def test_cached_launcher_uses_its_project_from_unrelated_unicode_folder_without_
     executable.chmod(0o700)
     (runtime / "executable.sha256").write_text(hashlib.sha256(executable.read_bytes()).hexdigest())
     environment = os.environ | {
-        "CODESCAN_LAUNCHER_CACHE_DIR": str(cache),
-        "CODESCAN_OFFLINE": "1",
+        "CODESPYGLASS_LAUNCHER_CACHE_DIR": str(cache),
+        "CODESPYGLASS_OFFLINE": "1",
         "PYTHONPATH": str(target),
         "UV_PROJECT": str(target),
     }
     result = subprocess.run(
-        ["/bin/bash", str(PROJECT / "codescan.sh"), "--version"],
+        ["/bin/bash", str(PROJECT / "codespyglass.sh"), "--version"],
         cwd=target,
         env=environment,
         capture_output=True,
@@ -88,7 +88,7 @@ def test_cached_launcher_uses_its_project_from_unrelated_unicode_folder_without_
         assert row["env"]["PYTHONPATH"] is None and row["env"]["UV_PROJECT"] is None
         assert row["env"]["SHOULD_NOT_LOAD"] is None
         assert Path(row["env"]["UV_PROJECT_ENVIRONMENT"]).is_relative_to(cache)
-    assert run["args"][-2:] == ["codescan", "--version"]
+    assert run["args"][-2:] == ["codespyglass", "--version"]
     assert {path.name for path in target.iterdir()} == {"pyproject.toml", ".env"}
 
 
@@ -102,8 +102,9 @@ def test_offline_first_launch_never_executes_unverified_cached_binary(tmp_path):
     executable.chmod(0o700)
     (runtime / "executable.sha256").write_text("0" * 64)
     result = subprocess.run(
-        ["/bin/bash", str(PROJECT / "codescan.sh"), "--version"],
-        env=os.environ | {"CODESCAN_LAUNCHER_CACHE_DIR": str(cache), "CODESCAN_OFFLINE": "1"},
+        ["/bin/bash", str(PROJECT / "codespyglass.sh"), "--version"],
+        env=os.environ
+        | {"CODESPYGLASS_LAUNCHER_CACHE_DIR": str(cache), "CODESPYGLASS_OFFLINE": "1"},
         capture_output=True,
         check=False,
         text=True,

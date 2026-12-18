@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:codescan:schema:metric-assessment:1.0",
-  "title": "CodeScan metric assessment v1",
+  "$id": "urn:codespyglass:schema:metric-assessment:1.0",
+  "title": "CodeSpyglass metric assessment v1",
   "description": "A bounded, evidence-linked assessment of one metric. This schema deliberately has no numeric score field.",
   "type": "object",
   "additionalProperties": false,

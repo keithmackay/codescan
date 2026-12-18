@@ -3,8 +3,8 @@ import urllib.error
 from datetime import UTC, datetime
 from typing import ClassVar
 
-from codescan.integrations.base import IntegrationConfig
-from codescan.integrations.github import GitHubAdapter, collect_github
+from codespyglass.integrations.base import IntegrationConfig
+from codespyglass.integrations.github import GitHubAdapter, collect_github
 
 
 def test_github_adapter_is_opt_in_and_requires_explicit_repository():
@@ -126,7 +126,7 @@ def test_github_rate_limit_permission_deleted_and_partial_pages(monkeypatch):
                 "https://api.github.com", _status, "sensitive body", _headers, None
             )
 
-        monkeypatch.setattr("codescan.integrations.github.urllib.request.urlopen", urlopen)
+        monkeypatch.setattr("codespyglass.integrations.github.urllib.request.urlopen", urlopen)
         _, result_status, message = adapter._collect_endpoint(
             "org/repo", "pulls?state=all", "secret"
         )
@@ -147,9 +147,9 @@ def test_github_rate_limit_permission_deleted_and_partial_pages(monkeypatch):
             return json.dumps([{}] * 100).encode()
 
     monkeypatch.setattr(
-        "codescan.integrations.github.urllib.request.urlopen", lambda *_a, **_k: Response()
+        "codespyglass.integrations.github.urllib.request.urlopen", lambda *_a, **_k: Response()
     )
-    monkeypatch.setattr("codescan.integrations.github.MAX_PAGES", 1)
+    monkeypatch.setattr("codespyglass.integrations.github.MAX_PAGES", 1)
     _, result_status, message = adapter._collect_endpoint("org/repo", "pulls?state=all", "secret")
     assert result_status == "partial"
     assert "20-page limit" in message
@@ -178,7 +178,7 @@ def test_github_follows_link_pagination_until_no_next_header(monkeypatch):
         seen_urls.append(request.full_url)
         return Response(len(seen_urls))
 
-    monkeypatch.setattr("codescan.integrations.github.urllib.request.urlopen", urlopen)
+    monkeypatch.setattr("codespyglass.integrations.github.urllib.request.urlopen", urlopen)
     records, status, message = adapter._collect_endpoint("org/repo", "pulls?state=all", "secret")
     assert status == "completed"
     assert message is None
@@ -209,7 +209,7 @@ def test_github_request_does_not_log_token_and_output_errors_are_sanitized(
         return Response()
 
     monkeypatch.setenv("GITHUB_TOKEN", "private-token-value")
-    monkeypatch.setattr("codescan.integrations.github.urllib.request.urlopen", urlopen)
+    monkeypatch.setattr("codespyglass.integrations.github.urllib.request.urlopen", urlopen)
     result = collect_github("org/repo")
     assert result.status == "completed"
     assert captured == {"authorization": "Bearer private-token-value", "timeout": 15}

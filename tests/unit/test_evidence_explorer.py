@@ -3,7 +3,7 @@ from html.parser import HTMLParser
 
 import pytest
 
-from codescan.renderers.evidence_explorer import render_evidence_explorer
+from codespyglass.renderers.evidence_explorer import render_evidence_explorer
 
 
 class ExplorerAudit(HTMLParser):
@@ -60,10 +60,10 @@ def test_complete_payload_is_lossless_and_cannot_terminate_inert_script():
     }
     rendered, audit = audit_report(payload)
 
-    assert json.loads(audit.scripts["codescan-evidence-data"]) == payload
-    assert "<" not in audit.scripts["codescan-evidence-data"]
-    assert "&" not in audit.scripts["codescan-evidence-data"]
-    assert "\\u003c" in audit.scripts["codescan-evidence-data"]
+    assert json.loads(audit.scripts["codespyglass-evidence-data"]) == payload
+    assert "<" not in audit.scripts["codespyglass-evidence-data"]
+    assert "&" not in audit.scripts["codespyglass-evidence-data"]
+    assert "\\u003c" in audit.scripts["codespyglass-evidence-data"]
     assert "img" not in audit.elements
     assert len(audit.scripts) == 2
     assert hostile not in rendered
@@ -73,9 +73,9 @@ def test_complete_payload_is_lossless_and_cannot_terminate_inert_script():
 def test_project_data_is_never_interpolated_into_controller_or_external_resources():
     _, first = audit_report({"schema_version": "1.0", "root_label": "one"})
     _, second = audit_report({"schema_version": "1.0", "root_label": "</script>two"})
-    controller = first.scripts["codescan-evidence-controller"]
+    controller = first.scripts["codespyglass-evidence-controller"]
 
-    assert controller == second.scripts["codescan-evidence-controller"]
+    assert controller == second.scripts["codespyglass-evidence-controller"]
     assert not first.external_scripts
     assert "textContent" in controller
     for forbidden in ("innerHTML", "outerHTML", "eval(", "fetch(", "XMLHttpRequest", "WebSocket"):
@@ -122,10 +122,10 @@ def test_nested_project_controls_and_complete_datasets_are_present_and_lossless(
         "repository_activity": {"repositories": [{"path": "app", "commits": 5}]},
     }
     _, audit = audit_report(payload)
-    assert json.loads(audit.scripts["codescan-evidence-data"]) == payload
+    assert json.loads(audit.scripts["codespyglass-evidence-data"]) == payload
     assert "evx-project" in audit.inputs
     assert "evx-project" in audit.labels
-    controller = audit.scripts["codescan-evidence-controller"]
+    controller = audit.scripts["codespyglass-evidence-controller"]
     assert "['projects','Project / application composition']" in controller
     assert "['language_metrics','Overall metrics by language']" in controller
     assert "['repositories','Repository activity']" in controller
@@ -140,7 +140,7 @@ def test_project_scope_matching_is_deepest_exact_and_multi_path_without_dom():
     import shutil
     import subprocess
 
-    from codescan.renderers.evidence_explorer import _PROJECT_FILTERS
+    from codespyglass.renderers.evidence_explorer import _PROJECT_FILTERS
 
     node = shutil.which("node")
     if node is None:
@@ -178,7 +178,7 @@ def test_inventory_helpers_keep_classification_unknowns_distinct_and_largest_fil
     import shutil
     import subprocess
 
-    from codescan.renderers.evidence_explorer import _INVENTORY_HELPERS
+    from codespyglass.renderers.evidence_explorer import _INVENTORY_HELPERS
 
     node = shutil.which("node")
     if node is None:

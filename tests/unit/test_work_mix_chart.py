@@ -3,9 +3,9 @@ from html.parser import HTMLParser
 
 import pytest
 
-from codescan.insights.llm import WORK_TYPES
-from codescan.renderers.brief import render_brief
-from codescan.renderers.work_mix import WORK_COLORS, clean_counts, render_work_mix, tenths
+from codespyglass.insights.llm import WORK_TYPES
+from codespyglass.renderers.brief import render_brief
+from codespyglass.renderers.work_mix import WORK_COLORS, clean_counts, render_work_mix, tenths
 
 COUNTS = {"feature": 94, "fix": 23, "refactor": 0, "test": 5, "docs": 52, "chore": 16, "other": 9}
 

@@ -7,8 +7,8 @@ import json
 
 import pytest
 
-from codescan.remediation import apply_remediation_review, build_remediation_plan
-from codescan.renderers.remediation import render_remediation_report
+from codespyglass.remediation import apply_remediation_review, build_remediation_plan
+from codespyglass.renderers.remediation import render_remediation_report
 
 
 @pytest.fixture

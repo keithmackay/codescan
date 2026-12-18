@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from codescan.assessment_models import (
+from codespyglass.assessment_models import (
     ERROR_CODES,
     NATIVE_TOOL_IDS,
     STAGE_STATES,
@@ -21,7 +21,7 @@ from codescan.assessment_models import (
     WebsiteTarget,
     parse_document,
 )
-from codescan.sections import (
+from codespyglass.sections import (
     SECTION_IDS,
     SectionSelectionCancelled,
     choose_sections,
@@ -209,7 +209,7 @@ def test_document_parser_rejects_ambiguous_nonobject_or_nonfinite_json(raw):
 
 def test_packaged_schema_matches_model_fields_and_public_registries(tmp_path):
     schema = json.loads(
-        files("codescan").joinpath("data/assessment-contracts-v1.schema.json").read_text()
+        files("codespyglass").joinpath("data/assessment-contracts-v1.schema.json").read_text()
     )
     definitions = schema["$defs"]
     assert schema["$schema"].endswith("2020-12/schema")

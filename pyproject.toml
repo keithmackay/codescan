@@ -3,13 +3,13 @@ requires = ["setuptools==80.9.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "codescan"
+name = "codespyglass"
 version = "0.1.0"
-description = "Portable, evidence-based software project assessment tool"
+description = "CodeSpyglass brings coding details into focus: portable, evidence-based software project assessment"
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "Proprietary" }
-authors = [{ name = "CodeScan contributors" }]
+authors = [{ name = "CodeSpyglass contributors" }]
 dependencies = [
     "cryptography>=42",
     "tree-sitter==0.25.2",
@@ -39,14 +39,16 @@ dependencies = [
 dev = ["pytest>=8", "ruff>=0.6", "mypy>=1.11"]
 
 [project.scripts]
-codescan = "codescan.cli:entrypoint"
-codescan-web = "codescan.web_cli:entrypoint"
+codespyglass = "codespyglass.cli:entrypoint"
+codespyglass-web = "codespyglass.web_cli:entrypoint"
+spyglass = "codespyglass.cli:entrypoint"
+spyglass-web = "codespyglass.web_cli:entrypoint"
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.setuptools.package-data]
-codescan = ["data/*.json", "data/*.md", "data/*.lock", "data/*.in", "data/web_tools/*", "data/web_tools/licenses/*", "languages/*/bundle.json", "renderers/vendor/*"]
+codespyglass = ["data/*.json", "data/*.md", "data/*.lock", "data/*.in", "data/web_tools/*", "data/web_tools/licenses/*", "languages/*/bundle.json", "renderers/vendor/*"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]

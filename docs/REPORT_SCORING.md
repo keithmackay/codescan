@@ -2,15 +2,15 @@
 
 ## Why this taxonomy
 
-CodeScan should describe specific software and engineering properties rather than assign one vague “quality” grade. ISO/IEC 25010:2023 offers a nine-characteristic product-quality model; OWASP SAMM organizes security assurance practices across governance, design, implementation, verification, and operations. SonarQube's product taxonomy similarly separates security, reliability, and maintainability. These are useful organizing references, not proof that repository files can measure each construct.
+CodeSpyglass should describe specific software and engineering properties rather than assign one vague “quality” grade. ISO/IEC 25010:2023 offers a nine-characteristic product-quality model; OWASP SAMM organizes security assurance practices across governance, design, implementation, verification, and operations. SonarQube's product taxonomy similarly separates security, reliability, and maintainability. These are useful organizing references, not proof that repository files can measure each construct.
 
-Academic reviews find that quality constructs and commonly used measures are not interchangeable, and that validity evidence for familiar metrics is uneven. CodeScan therefore keeps each metric's operational definition, scope, evidence, and limitations visible. The report must not treat missing evidence as a defect or turn code volume, smell counts, commits, or tool presence into an outcome score.
+Academic reviews find that quality constructs and commonly used measures are not interchangeable, and that validity evidence for familiar metrics is uneven. CodeSpyglass therefore keeps each metric's operational definition, scope, evidence, and limitations visible. The report must not treat missing evidence as a defect or turn code volume, smell counts, commits, or tool presence into an outcome score.
 
 ## Metric groups
 
 The report presents product/system characteristics separately from delivery-process and organizational evidence. “Robustness” is a facet of reliability/resilience. To follow ISO/IEC 25010:2023, scalability is grouped under flexibility/adaptability, while performance efficiency covers time behavior, resource utilization, and capacity. These are not repeated as independent buckets.
 
-| Group | Question | Current CodeScan evidence | Important boundary |
+| Group | Question | Current CodeSpyglass evidence | Important boundary |
 |---|---|---|---|
 | Functional suitability and domain behavior | Does observed behavior appear to meet intended user and business needs? | Not assessed from repository contents alone. Tests, API contracts, and feature artifacts may supply context. | Requires requirements, domain context, and behavioral validation; source inventory cannot establish fitness. |
 | Reliability and resilience | Does the system handle faults, invalid conditions, and recovery needs? | Selected test/coverage evidence, static reliability-related rules when available, architecture and process clues. | Test presence is not correctness; repository evidence cannot establish uptime, fault tolerance, recovery objectives, or production behavior. Robustness and recoverability are subtopics here. |
@@ -56,7 +56,7 @@ A grade summarizes the observed metric evidence. A source-rule match can justify
 
 ## No aggregate score
 
-CodeScan does not average priorities or produce a blended group, codebase or company score. Different properties have different consequences, dependencies and evidence coverage. Grade counts describe how many metric actions fall in each band; they are not a total risk grade. Keep correlated measures independently named without treating them as independent votes for an overall result.
+CodeSpyglass does not average priorities or produce a blended group, codebase or company score. Different properties have different consequences, dependencies and evidence coverage. Grade counts describe how many metric actions fall in each band; they are not a total risk grade. Keep correlated measures independently named without treating them as independent votes for an overall result.
 
 ## Presentation and contracts
 
@@ -70,4 +70,4 @@ The opening report shows grades 1–3 first, with the metric, evidence-backed re
 - OWASP SAMM informs the separate delivery/security-assurance view across governance, design, implementation, verification, and operations: [SAMM model](https://owaspsamm.org/model/).
 - SonarQube groups findings around security, reliability, and maintainability and supports rule-based quality gates. This demonstrates practical issue taxonomy and threshold configuration, not universal metric validity: [software qualities](https://docs.sonarsource.com/sonarqube-server/2025.1/user-guide/rules/software-qualities), [quality gates](https://docs.sonarsource.com/sonarqube-server/user-guide/quality-standards-administration/managing-quality-gates/introduction-to-quality-gates).
 - The tertiary review *Qualities of Quality* identifies multiple ways of conceptualizing quality and validity concerns in common measures: [arXiv:2107.13687](https://arxiv.org/abs/2107.13687).
-- CodeScan's metric-specific cautions and maintainability research are summarized in [software quality and maintainability](research/SOFTWARE_QUALITY_AND_MAINTAINABILITY.md) and [delivery and review](research/DELIVERY_AND_REVIEW.md).
+- CodeSpyglass's metric-specific cautions and maintainability research are summarized in [software quality and maintainability](research/SOFTWARE_QUALITY_AND_MAINTAINABILITY.md) and [delivery and review](research/DELIVERY_AND_REVIEW.md).

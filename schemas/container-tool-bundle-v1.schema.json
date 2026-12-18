@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:codescan:schema:container-tool-bundle:1.0",
-  "title": "CodeScan container tool bundle v1",
+  "$id": "urn:codespyglass:schema:container-tool-bundle:1.0",
+  "title": "CodeSpyglass container tool bundle v1",
   "description": "Declarative registry for external container analyzers. A proposal is not executable; ready bundles require approved, digest-pinned tools.",
   "type": "object",
   "additionalProperties": false,

@@ -4,29 +4,29 @@ import urllib.error
 
 import pytest
 
-from codescan.integrations.azure_boards import AzureBoardsAdapter
-from codescan.integrations.azure_devops_git import AzureDevOpsGitAdapter
-from codescan.integrations.azure_devops_tfvc import AzureDevOpsTfvcAdapter
-from codescan.integrations.bitbucket import BitbucketCloudAdapter
-from codescan.integrations.github import GitHubAdapter
-from codescan.integrations.gitlab import GitLabAdapter
-from codescan.integrations.jira import JiraCloudAdapter
-from codescan.integrations.youtrack import YouTrackAdapter
+from codespyglass.integrations.azure_boards import AzureBoardsAdapter
+from codespyglass.integrations.azure_devops_git import AzureDevOpsGitAdapter
+from codespyglass.integrations.azure_devops_tfvc import AzureDevOpsTfvcAdapter
+from codespyglass.integrations.bitbucket import BitbucketCloudAdapter
+from codespyglass.integrations.github import GitHubAdapter
+from codespyglass.integrations.gitlab import GitLabAdapter
+from codespyglass.integrations.jira import JiraCloudAdapter
+from codespyglass.integrations.youtrack import YouTrackAdapter
 
 
 @pytest.mark.parametrize(
     ("module", "invoke"),
     [
         (
-            "codescan.integrations.github",
+            "codespyglass.integrations.github",
             lambda: GitHubAdapter()._collect_endpoint("owner/repo", "pulls", "secret-token"),
         ),
         (
-            "codescan.integrations.gitlab",
+            "codespyglass.integrations.gitlab",
             lambda: GitLabAdapter()._collect_endpoint("/api/v4/projects/1/issues", "secret-token"),
         ),
         (
-            "codescan.integrations.jira",
+            "codespyglass.integrations.jira",
             lambda: JiraCloudAdapter("https://example.atlassian.net")._get_json(
                 "https://example.atlassian.net/rest/api/3/search/jql",
                 "user@example.com",
@@ -34,32 +34,32 @@ from codescan.integrations.youtrack import YouTrackAdapter
             ),
         ),
         (
-            "codescan.integrations.bitbucket",
+            "codespyglass.integrations.bitbucket",
             lambda: BitbucketCloudAdapter()._get_json(
                 "https://api.bitbucket.org/2.0/repositories/workspace/repo/pullrequests",
                 "secret-token",
             ),
         ),
         (
-            "codescan.integrations.azure_devops_git",
+            "codespyglass.integrations.azure_devops_git",
             lambda: AzureDevOpsGitAdapter()._get_json(
                 "https://dev.azure.com/org/project", "secret-token"
             ),
         ),
         (
-            "codescan.integrations.azure_boards",
+            "codespyglass.integrations.azure_boards",
             lambda: AzureBoardsAdapter()._request_json(
                 "https://dev.azure.com/org/project", "secret-token"
             ),
         ),
         (
-            "codescan.integrations.azure_devops_tfvc",
+            "codespyglass.integrations.azure_devops_tfvc",
             lambda: AzureDevOpsTfvcAdapter()._get_json(
                 "https://dev.azure.com/org/project", "secret-token"
             ),
         ),
         (
-            "codescan.integrations.youtrack",
+            "codespyglass.integrations.youtrack",
             lambda: YouTrackAdapter("https://youtrack.example.com")._get_issues(
                 "https://youtrack.example.com/api/issues", "secret-token"
             ),

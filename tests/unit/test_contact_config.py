@@ -7,8 +7,8 @@ from pathlib import Path
 
 import pytest
 
-import codescan.contact_config as store
-from codescan.run_contact import RunContact
+import codespyglass.contact_config as store
+from codespyglass.run_contact import RunContact
 
 NAME = "Sample Person Ω"
 EMAIL = "person@example.com"
@@ -16,8 +16,8 @@ EMAIL = "person@example.com"
 
 @pytest.fixture(autouse=True)
 def isolated_configuration(tmp_path, monkeypatch):
-    folder = tmp_path / "CodeScan settings"
-    monkeypatch.setenv("CODESCAN_CONFIG_DIR", str(folder))
+    folder = tmp_path / "CodeSpyglass settings"
+    monkeypatch.setenv("CODESPYGLASS_CONFIG_DIR", str(folder))
     return folder
 
 
@@ -79,7 +79,7 @@ def test_target_override_cannot_make_contact_config_a_target_write(
 ):
     target = tmp_path / "scanned"
     target.mkdir()
-    monkeypatch.setenv("CODESCAN_CONFIG_DIR", str(target / "config"))
+    monkeypatch.setenv("CODESPYGLASS_CONFIG_DIR", str(target / "config"))
     with pytest.raises(store.ContactConfigError) as error:
         if operation == "path":
             store.contact_config_path(target=target)
@@ -91,7 +91,7 @@ def test_target_override_cannot_make_contact_config_a_target_write(
 
 
 def test_relative_override_and_relative_injected_paths_are_rejected(monkeypatch, contact):
-    monkeypatch.setenv("CODESCAN_CONFIG_DIR", "relative")
+    monkeypatch.setenv("CODESPYGLASS_CONFIG_DIR", "relative")
     with pytest.raises(store.ContactConfigError, match="absolute"):
         store.load_saved_contact()
     with pytest.raises(store.ContactConfigError, match="absolute"):

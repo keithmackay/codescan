@@ -1,5 +1,5 @@
-from codescan.analyzers.repository import analyze_repository
-from codescan.analyzers.tests_docs import analyze_tests_docs
+from codespyglass.analyzers.repository import analyze_repository
+from codespyglass.analyzers.tests_docs import analyze_tests_docs
 
 
 def test_repository_analysis_reports_todo_and_large_file_without_content(tmp_path):

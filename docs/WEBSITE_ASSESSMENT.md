@@ -1,6 +1,6 @@
 # Assess a public website
 
-`codescan-web` examines a public web page without a Git checkout or access to the
+`codespyglass-web` examines a public web page without a Git checkout or access to the
 company's source code. It loads the page in a fresh browser session and writes
 its own website report. Repository analysis and its five-point metric ratings
 remain separate.
@@ -16,9 +16,9 @@ Local Lighthouse and axe-core are optional downloads. First install
 make sure `node --version` works in the terminal. Prepare the locked tools once:
 
 ```shell
-codescan-web tools prepare
-codescan-web tools status
-codescan-web https://example.com --output website-results --open
+codespyglass-web tools prepare
+codespyglass-web tools status
+codespyglass-web https://example.com --output website-results --open
 ```
 
 Without tool flags, the scan runs **local Lighthouse and axe-core**. Preparing
@@ -27,28 +27,28 @@ failed check produces an unavailable/partial result, not an invented clean
 score. The default output folder is new for each run. Use a fresh `--output`
 folder for each snapshot you want to keep.
 
-The portable CodeScan launchers expose the same commands, so a separate Python
+The portable CodeSpyglass launchers expose the same commands, so a separate Python
 installation is unnecessary:
 
 ```shell
-# macOS / Linux, from the extracted CodeScan folder
-bash codescan.sh web tools prepare
-bash codescan.sh web https://example.com --output website-results --open
+# macOS / Linux, from the extracted CodeSpyglass folder
+bash codespyglass.sh web tools prepare
+bash codespyglass.sh web https://example.com --output website-results --open
 ```
 
 ```powershell
-# Windows PowerShell, from the extracted CodeScan folder
-.\CodeScan.cmd web tools prepare
-.\CodeScan.cmd web https://example.com --output website-results --open
+# Windows PowerShell, from the extracted CodeSpyglass folder
+.\CodeSpyglass.cmd web tools prepare
+.\CodeSpyglass.cmd web https://example.com --output website-results --open
 ```
 
 Select checks or a device explicitly:
 
 ```shell
-codescan-web https://example.com --lighthouse --device mobile --output mobile-results
-codescan-web https://example.com --axe --device desktop --output desktop-accessibility
-codescan-web https://example.com --pagespeed --output hosted-results
-codescan-web https://example.com --all --output all-checks --open
+codespyglass-web https://example.com --lighthouse --device mobile --output mobile-results
+codespyglass-web https://example.com --axe --device desktop --output desktop-accessibility
+codespyglass-web https://example.com --pagespeed --output hosted-results
+codespyglass-web https://example.com --all --output all-checks --open
 ```
 
 `--pagespeed` alone runs only the hosted Google check. `--all` includes it as well
@@ -62,7 +62,7 @@ requests. [PageSpeed API guide](https://developers.google.com/speed/docs/insight
 For prompts, including run-contact collection, use:
 
 ```shell
-codescan-web --interactive --open
+codespyglass-web --interactive --open
 ```
 
 Interactive runs save the validated contact on this computer. On later runs,
@@ -81,7 +81,7 @@ profile. Contact details appear in local JSON and the report header; they are
 not sent to Google.
 
 ```shell
-codescan-web https://example.com --contact-name "Example Owner" --contact-email owner@example.invalid --output website-results
+codespyglass-web https://example.com --contact-name "Example Owner" --contact-email owner@example.invalid --output website-results
 ```
 
 ## What each tool contributes
@@ -118,7 +118,7 @@ navigation.
 
 Start with the page/device/check status and the compact score table. Upstream
 scores keep their **0–100** scale and are separate observations; they are not
-CodeScan's repository five-point grades, and no overall site score is calculated.
+CodeSpyglass's repository five-point grades, and no overall site score is calculated.
 The first three higher-impact findings appear as starting points. Expand the
 remaining findings, confirm them in context, follow the rule guidance, repair
 and rerun the affected task. axe impact is not a confirmed business-risk rating. Lighthouse does not supply the same impact labels; its findings retain the individual audit score with severity unknown.
@@ -182,7 +182,7 @@ intentionally visible in the report. Review the artifacts before sharing.
 
 PageSpeed sends the public URL/device choice to Google and runs on Google's
 infrastructure. This is a separate explicit choice from running local checks.
-CodeScan does not upload local reports/source or send the run contact to Google.
+CodeSpyglass does not upload local reports/source or send the run contact to Google.
 An alternate `--browser PATH` is an advanced override: its actual version/source
 and comparison limits must remain visible; it is not equivalent to the prepared
 browser merely because it launches.
@@ -205,16 +205,16 @@ Preserve upstream copyright, license and applicable NOTICE/third-party files
 when redistributing the downloaded tool environment or browser. Apache-2.0
 requires its distribution conditions/notices; MPL-2.0 has file-level source
 availability obligations for covered files and modifications, rather than
-blanket relicensing of all independent CodeScan files. Chromium's top-level
+blanket relicensing of all independent CodeSpyglass files. Chromium's top-level
 license does not replace its third-party notices. These summaries describe the
 reviewed sources; they do not establish that every possible redistribution
 configuration has completed a licensing review.
 
 The Python wheel ships the runner/lock/notices, not downloaded `node_modules`
 or browser binaries. Explicit preparation downloads unmodified packages and a
-browser into CodeScan-owned storage, retaining package/browser notices. The
+browser into CodeSpyglass-owned storage, retaining package/browser notices. The
 repository preserves direct-tool license texts and notices in
-[`data/web_tools/NOTICES.md`](../src/codescan/data/web_tools/NOTICES.md). Its lock
+[`data/web_tools/NOTICES.md`](../src/codespyglass/data/web_tools/NOTICES.md). Its lock
 records transitive package versions and integrity digests; those packages keep
 their own license obligations. [Lighthouse license](https://github.com/GoogleChrome/lighthouse/blob/v13.7.0/LICENSE),
 [axe-core license](https://github.com/dequelabs/axe-core/blob/v4.14.1/LICENSE),
@@ -238,7 +238,7 @@ metadata; the report never needs to display the provider’s raw error body.
 | Diagnostic | Next step |
 |---|---|
 | Browser certificate authority or hostname error | Confirm the intended URL, certificate chain and hostname binding with the site owner; if a network security proxy intervenes, compare its diagnosis with the network administrator. |
-| Python could not verify a certificate | CodeScan uses the existing operating-system trust store via a dedicated TLS context. Certificate and hostname verification stay required; no certificate is installed and no global trust setting is changed. Investigate a remaining certificate rejection rather than disabling verification. |
+| Python could not verify a certificate | CodeSpyglass uses the existing operating-system trust store via a dedicated TLS context. Certificate and hostname verification stay required; no certificate is installed and no global trust setting is changed. Investigate a remaining certificate rejection rather than disabling verification. |
 | PageSpeed `zero_daily_quota` | Configure a PageSpeed API key for an authorized Google Cloud project with the API enabled and available nonzero quota. Repeating the unchanged request cannot overcome a zero daily allowance. |
 | PageSpeed `rate_limited` | Respect the applicable quota and retry after the limit resets. |
 | API disabled, invalid or restricted key | Review the named Google API/key configuration in the authorized project. Enable only the required service and restrict a dedicated key to PageSpeed; do not publish the key. |
@@ -246,7 +246,7 @@ metadata; the report never needs to display the provider’s raw error body.
 PageSpeed’s two documented Google API hostnames use the same service and quota;
 switching between them is not a quota remedy. Existing Google Cloud CLI access
 may require the account holder to reauthenticate before project/API/key settings
-can be inspected. CodeScan does not silently select a cloud project, create
+can be inspected. CodeSpyglass does not silently select a cloud project, create
 credentials, enable APIs or change billing. The normal public
 [PageSpeed web interface](https://pagespeed.web.dev/) is a separate user-facing
 workflow; manually exported evidence must retain that source and its actual

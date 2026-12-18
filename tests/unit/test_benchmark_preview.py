@@ -7,8 +7,8 @@ from urllib.parse import unquote
 
 import pytest
 
-import codescan.benchmark_preview as benchmark
-from codescan.benchmark_preview import (
+import codespyglass.benchmark_preview as benchmark
+from codespyglass.benchmark_preview import (
     BenchmarkPreviewError,
     create_benchmark_preview,
     render_benchmark_preview,
@@ -20,7 +20,7 @@ def _source():
         "schema_version": "1.0",
         "scan_id": "PRIVATE_SCAN_ID",
         "root_label": "PRIVATE_COMPANY",
-        "codescan_version": "0.1.0",
+        "codespyglass_version": "0.1.0",
         "finished_at": "2026-12-04T12:34:56Z",
         "scope": {"analysis_profile": "custom", "exclude_patterns": ["PRIVATE_PATH"]},
         "files": [
@@ -467,7 +467,7 @@ def test_future_or_ignored_hostile_fields_cannot_turn_into_html_or_publishable_v
     source = _source()
     hostile = "</script><img src=x onerror=alert(1)>PRIVATE_HOSTILE"
     source["root_label"] = hostile
-    source["codescan_version"] = hostile
+    source["codespyglass_version"] = hostile
     source["files"][0]["file_format"] = hostile
     source["priority_assessments"][0]["summary"] = hostile
     source["analyzers"][0]["name"] = hostile
@@ -517,13 +517,15 @@ def test_cargo_osv_ecosystem_alias_joins_without_exporting_registry_urls():
 
 
 def test_old_or_missing_definition_versions_are_never_replaced_by_current_versions():
-    source = {"schema_version": "1.0", "codescan_version": "0.0.1"}
+    source = {"schema_version": "1.0", "codespyglass_version": "0.0.1"}
     definitions = _preview(source)["outgoing_payload"]["core"]["definitions"]
-    assert definitions["codescan_version"] == "0.0.1"
+    assert definitions["codespyglass_version"] == "0.0.1"
     assert definitions["priority_contract_version"] is None
     assert definitions["language_contract_version"] is None
-    source.pop("codescan_version")
-    assert _preview(source)["outgoing_payload"]["core"]["definitions"]["codescan_version"] is None
+    source.pop("codespyglass_version")
+    assert (
+        _preview(source)["outgoing_payload"]["core"]["definitions"]["codespyglass_version"] is None
+    )
 
 
 @pytest.mark.parametrize(

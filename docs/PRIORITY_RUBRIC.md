@@ -1,6 +1,6 @@
 # Evidence-based remediation priorities, rubric 1.0
 
-CodeScan turns measured evidence into a five-level order for review and repair. The report starts with the problems that need attention, states what to do, and provides the numeric basis, example locations and all five criteria in the drilldown. The rules are reviewed heuristics. They have **not** been empirically calibrated against incidents, engineering effort, company value or financial outcomes.
+CodeSpyglass turns measured evidence into a five-level order for review and repair. The report starts with the problems that need attention, states what to do, and provides the numeric basis, example locations and all five criteria in the drilldown. The rules are reviewed heuristics. They have **not** been empirically calibrated against incidents, engineering effort, company value or financial outcomes.
 
 | Level | Color | Meaning |
 | --- | --- | --- |
@@ -21,7 +21,7 @@ A lower number means a higher remediation priority. There is **no overall projec
 - Function thresholds use the common `syntax-decisions-v1` profile across supported programming languages. The decision score counts selected syntax decisions, not every control-flow path. Function length is the inclusive span of physical lines, including blank/comment lines in that span. Nesting counts selected control-flow constructs. These are review triggers, not universal limits on correct code. SQL/infrastructure callable metrics are excluded when their capability profile marks them inapplicable.
 - Advisory counts deduplicate aliases (for example CVE and GHSA identifiers) and repeated lockfile paths for the same package version. Different affected package versions remain separate work. Severity is case-insensitive; `MODERATE` means medium; missing/unknown severity remains a review candidate. Example fixed versions are supplied advisory values, not a claim that any listed release is suitable for every application.
 - License visibility deduplicates package versions and normalizes NuGet name case and PyPI names. Empty/unknown/NOASSERTION metadata remains a gap. Missing registry metadata calls for confirming evidence, not a legal conclusion. Project-declared licenses remain separate raw evidence and do not replace resolved transitive package-license records.
-- Supplied line-coverage artifacts are never added together as though they covered the whole project. The lowest readable artifact determines the priority; an unreadable supported artifact prevents a green result. Freshness, representativeness and whole-project scope still need confirmation. Test filenames alone can receive at most level 3; they do not prove tests pass or code is covered. CodeScan does not execute the target tests.
+- Supplied line-coverage artifacts are never added together as though they covered the whole project. The lowest readable artifact determines the priority; an unreadable supported artifact prevents a green result. Freshness, representativeness and whole-project scope still need confirmation. Test filenames alone can receive at most level 3; they do not prove tests pass or code is covered. CodeSpyglass does not execute the target tests.
 - CI file presence cannot earn level 5. Parsed configuration can earn level 4, but required-check enforcement and a successful test run need separate verified evidence. Documentation grades measure discoverable entry points only; filenames do not establish accurate instructions.
 - Data-type and accessibility checks currently produce candidates without domain/rendered verification. Their absence stays gray. High confidence in a narrow measurement is not confidence that the whole product is safe.
 
@@ -175,7 +175,7 @@ The engine selects the highest applicable concern (the lowest number), subject t
 
 ## Serialized contract and contributor checks
 
-`src/codescan/priorities.py` is the authoritative rule implementation. Every product/analysis metric has a stable `metric_id`, a `rubric_version` of `1.0`, and all five `PriorityCriterion(level, criterion)` records. The public builder returns `PriorityAssessment` records with:
+`src/codespyglass/priorities.py` is the authoritative rule implementation. Every product/analysis metric has a stable `metric_id`, a `rubric_version` of `1.0`, and all five `PriorityCriterion(level, criterion)` records. The public builder returns `PriorityAssessment` records with:
 
 - `metric_id`, `title`, `level` (`1`–`5` or `null`), `summary` and `action`;
 - `next_target`, `target_level` (`1`–`5` or `null`), `evidence_refs`, `coverage` and `confidence` (`high`, `medium`, `low`, `unknown`);
@@ -188,8 +188,8 @@ The machine-readable record schema is [`priority-assessment-v1.schema.json`](../
 
 ```sh
 .venv/bin/python -m pytest -q tests/unit/test_priorities.py tests/unit/test_priority_reports.py tests/unit/test_priority_dashboard.py
-.venv/bin/ruff check src/codescan/priorities.py tests/unit/test_priorities.py
-.venv/bin/mypy src/codescan/priorities.py
+.venv/bin/ruff check src/codespyglass/priorities.py tests/unit/test_priorities.py
+.venv/bin/mypy src/codespyglass/priorities.py
 ```
 
 New measurements must declare capability/applicability and preserve partial/unavailable states. Add meaningful threshold-boundary, missing-input and generated/vendor-scope tests. New risk metrics need all five explicit criteria and a documented rule-version change; raw counts must not be given risk grades without a defensible interpretation. Changes that alter a criterion or threshold require a rubric version change and a compatible schema/report update.

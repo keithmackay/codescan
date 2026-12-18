@@ -127,7 +127,7 @@ source files and when call-graph collection fails.
 ## Offline use and accessibility
 
 D3 7.9.0 and its ISC license are bundled locally with upstream provenance in
-`src/codescan/renderers/vendor/`. The report embeds the library and graph data;
+`src/codespyglass/renderers/vendor/`. The report embeds the library and graph data;
 opening it causes no CDN requests. The application color legend appears directly
 below the section heading, above the tree and graph. A deterministic force-directed
 overview fits the available window; zoom and file selection provide closer views.

@@ -4,7 +4,7 @@ import stat
 
 import pytest
 
-from codescan.setup_preferences import (
+from codespyglass.setup_preferences import (
     SetupPreferences,
     SetupPreferencesError,
     create_report_directory,
@@ -17,9 +17,9 @@ from codescan.setup_preferences import (
 
 @pytest.fixture(autouse=True)
 def config_home(tmp_path, monkeypatch):
-    directory = tmp_path / "CodeScan settings"
-    monkeypatch.setenv("CODESCAN_CONFIG_DIR", str(directory))
-    monkeypatch.delenv("CODESCAN_REPORTS_DIR", raising=False)
+    directory = tmp_path / "CodeSpyglass settings"
+    monkeypatch.setenv("CODESPYGLASS_CONFIG_DIR", str(directory))
+    monkeypatch.delenv("CODESPYGLASS_REPORTS_DIR", raising=False)
     return directory
 
 
@@ -124,7 +124,7 @@ def test_malformed_setup_choices_are_rejected(config_home, content):
 def test_preferences_and_reports_inside_target_are_rejected_without_writes(tmp_path, monkeypatch):
     root = tmp_path / "project"
     root.mkdir()
-    monkeypatch.setenv("CODESCAN_CONFIG_DIR", str(root / "settings"))
+    monkeypatch.setenv("CODESPYGLASS_CONFIG_DIR", str(root / "settings"))
     with pytest.raises(SetupPreferencesError, match="outside"):
         save_setup_preferences(root, SetupPreferences(str(root)))
     with pytest.raises(SetupPreferencesError, match="outside"):
@@ -135,7 +135,7 @@ def test_preferences_and_reports_inside_target_are_rejected_without_writes(tmp_p
 def test_report_override_cannot_write_into_target(tmp_path, monkeypatch):
     root = tmp_path / "project"
     root.mkdir()
-    monkeypatch.setenv("CODESCAN_REPORTS_DIR", str(root / "reports"))
+    monkeypatch.setenv("CODESPYGLASS_REPORTS_DIR", str(root / "reports"))
     with pytest.raises(SetupPreferencesError, match="outside"):
         create_report_directory(root)
     assert list(root.iterdir()) == []
@@ -170,7 +170,7 @@ def test_linked_settings_cannot_be_read_or_overwritten(tmp_path, config_home):
 
 
 def test_relative_storage_override_is_rejected(monkeypatch):
-    monkeypatch.setenv("CODESCAN_CONFIG_DIR", "relative")
+    monkeypatch.setenv("CODESPYGLASS_CONFIG_DIR", "relative")
     with pytest.raises(SetupPreferencesError, match="absolute"):
         load_setup_preferences()
 

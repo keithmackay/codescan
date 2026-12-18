@@ -6,7 +6,7 @@ import pytest
 import tree_sitter_javascript
 from tree_sitter import Language
 
-from codescan.languages.dockerfile import grammar
+from codespyglass.languages.dockerfile import grammar
 
 
 @pytest.fixture(autouse=True)

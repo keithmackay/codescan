@@ -13,11 +13,11 @@ The display semantics and general limits are in [Composition code map](COMPOSITI
 ## Evidence snapshot
 
 The reviewed saved artifact is
-`../codescan-output/ainstein-2026-11-30-categories-pnpm/results.json`, relative to
-the CodeScan repository root. Its folder name uses the local scan date,
+`../codespyglass-output/ainstein-2026-11-30-categories-pnpm/results.json`, relative to
+the CodeSpyglass repository root. Its folder name uses the local scan date,
 2026-11-30; the recorded run began at `2026-12-01T04:29:52.651988Z` and finished
 at `2026-12-01T04:30:38.006705Z` (UTC). The scan ID is
-`b4188ca4-c02f-4118-9677-363ab47c1a75`, CodeScan version `0.1.0`, graph contract
+`b4188ca4-c02f-4118-9677-363ab47c1a75`, CodeSpyglass version `0.1.0`, graph contract
 `1.1`, with SHA-256
 `b0a6491d6482fef2cba579549869291bc36d98e07215656fe80f727059d2ebf1` for the
 normalized JSON. Presentation-only report refreshes do not change that evidence.
@@ -56,7 +56,7 @@ resolution rates cannot be calculated from this artifact alone.
 | Total | 581 | 930 | 219 | 89 |
 
 These are source call-site counts, not runtime execution frequency. The
-[aggregation code](../src/codescan/composition_graph.py#L667) stores same-file
+[aggregation code](../src/codespyglass/composition_graph.py#L667) stores same-file
 counts separately and combines cross-file calls by directed file pair.
 
 ## Confirmed reasons connections are absent
@@ -65,22 +65,22 @@ counts separately and combines cross-file calls by directed file pair.
    connect two graph nodes. A node can contain many functions and internal calls.
    Repeated calls between two files increase edge weight rather than edge count.
 2. **React component references are not collected as calls.** The
-   [supported syntax kinds](../src/codescan/composition_graph.py#L36) and
-   [call collector](../src/codescan/composition_graph.py#L390) do not include JSX
+   [supported syntax kinds](../src/codespyglass/composition_graph.py#L36) and
+   [call collector](../src/codespyglass/composition_graph.py#L390) do not include JSX
    element/component nodes. Passing an event handler or other callback as a
    reference is also different from a syntactic invocation at that location.
    Such references are present in Ainstein but do not appear as map edges.
 3. **JS/TS import resolution is deliberately narrow.** The
-   [import collector](../src/codescan/composition_graph.py#L272) accepts relative
+   [import collector](../src/codespyglass/composition_graph.py#L272) accepts relative
    module specifiers only. Configured path aliases, workspace/package imports
    and barrel re-exports are not resolved. The
-   [target resolver](../src/codescan/composition_graph.py#L470) also requires a
+   [target resolver](../src/codespyglass/composition_graph.py#L470) also requires a
    unique eligible target in the same project. Source inspection confirms
    aliases, package imports and re-exports occur in Ainstein. Generic package
    imports can legitimately refer to external dependencies rather than another
    application module.
 4. **C# instance/interface calls are not bound.** The
-   [call resolver](../src/codescan/composition_graph.py#L545) supports a narrow
+   [call resolver](../src/codespyglass/composition_graph.py#L545) supports a narrow
    class-qualified static-call case within the same project and namespace.
    It does not infer the concrete implementation behind injected services,
    interface fields or other object instances. Ainstein contains injected
@@ -100,7 +100,7 @@ dependency population. No target code, package scripts or builds were executed.
 
 ## Separate, narrow export-collection weakness
 
-The current [export collector](../src/codescan/composition_graph.py#L326)
+The current [export collector](../src/codespyglass/composition_graph.py#L326)
 registers directly exported function declarations and directly exported callable
 variables, but it does not recognize a later `export default identifier;`
 statement that refers to an existing top-level callable. Read-only inspection

@@ -12,13 +12,13 @@ from urllib.parse import unquote
 import pytest
 from test_assessment_runner import _plan, _repository_payload, backend  # noqa: F401  (shared composed-run fakes)
 
-from codescan import assessment_runner as runner
-from codescan.assessment_models import WebsiteTarget
-from codescan.renderers.report_header import render_report_header
-from codescan.renderers.website import render_website_report
-from codescan.report_links import SiblingReportLink, render_sibling_links
-from codescan.scan import write_scan as real_write_scan
-from codescan.web_assessment import write_website_report
+from codespyglass import assessment_runner as runner
+from codespyglass.assessment_models import WebsiteTarget
+from codespyglass.renderers.report_header import render_report_header
+from codespyglass.renderers.website import render_website_report
+from codespyglass.report_links import SiblingReportLink, render_sibling_links
+from codespyglass.scan import write_scan as real_write_scan
+from codespyglass.web_assessment import write_website_report
 
 
 class _Nav(HTMLParser):
@@ -252,7 +252,7 @@ def _fake_both(state, root, output, **kwargs):
     (output / "collection.json").write_text(
         json.dumps(
             {
-                "artifact_type": "codescan.collection",
+                "artifact_type": "codespyglass.collection",
                 "collection_contract_version": "1.0",
                 "root_label": root.name,
                 "report_layout": "both",

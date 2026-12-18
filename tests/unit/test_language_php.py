@@ -6,10 +6,10 @@ from pathlib import Path
 
 import pytest
 
-from codescan.languages.base import FunctionMetric, SecuritySignal
-from codescan.languages.php.complexity import measure_functions
-from codescan.languages.php.security import RULES, find_signals
-from codescan.languages.treesitter import parse_source
+from codespyglass.languages.base import FunctionMetric, SecuritySignal
+from codespyglass.languages.php.complexity import measure_functions
+from codespyglass.languages.php.security import RULES, find_signals
+from codespyglass.languages.treesitter import parse_source
 
 FIXTURES = Path(__file__).parents[1] / "fixtures" / "languages" / "php"
 CASES = json.loads((FIXTURES / "conformance.json").read_text(encoding="utf-8"))["cases"]
@@ -71,7 +71,7 @@ def test_php_security_case_insensitive_global_calls_and_literal_privacy():
     source = b"""<?php
 EVAL('1 + 1;');
 \\UnSerialize('b:0;');
-\\SHELL_EXEC('codescan-private-marker');
+\\SHELL_EXEC('codespyglass-private-marker');
 """
     root = parse_source("php", source)
     signals = find_signals(root, source)
@@ -80,7 +80,7 @@ EVAL('1 + 1;');
         SecuritySignal("SEC-PHP-UNSERIALIZE-001", 3),
         SecuritySignal("SEC-PHP-SHELL-EXEC-001", 4),
     ]
-    assert "codescan-private-marker" not in repr(signals)
+    assert "codespyglass-private-marker" not in repr(signals)
     assert {signal.rule_id for signal in signals} == {rule.id for rule in RULES}
     assert all(rule.reference.startswith("https://www.php.net/") for rule in RULES)
     assert all("Syntax only" in rule.limitation for rule in RULES)
@@ -91,11 +91,11 @@ def test_php_comments_strings_heredoc_and_tagless_template_are_not_calls():
 // eval('1;');
 $string = "unserialize('b:0;')";
 $text = <<<'EXAMPLE'
-shell_exec('codescan-example');
+shell_exec('codespyglass-example');
 EXAMPLE;
 """
     assert find_signals(parse_source("php", source), source) == []
-    template = b"eval('1;'); unserialize('b:0;'); shell_exec('codescan-example');"
+    template = b"eval('1;'); unserialize('b:0;'); shell_exec('codespyglass-example');"
     root = parse_source("php", template)
     assert find_signals(root, template) == []
     assert measure_functions(root, template) == []

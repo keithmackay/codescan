@@ -1,6 +1,6 @@
 # Nested projects and report choices
 
-CodeScan can assess a folder that contains several repositories or package roots. It asks how the reader wants those scopes reported before starting an interactive scan. The report follows the same order at every scope:
+CodeSpyglass can assess a folder that contains several repositories or package roots. It asks how the reader wants those scopes reported before starting an interactive scan. The report follows the same order at every scope:
 
 1. **Composition:** size, language composition and detected project boundaries.
 2. **Analysis:** evidence-based metric priorities, including independent language breakouts and repository activity.
@@ -12,16 +12,16 @@ Detected boundaries describe checkout/package structure. They do not prove which
 
 ```shell
 # Overall report with per-project and per-language breakdowns
-codescan scan PATH --report-layout overall --activity-view aggregate --output OUTPUT_DIR
+codespyglass scan PATH --report-layout overall --activity-view aggregate --output OUTPUT_DIR
 
 # Separate scope reports
-codescan scan PATH --report-layout subprojects --output OUTPUT_DIR
+codespyglass scan PATH --report-layout subprojects --output OUTPUT_DIR
 
 # Both overall and separate scope reports
-codescan scan PATH --report-layout both --activity-view separate --output OUTPUT_DIR
+codespyglass scan PATH --report-layout both --activity-view separate --output OUTPUT_DIR
 
 # Remember explicit choices for later runs of this scan root
-codescan scan PATH --report-layout overall --activity-view aggregate --save-project-preferences
+codespyglass scan PATH --report-layout overall --activity-view aggregate --save-project-preferences
 ```
 
 The layout options are:
@@ -36,21 +36,21 @@ An overall report uses the normal four output files. Subproject-only mode writes
 
 For an overall report, `--activity-view separate` leads with repository-level activity. `--activity-view aggregate` leads with combined observed repository-commit records and retains each repository's results in a drilldown. Both choices preserve coverage and the selected date window. Separate subproject reports default to separate activity when no activity preference is supplied.
 
-On an interactive terminal, missing choices are prompted when nested scopes are found. Answering a prompt remembers the resulting preferences. A scan with saved preferences does not ask again. For unattended nested scans, supply the needed flags or saved preferences; CodeScan exits with actionable instructions instead of silently choosing an overall report. `--report-layout subprojects` does not require a separate overall-activity choice.
+On an interactive terminal, missing choices are prompted when nested scopes are found. Answering a prompt remembers the resulting preferences. A scan with saved preferences does not ask again. For unattended nested scans, supply the needed flags or saved preferences; CodeSpyglass exits with actionable instructions instead of silently choosing an overall report. `--report-layout subprojects` does not require a separate overall-activity choice.
 
 Explicit flags override saved values for that run. Add `--save-project-preferences` to retain the new values. These choices are independent of `--minimal`, networked dependency lookups and developer identity tracking.
 
 ## Preference storage
 
-Preferences are local CodeScan configuration, outside the scanned checkout. A SHA-256 filename keys the file to the canonical scan root; the stored JSON contains only `schema_version`, `report_layout` and `activity_view`, without the absolute scan path, project name or encryption seed.
+Preferences are local CodeSpyglass configuration, outside the scanned checkout. A SHA-256 filename keys the file to the canonical scan root; the stored JSON contains only `schema_version`, `report_layout` and `activity_view`, without the absolute scan path, project name or encryption seed.
 
 | Platform | Default folder |
 |---|---|
-| macOS | `~/Library/Application Support/CodeScan/project-preferences/` |
-| Windows with `APPDATA` | `%APPDATA%/CodeScan/project-preferences/` |
-| Linux and fallback | `${XDG_CONFIG_HOME:-~/.config}/codescan/project-preferences/` |
+| macOS | `~/Library/Application Support/CodeSpyglass/project-preferences/` |
+| Windows with `APPDATA` | `%APPDATA%/CodeSpyglass/project-preferences/` |
+| Linux and fallback | `${XDG_CONFIG_HOME:-~/.config}/codespyglass/project-preferences/` |
 
-`CODESCAN_CONFIG_DIR` can select an absolute CodeScan configuration directory; preference files live in its `project-preferences` child. CodeScan rejects a preference location inside the target checkout, symbolic-link preference files/directories, oversized or malformed files and unknown formats. Saving is atomic and uses an owner-private temporary file. Deleting the relevant keyed preference file makes the next nested interactive scan ask again. Moving a checkout changes its preference key.
+`CODESPYGLASS_CONFIG_DIR` can select an absolute CodeSpyglass configuration directory; preference files live in its `project-preferences` child. CodeSpyglass rejects a preference location inside the target checkout, symbolic-link preference files/directories, oversized or malformed files and unknown formats. Saving is atomic and uses an owner-private temporary file. Deleting the relevant keyed preference file makes the next nested interactive scan ask again. Moving a checkout changes its preference key.
 
 ## Scope detection and composition
 
@@ -81,7 +81,7 @@ Findings are filtered to the language and deepest scope by their evidence paths 
 
 ## Repository activity
 
-When the root has no Git history, CodeScan can still review each discovered child repository. Each exact Git worktree root is collected independently; a plain subfolder cannot inherit the parent's history and masquerade as another repository. Duplicate canonical folders are reviewed once. The collector reads the selected local HEAD and UTC committer-date window, with an inclusive `--until` day; it does not fetch branches or missing history.
+When the root has no Git history, CodeSpyglass can still review each discovered child repository. Each exact Git worktree root is collected independently; a plain subfolder cannot inherit the parent's history and masquerade as another repository. Duplicate canonical folders are reviewed once. The collector reads the selected local HEAD and UTC committer-date window, with an inclusive `--until` day; it does not fetch branches or missing history.
 
 Per-repository evidence includes observed commits, numstat file-change entries, author-account counts and concentration, observed UTC range, yearly rows, shallow status, commit-cap coverage and any incomplete reason. It exposes no author names, emails, commit hashes or stable author pseudonyms. Detailed encrypted developer tracking is a separate feature and is not implied by ordinary repository activity.
 

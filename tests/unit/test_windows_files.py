@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from codescan import composition_graph, optional_tools, windows_files
+from codespyglass import composition_graph, optional_tools, windows_files
 
 
 @pytest.mark.parametrize(

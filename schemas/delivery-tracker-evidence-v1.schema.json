@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://codescan.local/schemas/delivery-tracker-evidence-v1.schema.json",
-  "title": "CodeScan normalized tracker evidence pack",
+  "$id": "https://codespyglass.local/schemas/delivery-tracker-evidence-v1.schema.json",
+  "title": "CodeSpyglass normalized tracker evidence pack",
   "description": "Local normalized tracker history and effort evidence. Must not contain credentials, issue prose, comments, work-log descriptions, or raw provider payloads.",
   "type": "object",
   "additionalProperties": false,

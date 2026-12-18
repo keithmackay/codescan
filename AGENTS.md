@@ -1,4 +1,4 @@
-# CodeScan project instructions
+# CodeSpyglass project instructions
 
 > **Which file is for you?** To *run* an assessment for a user, follow [AGENT_GUIDE.md](AGENT_GUIDE.md). To *change this codebase*, continue here. The rules below are for contributors working on the code.
 

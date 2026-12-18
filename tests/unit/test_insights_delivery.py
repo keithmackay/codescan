@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from codescan.insights.delivery import collect_delivery_insights, commit_type
+from codespyglass.insights.delivery import collect_delivery_insights, commit_type
 
 NOW = datetime(2026, 6, 1, tzinfo=UTC)
 

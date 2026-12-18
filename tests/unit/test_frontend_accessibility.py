@@ -1,8 +1,8 @@
 import json
 
-from codescan.analyzers.dependencies import Dependency
-from codescan.analyzers.frontend_accessibility import analyze_frontend_accessibility
-from codescan.cli import main
+from codespyglass.analyzers.dependencies import Dependency
+from codespyglass.analyzers.frontend_accessibility import analyze_frontend_accessibility
+from codespyglass.cli import main
 
 
 def test_static_html_missing_image_alternative_is_a_wcag_review_candidate(tmp_path):
@@ -281,7 +281,7 @@ def test_ci_accessibility_commands_honor_excludes(tmp_path):
 
 
 def test_oversized_ci_configuration_marks_analyzer_partial(tmp_path, monkeypatch):
-    import codescan.analyzers.frontend_accessibility as analyzer
+    import codespyglass.analyzers.frontend_accessibility as analyzer
 
     workflow = tmp_path / ".github" / "workflows"
     workflow.mkdir(parents=True)
@@ -299,7 +299,7 @@ def test_oversized_ci_configuration_marks_analyzer_partial(tmp_path, monkeypatch
 
 
 def test_accessibility_test_inspection_resource_limit_is_partial(tmp_path, monkeypatch):
-    import codescan.analyzers.frontend_accessibility as analyzer
+    import codespyglass.analyzers.frontend_accessibility as analyzer
 
     test_dir = tmp_path / "tests"
     test_dir.mkdir()
@@ -317,7 +317,7 @@ def test_accessibility_test_inspection_resource_limit_is_partial(tmp_path, monke
 
 
 def test_oversized_static_html_marks_analyzer_partial(tmp_path, monkeypatch):
-    import codescan.analyzers.frontend_accessibility as analyzer
+    import codespyglass.analyzers.frontend_accessibility as analyzer
 
     (tmp_path / "large.html").write_text("<img src='x'>\n", encoding="utf-8")
     monkeypatch.setattr(analyzer, "MAX_HTML_BYTES", 1)

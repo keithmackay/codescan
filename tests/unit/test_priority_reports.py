@@ -7,13 +7,13 @@ from html.parser import HTMLParser
 
 import pytest
 
-from codescan.analyzers.inventory import FileInventory
-from codescan.analyzers.osv_scanner import OsvScanResult, Vulnerability
-from codescan.languages.runner import analyze_source
-from codescan.models import AnalyzerStatus
-from codescan.priorities import PriorityAssessment, PriorityCriterion, PriorityExample
-from codescan.renderers.json import render_results
-from codescan.renderers.markdown import render_report
+from codespyglass.analyzers.inventory import FileInventory
+from codespyglass.analyzers.osv_scanner import OsvScanResult, Vulnerability
+from codespyglass.languages.runner import analyze_source
+from codespyglass.models import AnalyzerStatus
+from codespyglass.priorities import PriorityAssessment, PriorityCriterion, PriorityExample
+from codespyglass.renderers.json import render_results
+from codespyglass.renderers.markdown import render_report
 
 
 def _assessment(*, level=2, metric_id="quality.example"):
@@ -138,7 +138,7 @@ def test_direct_renderers_compute_priorities_from_their_inputs(monkeypatch, rend
         calls.append(kwargs)
         return [expected]
 
-    monkeypatch.setattr(f"codescan.renderers.{renderer}.build_priority_assessments", build)
+    monkeypatch.setattr(f"codespyglass.renderers.{renderer}.build_priority_assessments", build)
     items = [FileInventory("main.py", "Python", 1, 0, 1, 1)]
     analyzers = [AnalyzerStatus("inventory", "completed")]
     kwargs = {"items": items, "analyzers": analyzers}
@@ -172,7 +172,7 @@ def test_explicit_empty_priorities_do_not_recompute(monkeypatch, renderer):
     def unexpected(**_kwargs):
         pytest.fail("Supplied priority records must not be recomputed")
 
-    monkeypatch.setattr(f"codescan.renderers.{renderer}.build_priority_assessments", unexpected)
+    monkeypatch.setattr(f"codespyglass.renderers.{renderer}.build_priority_assessments", unexpected)
     if renderer == "json":
         assert (
             json.loads(render_results("sample", [], "scan", priority_assessments=[]))[
@@ -189,7 +189,7 @@ def test_explicit_empty_priorities_do_not_recompute(monkeypatch, renderer):
 def test_scan_builds_priorities_once_and_supplies_same_records_to_all_renderers(
     tmp_path, monkeypatch
 ):
-    from codescan import scan
+    from codespyglass import scan
 
     project = tmp_path / "project"
     project.mkdir()
@@ -259,7 +259,7 @@ class _EmbeddedResults(HTMLParser):
         if (
             tag == "script"
             and attrs.get("type") == "application/json"
-            and attrs.get("id") == "codescan-evidence-data"
+            and attrs.get("id") == "codespyglass-evidence-data"
         ):
             self._parts = []
 
@@ -276,7 +276,7 @@ class _EmbeddedResults(HTMLParser):
 def test_scan_embeds_complete_same_json_and_all_advisories_beyond_static_preview(
     tmp_path, monkeypatch
 ):
-    from codescan import scan
+    from codespyglass import scan
 
     project = tmp_path / "project"
     project.mkdir()

@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://codescan.local/schemas/language-bundle-v1.schema.json",
-  "title": "CodeScan language pack baseline v1",
+  "$id": "https://codespyglass.local/schemas/language-bundle-v1.schema.json",
+  "title": "CodeSpyglass language pack baseline v1",
   "description": "Metadata contract. The offline validator additionally checks installed parser pins, extension conflicts, module capabilities and synthetic golden fixtures. Validation executes reviewed contributor Python modules; this schema is not an execution sandbox.",
   "type": "object",
   "additionalProperties": false,
@@ -36,7 +36,7 @@
         "properties": {
           "id": {"enum": ["complexity.functions.count", "complexity.cyclomatic.syntax", "complexity.function.physical_lines", "complexity.nesting.syntax", "security.code.candidates"]},
           "status": {"const": "supported"},
-          "implementation": {"type": "string", "pattern": "^codescan\\.languages\\.[a-z][a-z0-9_]*\\.(complexity|security)$"}
+          "implementation": {"type": "string", "pattern": "^codespyglass\\.languages\\.[a-z][a-z0-9_]*\\.(complexity|security)$"}
         }
       },
       "allOf": [

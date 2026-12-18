@@ -7,9 +7,15 @@ import pytest
 from sqlfluff.core import FluffConfig, Lexer, Parser
 from sqlfluff.core.dialects import load_raw_dialect
 
-from codescan.languages.sql.metrics import PROCEDURAL_REASON, measure
-from codescan.languages.sql.parser import DIALECTS, MAX_SOURCE_BYTES, canonical_dialect, parse, walk
-from codescan.languages.sql.security import find_signals
+from codespyglass.languages.sql.metrics import PROCEDURAL_REASON, measure
+from codespyglass.languages.sql.parser import (
+    DIALECTS,
+    MAX_SOURCE_BYTES,
+    canonical_dialect,
+    parse,
+    walk,
+)
+from codespyglass.languages.sql.security import find_signals
 
 FIXTURES = Path(__file__).parents[1] / "fixtures" / "languages" / "sql"
 SUPPORTED = tuple(key for key, value in DIALECTS.items() if value["status"] == "supported")

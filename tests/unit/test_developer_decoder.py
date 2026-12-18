@@ -13,8 +13,8 @@ from types import SimpleNamespace
 
 import pytest
 
-import codescan.developer_decoder as decoder
-from codescan.developer_decoder import (
+import codespyglass.developer_decoder as decoder
+from codespyglass.developer_decoder import (
     GitHubCommitIdentity,
     GitHubCommitResolver,
     discover_github_repositories,
@@ -376,7 +376,7 @@ def test_write_private_atomic_mode_and_overwrite_behavior(tmp_path):
     assert _rows(path.read_text())[0]["resolution_status"] == "unresolved"
     if os.name != "nt":
         assert stat.S_IMODE(path.stat().st_mode) == 0o600
-    assert list(path.parent.glob(".codescan-decoder-*")) == []
+    assert list(path.parent.glob(".codespyglass-decoder-*")) == []
 
 
 def test_write_loses_creation_race_without_overwriting(monkeypatch, tmp_path):
@@ -391,7 +391,7 @@ def test_write_loses_creation_race_without_overwriting(monkeypatch, tmp_path):
     with pytest.raises(FileExistsError):
         write_developer_decoder(path, [_record()])
     assert path.read_text() == "KEEP EXISTING"
-    assert list(tmp_path.glob(".codescan-decoder-*")) == []
+    assert list(tmp_path.glob(".codespyglass-decoder-*")) == []
 
 
 def test_mapping_loads_only_valid_explicit_ids_and_handles(tmp_path):

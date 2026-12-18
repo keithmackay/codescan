@@ -1,8 +1,8 @@
 import json
 
-from codescan.cli import main
-from codescan.languages.profiles import PROFILE_METRICS
-from codescan.languages.registry import PACK_IDS
+from codespyglass.cli import main
+from codespyglass.languages.profiles import PROFILE_METRICS
+from codespyglass.languages.registry import PACK_IDS
 
 
 def test_language_list_and_offline_contributor_gate(capsys):

@@ -2,8 +2,8 @@
 
 import pytest
 
-from codescan.analyzers.data_layer import analyze_data_layer
-from codescan.analyzers.dependencies import Dependency, discover_dependencies
+from codespyglass.analyzers.data_layer import analyze_data_layer
+from codespyglass.analyzers.dependencies import Dependency, discover_dependencies
 
 
 def _database_evidence(root, dependencies):

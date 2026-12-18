@@ -9,9 +9,9 @@ from typing import Any, Self
 
 import pytest
 
-from codescan import web_assessment as web
-from codescan import web_cli, web_runtime
-from codescan.run_contact import RunContact
+from codespyglass import web_assessment as web
+from codespyglass import web_cli, web_runtime
+from codespyglass.run_contact import RunContact
 
 
 @pytest.fixture
@@ -78,7 +78,7 @@ def test_missing_runtime_is_unavailable_without_scores(
     adapters: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def unavailable(*args: object, **kwargs: object) -> None:
-        raise web_runtime.WebRuntimeError("Run codescan-web tools prepare.")
+        raise web_runtime.WebRuntimeError("Run codespyglass-web tools prepare.")
 
     monkeypatch.setattr(web, "run_browser_tools", unavailable)
     result = web.assess_website("https://example.com", ["lighthouse", "axe"])
@@ -97,7 +97,7 @@ def test_invalid_selection(tools: list[str], device: str) -> None:
 
 
 def test_cli_defaults_and_alias(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    from codescan.cli import main
+    from codespyglass.cli import main
 
     observed: list[tuple[str, list[str]]] = []
 

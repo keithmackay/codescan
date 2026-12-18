@@ -10,7 +10,7 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
-from codescan.release import (
+from codespyglass.release import (
     ComponentSpec,
     ReleaseError,
     ReleaseManifest,
@@ -31,14 +31,14 @@ def component():
         "platform": "any",
         "kind": "application",
         "archive_format": "zip",
-        "download_url": "https://github.com/keithmackay/codescan/releases/download/0.1.0-dev.1/core.zip",
+        "download_url": "https://github.com/keithmackay/codespyglass/releases/download/0.1.0-dev.1/core.zip",
         "sha256": hashlib.sha256(b"authored inert fixture").hexdigest(),
         "size_bytes": 22,
-        "entrypoint": "codescan.sh",
-        "license": "LicenseRef-CodeScan-Proprietary",
+        "entrypoint": "codespyglass.sh",
+        "license": "LicenseRef-CodeSpyglass-Proprietary",
         "dependencies": [],
         "network_mode": "prepare_only",
-        "readiness_probe": "codescan_version",
+        "readiness_probe": "codespyglass_version",
     }
 
 
@@ -68,7 +68,7 @@ def test_manifest_roundtrip_and_pinned_initial_load(manifest):
         raw, hashlib.sha256(raw).hexdigest(), now=NOW, allow_development=True
     )
     assert result.to_dict() == manifest
-    assert result.component("core", "linux-x86_64").entrypoint == "codescan.sh"
+    assert result.component("core", "linux-x86_64").entrypoint == "codespyglass.sh"
     assert canonical_manifest_bytes(result) == raw
     assert ComponentSpec.from_dict(manifest["components"][0]).id == "core"
 

@@ -6,10 +6,10 @@ from pathlib import Path
 
 import pytest
 
-from codescan.analyzers.dependencies import Dependency
-from codescan.analyzers.osv_scanner import OsvScanResult, run_osv_scanner
-from codescan.languages.runner import analyze_source
-from codescan.scan import write_scan
+from codespyglass.analyzers.dependencies import Dependency
+from codespyglass.analyzers.osv_scanner import OsvScanResult, run_osv_scanner
+from codespyglass.languages.runner import analyze_source
+from codespyglass.scan import write_scan
 
 
 def _project(tmp_path):
@@ -69,9 +69,11 @@ def test_unselected_independent_collectors_are_never_invoked(tmp_path, monkeypat
 
     for name, sections in required.items():
         if selected not in sections:
-            monkeypatch.setattr("codescan.scan." + name, forbidden(name))
-    monkeypatch.setattr("codescan.scan.run_osv_scanner", forbidden("online_lookup"))
-    monkeypatch.setattr("codescan.optional_tools.run_optional_tools", forbidden("external_tools"))
+            monkeypatch.setattr("codespyglass.scan." + name, forbidden(name))
+    monkeypatch.setattr("codespyglass.scan.run_osv_scanner", forbidden("online_lookup"))
+    monkeypatch.setattr(
+        "codespyglass.optional_tools.run_optional_tools", forbidden("external_tools")
+    )
     output = tmp_path / "report"
     write_scan(
         root,
@@ -130,9 +132,9 @@ def test_shared_parser_does_not_run_unselected_metric_families(monkeypatch, qual
         raise AssertionError("Unselected metric family ran")
 
     if not quality:
-        monkeypatch.setattr("codescan.languages.python.complexity.measure_functions", forbidden)
+        monkeypatch.setattr("codespyglass.languages.python.complexity.measure_functions", forbidden)
     if not security:
-        monkeypatch.setattr("codescan.languages.python.security.find_signals", forbidden)
+        monkeypatch.setattr("codespyglass.languages.python.security.find_signals", forbidden)
     result = analyze_source(
         "python",
         b"def run(value):\n    return eval(value)\n",
@@ -162,7 +164,7 @@ def test_security_only_never_runs_online_lookup_even_with_default_network_flags(
 ):
     calls = []
     monkeypatch.setattr(
-        "codescan.scan.run_osv_scanner", lambda *args, **kwargs: calls.append(kwargs)
+        "codespyglass.scan.run_osv_scanner", lambda *args, **kwargs: calls.append(kwargs)
     )
     write_scan(_project(tmp_path), tmp_path / "report", report_sections=("security",))
     assert calls == []
@@ -179,9 +181,11 @@ def test_licenses_only_uses_metadata_without_invoking_advisory_scanner(tmp_path,
     def no_process(*args, **kwargs):
         raise AssertionError("Advisory scanner process must not run")
 
-    monkeypatch.setattr("codescan.analyzers.osv_scanner._deps_dev_http_batch_fallback", metadata)
+    monkeypatch.setattr(
+        "codespyglass.analyzers.osv_scanner._deps_dev_http_batch_fallback", metadata
+    )
     # The real metadata route is replaced above, so any remaining process is OSV or Git.
-    monkeypatch.setattr("codescan.analyzers.osv_scanner.subprocess.run", no_process)
+    monkeypatch.setattr("codespyglass.analyzers.osv_scanner.subprocess.run", no_process)
     write_scan(root, tmp_path / "report", report_sections=("licenses",))
     assert [dependency.name for dependency in metadata_requests] == ["demo-package"]
     data = json.loads((tmp_path / "report" / "results.json").read_text())
@@ -198,7 +202,7 @@ def test_dependency_only_online_lookup_explicitly_omits_license_metadata(tmp_pat
         calls.append(kwargs)
         return OsvScanResult("completed", "online")
 
-    monkeypatch.setattr("codescan.scan.run_osv_scanner", lookup)
+    monkeypatch.setattr("codespyglass.scan.run_osv_scanner", lookup)
     write_scan(_project(tmp_path), tmp_path / "report", report_sections=("dependencies",))
     assert len(calls) == 1
     assert calls[0]["include_vulnerabilities"] is True
@@ -227,8 +231,8 @@ def test_direct_license_metadata_route_preserves_records_without_advisory_activi
         }
         return subprocess.CompletedProcess(command, 0, json.dumps(response) + "\n200", "")
 
-    monkeypatch.setattr("codescan.analyzers.osv_scanner.shutil.which", lambda _: "managed-curl")
-    monkeypatch.setattr("codescan.analyzers.osv_scanner.subprocess.run", metadata_request)
+    monkeypatch.setattr("codespyglass.analyzers.osv_scanner.shutil.which", lambda _: "managed-curl")
+    monkeypatch.setattr("codespyglass.analyzers.osv_scanner.subprocess.run", metadata_request)
     result = run_osv_scanner(
         Path(tmp_path),
         mode="online",
@@ -252,7 +256,7 @@ def test_documentation_only_does_not_read_or_parse_test_coverage(tmp_path, monke
         calls.append(True)
         raise AssertionError("Unselected coverage parser ran")
 
-    monkeypatch.setattr("codescan.analyzers.tests_docs._coverage_totals", forbidden)
+    monkeypatch.setattr("codespyglass.analyzers.tests_docs._coverage_totals", forbidden)
     write_scan(root, tmp_path / "report", report_sections=("documentation",))
     assert calls == []
     data = json.loads((tmp_path / "report" / "results.json").read_text())
@@ -301,9 +305,9 @@ def test_callable_only_sections_do_not_invoke_sql_or_infrastructure_parsers(
         calls.append(True)
         raise AssertionError("An unrelated parser ran")
 
-    monkeypatch.setattr("codescan.languages.sql.parser.parse", forbidden)
-    monkeypatch.setattr("codescan.languages.dockerfile.parser.parse", forbidden)
-    monkeypatch.setattr("codescan.languages.runner.rules", forbidden)
+    monkeypatch.setattr("codespyglass.languages.sql.parser.parse", forbidden)
+    monkeypatch.setattr("codespyglass.languages.dockerfile.parser.parse", forbidden)
+    monkeypatch.setattr("codespyglass.languages.runner.rules", forbidden)
     output = tmp_path / "report"
     write_scan(root, output, report_sections=(section,))
     assert calls == []

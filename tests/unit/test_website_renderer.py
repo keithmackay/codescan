@@ -6,7 +6,7 @@ from html.parser import HTMLParser
 
 import pytest
 
-from codescan.renderers.website import render_website_report
+from codespyglass.renderers.website import render_website_report
 
 
 def _payload():
@@ -168,7 +168,7 @@ def _audit(payload=None):
 
 def test_website_report_is_offline_self_contained_and_uses_only_website_sibling_links():
     rendered, audit = _audit()
-    assert set(audit.scripts) == {"codescan-website-data"}
+    assert set(audit.scripts) == {"codespyglass-website-data"}
     assert all(
         attrs.get("type") == "application/json" and "src" not in attrs
         for tag, attrs in audit.attrs
@@ -192,7 +192,7 @@ def test_exact_inert_json_and_friendly_coverage_preserve_all_source_fields_witho
     payload = _payload()
     before = copy.deepcopy(payload)
     rendered, audit = _audit(payload)
-    assert json.loads(audit.scripts["codescan-website-data"]) == payload
+    assert json.loads(audit.scripts["codespyglass-website-data"]) == payload
     assert payload == before
     assert "public proxy" in rendered and "blocked" in rendered
     assert (
@@ -325,7 +325,7 @@ def test_hostile_page_data_cannot_become_markup_scripts_or_dangerous_links():
     assert "img" not in audit.tags and len(audit.scripts) == 1
     assert "<img" not in rendered and "</script><img" not in rendered
     assert not any(link and link.startswith("javascript:") for link in audit.links)
-    assert json.loads(audit.scripts["codescan-website-data"]) == payload
+    assert json.loads(audit.scripts["codespyglass-website-data"]) == payload
 
 
 @pytest.mark.parametrize(

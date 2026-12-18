@@ -1,7 +1,7 @@
 import pytest
 
-from codescan.analyzers import dependencies
-from codescan.analyzers.dependencies import discover_dependencies
+from codespyglass.analyzers import dependencies
+from codespyglass.analyzers.dependencies import discover_dependencies
 
 CRATES = "registry+https://github.com/rust-lang/crates.io-index"
 
@@ -263,7 +263,7 @@ def test_rust_project_is_no_longer_unsupported(tmp_path):
         f'[[package]]\nname = "serde"\nversion = "1.0.0"\nsource = "{CRATES}"\n',
         encoding="utf-8",
     )
-    from codescan.analyzers.dependencies import is_supported_manifest
+    from codespyglass.analyzers.dependencies import is_supported_manifest
 
     assert is_supported_manifest(tmp_path / "Cargo.lock")
     assert is_supported_manifest(tmp_path / "yarn.lock")
@@ -273,7 +273,7 @@ def test_rust_project_is_no_longer_unsupported(tmp_path):
 
 
 def test_cargo_ecosystem_matches_osv_name_and_license_lookup_system():
-    from codescan.analyzers.osv_scanner import _DEPS_DEV_SYSTEMS
+    from codespyglass.analyzers.osv_scanner import _DEPS_DEV_SYSTEMS
 
     assert _DEPS_DEV_SYSTEMS["crates.io"] == "CARGO"
 

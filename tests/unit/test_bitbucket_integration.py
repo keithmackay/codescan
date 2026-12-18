@@ -3,8 +3,8 @@ import urllib.error
 import urllib.parse
 from datetime import UTC, datetime
 
-from codescan.integrations.base import IntegrationConfig
-from codescan.integrations.bitbucket import BitbucketCloudAdapter, collect_bitbucket_cloud
+from codespyglass.integrations.base import IntegrationConfig
+from codespyglass.integrations.bitbucket import BitbucketCloudAdapter, collect_bitbucket_cloud
 
 
 def test_bitbucket_cloud_is_opt_in_and_requires_explicit_target():
@@ -113,7 +113,7 @@ def test_bitbucket_rejects_external_pagination_and_reports_page_limit(monkeypatc
     assert external.status == "partial"
     assert "unexpected host" in external.message
 
-    monkeypatch.setattr("codescan.integrations.bitbucket.MAX_PAGES", 1)
+    monkeypatch.setattr("codespyglass.integrations.bitbucket.MAX_PAGES", 1)
     monkeypatch.setattr(
         adapter,
         "_get_json",
@@ -135,7 +135,7 @@ def test_bitbucket_http_errors_are_sanitized_and_token_uses_bearer(monkeypatch):
     def urlopen(*_args, **_kwargs):
         raise urllib.error.HTTPError("https://api.bitbucket.org", 403, "private response", {}, None)
 
-    monkeypatch.setattr("codescan.integrations.bitbucket.urllib.request.urlopen", urlopen)
+    monkeypatch.setattr("codespyglass.integrations.bitbucket.urllib.request.urlopen", urlopen)
     _, status, message = BitbucketCloudAdapter()._get_json(
         "https://api.bitbucket.org/2.0/repositories/workspace/repo/pullrequests", "secret-token"
     )
@@ -161,7 +161,7 @@ def test_bitbucket_http_errors_are_sanitized_and_token_uses_bearer(monkeypatch):
         captured["timeout"] = timeout
         return Response()
 
-    monkeypatch.setattr("codescan.integrations.bitbucket.urllib.request.urlopen", success)
+    monkeypatch.setattr("codespyglass.integrations.bitbucket.urllib.request.urlopen", success)
     _, status, _ = BitbucketCloudAdapter()._get_json(
         "https://api.bitbucket.org/2.0/repositories/workspace/repo/pullrequests", "private-token"
     )

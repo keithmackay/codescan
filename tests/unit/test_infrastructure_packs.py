@@ -6,11 +6,11 @@ from pathlib import Path
 
 import pytest
 
-from codescan.languages.infrastructure.detection import detect_pack
-from codescan.languages.infrastructure.metrics import measure_document
-from codescan.languages.infrastructure.parser import parse_document, parse_yaml
-from codescan.languages.infrastructure.security import find_document_signals
-from codescan.languages.runner import analyze_source
+from codespyglass.languages.infrastructure.detection import detect_pack
+from codespyglass.languages.infrastructure.metrics import measure_document
+from codespyglass.languages.infrastructure.parser import parse_document, parse_yaml
+from codespyglass.languages.infrastructure.security import find_document_signals
+from codespyglass.languages.runner import analyze_source
 
 PACKS = ("terraform", "kubernetes", "helm", "dockerfile", "cloudformation", "bicep", "ci")
 FIXTURES = Path(__file__).parents[1] / "fixtures" / "languages"

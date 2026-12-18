@@ -2,8 +2,8 @@ import json
 
 import pytest
 
-from codescan.insights import llm
-from codescan.insights.llm import ClaudeCliProvider, LlmError, redact, run_llm_analysis
+from codespyglass.insights import llm
+from codespyglass.insights.llm import ClaudeCliProvider, LlmError, redact, run_llm_analysis
 
 
 class FakeProvider:
@@ -269,14 +269,14 @@ def test_cache_key_differs_between_modes(tmp_path):
 
 
 def test_cli_rejects_llm_excerpts_without_llm(tmp_path, capsys):
-    from codescan.cli import main
+    from codespyglass.cli import main
 
     assert main(["scan", str(tmp_path), "--output", str(tmp_path / "out"), "--llm-excerpts"]) == 2
     assert "--llm-excerpts requires --llm" in capsys.readouterr().err
 
 
 def test_brief_box_states_mode_and_skipped_triage(tmp_path):
-    from codescan.renderers.brief import _model
+    from codespyglass.renderers.brief import _model
 
     report = run_llm_analysis(tmp_path, FakeProvider(RESPONSES), **_inputs(tmp_path))
     report["modules"]["app"]["purpose"] = "<script>x</script>"
@@ -513,7 +513,7 @@ def test_cache_key_differs_by_provider(tmp_path):
 
 
 def test_cli_fails_fast_without_an_api_key(tmp_path, capsys, monkeypatch):
-    from codescan.cli import main
+    from codespyglass.cli import main
 
     monkeypatch.delenv(llm.API_KEY_ENV, raising=False)
     out = tmp_path / "out"

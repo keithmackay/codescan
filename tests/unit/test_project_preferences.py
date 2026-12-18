@@ -5,15 +5,15 @@ import stat
 
 import pytest
 
-from codescan.cli import main
-from codescan.project_preferences import (
+from codespyglass.cli import main
+from codespyglass.project_preferences import (
     ProjectPreferences,
     ProjectPreferencesError,
     load_project_preferences,
     project_preferences_path,
     save_project_preferences,
 )
-from codescan.subprojects import Subproject, SubprojectDiscovery
+from codespyglass.subprojects import Subproject, SubprojectDiscovery
 
 
 def _symlink(path, target, *, directory=False):
@@ -26,7 +26,7 @@ def _symlink(path, target, *, directory=False):
 @pytest.fixture(autouse=True)
 def preference_home(tmp_path, monkeypatch):
     base = tmp_path / "user-config"
-    monkeypatch.setenv("CODESCAN_CONFIG_DIR", str(base))
+    monkeypatch.setenv("CODESPYGLASS_CONFIG_DIR", str(base))
     return base
 
 
@@ -125,14 +125,14 @@ def test_symlinked_preference_directory_is_not_followed(tmp_path, preference_hom
 def test_configuration_inside_scanned_tree_is_rejected(tmp_path, monkeypatch):
     root = tmp_path / "target"
     root.mkdir()
-    monkeypatch.setenv("CODESCAN_CONFIG_DIR", str(root / ".codescan"))
+    monkeypatch.setenv("CODESPYGLASS_CONFIG_DIR", str(root / ".codespyglass"))
     with pytest.raises(ProjectPreferencesError, match="outside the scan root"):
         save_project_preferences(root, ProjectPreferences("overall", "separate"))
     assert list(root.iterdir()) == []
 
 
 def test_relative_configuration_override_is_rejected(tmp_path, monkeypatch):
-    monkeypatch.setenv("CODESCAN_CONFIG_DIR", "relative-config")
+    monkeypatch.setenv("CODESPYGLASS_CONFIG_DIR", "relative-config")
     with pytest.raises(ProjectPreferencesError, match="absolute"):
         load_project_preferences(tmp_path)
 
@@ -179,9 +179,9 @@ def _mock_nested_scan(tmp_path, monkeypatch, *, nested=True):
         observed["scan_args"] = args
         observed["scan_kwargs"] = kwargs
 
-    monkeypatch.setattr("codescan.cli.discover_subprojects", discover)
-    monkeypatch.setattr("codescan.cli.write_scan", scan)
-    monkeypatch.setattr("codescan.cli.sys.stdin", io.StringIO())
+    monkeypatch.setattr("codespyglass.cli.discover_subprojects", discover)
+    monkeypatch.setattr("codespyglass.cli.write_scan", scan)
+    monkeypatch.setattr("codespyglass.cli.sys.stdin", io.StringIO())
     return root, output, discovery, observed
 
 
@@ -237,7 +237,7 @@ def test_interactive_choices_are_asked_and_remembered_for_the_project(
     tmp_path, monkeypatch, capsys
 ):
     root, output, _, observed = _mock_nested_scan(tmp_path, monkeypatch)
-    monkeypatch.setattr("codescan.cli.sys.stdin", _InteractiveInput())
+    monkeypatch.setattr("codespyglass.cli.sys.stdin", _InteractiveInput())
     answers = iter(["wrong", "3", "2"])
     monkeypatch.setattr("builtins.input", lambda: next(answers))
 
@@ -250,7 +250,7 @@ def test_interactive_choices_are_asked_and_remembered_for_the_project(
     assert "How should repository activity appear" in prompts
     assert "Choose one of the listed" in prompts
 
-    monkeypatch.setattr("codescan.cli.sys.stdin", io.StringIO())
+    monkeypatch.setattr("codespyglass.cli.sys.stdin", io.StringIO())
     monkeypatch.setattr(
         "builtins.input", lambda: pytest.fail("Saved preferences must avoid prompting")
     )
@@ -306,7 +306,7 @@ def test_interactive_eof_has_an_actionable_error_without_starting_scan(
     tmp_path, monkeypatch, capsys
 ):
     root, output, _, observed = _mock_nested_scan(tmp_path, monkeypatch)
-    monkeypatch.setattr("codescan.cli.sys.stdin", _InteractiveInput())
+    monkeypatch.setattr("codespyglass.cli.sys.stdin", _InteractiveInput())
 
     def cancel():
         raise EOFError
@@ -321,14 +321,14 @@ def test_failed_automatic_preference_save_does_not_cancel_selected_scan(
     tmp_path, monkeypatch, capsys
 ):
     root, output, _, observed = _mock_nested_scan(tmp_path, monkeypatch)
-    monkeypatch.setattr("codescan.cli.sys.stdin", _InteractiveInput())
+    monkeypatch.setattr("codespyglass.cli.sys.stdin", _InteractiveInput())
     answers = iter(["1", "2"])
     monkeypatch.setattr("builtins.input", lambda: next(answers))
 
     def cannot_save(*args):
         raise ProjectPreferencesError("project preferences could not be saved")
 
-    monkeypatch.setattr("codescan.cli.save_project_preferences", cannot_save)
+    monkeypatch.setattr("codespyglass.cli.save_project_preferences", cannot_save)
     assert main(_arguments(root, output)) == 0
     assert observed["scan_kwargs"]["activity_view"] == "aggregate"
     assert "using the selected choices for this scan" in capsys.readouterr().err
@@ -340,7 +340,7 @@ def test_explicit_save_failure_is_reported_before_scanning(tmp_path, monkeypatch
     def cannot_save(*args):
         raise ProjectPreferencesError("project preferences could not be saved")
 
-    monkeypatch.setattr("codescan.cli.save_project_preferences", cannot_save)
+    monkeypatch.setattr("codespyglass.cli.save_project_preferences", cannot_save)
     arguments = _arguments(root, output) + [
         "--report-layout",
         "both",

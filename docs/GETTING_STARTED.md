@@ -1,26 +1,26 @@
-# Start using CodeScan
+# Start using CodeSpyglass
 
 ## 1. Download and open
 
 Download this repository with **Code → Download ZIP**, then extract it into a
-folder you will keep. Git is not required. CodeScan’s folder is the application;
+folder you will keep. Git is not required. CodeSpyglass’s folder is the application;
 the folder you analyze can be somewhere else.
 
 | Your computer | Open this file |
 |---|---|
-| Windows, 64-bit | Double-click **CodeScan.cmd** |
-| macOS, Apple Silicon or Intel | Double-click **CodeScan.command** |
-| Linux, 64-bit | Run **bash codescan.sh** from the extracted folder |
+| Windows, 64-bit | Double-click **CodeSpyglass.cmd** |
+| macOS, Apple Silicon or Intel | Double-click **CodeSpyglass.command** |
+| Linux, 64-bit | Run **bash codespyglass.sh** from the extracted folder |
 
-The first launch downloads and verifies CodeScan’s pinned runtime, managed Python
+The first launch downloads and verifies CodeSpyglass’s pinned runtime, managed Python
 and locked dependencies. Later launches reuse them. You do not need to install
 Python, activate a virtual environment, change your system Python, install Docker
-or obtain administrator access. Keep the extracted CodeScan folder; its launcher
+or obtain administrator access. Keep the extracted CodeSpyglass folder; its launcher
 always starts that copy of the application, regardless of the folder you analyze.
 
 Allow a few minutes for first-time downloads. If your organization blocks
 downloaded scripts or software downloads, use its approved installation process;
-CodeScan does not change global operating-system security settings.
+CodeSpyglass does not change global operating-system security settings.
 
 ## 2. Choose report sections, then the working folder
 
@@ -32,12 +32,12 @@ Hosted pull-request flow (`hosted-flow`) and AI review (`ai-review`). Press Ente
 code assessment, enter section IDs separated by commas, or enter **all**.
 Unselected repository analysis does not run. For Website experience, the wizard
 asks for a public URL, whether to use Google PageSpeed (which shares the URL with
-Google), and whether CodeScan may download the pinned local browser tools. You
+Google), and whether CodeSpyglass may download the pinned local browser tools. You
 can select website checks alone or combine them with repository sections; their
 results appear together in the assessment index while the original detailed
 reports remain available by link.
 
-The current guided flow uses CodeScan's existing platform launchers. A signed,
+The current guided flow uses CodeSpyglass's existing platform launchers. A signed,
 standalone download that installs everything without first obtaining this
 project folder remains in development; see the [guided assessment plan](plans/GUIDED_ASSESSMENT_PLAN.md).
 
@@ -46,21 +46,21 @@ At **Project folder**, paste or drag in the folder containing your code. Enter
 the path instead. Paths with spaces and non-English characters are supported.
 
 You can choose a single repository or a parent folder containing several
-applications. CodeScan previews the languages/file types it found. For nested
+applications. CodeSpyglass previews the languages/file types it found. For nested
 applications, **overall** gives one report with per-application breakdowns;
 **separate** and **both** are also available. Aggregate repository activity is
 the usual default, with repository details retained.
 
-You can also drop a folder onto a launcher, or use `codescan start PATH` after a
+You can also drop a folder onto a launcher, or use `codespyglass start PATH` after a
 manual installation. The wizard remembers your last folder and choices on this
 computer, outside the scanned checkout.
 
 ## 3. Choose extra checks, then read the report
 
-The selected built-in CodeScan sections run. The wizard offers only matching reviewed
+The selected built-in CodeSpyglass sections run. The wizard offers only matching reviewed
 extra tools when Additional static checks is selected. Press Enter for its displayed selection, enter tool IDs to choose a
-subset, or enter **skip**. Selected tools download once into CodeScan’s cache;
-CodeScan never installs the target project’s packages or runs its tests/builds.
+subset, or enter **skip**. Selected tools download once into CodeSpyglass’s cache;
+CodeSpyglass never installs the target project’s packages or runs its tests/builds.
 
 | Extra check | Offered for | Adds |
 |---|---|---|
@@ -69,16 +69,16 @@ CodeScan never installs the target project’s packages or runs its tests/builds
 | Ruff | Python | Selected Python correctness/lint findings |
 | Bandit | Python | Static Python security review candidates |
 | Hadolint | Dockerfiles | Dockerfile and supported shell-rule findings |
-| OSV-Scanner | Dependency manifests | Known advisory matches and package-license metadata through existing CodeScan adapters |
+| OSV-Scanner | Dependency manifests | Known advisory matches and package-license metadata through existing CodeSpyglass adapters |
 
-CodeScan’s built-in language packs still handle JavaScript, TypeScript, Java,
+CodeSpyglass’s built-in language packs still handle JavaScript, TypeScript, Java,
 C#, PHP and the other supported languages. Not every language has a dedicated
 third-party add-on yet; general inventory/credential checks can still apply.
 
 The wizard separately asks whether to include vulnerability and license checks.
 Those online checks send package names, versions and ecosystems to OSV.dev and
 deps.dev, not source files. Choose **No** for a local-only scan. Static extra
-checks run from CodeScan-owned file copies using managed settings; native tools
+checks run from CodeSpyglass-owned file copies using managed settings; native tools
 are not an operating-system sandbox. Downloads need internet access, but cached
 static tools can be reused offline.
 
@@ -88,7 +88,7 @@ Both are off unless you name their sections; **all** does not select them. They 
 token or API key, and every such question can be skipped by pressing Enter.
 
 **Hosted pull-request flow** adds pull-request and issue (or Azure DevOps work-item) timing. It
-also turns on Repository activity, because it runs for the Git repositories found there. CodeScan
+also turns on Repository activity, because it runs for the Git repositories found there. CodeSpyglass
 looks at each repository's `origin` remote and offers only GitHub or Azure DevOps, whichever it
 finds. It sends repository names and a read credential to that service, never source code.
 
@@ -99,7 +99,7 @@ finds. It sends repository names and a read credential to that service, never so
   The token is checked with one read of the detected repository and saved for later runs. If you
   skip, the scan continues and the report shows Azure DevOps flow as unavailable.
 - *GitHub:* the wizard uses `GITHUB_TOKEN`, `GH_TOKEN` or your `gh` login. If none is found it
-  says so; save a token with `codescan credentials set GITHUB_TOKEN` if needed.
+  says so; save a token with `codespyglass credentials set GITHUB_TOKEN` if needed.
 
 **AI review** asks `AI provider: claude-cli (your Claude Code sign-in), anthropic-api (an API key),
 or skip`, then whether short, credential-masked source excerpts may be sent (default no). Without
@@ -116,15 +116,15 @@ rejected, when checked or during the scan, is reported as invalid or expired and
 a new one. A network error, rate limit or server error does not count as a rejection, and a saved
 value is never deleted automatically.
 
-Tokens and keys are saved only in CodeScan's credentials file (see the table below), never in the
+Tokens and keys are saved only in CodeSpyglass's credentials file (see the table below), never in the
 scanned folder, the report, remembered choices, run journals or support packages. You can also
-place them in that file yourself, or in a `.env` next to the CodeScan launcher; a `.env` inside the
-project being scanned is never read. `codescan credentials status` shows which are set and where;
-`codescan credentials remove NAME` removes one. See the README section
+place them in that file yourself, or in a `.env` next to the CodeSpyglass launcher; a `.env` inside the
+project being scanned is never read. `codespyglass credentials status` shows which are set and where;
+`codespyglass credentials remove NAME` removes one. See the README section
 [Saving the token or key in the `.env` file](../README.md#saving-the-token-or-key-in-the-env-file).
 
 If SQL is present, select its dialect when known or skip dialect-specific checks.
-CodeScan does not guess a dialect from a `.sql` extension.
+CodeSpyglass does not guess a dialect from a `.sql` extension.
 
 The report opens automatically when the scan finishes. Its path is also printed
 so you can reopen it if a browser cannot be started. Each run gets a new folder;
@@ -137,39 +137,39 @@ The wizard keeps settings, tools and reports outside your code folder.
 
 | System | Default reports folder |
 |---|---|
-| Windows | `%APPDATA%\CodeScan\reports` |
-| macOS | `~/Library/Application Support/CodeScan/reports` |
-| Linux | `~/.config/codescan/reports` (or your XDG configuration location) |
+| Windows | `%APPDATA%\CodeSpyglass\reports` |
+| macOS | `~/Library/Application Support/CodeSpyglass/reports` |
+| Linux | `~/.config/codespyglass/reports` (or your XDG configuration location) |
 
 Saved tokens and API keys, if you choose to save any, are in a `.env` file in the settings folder:
-`%APPDATA%\CodeScan\.env` on Windows, `~/Library/Application Support/CodeScan/.env` on macOS
-and `~/.config/codescan/.env` on Linux (or `$CODESCAN_CONFIG_DIR/.env`). It is readable only by
-you. Delete it, or use `codescan credentials remove NAME`, to remove saved values.
+`%APPDATA%\CodeSpyglass\.env` on Windows, `~/Library/Application Support/CodeSpyglass/.env` on macOS
+and `~/.config/codespyglass/.env` on Linux (or `$CODESPYGLASS_CONFIG_DIR/.env`). It is readable only by
+you. Delete it, or use `codespyglass credentials remove NAME`, to remove saved values.
 
 Each report contains **report.html**, **evidence.html**, **report.md**, **files.csv** and
 **results.json**. Keep these files together when sharing the report. Critical advisory matches also create **remediation.html**, linked
 as **Action plan**. It groups the review and fixes by app/project, with clear
 review status and checks for each proposed fix. The HTML is the easiest starting point. Extra-tool evidence
 names its tool/version, original rule/severity and coverage; it does not silently
-change CodeScan’s metric ratings. A partial or skipped check is not a clean result.
+change CodeSpyglass’s metric ratings. A partial or skipped check is not a clean result.
 
 If a guided run stops after creating its private run journal, the wizard prints
 a run reference. Preview the exact deidentified diagnostic fields with:
 
 ```shell
-codescan support preview RUN_ID
+codespyglass support preview RUN_ID
 ```
 
 To save the same preview as local JSON, HTML and ZIP files in a new folder
 outside the project, use:
 
 ```shell
-codescan support export RUN_ID --output /absolute/path/to/new-support-folder
+codespyglass support export RUN_ID --output /absolute/path/to/new-support-folder
 ```
 
 The command shows the preview before prompting; `--yes` explicitly confirms
 local package creation without a prompt. Nothing is sent automatically. The
-package includes only CodeScan version, OS/architecture, component identifiers,
+package includes only CodeSpyglass version, OS/architecture, component identifiers,
 stage states/durations and fixed error codes. It excludes project paths, contact
 details, website URLs, source, findings, artifact paths and input digests. Review
 the preview and files before choosing how to share them.
@@ -226,7 +226,7 @@ saved details. Explicit contact flags take precedence over the saved contact.
 For unattended use, provide the details explicitly:
 
 ```shell
-codescan scan PATH --output REPORT_DIR --contact-name "Example Owner" --contact-email owner@example.invalid --contact-phone "+1 (555) 123-4567"
+codespyglass scan PATH --output REPORT_DIR --contact-name "Example Owner" --contact-email owner@example.invalid --contact-phone "+1 (555) 123-4567"
 ```
 
 Or add `--use-saved-contact` to deliberately reuse this computer's saved contact
@@ -237,35 +237,43 @@ not silently read or update the saved profile. Supplying complete unattended
 contact flags affects that report only. Phone is optional; partial or invalid
 supplied contact is rejected.
 
-Saved details live in `contact/contact.json` under the local CodeScan settings
-folder: `~/Library/Application Support/CodeScan` on macOS,
-`%APPDATA%\\CodeScan` on Windows, or `${XDG_CONFIG_HOME:-~/.config}/codescan` on
-Linux. `CODESCAN_CONFIG_DIR` can select a different settings folder outside the
+Saved details live in `contact/contact.json` under the local CodeSpyglass settings
+folder: `~/Library/Application Support/CodeSpyglass` on macOS,
+`%APPDATA%\\CodeSpyglass` on Windows, or `${XDG_CONFIG_HOME:-~/.config}/codespyglass` on
+Linux. `CODESPYGLASS_CONFIG_DIR` can select a different settings folder outside the
 scanned project. This file contains personal contact information in plain JSON;
-CodeScan restricts its permissions on macOS/Linux and uses the Windows user
+CodeSpyglass restricts its permissions on macOS/Linux and uses the Windows user
 configuration folder and its inherited permissions. Delete the file to forget
 the saved contact. An unreadable or unsafe file is not silently accepted;
 interactive runs let you enter details for the current report.
 
 The contact also appears in local report JSON/Markdown and HTML, separately from
 generic developer identities. Older saved results can omit it. It is excluded
-from benchmark-sharing previews, and CodeScan does not send email.
+from benchmark-sharing previews, and CodeSpyglass does not send email.
 
 ## Later runs, updates and removal
 
 Open the same launcher again. It offers the previous folder and rechecks which
-extra tools apply. For a fully cached offline launch, set `CODESCAN_OFFLINE=1`
+extra tools apply. For a fully cached offline launch, set `CODESPYGLASS_OFFLINE=1`
 before starting, skip any unprepared extras and choose No for online metadata.
 Offline mode cannot perform a first-time runtime or tool download.
 
-To update CodeScan, extract a fresh trusted ZIP and use its launcher. That copy
+To update CodeSpyglass, extract a fresh trusted ZIP and use its launcher. That copy
 uses its own locked application environment; existing settings and reports stay
-available. Tool versions change through reviewed CodeScan updates rather than
+available. Tool versions change through reviewed CodeSpyglass updates rather than
 automatically pulling an upstream `latest` release.
 
-To remove CodeScan, delete its extracted application folder. Optional runtime/tool
-caches are under `~/Library/Caches/CodeScan` on macOS, `%LOCALAPPDATA%\CodeScan` on
-Windows and `~/.cache/codescan` on Linux (a custom XDG/runtime location may differ).
+CodeSpyglass was called CodeScan until 2026-12-18. The first run after updating
+moves the former `CodeScan` (or `codescan`) settings folder and tool caches to the
+`CodeSpyglass` names once and says so in one line; nothing is uploaded or deleted
+unless the move completed. If the move cannot happen, the old folder is left
+unchanged and the message says to move it yourself. Former `CODESCAN_*`
+environment variables are no longer read: a warning names the `CODESPYGLASS_*`
+variable to set instead. Reports saved by CodeScan still open and load.
+
+To remove CodeSpyglass, delete its extracted application folder. Optional runtime/tool
+caches are under `~/Library/Caches/CodeSpyglass` on macOS, `%LOCALAPPDATA%\CodeSpyglass` on
+Windows and `~/.cache/codespyglass` on Linux (a custom XDG/runtime location may differ).
 Keep reports and private decoder exports you still need. Removing the settings
 folder also removes the remembered working folder, saved tokens and API keys and, by default,
 saved reports.
@@ -288,11 +296,11 @@ saved reports.
 ```shell
 # Manual Python installation remains an advanced fallback (Python 3.11+)
 python -m pip install .
-codescan start
+codespyglass start
 
 # An unattended local scan with already prepared optional checks
-codescan tools prepare gitleaks scc
-codescan scan PATH --minimal --developer-pseudonyms --extra-tool gitleaks --extra-tool scc --report-layout overall --activity-view aggregate --output REPORT_DIR
+codespyglass tools prepare gitleaks scc
+codespyglass scan PATH --minimal --developer-pseudonyms --extra-tool gitleaks --extra-tool scc --report-layout overall --activity-view aggregate --output REPORT_DIR
 ```
 
 See [CLI reference](CLI.md) and [reviewed native tool profiles](NATIVE_TOOLS.md)
@@ -302,11 +310,11 @@ and [managed Python installation](https://docs.astral.sh/uv/guides/install-pytho
 
 ## Preview possible benchmark sharing
 
-`codescan benchmarks preview REPORT_DIR/results.json --output PRIVATE_DIR/benchmark-preview.json`
+`codespyglass benchmarks preview REPORT_DIR/results.json --output PRIVATE_DIR/benchmark-preview.json`
 creates a local HTML/JSON field-by-field preview. It uploads nothing. Library/version/advisory data requires a separate explicit selection and reviewed public catalog. See [exact fields and exclusions](BENCHMARK_PREVIEW.md) and [Cloudflare capacity](CLOUDFLARE_BENCHMARK_CAPACITY.md).
 
 ## Optional public website checks
 
-Use the same launcher with `web` to assess a public website independently of the code scan. Install Node.js 22.19 or newer, run `bash codescan.sh web tools prepare` once, then `bash codescan.sh web --interactive --open`. Windows uses `CodeScan.cmd web` with the same arguments. The guided website run asks for the report contact and URL, offers hosted PageSpeed separately, and writes its own HTML/JSON. [Website assessment instructions](WEBSITE_ASSESSMENT.md) cover selected checks, data handling, browser setup and licenses.
+Use the same launcher with `web` to assess a public website independently of the code scan. Install Node.js 22.19 or newer, run `bash codespyglass.sh web tools prepare` once, then `bash codespyglass.sh web --interactive --open`. Windows uses `CodeSpyglass.cmd web` with the same arguments. The guided website run asks for the report contact and URL, offers hosted PageSpeed separately, and writes its own HTML/JSON. [Website assessment instructions](WEBSITE_ASSESSMENT.md) cover selected checks, data handling, browser setup and licenses.
 
-When one guided run produces both a repository assessment and website assessments, the repository `report.html` and `evidence.html` link to every website report (labelled "Website report: <host> (<device>)"), and each website report links to the repository assessment and evidence page. The links sit in the header page list and are relative, so they keep working when the assessment folder is moved, zipped or opened from disk. Folder layout: repository pages in `code/`, website pages in `websites/<site-id>/<device>/`, and the combined index in `generations/<id>/` (opened through `assessment.json`'s pointer). A link appears only for a report that was produced: a repository-only or website-only run, or a skipped stage, adds none. A website that failed keeps a short "no results were produced" page so the repository link still opens, a partial repository result is labelled "(partial)", and the combined index links to the child reports but they do not link back to it. Reports from a plain `codescan scan` or `codescan-web` run never carry these links.
+When one guided run produces both a repository assessment and website assessments, the repository `report.html` and `evidence.html` link to every website report (labelled "Website report: <host> (<device>)"), and each website report links to the repository assessment and evidence page. The links sit in the header page list and are relative, so they keep working when the assessment folder is moved, zipped or opened from disk. Folder layout: repository pages in `code/`, website pages in `websites/<site-id>/<device>/`, and the combined index in `generations/<id>/` (opened through `assessment.json`'s pointer). A link appears only for a report that was produced: a repository-only or website-only run, or a skipped stage, adds none. A website that failed keeps a short "no results were produced" page so the repository link still opens, a partial repository result is labelled "(partial)", and the combined index links to the child reports but they do not link back to it. Reports from a plain `codespyglass scan` or `codespyglass-web` run never carry these links.

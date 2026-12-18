@@ -1,6 +1,6 @@
 # Managed setup verification — 2026-12-02
 
-The delivered flow is: extract CodeScan, open the platform launcher, choose the
+The delivered flow is: extract CodeSpyglass, open the platform launcher, choose the
 code folder, select matching extra checks, and read the automatically opened
 report. The [end-user guide](GETTING_STARTED.md) covers installation, updates,
 removal, offline reuse and troubleshooting.
@@ -8,7 +8,7 @@ removal, offline reuse and troubleshooting.
 ## Verification evidence
 
 - Source revision: `fe49fbccc4ce1f28973d41fc48ddcd6e546d123a`.
-- Final cross-platform run: [CI 47002930953](https://github.com/keithmackay/codescan/actions/runs/47002930953).
+- Final cross-platform run: [CI 47002930953](https://github.com/keithmackay/codespyglass/actions/runs/47002930953).
   All five jobs passed. Windows/macOS use Python 3.12; Ubuntu also exercises Python 3.11 and latest.
   Managed launchers install Python 3.12.12 independently of the CI interpreter.
 - Each common operating system exercises first launch, cached offline relaunch,
@@ -26,7 +26,7 @@ removal, offline reuse and troubleshooting.
   URLs, arbitrary equality and non-registry selectors.
 
 The Ainstein supplemental bundle is saved outside the repository at
-`../codescan-output/ainstein-2026-12-02-extra-checks/`. Its original source,
+`../codespyglass-output/ainstein-2026-12-02-extra-checks/`. Its original source,
 priorities, developer history and CSV are preserved. Dated supplemental evidence
 contains nine redacted Gitleaks candidates, five scc measurements and a completed
 Hadolint check with no findings; unmatched Python tools remain explicitly skipped.
@@ -51,4 +51,4 @@ or horizontal overflow. Extra-tool details follow graded Analysis.
   screen-reader/privacy review remain open in the implementation plan.
 
 Native snapshots are not an OS sandbox. Upstream measurements and severities
-remain attributable evidence and do not silently change CodeScan's metric grades.
+remain attributable evidence and do not silently change CodeSpyglass's metric grades.

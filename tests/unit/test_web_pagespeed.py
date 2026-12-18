@@ -6,8 +6,8 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
-from codescan import web_pagespeed as psi
-from codescan.web_targets import PublicResponse, PublicURLRejected
+from codespyglass import web_pagespeed as psi
+from codespyglass.web_targets import PublicResponse, PublicURLRejected
 
 TOKEN = "AIza" + "A" * 35
 

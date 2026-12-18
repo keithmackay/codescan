@@ -1,6 +1,6 @@
 # Developer contribution evidence and private decoder
 
-CodeScan can report a generic contributor roster, monthly commits, commits by
+CodeSpyglass can report a generic contributor roster, monthly commits, commits by
 repository, the directory areas each contributor changed, and lines added or
 removed by language/file format and year. The overall report
 uses one alias namespace across selected repositories, including nested Git
@@ -8,13 +8,13 @@ repositories below a non-Git collection folder.
 
 ```shell
 # Local analysis with generic labels; no seed or retained identity map
-codescan scan PATH --minimal --developer-pseudonyms --report-layout overall --activity-view aggregate --output REPORT_DIR
+codespyglass scan PATH --minimal --developer-pseudonyms --report-layout overall --activity-view aggregate --output REPORT_DIR
 
 # Add a separately generated private CSV decoder
-codescan scan PATH --minimal --developer-decoder PRIVATE_DIR/decoder.csv --report-layout overall --activity-view aggregate --output REPORT_DIR
+codespyglass scan PATH --minimal --developer-decoder PRIVATE_DIR/decoder.csv --report-layout overall --activity-view aggregate --output REPORT_DIR
 
 # Optional GitHub account association lookup for that private decoder
-codescan scan PATH --minimal --developer-decoder PRIVATE_DIR/decoder.csv --resolve-github-handles --report-layout overall --activity-view aggregate --output REPORT_DIR
+codespyglass scan PATH --minimal --developer-decoder PRIVATE_DIR/decoder.csv --resolve-github-handles --report-layout overall --activity-view aggregate --output REPORT_DIR
 ```
 
 The decoder output must be outside the scanned root and public report directory.

@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from codescan.agent_bundle import AgentBundleError, create_agent_bundle
+from codespyglass.agent_bundle import AgentBundleError, create_agent_bundle
 
 
 @pytest.fixture
@@ -10,7 +10,7 @@ def results_json():
     return json.dumps(
         {
             "scan_id": "scan-123",
-            "codescan_version": "0.1.0",
+            "codespyglass_version": "0.1.0",
             "schema_version": "1.0",
             "started_at": "2026-11-12T12:00:00Z",
             "finished_at": "2026-11-12T12:01:00Z",
@@ -91,7 +91,7 @@ def test_bundle_only_includes_developer_ids_with_explicit_option(results_json):
 def test_bundle_rejects_invalid_input_and_unknown_or_misapplied_finding_ids():
     with pytest.raises(AgentBundleError, match="valid UTF-8 JSON"):
         create_agent_bundle("not json")
-    with pytest.raises(AgentBundleError, match="CodeScan results.json"):
+    with pytest.raises(AgentBundleError, match="CodeSpyglass results.json"):
         create_agent_bundle('{"files": []}')
     with pytest.raises(AgentBundleError, match="unknown finding ID"):
         create_agent_bundle('{"findings": []}', finding_ids=["MISSING-1"])

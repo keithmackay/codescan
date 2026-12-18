@@ -1,6 +1,6 @@
 import json
 
-from codescan.analyzers.dependencies import discover_dependencies
+from codespyglass.analyzers.dependencies import discover_dependencies
 
 
 def test_reads_pinned_requirements_and_ignores_comments(tmp_path):
@@ -109,7 +109,7 @@ def test_dependency_paths_are_relative_and_no_package_manager_is_run(tmp_path):
 
 
 def test_dependency_inventory_is_written_to_json_and_markdown(tmp_path):
-    from codescan.scan import write_scan
+    from codespyglass.scan import write_scan
 
     (tmp_path / "requirements.txt").write_text("requests==2.32.1\n", encoding="utf-8")
     output = tmp_path / "report-output"

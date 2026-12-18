@@ -7,8 +7,8 @@ import shutil
 
 import pytest
 
-from codescan import assessment_components as components
-from codescan import optional_tools, web_runtime
+from codespyglass import assessment_components as components
+from codespyglass import optional_tools, web_runtime
 
 
 @pytest.fixture
@@ -260,7 +260,7 @@ def test_offline_and_optional_probe_failures_are_static_and_independent(
     no_effects, monkeypatch, tmp_path
 ):
     monkeypatch.setattr(optional_tools, "_prepared_executable", lambda *args: None)
-    monkeypatch.setenv("CODESCAN_OFFLINE", "1")
+    monkeypatch.setenv("CODESPYGLASS_OFFLINE", "1")
     assert (
         components.prepare_components(["ruff"], consent=True, cache_dir=tmp_path / "cache")[
             0

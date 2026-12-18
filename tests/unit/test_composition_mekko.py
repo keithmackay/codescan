@@ -9,7 +9,7 @@ from html.parser import HTMLParser
 
 import pytest
 
-from codescan.renderers.composition_mekko import MEKKO_CONTROLLER, MEKKO_MARKUP
+from codespyglass.renderers.composition_mekko import MEKKO_CONTROLLER, MEKKO_MARKUP
 
 
 def _series(nodes, *, maximum=2000):

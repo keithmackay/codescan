@@ -16,10 +16,10 @@ from typing import ClassVar
 
 import pytest
 
-from codescan.cli import build_parser
-from codescan.insights import work_estimate as we
-from codescan.insights.delivery import collect_delivery_insights
-from codescan.insights.work_estimate import (
+from codespyglass.cli import build_parser
+from codespyglass.insights import work_estimate as we
+from codespyglass.insights.delivery import collect_delivery_insights
+from codespyglass.insights.work_estimate import (
     LOCKFILE_TYPE,
     OTHER_TYPES,
     PURPOSES,
@@ -33,8 +33,8 @@ from codescan.insights.work_estimate import (
     default_included,
     file_purpose,
 )
-from codescan.renderers.brief import render_brief
-from codescan.renderers.work_estimate import (
+from codespyglass.renderers.brief import render_brief
+from codespyglass.renderers.work_estimate import (
     ESTIMATE_JS,
     basis_line,
     chart,
@@ -289,9 +289,9 @@ def test_reviewed_overlay_reader_keeps_only_categories(monkeypatch, tmp_path):
             rationale="y",
         ),
     )
-    monkeypatch.setattr("codescan.delivery_git._repository_identity", lambda *a: ("r", "sha1"))
+    monkeypatch.setattr("codespyglass.delivery_git._repository_identity", lambda *a: ("r", "sha1"))
     monkeypatch.setattr(
-        "codescan.delivery_work.load_classification_overlay", lambda *a, **k: events
+        "codespyglass.delivery_work.load_classification_overlay", lambda *a, **k: events
     )
     labels, state = we.reviewed_labels(tmp_path)
     assert labels == {"a" * 40: "KTLO"} and state == "used"
@@ -299,7 +299,7 @@ def test_reviewed_overlay_reader_keeps_only_categories(monkeypatch, tmp_path):
     def broken(*args, **kwargs):
         raise OSError("private path /home/someone")
 
-    monkeypatch.setattr("codescan.delivery_work.load_classification_overlay", broken)
+    monkeypatch.setattr("codespyglass.delivery_work.load_classification_overlay", broken)
     assert we.reviewed_labels(tmp_path) == ({}, "unavailable")
 
 
@@ -464,7 +464,7 @@ def test_embedded_json_is_inert():
     block = _block()
     block["aggregate"]["file_types"][0]["name"] = "</script><img src=x onerror=1>&"
     html = render_work_estimate(block)
-    payload = html.split('id="codescan-work-mix-data">')[1].split("</script>")[0]
+    payload = html.split('id="codespyglass-work-mix-data">')[1].split("</script>")[0]
     assert "<" not in payload and ">" not in payload and "&" not in payload
     assert "&lt;/script&gt;&lt;img" in html
 
@@ -532,7 +532,7 @@ def _node_views(data: dict, selections: list[list[int]]) -> list[dict]:
         ESTIMATE_JS
         + "\nconst fs=require('fs'); const input=JSON.parse(fs.readFileSync(0,'utf8'));"
         + "const out=input.selections.map(function(sel){var inc={}; sel.forEach(function(s){inc[s]=true;});"
-        + "return CodescanWorkMix.view(input.data,inc);});"
+        + "return CodespyglassWorkMix.view(input.data,inc);});"
         + "process.stdout.write(JSON.stringify(out));"
     )
     done = subprocess.run(
@@ -617,8 +617,8 @@ def test_script_geometry_matches_python_for_edge_shapes(values):
 
 
 def test_palettes_follow_the_category_order_with_neutral_unclassified():
-    from codescan.renderers.work_estimate import PURPOSE_COLORS, TYPE_COLORS
-    from codescan.renderers.work_mix import WORK_COLORS
+    from codespyglass.renderers.work_estimate import PURPOSE_COLORS, TYPE_COLORS
+    from codespyglass.renderers.work_mix import WORK_COLORS
 
     assert list(TYPE_COLORS) == list(we.TYPES) and list(PURPOSE_COLORS) == list(PURPOSES)
     assert len(set(TYPE_COLORS.values())) == len(TYPE_COLORS)

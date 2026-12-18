@@ -2,9 +2,9 @@
 
 import pytest
 
-from codescan.analyzers.inventory import FileInventory
-from codescan.languages.runner import MAX_SOURCE_BYTES, analyze_languages, analyze_source
-from codescan.languages.source_origin import classify_source_origin
+from codespyglass.analyzers.inventory import FileInventory
+from codespyglass.languages.runner import MAX_SOURCE_BYTES, analyze_languages, analyze_source
+from codespyglass.languages.source_origin import classify_source_origin
 
 
 @pytest.mark.parametrize(
@@ -85,7 +85,7 @@ def test_generated_analysis_keeps_raw_measurements():
 
 def test_generated_oversize_is_explicit_unavailable_and_not_a_syntax_error(monkeypatch):
     monkeypatch.setattr(
-        "codescan.languages.runner.parse_source",
+        "codespyglass.languages.runner.parse_source",
         lambda *_: pytest.fail("Oversized generated source must not reach the parser"),
     )
     result = analyze_source(

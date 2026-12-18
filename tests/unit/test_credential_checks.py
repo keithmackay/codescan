@@ -4,8 +4,8 @@ import urllib.error
 
 import pytest
 
-from codescan import credential_checks
-from codescan.credential_checks import check_anthropic_api_key, check_azure_devops_token
+from codespyglass import credential_checks
+from codespyglass.credential_checks import check_anthropic_api_key, check_azure_devops_token
 
 SECRET = "PLANTED-check-secret-0123456789"
 TARGET = ("my org", "Proj", "repo")

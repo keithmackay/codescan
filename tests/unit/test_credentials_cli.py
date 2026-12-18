@@ -2,11 +2,11 @@ import argparse
 
 import pytest
 
-from codescan import cli, env_file
-from codescan.credential_prompts import run_credentials_command
-from codescan.env_file import env_file_path, save_credential
-from codescan.insights import llm
-from codescan.integrations.azure_token import azure_devops_token
+from codespyglass import cli, env_file
+from codespyglass.credential_prompts import run_credentials_command
+from codespyglass.env_file import env_file_path, save_credential
+from codespyglass.insights import llm
+from codespyglass.integrations.azure_token import azure_devops_token
 
 SECRET = "sk-ant-PLANTED-cli-key-0123456789"
 ADO = "PLANTEDcliADOtoken0123456789"

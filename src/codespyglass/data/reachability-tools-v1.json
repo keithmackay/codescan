@@ -1,0 +1,1486 @@
+{
+  "schema_version": "2.0",
+  "verified_on": "2026-12-18",
+  "review_scope": "Details were checked against each tool's own documentation and repository on 2026-12-18 and can go out of date. CodeSpyglass has not run or evaluated any of these tools, and listing is not a recommendation. An entry is shown only when the scan contains one of its ecosystems or languages.",
+  "tools": [
+    {
+      "id": "govulncheck",
+      "name": "govulncheck",
+      "distribution": "open-source",
+      "ecosystems": [
+        "go"
+      ],
+      "languages": [
+        "go"
+      ],
+      "ecosystem_label": "Go",
+      "maintainer": "The Go project",
+      "license": "BSD-3-Clause",
+      "homepage_url": "https://go.dev/security/vuln",
+      "docs_url": "https://pkg.go.dev/golang.org/x/vuln/cmd/govulncheck",
+      "source_url": "https://go.googlesource.com/vuln",
+      "license_url": "https://go.googlesource.com/vuln/+/refs/heads/master/LICENSE",
+      "privacy_url": "https://vuln.go.dev/privacy",
+      "adds": [
+        "Separates advisories whose vulnerable function your code calls from those that are only present in a dependency.",
+        "Shows a call stack from your code to each vulnerable function (full stacks with -show traces).",
+        "Also reports Go standard-library vulnerabilities for the Go version in use."
+      ],
+      "involves": [
+        "Needs the Go toolchain. It loads and type-checks your packages with the go command, which can download modules that are not already cached.",
+        "By default it asks the Go vulnerability database (vuln.go.dev) about module paths; the documentation says no code or other program properties are sent. The -db flag accepts another database, including a file:// URL.",
+        "It cannot see calls made through reflection, and unsafe can hide findings; interface calls are treated conservatively, so there can be false positives."
+      ],
+      "flags": [
+        {
+          "flag": "reachability",
+          "source_url": "https://go.googlesource.com/vuln/+/refs/heads/master/cmd/govulncheck/doc.go",
+          "checked_on": "2026-12-18"
+        },
+        {
+          "flag": "builds-or-executes-project",
+          "source_url": "https://go.googlesource.com/vuln/+/refs/heads/master/internal/scan/source.go",
+          "checked_on": "2026-12-18"
+        },
+        {
+          "flag": "sends-data-to-service",
+          "source_url": "https://vuln.go.dev/privacy",
+          "checked_on": "2026-12-18",
+          "note": "module paths only, per its documentation"
+        }
+      ],
+      "commands": [
+        "go install golang.org/x/vuln/cmd/govulncheck@latest",
+        "govulncheck ./..."
+      ],
+      "checked_on": "2026-12-18",
+      "requires_manifests": [],
+      "language_notes": {}
+    },
+    {
+      "id": "osv-scanner-call-analysis",
+      "name": "OSV-Scanner call analysis (Rust)",
+      "distribution": "open-source",
+      "ecosystems": [
+        "crates.io"
+      ],
+      "languages": [
+        "rust"
+      ],
+      "ecosystem_label": "Rust",
+      "maintainer": "Google (OSV)",
+      "license": "Apache-2.0",
+      "homepage_url": "https://google.github.io/osv-scanner/",
+      "docs_url": "https://google.github.io/osv-scanner/scan-source/",
+      "source_url": "https://github.com/google/osv-scanner",
+      "license_url": "https://github.com/google/osv-scanner/blob/main/LICENSE",
+      "privacy_url": null,
+      "adds": [
+        "Compiles the Rust code and reads the binary's debug information to find which vulnerable functions are called. Advisories whose code is not called are marked unexecuted."
+      ],
+      "involves": [
+        "Needs a Rust toolchain (including cargo) able to compile every crate and target; with many dependencies this can take minutes.",
+        "Compiling runs dependency build scripts (build.rs), which can execute arbitrary code.",
+        "Call analysis is skipped with --offline, because it relies on external toolchains that can use the network."
+      ],
+      "flags": [
+        {
+          "flag": "reachability",
+          "source_url": "https://google.github.io/osv-scanner/scan-source/",
+          "checked_on": "2026-12-18"
+        },
+        {
+          "flag": "experimental",
+          "source_url": "https://google.github.io/osv-scanner/scan-source/",
+          "checked_on": "2026-12-18",
+          "note": "per its own documentation"
+        },
+        {
+          "flag": "builds-or-executes-project",
+          "source_url": "https://google.github.io/osv-scanner/scan-source/",
+          "checked_on": "2026-12-18"
+        }
+      ],
+      "commands": [
+        "go install github.com/google/osv-scanner/v2/cmd/osv-scanner@latest",
+        "osv-scanner scan source --call-analysis=all -r ."
+      ],
+      "checked_on": "2026-12-18",
+      "requires_manifests": [
+        "Cargo.lock"
+      ],
+      "language_notes": {}
+    },
+    {
+      "id": "owasp-dep-scan",
+      "name": "OWASP dep-scan",
+      "distribution": "open-source",
+      "ecosystems": [
+        "maven",
+        "npm",
+        "pypi",
+        "composer",
+        "crates.io",
+        "nuget"
+      ],
+      "languages": [
+        "java",
+        "kotlin",
+        "scala",
+        "javascript",
+        "typescript",
+        "python",
+        "php",
+        "rust",
+        "csharp"
+      ],
+      "ecosystem_label": "Java/Kotlin/Scala, JavaScript/TypeScript, Python, PHP, Rust, C#/.NET",
+      "maintainer": "OWASP dep-scan project",
+      "license": "MIT",
+      "homepage_url": "https://depscan.readthedocs.io/",
+      "docs_url": "https://depscan.readthedocs.io/targets/source-repositories/",
+      "source_url": "https://github.com/owasp-dep-scan/dep-scan",
+      "license_url": "https://github.com/owasp-dep-scan/dep-scan/blob/master/LICENSE",
+      "privacy_url": null,
+      "adds": [
+        "Reads your source to tell which vulnerable dependencies your code uses, and records the evidence for each finding. Its documentation lists reachability analyzers for these ecosystems."
+      ],
+      "involves": [
+        "Needs cdxgen (Node.js) and Python, plus each language's own toolchain (listed per language below). cdxgen builds the dependency inventory and runs the source analyzers, so check what it invokes before running it on code you do not trust.",
+        "It downloads its vulnerability database on first use and matches locally; its README says your code never leaves the machine. A documented offline profile skips the download."
+      ],
+      "flags": [
+        {
+          "flag": "reachability",
+          "source_url": "https://depscan.readthedocs.io/targets/source-repositories/",
+          "checked_on": "2026-12-18"
+        }
+      ],
+      "commands": [
+        "npm install -g @cdxgen/cdxgen",
+        "pip install owasp-depscan",
+        "depscan vdb download --flavor app-only",
+        "depscan scan ./my-project --reports-dir ./reports --bom-profile research"
+      ],
+      "checked_on": "2026-12-18",
+      "requires_manifests": [],
+      "language_notes": {
+        "java": [
+          "Needs a JDK (21 or newer for large projects) and Maven or Gradle. Call-level reachability needs cdxgen's research profile (the last command)."
+        ],
+        "kotlin": [
+          "Needs a JDK and Maven or Gradle; kosi handles Kotlin and Android. Call-level reachability needs cdxgen's research profile (the last command)."
+        ],
+        "scala": [
+          "Needs a JDK and Maven or Gradle. Call-level reachability needs cdxgen's research profile (the last command)."
+        ],
+        "javascript": [
+          "Needs Node.js (24 or newer) and a lockfile. Call-level reachability needs cdxgen's research profile (the last command)."
+        ],
+        "typescript": [
+          "Needs Node.js (24 or newer) and a lockfile. Call-level reachability needs cdxgen's research profile (the last command)."
+        ],
+        "python": [
+          "Needs Python 3.10 or newer. Call-level reachability needs cdxgen's research profile (the last command)."
+        ],
+        "php": [
+          "Needs PHP 7.4 or newer (or the container image). Call-level reachability needs cdxgen's research profile (the last command)."
+        ],
+        "rust": [
+          "Needs Rust and Cargo, with a populated Cargo.lock."
+        ],
+        "csharp": [
+          "Needs a .NET runtime and a restored tree for versioned results."
+        ]
+      }
+    },
+    {
+      "id": "reachsec",
+      "name": "reachsec",
+      "distribution": "open-source",
+      "ecosystems": [
+        "crates.io"
+      ],
+      "languages": [
+        "rust"
+      ],
+      "ecosystem_label": "Rust",
+      "maintainer": "xizheyin (individual project)",
+      "license": "Apache-2.0",
+      "homepage_url": "https://github.com/xizheyin/reachsec",
+      "docs_url": "https://github.com/xizheyin/reachsec",
+      "source_url": "https://github.com/xizheyin/reachsec",
+      "license_url": "https://github.com/xizheyin/reachsec",
+      "privacy_url": null,
+      "adds": [
+        "Adds a question to cargo-audit's check: can local code reach the affected functions named in the advisory metadata, with example call chains when it can."
+      ],
+      "involves": [
+        "Needs cargo and rustup; its installer script installs a nightly toolchain and a call-graph tool. Read the installer before running it.",
+        "Its README calls it best-effort analysis that depends on advisory metadata and call-graph recovery."
+      ],
+      "flags": [
+        {
+          "flag": "reachability",
+          "source_url": "https://github.com/xizheyin/reachsec",
+          "checked_on": "2026-12-18"
+        },
+        {
+          "flag": "experimental",
+          "source_url": "https://github.com/xizheyin/reachsec",
+          "checked_on": "2026-12-18",
+          "note": "per its own README"
+        },
+        {
+          "flag": "builds-or-executes-project",
+          "source_url": "https://github.com/xizheyin/reachsec",
+          "checked_on": "2026-12-18"
+        }
+      ],
+      "commands": [],
+      "checked_on": "2026-12-18",
+      "requires_manifests": [
+        "Cargo.lock"
+      ],
+      "language_notes": {}
+    },
+    {
+      "id": "jelly",
+      "name": "Jelly",
+      "distribution": "open-source",
+      "ecosystems": [
+        "npm"
+      ],
+      "languages": [
+        "javascript",
+        "typescript"
+      ],
+      "ecosystem_label": "JavaScript/TypeScript",
+      "maintainer": "Aarhus University (cs-au-dk)",
+      "license": "BSD-3-Clause",
+      "homepage_url": "https://github.com/cs-au-dk/jelly",
+      "docs_url": "https://github.com/cs-au-dk/jelly",
+      "source_url": "https://github.com/cs-au-dk/jelly",
+      "license_url": "https://github.com/cs-au-dk/jelly",
+      "privacy_url": null,
+      "adds": [
+        "Static analyzer for call graphs, library-usage patterns and vulnerability exposure in Node.js programs."
+      ],
+      "involves": [
+        "Research-grade: its README documents call-graph generation, and no documented command that checks a project's dependencies against advisories.",
+        "Its README says it models the language intentionally not fully soundly and treats the Node.js standard library as unknown code."
+      ],
+      "flags": [
+        {
+          "flag": "reachability",
+          "source_url": "https://github.com/cs-au-dk/jelly",
+          "checked_on": "2026-12-18"
+        },
+        {
+          "flag": "research-tool",
+          "source_url": "https://github.com/cs-au-dk/jelly",
+          "checked_on": "2026-12-18",
+          "note": "call-graph generation documented; no advisory-driven command found"
+        }
+      ],
+      "commands": [
+        "npm install -g @cs-au-dk/jelly",
+        "jelly --help"
+      ],
+      "checked_on": "2026-12-18",
+      "requires_manifests": [],
+      "language_notes": {}
+    },
+    {
+      "id": "eclipse-steady",
+      "name": "Eclipse Steady",
+      "distribution": "open-source",
+      "ecosystems": [
+        "maven"
+      ],
+      "languages": [
+        "java"
+      ],
+      "ecosystem_label": "Java",
+      "maintainer": "Eclipse Foundation (formerly SAP)",
+      "license": "Apache-2.0",
+      "homepage_url": "https://eclipse.github.io/steady/",
+      "docs_url": "https://eclipse.github.io/steady/",
+      "source_url": "https://github.com/eclipse-steady/steady",
+      "license_url": "https://github.com/eclipse-steady/steady",
+      "privacy_url": null,
+      "adds": [
+        "Analyses Java applications for dependencies with known vulnerabilities, using static analysis and testing to determine code context and usage."
+      ],
+      "involves": [
+        "Last commit 2023-12 and last release 2022-09, so it may not support current Java, build tools or advisory data."
+      ],
+      "flags": [
+        {
+          "flag": "reachability",
+          "source_url": "https://github.com/eclipse-steady/steady",
+          "checked_on": "2026-12-18"
+        },
+        {
+          "flag": "unmaintained-since",
+          "source_url": "https://github.com/eclipse-steady/steady",
+          "checked_on": "2026-12-18",
+          "value": "2023-12",
+          "note": "last commit; last release 2022-09"
+        }
+      ],
+      "commands": [],
+      "checked_on": "2026-12-18",
+      "requires_manifests": [],
+      "language_notes": {}
+    },
+    {
+      "id": "cargo-audit",
+      "name": "cargo audit",
+      "distribution": "open-source",
+      "ecosystems": [
+        "crates.io"
+      ],
+      "languages": [
+        "rust"
+      ],
+      "ecosystem_label": "Rust",
+      "maintainer": "RustSec project",
+      "license": "Apache-2.0 OR MIT",
+      "homepage_url": "https://github.com/rustsec/rustsec/tree/main/cargo-audit",
+      "docs_url": "https://github.com/rustsec/rustsec/tree/main/cargo-audit",
+      "source_url": "https://github.com/rustsec/rustsec",
+      "license_url": "https://github.com/rustsec/rustsec/tree/main/cargo-audit",
+      "privacy_url": null,
+      "adds": [
+        "Checks Cargo.lock against the RustSec advisory database, as CodeSpyglass's scan already does for pinned versions.",
+        "Optional `cargo audit fix` can update vulnerable dependency requirements. It can also audit binaries built with cargo auditable."
+      ],
+      "involves": [
+        "Needs cargo. If Cargo.lock is missing it runs `cargo update --workspace`, and Cargo can execute code from the project; its README says to run it only on projects you trust.",
+        "Fetches the advisory database over the network."
+      ],
+      "flags": [
+        {
+          "flag": "advisory-list-only",
+          "source_url": "https://github.com/rustsec/rustsec/tree/main/cargo-audit",
+          "checked_on": "2026-12-18"
+        },
+        {
+          "flag": "builds-or-executes-project",
+          "source_url": "https://github.com/rustsec/rustsec/tree/main/cargo-audit",
+          "checked_on": "2026-12-18",
+          "note": "only when Cargo.lock is missing"
+        }
+      ],
+      "commands": [
+        "cargo install cargo-audit",
+        "cargo audit"
+      ],
+      "checked_on": "2026-12-18",
+      "requires_manifests": [
+        "Cargo.lock"
+      ],
+      "language_notes": {}
+    },
+    {
+      "id": "cargo-deny",
+      "name": "cargo-deny",
+      "distribution": "open-source",
+      "ecosystems": [
+        "crates.io"
+      ],
+      "languages": [
+        "rust"
+      ],
+      "ecosystem_label": "Rust",
+      "maintainer": "Embark Studios",
+      "license": "Apache-2.0 OR MIT",
+      "homepage_url": "https://embarkstudios.github.io/cargo-deny/",
+      "docs_url": "https://embarkstudios.github.io/cargo-deny/",
+      "source_url": "https://github.com/EmbarkStudios/cargo-deny",
+      "license_url": "https://github.com/EmbarkStudios/cargo-deny",
+      "privacy_url": null,
+      "adds": [
+        "Advisory check against an advisory database, plus licence, banned-crate and source checks for your dependency policy."
+      ],
+      "involves": [
+        "Needs cargo. Advisory data comes from an advisory database."
+      ],
+      "flags": [
+        {
+          "flag": "advisory-list-only",
+          "source_url": "https://github.com/EmbarkStudios/cargo-deny",
+          "checked_on": "2026-12-18"
+        }
+      ],
+      "commands": [
+        "cargo install --locked cargo-deny",
+        "cargo deny init",
+        "cargo deny check advisories"
+      ],
+      "checked_on": "2026-12-18",
+      "requires_manifests": [
+        "Cargo.lock"
+      ],
+      "language_notes": {}
+    },
+    {
+      "id": "npm-audit",
+      "name": "npm audit",
+      "distribution": "open-source",
+      "ecosystems": [
+        "npm"
+      ],
+      "languages": [
+        "javascript",
+        "typescript"
+      ],
+      "ecosystem_label": "JavaScript/TypeScript (npm)",
+      "maintainer": "npm, Inc. / GitHub",
+      "license": "Artistic-2.0",
+      "homepage_url": "https://docs.npmjs.com/cli/v11/commands/npm-audit",
+      "docs_url": "https://docs.npmjs.com/cli/v11/commands/npm-audit",
+      "source_url": "https://github.com/npm/cli",
+      "license_url": "https://github.com/npm/cli/blob/latest/LICENSE",
+      "privacy_url": null,
+      "adds": [
+        "Reports known advisories for the dependencies in your npm project. `npm audit fix` applies upgrade suggestions."
+      ],
+      "involves": [
+        "Needs npm. It submits a description of your project's dependencies to your default registry. `npm audit fix` runs a full npm install under the hood."
+      ],
+      "flags": [
+        {
+          "flag": "advisory-list-only",
+          "source_url": "https://docs.npmjs.com/cli/v11/commands/npm-audit",
+          "checked_on": "2026-12-18"
+        },
+        {
+          "flag": "sends-data-to-service",
+          "source_url": "https://docs.npmjs.com/cli/v11/commands/npm-audit",
+          "checked_on": "2026-12-18",
+          "note": "dependency description sent to your registry"
+        }
+      ],
+      "commands": [
+        "npm audit"
+      ],
+      "checked_on": "2026-12-18",
+      "requires_manifests": [
+        "package-lock.json",
+        "npm-shrinkwrap.json"
+      ],
+      "language_notes": {}
+    },
+    {
+      "id": "pnpm-audit",
+      "name": "pnpm audit",
+      "distribution": "open-source",
+      "ecosystems": [
+        "npm"
+      ],
+      "languages": [
+        "javascript",
+        "typescript"
+      ],
+      "ecosystem_label": "JavaScript/TypeScript (pnpm)",
+      "maintainer": "pnpm",
+      "license": "MIT",
+      "homepage_url": "https://pnpm.io/cli/audit",
+      "docs_url": "https://pnpm.io/cli/audit",
+      "source_url": "https://github.com/pnpm/pnpm",
+      "license_url": "https://github.com/pnpm/pnpm/blob/main/LICENSE",
+      "privacy_url": null,
+      "adds": [
+        "Reports known advisories for a pnpm project; `pnpm audit --fix` can add overrides for vulnerable versions."
+      ],
+      "involves": [
+        "Needs pnpm. It queries the registry's bulk advisories endpoint."
+      ],
+      "flags": [
+        {
+          "flag": "advisory-list-only",
+          "source_url": "https://pnpm.io/cli/audit",
+          "checked_on": "2026-12-18"
+        },
+        {
+          "flag": "sends-data-to-service",
+          "source_url": "https://pnpm.io/cli/audit",
+          "checked_on": "2026-12-18",
+          "note": "queries your registry"
+        }
+      ],
+      "commands": [
+        "pnpm audit"
+      ],
+      "checked_on": "2026-12-18",
+      "requires_manifests": [
+        "pnpm-lock.yaml"
+      ],
+      "language_notes": {}
+    },
+    {
+      "id": "yarn-npm-audit",
+      "name": "yarn npm audit",
+      "distribution": "open-source",
+      "ecosystems": [
+        "npm"
+      ],
+      "languages": [
+        "javascript",
+        "typescript"
+      ],
+      "ecosystem_label": "JavaScript/TypeScript (Yarn)",
+      "maintainer": "Yarn contributors",
+      "license": "BSD-2-Clause",
+      "homepage_url": "https://yarnpkg.com/cli/npm/audit",
+      "docs_url": "https://yarnpkg.com/cli/npm/audit",
+      "source_url": "https://github.com/yarnpkg/berry",
+      "license_url": "https://github.com/yarnpkg/berry/blob/master/LICENSE.md",
+      "privacy_url": null,
+      "adds": [
+        "Checks selected npm packages against advisory data from the configured audit registry; by default only direct dependencies, `-R` for transitive."
+      ],
+      "involves": [
+        "Needs Yarn (Berry). It queries the configured audit registry."
+      ],
+      "flags": [
+        {
+          "flag": "advisory-list-only",
+          "source_url": "https://yarnpkg.com/cli/npm/audit",
+          "checked_on": "2026-12-18"
+        },
+        {
+          "flag": "sends-data-to-service",
+          "source_url": "https://yarnpkg.com/cli/npm/audit",
+          "checked_on": "2026-12-18",
+          "note": "queries your audit registry"
+        }
+      ],
+      "commands": [
+        "yarn npm audit -R"
+      ],
+      "checked_on": "2026-12-18",
+      "requires_manifests": [
+        "yarn.lock"
+      ],
+      "language_notes": {}
+    },
+    {
+      "id": "pip-audit",
+      "name": "pip-audit",
+      "distribution": "open-source",
+      "ecosystems": [
+        "pypi"
+      ],
+      "languages": [
+        "python"
+      ],
+      "ecosystem_label": "Python",
+      "maintainer": "Python Packaging Authority (PyPA)",
+      "license": "Apache-2.0",
+      "homepage_url": "https://github.com/pypa/pip-audit",
+      "docs_url": "https://github.com/pypa/pip-audit",
+      "source_url": "https://github.com/pypa/pip-audit",
+      "license_url": "https://github.com/pypa/pip-audit/blob/main/LICENSE",
+      "privacy_url": null,
+      "adds": [
+        "Audits Python environments and requirements files against the PyPI JSON API (default) or OSV. `--fix` can upgrade vulnerable dependencies."
+      ],
+      "involves": [
+        "Needs Python and pip. It sends package names and versions to the vulnerability service (PyPI by default).",
+        "It has a `--no-deps` option; see `pip-audit --help` for how requirements files are handled."
+      ],
+      "flags": [
+        {
+          "flag": "advisory-list-only",
+          "source_url": "https://github.com/pypa/pip-audit",
+          "checked_on": "2026-12-18"
+        },
+        {
+          "flag": "sends-data-to-service",
+          "source_url": "https://github.com/pypa/pip-audit",
+          "checked_on": "2026-12-18",
+          "note": "to PyPI by default, or OSV"
+        }
+      ],
+      "commands": [
+        "python -m pip install pip-audit",
+        "pip-audit -r requirements.txt"
+      ],
+      "checked_on": "2026-12-18",
+      "requires_manifests": [
+        "requirements.txt",
+        "poetry.lock",
+        "uv.lock",
+        "pyproject.toml"
+      ],
+      "language_notes": {}
+    },
+    {
+      "id": "dotnet-list-vulnerable",
+      "name": "dotnet list package --vulnerable",
+      "distribution": "open-source",
+      "ecosystems": [
+        "nuget"
+      ],
+      "languages": [
+        "csharp"
+      ],
+      "ecosystem_label": "C#/.NET",
+      "maintainer": "Microsoft (.NET SDK)",
+      "license": "MIT",
+      "homepage_url": "https://learn.microsoft.com/en-us/nuget/concepts/auditing-packages",
+      "docs_url": "https://learn.microsoft.com/en-us/nuget/concepts/auditing-packages",
+      "source_url": "https://github.com/dotnet/sdk",
+      "license_url": "https://github.com/dotnet/sdk/blob/main/LICENSE.TXT",
+      "privacy_url": null,
+      "adds": [
+        "Lists packages with known vulnerabilities from NuGet's vulnerability data; transitive packages need `--include-transitive`. NuGetAudit also reports during restore."
+      ],
+      "involves": [
+        "Needs the .NET SDK and a restored project; restore reads package sources and the vulnerability data service (api.nuget.org or data.nuget.org)."
+      ],
+      "flags": [
+        {
+          "flag": "advisory-list-only",
+          "source_url": "https://learn.microsoft.com/en-us/nuget/concepts/auditing-packages",
+          "checked_on": "2026-12-18"
+        },
+        {
+          "flag": "builds-or-executes-project",
+          "source_url": "https://learn.microsoft.com/en-us/nuget/concepts/auditing-packages",
+          "checked_on": "2026-12-18",
+          "note": "needs a restore of the project"
+        }
+      ],
+      "commands": [
+        "dotnet list package --vulnerable --include-transitive"
+      ],
+      "checked_on": "2026-12-18",
+      "requires_manifests": [
+        "*.csproj",
+        "packages.lock.json",
+        "packages.config"
+      ],
+      "language_notes": {}
+    },
+    {
+      "id": "composer-audit",
+      "name": "composer audit",
+      "distribution": "open-source",
+      "ecosystems": [
+        "composer"
+      ],
+      "languages": [
+        "php"
+      ],
+      "ecosystem_label": "PHP",
+      "maintainer": "Composer project",
+      "license": "MIT",
+      "homepage_url": "https://getcomposer.org/doc/03-cli.md",
+      "docs_url": "https://getcomposer.org/doc/03-cli.md",
+      "source_url": "https://github.com/composer/composer",
+      "license_url": "https://github.com/composer/composer/blob/main/LICENSE",
+      "privacy_url": null,
+      "adds": [
+        "Checks installed or locked packages against known security advisories."
+      ],
+      "involves": [
+        "Needs Composer and a composer.lock; see its documentation for where advisories come from."
+      ],
+      "flags": [
+        {
+          "flag": "advisory-list-only",
+          "source_url": "https://getcomposer.org/doc/03-cli.md",
+          "checked_on": "2026-12-18"
+        }
+      ],
+      "commands": [
+        "composer audit"
+      ],
+      "checked_on": "2026-12-18",
+      "requires_manifests": [
+        "composer.lock"
+      ],
+      "language_notes": {}
+    },
+    {
+      "id": "bundler-audit",
+      "name": "bundler-audit",
+      "distribution": "open-source",
+      "ecosystems": [
+        "rubygems"
+      ],
+      "languages": [
+        "ruby"
+      ],
+      "ecosystem_label": "Ruby",
+      "maintainer": "RubySec",
+      "license": "GPL-3.0",
+      "homepage_url": "https://github.com/rubysec/bundler-audit",
+      "docs_url": "https://github.com/rubysec/bundler-audit",
+      "source_url": "https://github.com/rubysec/bundler-audit",
+      "license_url": "https://github.com/rubysec/bundler-audit",
+      "privacy_url": null,
+      "adds": [
+        "Checks Gemfile.lock for vulnerable gem versions and insecure gem sources; the check itself needs no network connection."
+      ],
+      "involves": [
+        "`bundle-audit update` fetches the ruby-advisory-db from GitHub."
+      ],
+      "flags": [
+        {
+          "flag": "advisory-list-only",
+          "source_url": "https://github.com/rubysec/bundler-audit",
+          "checked_on": "2026-12-18"
+        }
+      ],
+      "commands": [
+        "gem install bundler-audit",
+        "bundle-audit update",
+        "bundle-audit"
+      ],
+      "checked_on": "2026-12-18",
+      "requires_manifests": [
+        "Gemfile.lock"
+      ],
+      "language_notes": {}
+    },
+    {
+      "id": "trivy",
+      "name": "Trivy",
+      "distribution": "open-source",
+      "ecosystems": [
+        "go",
+        "crates.io",
+        "maven",
+        "npm",
+        "nuget",
+        "pypi",
+        "composer",
+        "rubygems"
+      ],
+      "languages": [
+        "go",
+        "rust",
+        "java",
+        "javascript",
+        "typescript",
+        "python",
+        "php",
+        "ruby",
+        "csharp"
+      ],
+      "ecosystem_label": "Go, Rust, Java, JavaScript/TypeScript, Python, PHP, Ruby, C#/.NET",
+      "maintainer": "Aqua Security",
+      "license": "Apache-2.0",
+      "homepage_url": "https://trivy.dev/",
+      "docs_url": "https://trivy.dev/latest/docs/coverage/language/",
+      "source_url": "https://github.com/aquasecurity/trivy",
+      "license_url": "https://github.com/aquasecurity/trivy/blob/main/LICENSE",
+      "privacy_url": null,
+      "adds": [
+        "Matches packages in lock files against advisories, as CodeSpyglass does; also scans for misconfigurations, secrets and licences."
+      ],
+      "involves": [
+        "On a source tree it reads files used for building, such as lock files, rather than building the project. It downloads its vulnerability database; see its network documentation for offline options."
+      ],
+      "flags": [
+        {
+          "flag": "advisory-list-only",
+          "source_url": "https://trivy.dev/latest/docs/coverage/language/",
+          "checked_on": "2026-12-18"
+        }
+      ],
+      "commands": [
+        "trivy fs ."
+      ],
+      "checked_on": "2026-12-18",
+      "requires_manifests": [],
+      "language_notes": {}
+    },
+    {
+      "id": "grype",
+      "name": "Grype",
+      "distribution": "open-source",
+      "ecosystems": [
+        "go",
+        "crates.io",
+        "maven",
+        "npm",
+        "nuget",
+        "pypi",
+        "composer",
+        "rubygems"
+      ],
+      "languages": [
+        "go",
+        "rust",
+        "java",
+        "javascript",
+        "typescript",
+        "python",
+        "php",
+        "ruby",
+        "csharp"
+      ],
+      "ecosystem_label": "Go, Rust, Java, JavaScript/TypeScript, Python, PHP, Ruby, C#/.NET",
+      "maintainer": "Anchore",
+      "license": "Apache-2.0",
+      "homepage_url": "https://github.com/anchore/grype",
+      "docs_url": "https://github.com/anchore/grype",
+      "source_url": "https://github.com/anchore/grype",
+      "license_url": "https://github.com/anchore/grype/blob/main/LICENSE",
+      "privacy_url": null,
+      "adds": [
+        "Scans filesystems, images and SBOMs for known vulnerabilities, with EPSS, KEV and risk-score prioritisation and OpenVEX support."
+      ],
+      "involves": [
+        "It downloads its vulnerability database."
+      ],
+      "flags": [
+        {
+          "flag": "advisory-list-only",
+          "source_url": "https://github.com/anchore/grype",
+          "checked_on": "2026-12-18"
+        }
+      ],
+      "commands": [
+        "grype dir:."
+      ],
+      "checked_on": "2026-12-18",
+      "requires_manifests": [],
+      "language_notes": {}
+    },
+    {
+      "id": "dependency-check",
+      "name": "OWASP Dependency-Check",
+      "distribution": "open-source",
+      "ecosystems": [
+        "maven",
+        "npm",
+        "nuget"
+      ],
+      "languages": [
+        "java",
+        "kotlin",
+        "scala",
+        "csharp",
+        "javascript",
+        "typescript"
+      ],
+      "ecosystem_label": "Java/Kotlin/Scala, C#/.NET, JavaScript/TypeScript",
+      "maintainer": "OWASP Dependency-Check project",
+      "license": "Apache-2.0",
+      "homepage_url": "https://dependency-check.github.io/DependencyCheck/",
+      "docs_url": "https://dependency-check.github.io/DependencyCheck/",
+      "source_url": "https://github.com/dependency-check/DependencyCheck",
+      "license_url": "https://github.com/dependency-check/DependencyCheck",
+      "privacy_url": null,
+      "adds": [
+        "Identifies known vulnerable components by matching dependencies to NVD CPE entries;."
+      ],
+      "involves": [
+        "Some analyzers are marked experimental in its documentation and must be enabled. It downloads and caches NVD data."
+      ],
+      "flags": [
+        {
+          "flag": "advisory-list-only",
+          "source_url": "https://dependency-check.github.io/DependencyCheck/index.html",
+          "checked_on": "2026-12-18"
+        }
+      ],
+      "commands": [
+        "dependency-check.sh --scan ."
+      ],
+      "checked_on": "2026-12-18",
+      "requires_manifests": [],
+      "language_notes": {}
+    },
+    {
+      "id": "snyk",
+      "name": "Snyk Open Source",
+      "distribution": "commercial",
+      "ecosystems": [
+        "maven",
+        "npm",
+        "pypi",
+        "nuget"
+      ],
+      "languages": [
+        "java",
+        "javascript",
+        "typescript",
+        "python",
+        "csharp"
+      ],
+      "ecosystem_label": "Java, JavaScript/TypeScript, Python (C# early access)",
+      "maintainer": "Snyk",
+      "license": "Snyk CLI source: Apache-2.0; hosted service: proprietary",
+      "homepage_url": "https://snyk.io/",
+      "docs_url": "https://docs.snyk.io/manage-risk/prioritize-issues-for-fixing/reachability-analysis",
+      "source_url": "https://github.com/snyk/cli",
+      "license_url": "https://github.com/snyk/cli/blob/main/LICENSE",
+      "privacy_url": "https://docs.snyk.io/snyk-data-and-governance/how-snyk-handles-your-data",
+      "adds": [
+        "Reachability analysis for the languages and package managers in its documentation (listed per language below), per its documentation."
+      ],
+      "involves": [
+        "The CLI source is open source, but it authenticates against a Snyk account. Per its data-handling page, Snyk accesses manifest and lock files and stores dependency names and versions."
+      ],
+      "flags": [
+        {
+          "flag": "reachability",
+          "source_url": "https://docs.snyk.io/manage-risk/prioritize-issues-for-fixing/reachability-analysis",
+          "checked_on": "2026-12-18"
+        },
+        {
+          "flag": "requires-account",
+          "source_url": "https://docs.snyk.io/developer-tools/snyk-cli/authenticate-to-use-the-cli",
+          "checked_on": "2026-12-18"
+        },
+        {
+          "flag": "sends-data-to-service",
+          "source_url": "https://docs.snyk.io/snyk-data-and-governance/how-snyk-handles-your-data",
+          "checked_on": "2026-12-18"
+        }
+      ],
+      "commands": [],
+      "checked_on": "2026-12-18",
+      "requires_manifests": [],
+      "language_notes": {
+        "java": [
+          "Maven, Gradle (generally available)."
+        ],
+        "javascript": [
+          "npm, Yarn, pnpm (generally available)."
+        ],
+        "typescript": [
+          "npm, Yarn, pnpm (generally available)."
+        ],
+        "python": [
+          "pip, poetry, pipenv (generally available)."
+        ],
+        "csharp": [
+          "NuGet, paket (early access)."
+        ]
+      }
+    },
+    {
+      "id": "semgrep-supply-chain",
+      "name": "Semgrep Supply Chain",
+      "distribution": "commercial",
+      "ecosystems": [
+        "go",
+        "crates.io",
+        "maven",
+        "npm",
+        "nuget",
+        "pypi",
+        "composer",
+        "rubygems"
+      ],
+      "languages": [
+        "csharp",
+        "go",
+        "java",
+        "javascript",
+        "typescript",
+        "kotlin",
+        "python",
+        "ruby",
+        "scala",
+        "rust",
+        "php"
+      ],
+      "ecosystem_label": "C#, Go, Java, JavaScript/TypeScript, Kotlin, PHP, Python, Ruby, Rust, Scala",
+      "maintainer": "Semgrep, Inc.",
+      "license": "Semgrep engine: LGPL-2.1; Supply Chain rules and platform: commercial",
+      "homepage_url": "https://semgrep.dev/",
+      "docs_url": "https://semgrep.dev/docs/supported-languages",
+      "source_url": "https://github.com/semgrep/semgrep",
+      "license_url": "https://github.com/semgrep/semgrep",
+      "privacy_url": null,
+      "adds": [
+        "Reachability analysis for the languages on its supported-languages page, run through the Semgrep platform."
+      ],
+      "involves": [
+        "Per its documentation, deployment starts by creating a Semgrep account and organization."
+      ],
+      "flags": [
+        {
+          "flag": "reachability",
+          "source_url": "https://semgrep.dev/docs/supported-languages",
+          "checked_on": "2026-12-18"
+        },
+        {
+          "flag": "requires-account",
+          "source_url": "https://semgrep.dev/docs/deployment/create-account-and-orgs",
+          "checked_on": "2026-12-18"
+        }
+      ],
+      "commands": [],
+      "checked_on": "2026-12-18",
+      "requires_manifests": [],
+      "language_notes": {}
+    },
+    {
+      "id": "github-dependabot-alerts",
+      "name": "GitHub Dependabot alerts",
+      "distribution": "commercial",
+      "ecosystems": [
+        "go",
+        "crates.io",
+        "maven",
+        "npm",
+        "nuget",
+        "pypi",
+        "composer",
+        "rubygems"
+      ],
+      "languages": [
+        "go",
+        "rust",
+        "java",
+        "scala",
+        "javascript",
+        "typescript",
+        "python",
+        "php",
+        "ruby",
+        "csharp"
+      ],
+      "ecosystem_label": "Go, Rust, Java/Scala, JavaScript/TypeScript, Python, PHP, Ruby, C#/.NET",
+      "maintainer": "GitHub",
+      "license": "Proprietary hosted service",
+      "homepage_url": "https://github.com/features/security",
+      "docs_url": "https://docs.github.com/en/code-security/dependabot/dependabot-alerts/about-dependabot-alerts",
+      "source_url": null,
+      "license_url": null,
+      "privacy_url": null,
+      "adds": [
+        "Alerts on repositories hosted on GitHub for dependencies with known advisories; advisory list only. CodeQL is GitHub's separate code-scanning tool."
+      ],
+      "involves": [
+        "Works on GitHub-hosted repositories using GitHub's dependency graph."
+      ],
+      "flags": [
+        {
+          "flag": "advisory-list-only",
+          "source_url": "https://docs.github.com/en/code-security/dependabot/dependabot-alerts/about-dependabot-alerts",
+          "checked_on": "2026-12-18"
+        }
+      ],
+      "commands": [],
+      "checked_on": "2026-12-18",
+      "requires_manifests": [],
+      "language_notes": {}
+    },
+    {
+      "id": "github-reachability",
+      "name": "GitHub reachability analysis for Dependabot alerts",
+      "distribution": "commercial",
+      "ecosystems": [
+        "npm"
+      ],
+      "languages": [
+        "javascript",
+        "typescript"
+      ],
+      "ecosystem_label": "JavaScript/TypeScript",
+      "maintainer": "GitHub",
+      "license": "Proprietary hosted service",
+      "homepage_url": "https://github.com/features/security",
+      "docs_url": "https://docs.github.com/en/code-security/concepts/supply-chain-security/about-reachability-analysis-for-dependabot-alerts",
+      "source_url": null,
+      "license_url": null,
+      "privacy_url": null,
+      "adds": [
+        "Marks open Dependabot alerts as reachable or unreachable based on whether your application can call the vulnerable function."
+      ],
+      "involves": [
+        "Public preview per its documentation; it needs a lock file and runs on GitHub-hosted runners. The documentation lists JavaScript and TypeScript only."
+      ],
+      "flags": [
+        {
+          "flag": "reachability",
+          "source_url": "https://docs.github.com/en/code-security/concepts/supply-chain-security/about-reachability-analysis-for-dependabot-alerts",
+          "checked_on": "2026-12-18"
+        },
+        {
+          "flag": "experimental",
+          "source_url": "https://docs.github.com/en/code-security/concepts/supply-chain-security/about-reachability-analysis-for-dependabot-alerts",
+          "checked_on": "2026-12-18",
+          "note": "public preview, per GitHub's documentation"
+        }
+      ],
+      "commands": [],
+      "checked_on": "2026-12-18",
+      "requires_manifests": [],
+      "language_notes": {}
+    },
+    {
+      "id": "gitlab-static-reachability",
+      "name": "GitLab static reachability analysis",
+      "distribution": "commercial",
+      "ecosystems": [
+        "npm",
+        "maven",
+        "pypi"
+      ],
+      "languages": [
+        "javascript",
+        "typescript",
+        "java",
+        "python"
+      ],
+      "ecosystem_label": "JavaScript/TypeScript, Java, Python",
+      "maintainer": "GitLab",
+      "license": "Proprietary (Ultimate tier)",
+      "homepage_url": "https://about.gitlab.com/",
+      "docs_url": "https://docs.gitlab.com/user/application_security/dependency_scanning/static_reachability",
+      "source_url": null,
+      "license_url": null,
+      "privacy_url": null,
+      "adds": [
+        "Static reachability analysis for dependency scanning results in GitLab, per its documentation."
+      ],
+      "involves": [
+        "Documented as an Ultimate-tier feature; its history notes list the supported languages."
+      ],
+      "flags": [
+        {
+          "flag": "reachability",
+          "source_url": "https://docs.gitlab.com/user/application_security/dependency_scanning/static_reachability",
+          "checked_on": "2026-12-18"
+        }
+      ],
+      "commands": [],
+      "checked_on": "2026-12-18",
+      "requires_manifests": [],
+      "language_notes": {}
+    },
+    {
+      "id": "socket",
+      "name": "Socket (includes Coana)",
+      "distribution": "commercial",
+      "ecosystems": [
+        "npm",
+        "pypi",
+        "maven",
+        "nuget",
+        "go"
+      ],
+      "languages": [
+        "javascript",
+        "typescript",
+        "python",
+        "java",
+        "kotlin",
+        "scala",
+        "csharp",
+        "go"
+      ],
+      "ecosystem_label": "JavaScript/TypeScript, Python, JVM languages, .NET, Go",
+      "maintainer": "Socket, Inc.",
+      "license": "Proprietary hosted service",
+      "homepage_url": "https://socket.dev/",
+      "docs_url": "https://socket.dev/blog/announcing-precomputed-reachability-analysis-in-socket",
+      "source_url": null,
+      "license_url": null,
+      "privacy_url": null,
+      "adds": [
+        "Reachability analysis, powered by the Coana engine after Socket's April 2025 acquisition of Coana, per Socket."
+      ],
+      "involves": [
+        "Language list is from Socket's precomputed-reachability announcement; check its current documentation."
+      ],
+      "flags": [
+        {
+          "flag": "reachability",
+          "source_url": "https://socket.dev/blog/announcing-precomputed-reachability-analysis-in-socket",
+          "checked_on": "2026-12-18"
+        }
+      ],
+      "commands": [],
+      "checked_on": "2026-12-18",
+      "requires_manifests": [],
+      "language_notes": {}
+    },
+    {
+      "id": "endor-labs",
+      "name": "Endor Labs",
+      "distribution": "commercial",
+      "ecosystems": [
+        "maven",
+        "pypi",
+        "crates.io",
+        "go",
+        "nuget"
+      ],
+      "languages": [
+        "java",
+        "kotlin",
+        "scala",
+        "python",
+        "rust",
+        "go",
+        "csharp"
+      ],
+      "ecosystem_label": "Java, Kotlin, Scala, Python, Rust, Go, C#",
+      "maintainer": "Endor Labs",
+      "license": "Proprietary hosted service",
+      "homepage_url": "https://www.endorlabs.com/",
+      "docs_url": "https://docs.api.endorlabs.com/scan-with-endorlabs/language-scanning",
+      "source_url": null,
+      "license_url": null,
+      "privacy_url": null,
+      "adds": [
+        "Function-level reachability for the listed languages, per its documentation."
+      ],
+      "involves": [
+        "Function-level analysis needs a successful build of your project, per its documentation."
+      ],
+      "flags": [
+        {
+          "flag": "reachability",
+          "source_url": "https://docs.api.endorlabs.com/scan-with-endorlabs/language-scanning",
+          "checked_on": "2026-12-18"
+        },
+        {
+          "flag": "builds-or-executes-project",
+          "source_url": "https://docs.api.endorlabs.com/scan-with-endorlabs/language-scanning",
+          "checked_on": "2026-12-18"
+        }
+      ],
+      "commands": [],
+      "checked_on": "2026-12-18",
+      "requires_manifests": [],
+      "language_notes": {}
+    },
+    {
+      "id": "mend",
+      "name": "Mend SCA reachability",
+      "distribution": "commercial",
+      "ecosystems": [
+        "maven",
+        "npm",
+        "pypi",
+        "nuget"
+      ],
+      "languages": [
+        "java",
+        "javascript",
+        "typescript",
+        "python",
+        "csharp"
+      ],
+      "ecosystem_label": "Java, JavaScript, Python, C#/.NET",
+      "maintainer": "Mend.io",
+      "license": "Proprietary hosted service",
+      "homepage_url": "https://www.mend.io/",
+      "docs_url": "https://docs.mend.io/platform/latest/sca-reachability-scope",
+      "source_url": null,
+      "license_url": null,
+      "privacy_url": null,
+      "adds": [
+        "Reachability for the languages and package managers on its scope page; class-level analysis in the current version."
+      ],
+      "involves": [
+        "Enabled in the Mend CLI with the --reachability flag or MEND_SCA_REACHABILITY."
+      ],
+      "flags": [
+        {
+          "flag": "reachability",
+          "source_url": "https://docs.mend.io/platform/latest/sca-reachability-scope",
+          "checked_on": "2026-12-18"
+        }
+      ],
+      "commands": [],
+      "checked_on": "2026-12-18",
+      "requires_manifests": [],
+      "language_notes": {}
+    },
+    {
+      "id": "sonatype-lifecycle",
+      "name": "Sonatype Lifecycle",
+      "distribution": "commercial",
+      "ecosystems": [
+        "maven"
+      ],
+      "languages": [
+        "java",
+        "kotlin",
+        "scala"
+      ],
+      "ecosystem_label": "Java/JVM",
+      "maintainer": "Sonatype",
+      "license": "Proprietary hosted service",
+      "homepage_url": "https://www.sonatype.com/",
+      "docs_url": "https://help.sonatype.com/en/call-flow-analysis.html",
+      "source_url": null,
+      "license_url": null,
+      "privacy_url": null,
+      "adds": [
+        "Call flow analysis on Java and other JVM binaries, labelling matched components Security-Reachable."
+      ],
+      "involves": [
+        "Analyses application and dependency binaries, so it needs a build."
+      ],
+      "flags": [
+        {
+          "flag": "reachability",
+          "source_url": "https://help.sonatype.com/en/call-flow-analysis.html",
+          "checked_on": "2026-12-18"
+        },
+        {
+          "flag": "builds-or-executes-project",
+          "source_url": "https://help.sonatype.com/en/call-flow-analysis.html",
+          "checked_on": "2026-12-18",
+          "note": "analyses compiled binaries"
+        }
+      ],
+      "commands": [],
+      "checked_on": "2026-12-18",
+      "requires_manifests": [],
+      "language_notes": {}
+    },
+    {
+      "id": "jfrog-xray",
+      "name": "JFrog Xray contextual analysis",
+      "distribution": "commercial",
+      "ecosystems": [
+        "go",
+        "crates.io",
+        "maven",
+        "npm",
+        "nuget",
+        "pypi"
+      ],
+      "languages": [
+        "c",
+        "cpp",
+        "csharp",
+        "go",
+        "java",
+        "javascript",
+        "typescript",
+        "kotlin",
+        "python",
+        "rust"
+      ],
+      "ecosystem_label": "C/C++, C#/.NET, Go, Java/Kotlin, JavaScript/TypeScript, Python, Rust",
+      "maintainer": "JFrog",
+      "license": "Proprietary",
+      "homepage_url": "https://jfrog.com/xray/",
+      "docs_url": "https://docs.jfrog.com/security/docs/supported-technologies-advanced-security",
+      "source_url": null,
+      "license_url": null,
+      "privacy_url": null,
+      "adds": [
+        "Contextual analysis of CVEs for source code and binaries, per its supported-technologies page."
+      ],
+      "involves": [
+        "Part of JFrog's Advanced Security offering; some language support is for binaries inside Docker images."
+      ],
+      "flags": [
+        {
+          "flag": "reachability",
+          "source_url": "https://docs.jfrog.com/security/docs/supported-technologies-advanced-security",
+          "checked_on": "2026-12-18"
+        }
+      ],
+      "commands": [],
+      "checked_on": "2026-12-18",
+      "requires_manifests": [],
+      "language_notes": {}
+    },
+    {
+      "id": "checkmarx-sca",
+      "name": "Checkmarx SCA exploitable path",
+      "distribution": "commercial",
+      "ecosystems": [
+        "maven",
+        "npm",
+        "pypi",
+        "nuget"
+      ],
+      "languages": [
+        "java",
+        "javascript",
+        "typescript",
+        "python",
+        "csharp"
+      ],
+      "ecosystem_label": "Python, Java, JavaScript, C#",
+      "maintainer": "Checkmarx",
+      "license": "Proprietary hosted service",
+      "homepage_url": "https://checkmarx.com/",
+      "docs_url": "https://docs.checkmarx.com/en/34965-322318-sca-scanner.html",
+      "source_url": null,
+      "license_url": null,
+      "privacy_url": null,
+      "adds": [
+        "Exploitable Path reachability for the languages on its supported-languages page; not supported for others, per its documentation."
+      ],
+      "involves": [
+        "For Resolver-based scans a SAST scan of the project must run first, per its documentation."
+      ],
+      "flags": [
+        {
+          "flag": "reachability",
+          "source_url": "https://docs.checkmarx.com/en/34965-322318-sca-scanner.html",
+          "checked_on": "2026-12-18"
+        }
+      ],
+      "commands": [],
+      "checked_on": "2026-12-18",
+      "requires_manifests": [],
+      "language_notes": {}
+    },
+    {
+      "id": "black-duck",
+      "name": "Black Duck SCA",
+      "distribution": "commercial",
+      "ecosystems": [
+        "go",
+        "crates.io",
+        "pypi"
+      ],
+      "languages": [
+        "go",
+        "rust",
+        "python",
+        "c",
+        "cpp"
+      ],
+      "ecosystem_label": "Go, Rust, Python, C/C++",
+      "maintainer": "Black Duck Software (formerly Synopsys)",
+      "license": "Proprietary",
+      "homepage_url": "https://www.blackduck.com/",
+      "docs_url": "https://www.blackduck.com/software-composition-analysis-tools/languages-and-package-managers.html",
+      "source_url": null,
+      "license_url": null,
+      "privacy_url": null,
+      "adds": [
+        "Software composition analysis across many languages and package managers, per its published coverage list."
+      ],
+      "involves": [
+        "No public documentation of reachability analysis was found for Black Duck SCA when checked; ask the vendor."
+      ],
+      "flags": [
+        {
+          "flag": "reachability-unverified",
+          "source_url": "https://www.blackduck.com/software-composition-analysis-tools/languages-and-package-managers.html",
+          "checked_on": "2026-12-18"
+        }
+      ],
+      "commands": [],
+      "checked_on": "2026-12-18",
+      "requires_manifests": [],
+      "language_notes": {}
+    }
+  ]
+}

@@ -4,9 +4,9 @@ from copy import deepcopy
 
 import pytest
 
-import codescan.renderers.composition_formats as grouping
-from codescan.languages.registry import PACK_IDS, manifest
-from codescan.renderers.composition_formats import group_composition_formats
+import codespyglass.renderers.composition_formats as grouping
+from codespyglass.languages.registry import PACK_IDS, manifest
+from codespyglass.renderers.composition_formats import group_composition_formats
 
 
 def row(name, loc, files=1, **extra):

@@ -6,8 +6,8 @@ import stat
 
 import pytest
 
-from codescan.assessment_models import ProjectAssessmentProfile, WebsiteTarget
-from codescan.assessment_store import (
+from codespyglass.assessment_models import ProjectAssessmentProfile, WebsiteTarget
+from codespyglass.assessment_store import (
     AssessmentStoreError,
     assessment_profile_path,
     load_assessment_profile,
@@ -71,14 +71,14 @@ def test_each_canonical_project_has_an_independent_profile(project_pair, profile
 
 def test_missing_profile_has_no_creation_side_effect(project_pair, tmp_path):
     assert load_assessment_profile(project_pair[0]) is None
-    assert not (tmp_path / "isolated-codescan-config").exists()
+    assert not (tmp_path / "isolated-codespyglass-config").exists()
 
 
 def test_bad_root_and_config_inside_project_are_rejected(project_pair, monkeypatch):
     root, _ = project_pair
     with pytest.raises(AssessmentStoreError, match="absolute"):
         assessment_profile_path(root.relative_to(root.parent))
-    monkeypatch.setenv("CODESCAN_CONFIG_DIR", str(root / "settings"))
+    monkeypatch.setenv("CODESPYGLASS_CONFIG_DIR", str(root / "settings"))
     with pytest.raises(AssessmentStoreError, match="outside"):
         save_assessment_profile(root, ProjectAssessmentProfile(("composition",)))
     assert sorted(path.name for path in root.iterdir()) == ["source.py"]

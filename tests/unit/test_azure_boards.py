@@ -4,8 +4,8 @@ import urllib.error
 import urllib.parse
 from datetime import UTC, datetime
 
-from codescan.integrations.azure_boards import AzureBoardsAdapter, collect_azure_boards
-from codescan.integrations.base import IntegrationConfig
+from codespyglass.integrations.azure_boards import AzureBoardsAdapter, collect_azure_boards
+from codespyglass.integrations.base import IntegrationConfig
 
 
 def test_azure_boards_is_opt_in_and_validates_scope(monkeypatch):
@@ -77,7 +77,7 @@ def test_azure_boards_runs_project_and_date_scoped_wiql_then_redacted_field_gets
 
 def test_azure_boards_batches_work_items_and_marks_cap_partial(monkeypatch):
     adapter = AzureBoardsAdapter()
-    monkeypatch.setattr("codescan.integrations.azure_boards.MAX_WORK_ITEMS", 201)
+    monkeypatch.setattr("codespyglass.integrations.azure_boards.MAX_WORK_ITEMS", 201)
     batch_sizes = []
 
     def request_json(_url, _token, method="GET", body=None):
@@ -127,7 +127,7 @@ def test_azure_boards_http_error_and_token_transport_are_sanitized(monkeypatch):
     def urlopen(*_args, **_kwargs):
         raise urllib.error.HTTPError("https://dev.azure.com", 403, "private error body", {}, None)
 
-    monkeypatch.setattr("codescan.integrations.azure_boards.urllib.request.urlopen", urlopen)
+    monkeypatch.setattr("codespyglass.integrations.azure_boards.urllib.request.urlopen", urlopen)
     _, status, message = AzureBoardsAdapter()._request_json(
         "https://dev.azure.com/org/project", "private-token"
     )
@@ -156,7 +156,7 @@ def test_azure_boards_http_error_and_token_transport_are_sanitized(monkeypatch):
         return Response()
 
     monkeypatch.setattr(
-        "codescan.integrations.azure_boards.urllib.request.urlopen", successful_request
+        "codespyglass.integrations.azure_boards.urllib.request.urlopen", successful_request
     )
     _, status, _ = AzureBoardsAdapter()._request_json(
         "https://dev.azure.com/org/project",

@@ -5,8 +5,8 @@ import io
 import json
 import subprocess
 
-from codescan.analyzers.osv_scanner import OsvScanResult, _deps_dev_http_batch_fallback
-from codescan.scan import write_scan
+from codespyglass.analyzers.osv_scanner import OsvScanResult, _deps_dev_http_batch_fallback
+from codespyglass.scan import write_scan
 
 
 def test_pnpm_licenses_and_classified_outputs_reconcile_without_target_execution(
@@ -76,9 +76,9 @@ snapshots:
             status, "online", licenses=records, license_status=status, license_message=message
         )
 
-    monkeypatch.setattr("codescan.analyzers.osv_scanner.shutil.which", lambda _: "fixture-curl")
+    monkeypatch.setattr("codespyglass.analyzers.osv_scanner.shutil.which", lambda _: "fixture-curl")
     monkeypatch.setattr(subprocess, "run", fake_http)
-    monkeypatch.setattr("codescan.scan.run_osv_scanner", fake_scanner)
+    monkeypatch.setattr("codespyglass.scan.run_osv_scanner", fake_scanner)
     output = tmp_path / "output"
     write_scan(
         root,

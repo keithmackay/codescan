@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 
 import pytest
 
-from codescan.insights.hosted import (
+from codespyglass.insights.hosted import (
     HostedError,
     collect_hosted_activity,
     github_slug,
@@ -155,7 +155,7 @@ def test_provider_failure_and_unexpected_shape_are_sanitized(tmp_path):
 
 
 def test_missing_token_is_unavailable(tmp_path, monkeypatch):
-    monkeypatch.setattr("codescan.insights.hosted.resolve_github_token", lambda: None)
+    monkeypatch.setattr("codespyglass.insights.hosted.resolve_github_token", lambda: None)
     report = collect_hosted_activity(
         _repo(tmp_path, "git@github.com:owner/repo.git"), ["."], enabled=True
     )

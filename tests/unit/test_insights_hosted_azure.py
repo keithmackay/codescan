@@ -7,9 +7,9 @@ from datetime import UTC, datetime
 
 import pytest
 
-from codescan.cli import build_parser
-from codescan.insights.brief import build_brief, delivery_signals, shop_profile
-from codescan.insights.hosted import (
+from codespyglass.cli import build_parser
+from codespyglass.insights.brief import build_brief, delivery_signals, shop_profile
+from codespyglass.insights.hosted import (
     HostedError,
     HostedRateLimited,
     _azure_request,
@@ -19,7 +19,7 @@ from codescan.insights.hosted import (
     normalize_azure_pull_request,
     summarize_pull_requests,
 )
-from codescan.renderers.brief import render_brief
+from codespyglass.renderers.brief import render_brief
 
 NOW = datetime(2026, 6, 1, tzinfo=UTC)
 REMOTE = "https://fabrikam@dev.azure.com/fabrikam/Fiber%20Project/_git/web-app"
@@ -432,7 +432,7 @@ def test_thread_lookups_can_be_skipped(tmp_path):
 
 
 def test_missing_credential_is_unavailable_without_requests(tmp_path, monkeypatch):
-    monkeypatch.setattr("codescan.insights.hosted.resolve_azure_authorization", lambda: None)
+    monkeypatch.setattr("codespyglass.insights.hosted.resolve_azure_authorization", lambda: None)
     fake = FakeAzure()
     report = _collect(tmp_path, fake, azure_token=None)
 
@@ -446,8 +446,8 @@ def test_unselected_provider_makes_zero_requests(tmp_path, monkeypatch):
     def forbidden(*_args):
         raise AssertionError("an unselected provider must not be contacted")
 
-    monkeypatch.setattr("codescan.insights.hosted.resolve_azure_authorization", forbidden)
-    monkeypatch.setattr("codescan.insights.hosted.resolve_github_token", forbidden)
+    monkeypatch.setattr("codespyglass.insights.hosted.resolve_azure_authorization", forbidden)
+    monkeypatch.setattr("codespyglass.insights.hosted.resolve_github_token", forbidden)
     azure = _repo(tmp_path / "azure", REMOTE)
     github = _repo(tmp_path / "github", "git@github.com:owner/repo.git")
 
@@ -502,7 +502,9 @@ def test_retry_after_on_success_stops_paging(tmp_path):
         def __call__(self, method, url, body, authorization):
             payload = super().__call__(method, url, body, authorization)
             return (
-                {**payload, "_codescan_retry_after": True} if "/pullrequests?" in url else payload
+                {**payload, "_codespyglass_retry_after": True}
+                if "/pullrequests?" in url
+                else payload
             )
 
     fake = Throttled(pulls=pulls)
@@ -550,7 +552,7 @@ def test_http_errors_are_sanitized(monkeypatch, code, error, expected):
             "https://dev.azure.com/secret", code, "secret reason", {}, io.BytesIO(b"secret body")
         )
 
-    monkeypatch.setattr("codescan.insights.hosted.urllib.request.urlopen", fail)
+    monkeypatch.setattr("codespyglass.insights.hosted.urllib.request.urlopen", fail)
     with pytest.raises(error) as raised:
         _azure_request("GET", "https://dev.azure.com/o/p/_apis/x", None, f"Basic {TOKEN}")
 
@@ -567,7 +569,7 @@ def test_malformed_and_throttled_responses(monkeypatch):
         _Response(b'{"value": []}', {"Retry-After": "30"}),
     ])  # fmt: skip
     monkeypatch.setattr(
-        "codescan.insights.hosted.urllib.request.urlopen", lambda *_a, **_k: next(responses)
+        "codespyglass.insights.hosted.urllib.request.urlopen", lambda *_a, **_k: next(responses)
     )
     url = "https://dev.azure.com/o/p/_apis/x"
 
@@ -576,7 +578,7 @@ def test_malformed_and_throttled_responses(monkeypatch):
     assert "secret" not in str(raised.value)
     with pytest.raises(HostedError, match="unexpected response shape"):
         _azure_request("GET", url, None, "Basic x")
-    assert _azure_request("GET", url, None, "Basic x")["_codescan_retry_after"] is True
+    assert _azure_request("GET", url, None, "Basic x")["_codespyglass_retry_after"] is True
 
 
 @pytest.mark.parametrize(

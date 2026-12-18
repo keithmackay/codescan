@@ -1,4 +1,4 @@
-from codescan.renderers.html import render_html_report
+from codespyglass.renderers.html import render_html_report
 
 ORIGINAL_SENTENCE = (
     "More information needed and context are kept separate from the scale. "
@@ -9,7 +9,7 @@ ORIGINAL_SENTENCE = (
 
 
 def test_rating_guide_describes_heuristic_roll_up_when_brief_is_present(tmp_path):
-    from codescan.scan import write_scan
+    from codespyglass.scan import write_scan
 
     project = tmp_path / "project"
     project.mkdir()

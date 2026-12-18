@@ -1,6 +1,6 @@
 # Critical-match action plans
 
-When a scan contains at least one critical advisory match, CodeScan automatically
+When a scan contains at least one critical advisory match, CodeSpyglass automatically
 writes **remediation.html** beside the assessment and links it from HTML and
 Markdown. The page groups work by app/project and includes the credential-pattern
 matches from the same scan. Original advisory severity and evidence stay intact.

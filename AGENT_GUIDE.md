@@ -1,5 +1,7 @@
 # Agent guide: run an assessment for a user
 
+*CodeSpyglass brings coding details into focus.*
+
 **Read this if you are an AI agent and a person has asked you to assess a codebase with this tool.** It makes you the guide the tool's own setup flow would be: you ask the person the same questions, turn their answers into one command, run it, and report the results honestly.
 
 **If you were asked to change this tool's code instead**, stop reading and follow [AGENTS.md](AGENTS.md) and [CLAUDE.md](CLAUDE.md). They are for contributors.
@@ -12,7 +14,7 @@ Verified against: version 0.1.0, commit `d9be4ac` (branch `feature/work-mix`), 2
 2. **Never run, build, install or test the scanned project's code.** The tool reads files as data. You must not run its scripts, package manager or test suite either.
 3. **Nothing leaves the machine unless the person opts in to a named online feature** (section 4 lists each one and what it sends). Local-only is the default you propose.
 4. **Do not paste scanned source, finding detail or secrets into the chat.** Summaries and paths are fine.
-5. **Do not modify the scanned project.** Send output to a folder outside it. The tool's default output folder is inside the project (`PATH/codescan-output`), so always pass `--output`.
+5. **Do not modify the scanned project.** Send output to a folder outside it. The tool's default output folder is inside the project (`PATH/codespyglass-output`), so always pass `--output`.
 6. **Never weaken a control to make something work.** If a check fails, report it and offer the real fix. Do not disable verification, use `--force` blindly, install packages globally, or ask for administrator rights.
 7. **Never handle secrets** (section 5). The person types tokens, keys and seeds into their own terminal.
 8. Use plain language. The person may not know what OSV, a PAT or a pseudonym is. Explain in one sentence, then ask.
@@ -21,32 +23,32 @@ Keep three things distinct whenever you describe a result: **measured** (counted
 
 ## 2. Set up the tool
 
-The tool lives in this folder (the "tool folder"). The folder being assessed (the "target") is a different folder. Run every `codescan` command from the tool folder and pass the target as `PATH`.
+The tool lives in this folder (the "tool folder"). The folder being assessed (the "target") is a different folder. Run every `codespyglass` command from the tool folder and pass the target as `PATH`.
 
 **Option A: `uv` is installed** (check `uv --version`):
 
 ```shell
 cd /path/to/tool-folder
-uv run codescan --version        # first run creates the environment; expect "codescan 0.1.0"
+uv run codespyglass --version        # first run creates the environment; expect "codespyglass 0.1.0"
 ```
 
 **Option B: no Python or `uv`.** Use the launcher. It installs a pinned runtime and locked dependencies into the user's cache folder, with no admin rights:
 
 ```shell
-bash codescan.sh --version        # macOS / Linux
-.\CodeScan.cmd --version          # Windows PowerShell
+bash codespyglass.sh --version        # macOS / Linux
+.\CodeSpyglass.cmd --version          # Windows PowerShell
 ```
 
-Every command below is written as `codescan ...`. Replace that prefix with `uv run codescan` (option A) or `bash codescan.sh` / `.\CodeScan.cmd` (option B). On Windows use PowerShell quoting and `\` paths.
+Every command below is written as `codespyglass ...`. Replace that prefix with `uv run codespyglass` (option A) or `bash codespyglass.sh` / `.\CodeSpyglass.cmd` (option B). On Windows use PowerShell quoting and `\` paths.
 
 | Situation | What to do |
 |---|---|
 | Neither `uv` nor Python 3.11+ | Use option B. If a policy blocks the launcher, tell the person and stop; do not work around it. |
 | No internet on first run | The first run must download the runtime or environment. Ask the person to connect once. |
-| Already run once, now offline | `CODESCAN_OFFLINE=1` reuses the cache and never downloads. Prepared optional tools are reused; unprepared ones are reported as unavailable. |
+| Already run once, now offline | `CODESPYGLASS_OFFLINE=1` reuses the cache and never downloads. Prepared optional tools are reused; unprepared ones are reported as unavailable. |
 | Tool folder is a git checkout with local edits | Leave it alone. Do not `pull`, `reset` or `clean`. |
 
-Never run `codescan start` yourself: it needs an interactive terminal and would block. Step 11 says when the person might run it themselves.
+Never run `codespyglass start` yourself: it needs an interactive terminal and would block. Step 11 says when the person might run it themselves.
 
 ## 3. The interview
 
@@ -56,7 +58,7 @@ Work through the steps in order. Skip a step when its condition is not met, and 
 
 Ask: *"Which parts of the assessment do you want? I suggest the recommended set: everything about the code itself, fully offline except an optional dependency advisory lookup. You can name sections instead, or add extras."*
 
-Show this list (ids and labels come from `src/codescan/sections.py`):
+Show this list (ids and labels come from `src/codespyglass/sections.py`):
 
 | id | Label | In recommended set | Notes |
 |---|---|---|---|
@@ -70,7 +72,7 @@ Show this list (ids and labels come from `src/codescan/sections.py`):
 | `architecture` | Architecture and operations | yes | Layers, data, observability, frontend |
 | `repository` | Repository activity | yes | Hygiene, delivery artifacts, Git history |
 | `developers` | Contributors | yes | Needs the choice in step 5 |
-| `delivery-work` | Quarterly delivery work mix | guided default only | Local Git commit-count mix. In `codescan scan` the id is accepted, but `sections.py` marks its report attachment "in progress". Do not offer it as a deliverable. |
+| `delivery-work` | Quarterly delivery work mix | guided default only | Local Git commit-count mix. In `codespyglass scan` the id is accepted, but `sections.py` marks its report attachment "in progress". Do not offer it as a deliverable. |
 | `issue-tracker` | Issue tracker links and effort | no | Same status; do not offer. |
 | `extras` | Additional static checks | no | Optional extra tools, step 7 |
 | `website` | Website experience | no | A separate command, step 11 |
@@ -129,7 +131,7 @@ Ask: *"The contributors section counts commits by author. Choose one: (a) generi
 | (c) none | `--no-developer-tracking` | |
 | minimal profile | `--minimal` | Also turns off the online advisory and licence lookups and the Git working-practice insights. Only if the person wants the most reduced scan. |
 
-**Always pass one of these.** Without one the tool prompts for a seed, and an unattended run stops with `codescan: seed entry requires an interactive terminal`. A private decoder file with real names and emails exists (`--developer-decoder`); do not offer it unless the person asks. See [Developer identities](docs/DEVELOPER_IDENTITIES.md) and [Developer activity](docs/DEVELOPER_ACTIVITY.md).
+**Always pass one of these.** Without one the tool prompts for a seed, and an unattended run stops with `codespyglass: seed entry requires an interactive terminal`. A private decoder file with real names and emails exists (`--developer-decoder`); do not offer it unless the person asks. See [Developer identities](docs/DEVELOPER_IDENTITIES.md) and [Developer activity](docs/DEVELOPER_ACTIVITY.md).
 
 ### Step 6. Dependency advisory and licence lookup (only if `dependencies` or `licenses` is included)
 
@@ -142,15 +144,15 @@ Ask: *"To find known vulnerabilities, the tool can send your dependencies' names
 | Offline | `--vulnerability-scan offline --no-license-scan` | nothing; reads a local advisory database, and the result is marked partial because its age is unknown |
 | Off | `--vulnerability-scan disabled --no-license-scan` | nothing; no advisory result. `--no-license-scan` is required, otherwise the tool exits with "--license-scan requires --vulnerability-scan online". |
 
-Lookups need the OSV-Scanner program. If it is missing the scan still finishes, but the advisory result says "OSV-Scanner is not installed or not found. Run `codescan tools prepare osv` ...". So when the person chooses online, explain that `codescan tools prepare osv` downloads a pinned, hash-verified binary from the internet into the tool's cache, ask permission, then run it. Details: [OSV-Scanner](docs/OSV_SCANNER.md), [Dependencies](docs/DEPENDENCIES.md).
+Lookups need the OSV-Scanner program. If it is missing the scan still finishes, but the advisory result says "OSV-Scanner is not installed or not found. Run `codespyglass tools prepare osv` ...". So when the person chooses online, explain that `codespyglass tools prepare osv` downloads a pinned, hash-verified binary from the internet into the tool's cache, ask permission, then run it. Details: [OSV-Scanner](docs/OSV_SCANNER.md), [Dependencies](docs/DEPENDENCIES.md).
 
 ### Step 7. Extra static tools (only if the person wants them)
 
 Ask: *"There are optional checks from reviewed third-party tools (secret detection, line counts, Python lint, Dockerfile lint). They run locally on copies of your files. Want to see which fit this folder?"*
 
 ```shell
-codescan tools available TARGET          # reviewed tools that match this folder
-codescan tools prepare gitleaks scc      # explicit download of pinned tools; ask first
+codespyglass tools available TARGET          # reviewed tools that match this folder
+codespyglass tools prepare gitleaks scc      # explicit download of pinned tools; ask first
 ```
 
 Tool ids: `scc`, `gitleaks`, `ruff`, `bandit`, `hadolint`, `osv`. Add `--extra-tool ID` per chosen tool (repeatable) and, if `--section` is used, `--section extras`. A scan never downloads a missing tool; an unprepared one shows as unavailable. Details: [Native tools](docs/NATIVE_TOOLS.md).
@@ -203,23 +205,23 @@ Optional `--llm-model NAME`: `claude-cli` takes names or aliases (default `sonne
 
 Ask only if wanted: *"Do you also want to check a public website (speed and accessibility)? It needs the site's public URL and Node.js 22.19 or newer."*
 
-`codescan scan` cannot take website targets. The combined repository-plus-website assessment, where the reports link to each other, exists **only** in the interactive `codescan start` flow. Offer honestly:
+`codespyglass scan` cannot take website targets. The combined repository-plus-website assessment, where the reports link to each other, exists **only** in the interactive `codespyglass start` flow. Offer honestly:
 
 1. **Separate runs (you can do this).** Run the scan, then the website command. The two reports are independent and do not link to each other.
-2. **Combined run (the person does this).** They run `codescan start TARGET` in their own terminal in the tool folder and choose `website` plus the repository sections. You cannot answer its prompts for them.
+2. **Combined run (the person does this).** They run `codespyglass start TARGET` in their own terminal in the tool folder and choose `website` plus the repository sections. You cannot answer its prompts for them.
 
 For option 1, confirm the URL and device (`mobile` or `desktop`), then:
 
 ```shell
-codescan web tools prepare         # one-time download of pinned Lighthouse/axe tools; ask first
-codescan web URL --output WEBOUT --device mobile --contact-name "NAME" --contact-email "EMAIL"
+codespyglass web tools prepare         # one-time download of pinned Lighthouse/axe tools; ask first
+codespyglass web URL --output WEBOUT --device mobile --contact-name "NAME" --contact-email "EMAIL"
 ```
 
 Local Lighthouse and axe-core run by default. `--pagespeed` (or `--all`) additionally **sends the URL to Google**; ask separately and default to no. Without Node.js the checks are reported unavailable. One URL and device per run; no crawling or sign-in. See [Website assessment](docs/WEBSITE_ASSESSMENT.md).
 
 ### Step 12. Output location
 
-Ask: *"Where should the report go? It must be outside the code folder."* Suggest `~/codescan-reports/PROJECT-YYYY-MM-DD`. Use a new folder per run: if it already holds the tool's files the scan stops with "output already contains CodeScan artifacts ... (use --force)". Add `--force` only if the person agrees to overwrite that earlier report. (The guided flow's own default is `~/Library/Application Support/CodeScan/reports` on macOS, `%APPDATA%\CodeScan\reports` on Windows, `~/.config/codescan/reports` on Linux.)
+Ask: *"Where should the report go? It must be outside the code folder."* Suggest `~/codespyglass-reports/PROJECT-YYYY-MM-DD`. Use a new folder per run: if it already holds the tool's files the scan stops with "output already contains CodeSpyglass artifacts ... (use --force)". Add `--force` only if the person agrees to overwrite that earlier report. (The guided flow's own default is `~/Library/Application Support/CodeSpyglass/reports` on macOS, `%APPDATA%\CodeSpyglass\reports` on Windows, `~/.config/codespyglass/reports` on Linux.)
 
 ## 4. Credentials
 
@@ -230,7 +232,7 @@ Ask: *"Where should the report go? It must be outside the code folder."* Suggest
 - Never read the saved credentials file or any `.env` file.
 - Give the person the exact command to run **in their own terminal**, with hidden input, and wait for them to say it is done. If your harness lets the person run a shell command inside this session (some use a prefix character), you may mention that as a convenience; do not assume any particular syntax.
 
-Saved credentials live in an owner-only `.env` in the tool's settings folder (`~/Library/Application Support/CodeScan/.env` on macOS, `%APPDATA%\CodeScan\.env` on Windows, `~/.config/codescan/.env` on Linux, or under `$CODESCAN_CONFIG_DIR`). Lookup order: a value typed this run, the environment, that file, then a `.env` in the launch folder. A `.env` inside the scanned project is never read. Saved values stay in memory and are not passed to child processes. Accepted names: `ADO_TOKEN`, `ANTHROPIC_API_KEY`, `GITHUB_TOKEN`, `GH_TOKEN`. `codescan credentials set` needs an interactive terminal, so you cannot run it for them.
+Saved credentials live in an owner-only `.env` in the tool's settings folder (`~/Library/Application Support/CodeSpyglass/.env` on macOS, `%APPDATA%\CodeSpyglass\.env` on Windows, `~/.config/codespyglass/.env` on Linux, or under `$CODESPYGLASS_CONFIG_DIR`). Lookup order: a value typed this run, the environment, that file, then a `.env` in the launch folder. A `.env` inside the scanned project is never read. Saved values stay in memory and are not passed to child processes. Accepted names: `ADO_TOKEN`, `ANTHROPIC_API_KEY`, `GITHUB_TOKEN`, `GH_TOKEN`. `codespyglass credentials set` needs an interactive terminal, so you cannot run it for them.
 
 ### Azure DevOps
 
@@ -250,25 +252,25 @@ Ask which they prefer: a personal access token (PAT) or the Azure CLI sign-in.
 Then they run, themselves:
 
 ```shell
-codescan credentials set ADO_TOKEN        # hidden entry; saved to the private .env
+codespyglass credentials set ADO_TOKEN        # hidden entry; saved to the private .env
 ```
 
 **Option 2: no PAT.** They install the Azure CLI and run `az login` (add `--use-device-code` if no browser can open). The tool then asks `az` for a short-lived token. A non-empty `ADO_TOKEN` is used first when both exist.
 
 ### GitHub
 
-Preferred: they run `gh auth login` themselves. Token lookup order: `GITHUB_TOKEN`, `GH_TOKEN` (environment or saved file), then the signed-in `gh` CLI. Only if they want project boards, they also run `gh auth refresh -s read:project`. Without `gh`, they can run `codescan credentials set GITHUB_TOKEN`. A fine-grained token needs read permissions only (Metadata, Pull requests, Issues required; Actions, Checks and Commit statuses, Contents, Dependabot alerts recommended; the rest optional; see the table in the [README](README.md#github-repositories)). Never any write permission.
+Preferred: they run `gh auth login` themselves. Token lookup order: `GITHUB_TOKEN`, `GH_TOKEN` (environment or saved file), then the signed-in `gh` CLI. Only if they want project boards, they also run `gh auth refresh -s read:project`. Without `gh`, they can run `codespyglass credentials set GITHUB_TOKEN`. A fine-grained token needs read permissions only (Metadata, Pull requests, Issues required; Actions, Checks and Commit statuses, Contents, Dependabot alerts recommended; the rest optional; see the table in the [README](README.md#github-repositories)). Never any write permission.
 
 ### Anthropic API key (only for `--llm anthropic-api`)
 
-They create a key in the Claude Console (`https://platform.claude.com/keys/api-keys`; shown once) and run `codescan credentials set ANTHROPIC_API_KEY` themselves. For `claude-cli` nothing is saved; they only need to be signed in to Claude Code.
+They create a key in the Claude Console (`https://platform.claude.com/keys/api-keys`; shown once) and run `codespyglass credentials set ANTHROPIC_API_KEY` themselves. For `claude-cli` nothing is saved; they only need to be signed in to Claude Code.
 
 ### Verify without revealing anything
 
 Run these yourself; none prints a secret:
 
 ```shell
-codescan credentials status    # names and where each is set, never values
+codespyglass credentials status    # names and where each is set, never values
 gh auth status                 # GitHub CLI sign-in
 az account show                # Azure CLI sign-in
 claude --version               # Claude Code installed (sign-in is proven only by a run)
@@ -283,15 +285,15 @@ The tool's own messages (in the terminal or in the report's hosted or AI section
 | `No Azure DevOps credential: set ADO_TOKEN ... or sign in with the Azure CLI.` | Nothing found. Do the Azure DevOps steps above. |
 | `Azure DevOps denied access; check the credential's Code (Read) and Work Items (Read) scopes.` | Wrong or expired token, missing scope, wrong organization, or no access to the project. New PAT or `az login`. |
 | `Azure DevOps returned a non-JSON response; the credential may be invalid or expired.` | Azure DevOps sent its sign-in page. New PAT or `az login` again. |
-| `GitHub denied access; the token is invalid or expired.` | `gh auth login` again, or `codescan credentials set GITHUB_TOKEN`. |
+| `GitHub denied access; the token is invalid or expired.` | `gh auth login` again, or `codespyglass credentials set GITHUB_TOKEN`. |
 | `GitHub refused the request or did not find the resource.` | A private repository the token cannot see, or a missing permission. |
 | `The Anthropic API rejected the API key` / `The Anthropic API denied access` | Key wrong, revoked or expired. Create a new one. |
 | `--llm anthropic-api needs an API key in the ANTHROPIC_API_KEY environment variable; it is not set.` | The scan stopped before starting (exit 2). Save a key, rerun. |
 | `... rate limit was reached` | Not a credential problem. Results are partial. Rerun later. |
 
-To **replace** a credential the person runs `codescan credentials set NAME` again. To **remove** one, `codescan credentials remove NAME`. If the same name is also set in their environment, that value wins; they must update or unset it there.
+To **replace** a credential the person runs `codespyglass credentials set NAME` again. To **remove** one, `codespyglass credentials remove NAME`. If the same name is also set in their environment, that value wins; they must update or unset it there.
 
-**If the person pastes a secret into the chat anyway:** do not repeat or use it. Tell them to treat it as exposed and revoke or rotate it, then give them the `codescan credentials set NAME` command for the replacement.
+**If the person pastes a secret into the chat anyway:** do not repeat or use it. Tell them to treat it as exposed and revoke or rotate it, then give them the `codespyglass credentials set NAME` command for the replacement.
 
 ## 5. Build, confirm and run the command
 
@@ -313,7 +315,7 @@ If the tool still asks something, or the shell hangs on input, stop and do not t
 Nothing leaves the machine: no advisory lookup, no developer tracking.
 
 ```shell
-codescan scan "/path/to/target" --output "$HOME/codescan-reports/target-2026-12-18" \
+codespyglass scan "/path/to/target" --output "$HOME/codespyglass-reports/target-2026-12-18" \
   --minimal --contact-name "Example Owner" --contact-email owner@example.com
 ```
 
@@ -322,7 +324,7 @@ codescan scan "/path/to/target" --output "$HOME/codescan-reports/target-2026-12-
 Generic contributor labels, online OSV and deps.dev lookups (the default), GitHub flow, and the Claude Code CLI review without source excerpts.
 
 ```shell
-codescan scan "/path/to/target" --output "$HOME/codescan-reports/target-2026-12-18" \
+codespyglass scan "/path/to/target" --output "$HOME/codespyglass-reports/target-2026-12-18" \
   --contact-name "Example Owner" --contact-email owner@example.com \
   --developer-pseudonyms --hosted github --llm claude-cli
 ```
@@ -332,7 +334,7 @@ codescan scan "/path/to/target" --output "$HOME/codescan-reports/target-2026-12-
 One overall report with per-repository breakdowns, combined activity, a date window and an exclusion. All evidence groups the credential allows are collected by default.
 
 ```shell
-codescan scan "/path/to/many-repos" --output "$HOME/codescan-reports/many-repos-2026-12-18" \
+codespyglass scan "/path/to/many-repos" --output "$HOME/codespyglass-reports/many-repos-2026-12-18" \
   --contact-name "Example Owner" --contact-email owner@example.com \
   --developer-pseudonyms --report-layout overall --activity-view aggregate \
   --hosted azure-devops --since 2026-01-01 --exclude 'vendor/**'
@@ -344,13 +346,13 @@ Each repository needs its own `origin` remote on Azure DevOps Services; one with
 
 Show the exact command (it holds no secrets) and a short plain summary of what will be sent where. For example:
 
-> I will scan `/path/to/target` and save the report in `/Users/you/codescan-reports/target-2026-12-18`, outside the project. Contributor names become generic labels. Package names and versions go to OSV.dev and deps.dev. GitHub is contacted with your signed-in `gh` token to read pull-request timing; no source code is sent. The AI review sends file paths, measurements and recent commit subjects, but no source text, to Claude. Nothing else leaves your machine. Shall I run it?
+> I will scan `/path/to/target` and save the report in `/Users/you/codespyglass-reports/target-2026-12-18`, outside the project. Contributor names become generic labels. Package names and versions go to OSV.dev and deps.dev. GitHub is contacted with your signed-in `gh` token to read pull-request timing; no source code is sent. The AI review sends file paths, measurements and recent commit subjects, but no source text, to Claude. Nothing else leaves your machine. Shall I run it?
 
 Wait for a clear yes. If anything changes, rebuild the command and confirm again.
 
 ### Run it
 
-Run from the tool folder with a generous timeout, or in the background. A small repository takes seconds. Large ones, hosted collection and the AI review (up to about 8 requests of up to 240 seconds each) take minutes; this is normal, so do not interrupt or rerun. Exit codes: `0` success; `2` bad input or a refused run (the message names the fix; nothing was analysed); `1` the output could not be written. Success prints `CodeScan report written to /full/output/path`.
+Run from the tool folder with a generous timeout, or in the background. A small repository takes seconds. Large ones, hosted collection and the AI review (up to about 8 requests of up to 240 seconds each) take minutes; this is normal, so do not interrupt or rerun. Exit codes: `0` success; `2` bad input or a refused run (the message names the fix; nothing was analysed); `1` the output could not be written. Success prints `CodeSpyglass report written to /full/output/path`.
 
 ## 6. After the run
 
@@ -396,27 +398,27 @@ Offer next steps: rerun with an added option (advisory lookup, extra tools, host
 
 | What you see | Cause and fix |
 |---|---|
-| `codescan: output already contains CodeScan artifacts: ... (use --force)` | Folder reused. Choose a new folder, or `--force` with the person's agreement. |
-| `codescan: nested projects require a report choice: use --report-layout ...` | Step 3 flags missing. |
-| `codescan: choose repository activity presentation with --activity-view separate\|aggregate` | Add `--activity-view`. |
-| `codescan: seed entry requires an interactive terminal` | Step 5 flag missing. |
-| `codescan: --license-scan requires --vulnerability-scan online ...` | Add `--no-license-scan` when advisories are offline or disabled. |
-| `codescan: path does not exist` / `path is not a directory` | Re-check the target path. |
-| `codescan: --since must be on or before --until` | Fix the dates. |
-| `codescan: --llm-excerpts requires --llm` | Add `--llm PROVIDER` or drop excerpts. |
-| `codescan: --thresholds: ...; no analysis was started` | File unreadable, invalid, or naming an unknown id. |
-| `codescan: unattended contact details require both --contact-name and --contact-email` | Give both. |
+| `codespyglass: output already contains CodeSpyglass artifacts: ... (use --force)` | Folder reused. Choose a new folder, or `--force` with the person's agreement. |
+| `codespyglass: nested projects require a report choice: use --report-layout ...` | Step 3 flags missing. |
+| `codespyglass: choose repository activity presentation with --activity-view separate\|aggregate` | Add `--activity-view`. |
+| `codespyglass: seed entry requires an interactive terminal` | Step 5 flag missing. |
+| `codespyglass: --license-scan requires --vulnerability-scan online ...` | Add `--no-license-scan` when advisories are offline or disabled. |
+| `codespyglass: path does not exist` / `path is not a directory` | Re-check the target path. |
+| `codespyglass: --since must be on or before --until` | Fix the dates. |
+| `codespyglass: --llm-excerpts requires --llm` | Add `--llm PROVIDER` or drop excerpts. |
+| `codespyglass: --thresholds: ...; no analysis was started` | File unreadable, invalid, or naming an unknown id. |
+| `codespyglass: unattended contact details require both --contact-name and --contact-email` | Give both. |
 | `No saved report contact is available` | Nothing saved; pass contact flags. |
-| `OSV-Scanner is not installed or not found. Run codescan tools prepare osv ...` | Ask, run `codescan tools prepare osv`, then rerun into a new output folder. |
+| `OSV-Scanner is not installed or not found. Run codespyglass tools prepare osv ...` | Ask, run `codespyglass tools prepare osv`, then rerun into a new output folder. |
 | Advisory lookup `skipped`: "no supported lockfiles or manifests" | Nothing to check, or the lockfiles are in a hidden folder. Consider `--include-hidden`; the dependency analyzer message counts skipped files. |
 | Hosted result "No remote is configured" or "not in a supported form" | The repository has no GitHub or Azure DevOps Services `origin`. |
 | Hosted result partial with a rate-limit message | Rerun later; for Azure DevOps lower `--hosted-review-threads`. |
 | AI review failed or partial | `claude` missing or signed out, key rejected, or timeout. The rest of the report is valid. See section 4. |
-| Extra tool unavailable | Not prepared. `codescan tools prepare ID`, rerun. |
-| Website check unavailable | Node.js 22.19 or newer missing, or `codescan web tools prepare` not run. |
+| Extra tool unavailable | Not prepared. `codespyglass tools prepare ID`, rerun. |
+| Website check unavailable | Node.js 22.19 or newer missing, or `codespyglass web tools prepare` not run. |
 | A download is blocked by a proxy or policy | Report it; do not disable verification. Continue with local checks. |
-| Windows | Use `.\CodeScan.cmd`, quote paths, use `$env:NAME` for variables. Windows ARM is not blanket-supported. See [Getting started](docs/GETTING_STARTED.md#troubleshooting-and-unattended-use). |
-| A guided run ended with a run reference | `codescan support preview RUN_ID` shows the deidentified details. Create a package only if asked; never send it. |
+| Windows | Use `.\CodeSpyglass.cmd`, quote paths, use `$env:NAME` for variables. Windows ARM is not blanket-supported. See [Getting started](docs/GETTING_STARTED.md#troubleshooting-and-unattended-use). |
+| A guided run ended with a run reference | `codespyglass support preview RUN_ID` shows the deidentified details. Create a package only if asked; never send it. |
 
 ## 8. Checklist and decision table
 
@@ -432,15 +434,15 @@ Offer next steps: rerun with an added option (advisory lookup, extra tools, host
 | 8 | Dates, excludes, hidden, thresholds, SQL | `--since` `--until` `--exclude` `--include-hidden` `--thresholds` `--sql-dialect` | none |
 | 9 | Hosted flow | `--hosted github\|azure-devops` [`--hosted-signals`] [`--hosted-review-threads`] | off |
 | 10 | AI review | `--llm claude-cli\|anthropic-api` [`--llm-model`] [`--llm-excerpts`] | off; excerpts off |
-| 11 | Website | `codescan web ...` separately, or the person runs `codescan start` | off |
+| 11 | Website | `codespyglass web ...` separately, or the person runs `codespyglass start` | off |
 | 12 | Output folder | `--output DIR` (outside target, new) | required |
-| 13 | Credentials | the person runs `codescan credentials set NAME`, `gh auth login` or `az login` | none |
+| 13 | Credentials | the person runs `codespyglass credentials set NAME`, `gh auth login` or `az login` | none |
 | 14 | Confirm command and what is sent | wait for yes | |
 | 15 | Run, open, summarise from `results.json` | | |
 
 **Do not:**
 
-- run `codescan start` or any command that waits for input
+- run `codespyglass start` or any command that waits for input
 - run, build, install or test the target's code, or install packages globally
 - write into the target folder, or leave `--output` unset
 - ask for, echo, log or store a token, key or seed, or read a `.env` file
@@ -454,13 +456,13 @@ Offer next steps: rerun with an added option (advisory lookup, extra tools, host
 
 This guide mirrors behaviour defined in these files. Recheck it when they change:
 
-- `src/codescan/cli.py` and `codescan scan --help`: flags, validation messages, prompts, exit codes
-- `src/codescan/sections.py`: section ids, labels, defaults, opt-in features
-- `src/codescan/setup_wizard.py`: order and wording of guided questions, and what the guided flow forces (pseudonyms, adding `repository` for the hosted flow)
-- `src/codescan/credential_prompts.py`, `env_file.py`, `credential_checks.py`: credential commands, locations, precedence, rejection wording
-- `src/codescan/integrations/azure_token.py` (`ADO_PAT_SCOPES`) and `github_token.py` (`GITHUB_PERMISSIONS`): token scopes
-- `src/codescan/insights/hosted.py` and `insights/llm.py`: hosted providers, token resolution, error wording, AI providers and defaults
-- `src/codescan/web_cli.py`, `install/bootstrap.sh`, `install/bootstrap.ps1`: website command and launcher behaviour
+- `src/codespyglass/cli.py` and `codespyglass scan --help`: flags, validation messages, prompts, exit codes
+- `src/codespyglass/sections.py`: section ids, labels, defaults, opt-in features
+- `src/codespyglass/setup_wizard.py`: order and wording of guided questions, and what the guided flow forces (pseudonyms, adding `repository` for the hosted flow)
+- `src/codespyglass/credential_prompts.py`, `env_file.py`, `credential_checks.py`: credential commands, locations, precedence, rejection wording
+- `src/codespyglass/integrations/azure_token.py` (`ADO_PAT_SCOPES`) and `github_token.py` (`GITHUB_PERMISSIONS`): token scopes
+- `src/codespyglass/insights/hosted.py` and `insights/llm.py`: hosted providers, token resolution, error wording, AI providers and defaults
+- `src/codespyglass/web_cli.py`, `install/bootstrap.sh`, `install/bootstrap.ps1`: website command and launcher behaviour
 - `insights.brief` in `results.json` ([Output schema](docs/OUTPUT_SCHEMA.md)): the fields the summary step reads
 
 Status: checked against the command-line help and by running a minimal local scan unattended. It has not yet been trialled end to end with a third-party agent.

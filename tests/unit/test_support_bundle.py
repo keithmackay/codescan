@@ -12,15 +12,15 @@ from pathlib import Path
 
 import pytest
 
-from codescan import __version__
-from codescan.assessment_models import (
+from codespyglass import __version__
+from codespyglass.assessment_models import (
     AssessmentPlan,
     ProjectAssessmentProfile,
     StageResult,
     WebsiteTarget,
 )
-from codescan.run_contact import RunContact
-from codescan.support_bundle import (
+from codespyglass.run_contact import RunContact
+from codespyglass.support_bundle import (
     MAX_SUPPORT_STAGES,
     SupportBundleError,
     build_support_bundle,
@@ -73,7 +73,7 @@ def support_inputs(tmp_path):
 
 
 def _build(inputs):
-    return build_support_bundle(*inputs, codescan_version=__version__)
+    return build_support_bundle(*inputs, codespyglass_version=__version__)
 
 
 def test_build_only_exports_public_metadata_and_fresh_package_id(support_inputs):
@@ -95,7 +95,7 @@ def test_build_only_exports_public_metadata_and_fresh_package_id(support_inputs)
         assert private not in content
     assert [row["kind"] for row in payload["stages"]] == ["repository", "website", "other"]
     assert payload["stages"][0]["duration_ms"] == 1234
-    assert payload["component_ids"] == ["axe", "codescan", "lighthouse", "ruff"]
+    assert payload["component_ids"] == ["axe", "codespyglass", "lighthouse", "ruff"]
     assert uuid.UUID(payload["package_id"]).version == 4
     assert payload["package_id"] != _build(support_inputs)["package_id"]
     assert validate_support_bundle(json.loads(content)) == payload
@@ -104,16 +104,16 @@ def test_build_only_exports_public_metadata_and_fresh_package_id(support_inputs)
 def test_build_accepts_strict_dict_contracts_and_rejects_unknown_stage_input(support_inputs):
     plan, stages = support_inputs
     payload = build_support_bundle(
-        plan.to_dict(), [stage.to_dict() for stage in stages], codescan_version=__version__
+        plan.to_dict(), [stage.to_dict() for stage in stages], codespyglass_version=__version__
     )
     assert len(payload["stages"]) == 3
     bad = stages[0].to_dict()
     bad["raw_exception"] = "PRIVATE_EXCEPTION_SENTINEL"
     with pytest.raises(SupportBundleError) as caught:
-        build_support_bundle(plan, [bad], codescan_version=__version__)
+        build_support_bundle(plan, [bad], codespyglass_version=__version__)
     assert "PRIVATE_" not in str(caught.value)
     with pytest.raises(SupportBundleError):
-        build_support_bundle(plan, stages, codescan_version="0.1.0+private-token")
+        build_support_bundle(plan, stages, codespyglass_version="0.1.0+private-token")
 
 
 def test_support_components_include_only_currently_requested_tool_preferences(support_inputs):
@@ -123,8 +123,8 @@ def test_support_components_include_only_currently_requested_tool_preferences(su
     document["profile"]["sections"] = ["website"]
     restored = AssessmentPlan.from_dict(document)
     assert restored.profile.selected_tools == ("ruff",)
-    payload = build_support_bundle(restored, [], codescan_version=__version__)
-    assert payload["component_ids"] == ["axe", "codescan", "lighthouse"]
+    payload = build_support_bundle(restored, [], codespyglass_version=__version__)
+    assert payload["component_ids"] == ["axe", "codespyglass", "lighthouse"]
     assert "ruff" not in payload["component_ids"]
 
 
@@ -134,8 +134,8 @@ def test_saved_websites_are_not_requested_support_components_for_code_only_run(s
     document["profile"]["sections"] = ["composition"]
     restored = AssessmentPlan.from_dict(document)
     assert restored.profile.websites
-    payload = build_support_bundle(restored, [], codescan_version=__version__)
-    assert payload["component_ids"] == ["codescan"]
+    payload = build_support_bundle(restored, [], codespyglass_version=__version__)
+    assert payload["component_ids"] == ["codespyglass"]
 
 
 @pytest.mark.parametrize("location", ["root", "environment", "stage"])
@@ -181,7 +181,7 @@ def test_support_stage_values_cannot_carry_freeform_input(field, value, support_
 
 def test_unknown_machine_name_becomes_other_without_copying_it(support_inputs, monkeypatch):
     monkeypatch.setattr(
-        "codescan.support_bundle.platform.machine", lambda: "PRIVATE_MACHINE_SENTINEL"
+        "codespyglass.support_bundle.platform.machine", lambda: "PRIVATE_MACHINE_SENTINEL"
     )
     payload = _build(support_inputs)
     assert payload["environment"]["architecture"] == "other"
@@ -199,7 +199,7 @@ def test_public_kind_registry_never_copies_identifier_suffixes(kind, support_inp
         "2026-12-10T12:00:00+00:00",
         error_code="stage_failed",
     )
-    payload = build_support_bundle(support_inputs[0], [stage], codescan_version=__version__)
+    payload = build_support_bundle(support_inputs[0], [stage], codespyglass_version=__version__)
     assert payload["stages"][0]["kind"] == kind
     assert "private-project-name" not in json.dumps(payload)
 
@@ -212,7 +212,7 @@ def test_support_stage_count_is_bounded_even_for_infinite_iterator(support_input
             yield stages[0]
 
     with pytest.raises(SupportBundleError):
-        build_support_bundle(plan, forever(), codescan_version=__version__)
+        build_support_bundle(plan, forever(), codespyglass_version=__version__)
     payload = _build(support_inputs)
     payload["stages"] = [payload["stages"][0]] * (MAX_SUPPORT_STAGES + 1)
     with pytest.raises(SupportBundleError):
@@ -284,7 +284,7 @@ def test_failed_publication_is_static_and_cleans_owned_staging(
     def fail(*args, **kwargs):
         raise OSError("PRIVATE_PATH_OR_EXCEPTION_SENTINEL")
 
-    monkeypatch.setattr("codescan.support_bundle.os.rename", fail)
+    monkeypatch.setattr("codespyglass.support_bundle.os.rename", fail)
     with pytest.raises(SupportBundleError) as caught:
         write_support_bundle(_build(support_inputs), tmp_path / "failed")
     assert "PRIVATE_" not in str(caught.value)
@@ -304,7 +304,7 @@ def test_failed_staging_open_removes_just_created_owned_directory(
             raise OSError("PRIVATE_OPEN_FAILURE")
         return actual_open(path, *args, **kwargs)
 
-    monkeypatch.setattr("codescan.support_bundle.os.open", fail_staging)
+    monkeypatch.setattr("codespyglass.support_bundle.os.open", fail_staging)
     with pytest.raises(SupportBundleError):
         write_support_bundle(_build(support_inputs), tmp_path / "failed-open")
     assert not list(tmp_path.glob(".support-*"))
@@ -329,15 +329,15 @@ def test_no_recursive_archiving_or_reading_target_files(support_inputs, tmp_path
 def test_support_schema_matches_closed_outgoing_contract(support_inputs):
     from importlib.resources import files
 
-    from codescan.support_bundle import PUBLIC_COMPONENT_IDS, PUBLIC_STAGE_KINDS
+    from codespyglass.support_bundle import PUBLIC_COMPONENT_IDS, PUBLIC_STAGE_KINDS
 
     definitions = json.loads(
-        files("codescan").joinpath("data/assessment-contracts-v1.schema.json").read_text()
+        files("codespyglass").joinpath("data/assessment-contracts-v1.schema.json").read_text()
     )["$defs"]
     payload = _build(support_inputs)
     schema = definitions["SupportBundle"]
     assert schema["additionalProperties"] is False
-    assert schema["properties"]["codescan_version"]["const"] == __version__
+    assert schema["properties"]["codespyglass_version"]["const"] == __version__
     assert set(schema["properties"]) == set(schema["required"]) == set(payload)
     assert schema["properties"]["component_ids"]["items"]["enum"] == list(PUBLIC_COMPONENT_IDS)
     assert definitions["SupportStage"]["properties"]["kind"]["enum"] == list(PUBLIC_STAGE_KINDS)
@@ -358,7 +358,7 @@ def test_every_contract_scenario_exports_reconciled_private_support_files(scenar
     private_plan["output"] = str(tmp_path / "reports" / scenario)
     plan = AssessmentPlan.from_dict(private_plan)
     stages = [StageResult.from_dict(value) for value in example["stages"]]
-    payload = build_support_bundle(plan, stages, codescan_version=__version__)
+    payload = build_support_bundle(plan, stages, codespyglass_version=__version__)
     archive_path = write_support_bundle(payload, tmp_path / f"export-{scenario}")
     with zipfile.ZipFile(archive_path) as archive:
         exported = json.loads(archive.read("support.json"))

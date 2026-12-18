@@ -4,12 +4,12 @@ from dataclasses import asdict, replace
 
 import pytest
 
-from codescan.analyzers.dependencies import Dependency
-from codescan.analyzers.osv_scanner import PackageLicense, Vulnerability
-from codescan.languages.base import FunctionMetric, MetricValue, SecuritySignal
-from codescan.languages.runner import SourceAnalysis
-from codescan.models import AnalyzerStatus, Evidence, Finding
-from codescan.priorities import (
+from codespyglass.analyzers.dependencies import Dependency
+from codespyglass.analyzers.osv_scanner import PackageLicense, Vulnerability
+from codespyglass.languages.base import FunctionMetric, MetricValue, SecuritySignal
+from codespyglass.languages.runner import SourceAnalysis
+from codespyglass.models import AnalyzerStatus, Evidence, Finding
+from codespyglass.priorities import (
     PRIORITY_LABELS,
     RUBRICS,
     PriorityAssessment,

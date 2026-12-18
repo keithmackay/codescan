@@ -4,11 +4,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from codescan.insights.brief import delivery_signals, structure_signals
-from codescan.insights.grading_doc import render_grading_criteria
-from codescan.insights.thresholds import default_thresholds, merge_overrides
-from codescan.languages.registry import PACK_IDS
-from codescan.priorities import RUBRICS
+from codespyglass.insights.brief import delivery_signals, structure_signals
+from codespyglass.insights.grading_doc import render_grading_criteria
+from codespyglass.insights.thresholds import default_thresholds, merge_overrides
+from codespyglass.languages.registry import PACK_IDS
+from codespyglass.priorities import RUBRICS
 
 DOC = Path(__file__).resolve().parents[2] / "docs" / "GRADING_CRITERIA.md"
 T = default_thresholds()
@@ -17,7 +17,7 @@ T = default_thresholds()
 def test_committed_document_matches_generator() -> None:
     assert DOC.read_text(encoding="utf-8") == render_grading_criteria(), (
         "docs/GRADING_CRITERIA.md is stale; regenerate with "
-        "`uv run python -m codescan.insights.grading_doc > docs/GRADING_CRITERIA.md`"
+        "`uv run python -m codespyglass.insights.grading_doc > docs/GRADING_CRITERIA.md`"
     )
 
 

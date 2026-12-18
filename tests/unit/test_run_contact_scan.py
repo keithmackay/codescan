@@ -5,9 +5,9 @@ from html.parser import HTMLParser
 
 import pytest
 
-from codescan.run_contact import RunContact, mailto_href, run_contact_to_dict
-from codescan.scan import write_scan
-from codescan.subprojects import Subproject, SubprojectDiscovery
+from codespyglass.run_contact import RunContact, mailto_href, run_contact_to_dict
+from codespyglass.scan import write_scan
+from codespyglass.subprojects import Subproject, SubprojectDiscovery
 
 
 class _Header(HTMLParser):

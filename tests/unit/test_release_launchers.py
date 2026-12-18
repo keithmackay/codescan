@@ -10,9 +10,9 @@ from pathlib import Path
 
 import pytest
 
-from codescan.release_artifacts import RELEASE_GUIDE_FILES, build_development_bundle
-from codescan.release_launchers import write_development_launchers
-from codescan.release_loader import install_pinned_archive
+from codespyglass.release_artifacts import RELEASE_GUIDE_FILES, build_development_bundle
+from codespyglass.release_launchers import write_development_launchers
+from codespyglass.release_loader import install_pinned_archive
 
 PROJECT = Path(__file__).resolve().parents[2]
 
@@ -20,18 +20,18 @@ PROJECT = Path(__file__).resolve().parents[2]
 @pytest.fixture
 def generated(tmp_path):
     source = tmp_path / "source"
-    (source / "src/codescan").mkdir(parents=True)
+    (source / "src/codespyglass").mkdir(parents=True)
     (source / "install").mkdir()
     (source / "docs").mkdir()
     for name in [
         "pyproject.toml",
         "uv.lock",
         "README.md",
-        "CodeScan.cmd",
-        "CodeScan.command",
-        "codescan.sh",
+        "CodeSpyglass.cmd",
+        "CodeSpyglass.command",
+        "codespyglass.sh",
         "install/bootstrap.ps1",
-        "src/codescan/__init__.py",
+        "src/codespyglass/__init__.py",
         *RELEASE_GUIDE_FILES,
     ]:
         (source / name).write_text("authored fixture\n")
@@ -50,7 +50,7 @@ def generated(tmp_path):
 
 def test_generated_scripts_pin_every_download_and_do_not_bypass_os_policy(generated):
     result, details = generated
-    shell = Path(result["manifest"]).parent / "CodeScan-0.1.0-dev.1.sh"
+    shell = Path(result["manifest"]).parent / "CodeSpyglass-0.1.0-dev.1.sh"
     windows = shell.with_suffix(".ps1")
     assert details["development_only"] is True
     assert details["publisher_signed"] is False
@@ -76,15 +76,15 @@ def test_generated_windows_script_parses_when_powershell_is_available(generated)
     if executable is None:
         pytest.skip("PowerShell parser is not installed on this host")
     result, _ = generated
-    script = Path(result["manifest"]).parent / "CodeScan-0.1.0-dev.1.ps1"
+    script = Path(result["manifest"]).parent / "CodeSpyglass-0.1.0-dev.1.ps1"
     parsed = subprocess.run(
         [
             executable,
             "-NoProfile",
             "-Command",
-            "$tokens=$null; $errors=$null; [System.Management.Automation.Language.Parser]::ParseFile($env:CODESCAN_PARSE_SCRIPT,[ref]$tokens,[ref]$errors) | Out-Null; if ($errors.Count) {exit 1}",
+            "$tokens=$null; $errors=$null; [System.Management.Automation.Language.Parser]::ParseFile($env:CODESPYGLASS_PARSE_SCRIPT,[ref]$tokens,[ref]$errors) | Out-Null; if ($errors.Count) {exit 1}",
         ],
-        env=os.environ | {"CODESCAN_PARSE_SCRIPT": str(script)},
+        env=os.environ | {"CODESPYGLASS_PARSE_SCRIPT": str(script)},
         capture_output=True,
         text=True,
         check=False,
@@ -117,7 +117,7 @@ def test_generated_launcher_reuses_payload_offline_without_a_source_checkout(gen
     )
     uv.chmod(0o700)
     (runtime / "executable.sha256").write_text(hashlib.sha256(uv.read_bytes()).hexdigest())
-    launcher = Path(result["manifest"]).parent / "CodeScan-0.1.0-dev.1.sh"
+    launcher = Path(result["manifest"]).parent / "CodeSpyglass-0.1.0-dev.1.sh"
     relocated = tmp_path / "standalone.sh"
     shutil.copyfile(launcher, relocated)
     shutil.rmtree(Path(result["manifest"]).parent)
@@ -127,7 +127,8 @@ def test_generated_launcher_reuses_payload_offline_without_a_source_checkout(gen
     run = subprocess.run(
         ["bash", str(relocated), "--version"],
         cwd=target,
-        env=os.environ | {"CODESCAN_LAUNCHER_CACHE_DIR": str(cache), "CODESCAN_OFFLINE": "1"},
+        env=os.environ
+        | {"CODESPYGLASS_LAUNCHER_CACHE_DIR": str(cache), "CODESPYGLASS_OFFLINE": "1"},
         capture_output=True,
         text=True,
         check=False,
@@ -137,3 +138,15 @@ def test_generated_launcher_reuses_payload_offline_without_a_source_checkout(gen
     assert "VERIFIED_FIXTURE:--version" in run.stdout
     assert "PRIVATE_MARKER" not in run.stdout + run.stderr
     assert sorted(item.name for item in target.iterdir()) == [".env"]
+
+
+def test_generated_scripts_adopt_the_former_cache_once_without_weakening_checks(generated):
+    result, _ = generated
+    shell = (Path(result["manifest"]).parent / "CodeSpyglass-0.1.0-dev.1.sh").read_text()
+    windows = (Path(result["manifest"]).parent / "CodeSpyglass-0.1.0-dev.1.ps1").read_text()
+    assert 'adopt_legacy_cache "$legacy_cache" "$default_cache"' in shell
+    assert shell.index('adopt_legacy_cache "$legacy') < shell.index("unsafe_storage;; esac")
+    assert "[IO.Directory]::Move($legacyCache, $currentCache)" in windows
+    for script in (shell, windows):
+        assert "CODESPYGLASS_LEGACY_ENV_NOTICE" in script
+        assert "manifest_integrity" in script and "artifact_integrity" in script

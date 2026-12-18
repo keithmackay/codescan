@@ -1,12 +1,12 @@
 # Quarterly delivery-work mix
 
-CodeScan can create a local, read-only quarterly mix of commits classified as
+CodeSpyglass can create a local, read-only quarterly mix of commits classified as
 **Innovation**, **KTLO**, **Maintenance**, or **Unknown**. A commit is Unknown
 until a reviewer assigns a category in the private classification overlay.
 This reviewed mix never infers purpose from `feat:`/`fix:` prefixes, file
 paths, commit titles, line counts, or author activity.
 
-Separately, every `codescan scan` report with Git history now includes an
+Separately, every `codespyglass scan` report with Git history now includes an
 **estimated** work mix in the executive brief (tagged **Inferred**), which does
 use those signals; see [Relation to the estimated work mix](#relation-to-the-estimated-work-mix-in-reporthtml).
 The two do not feed each other's numbers except as described there.
@@ -16,13 +16,13 @@ The two do not feed each other's numbers except as described there.
 List eligible commits and their current labels:
 
 ```text
-codescan delivery commits /absolute/path/to/repository
+codespyglass delivery commits /absolute/path/to/repository
 ```
 
 Append a reviewed decision:
 
 ```text
-codescan delivery classify /absolute/path/to/repository \
+codespyglass delivery classify /absolute/path/to/repository \
   --commit FULL_COMMIT_OBJECT_ID \
   --category Innovation \
   --reviewer reviewer-01 \
@@ -32,7 +32,7 @@ codescan delivery classify /absolute/path/to/repository \
 Run the report for one or more explicitly selected local repositories:
 
 ```text
-codescan delivery report /absolute/path/to/repository \
+codespyglass delivery report /absolute/path/to/repository \
   --repository /absolute/path/to/another-repository \
   --output /absolute/path/to/delivery-report
 ```
@@ -51,7 +51,7 @@ Contributor packs use the versioned, normalized format in
 submitting it:
 
 ```text
-codescan delivery validate /absolute/path/to/tracker-evidence.json
+codespyglass delivery validate /absolute/path/to/tracker-evidence.json
 ```
 
 This command reads one local regular file and makes no network requests or
@@ -65,7 +65,7 @@ provider adapter or the correctness of a provider's completeness claim.
 ## How commit labels are stored
 
 The first classification creates a versioned JSON overlay under
-`<CodeScan user config>/delivery-work/<repository-id>.json`; an explicit
+`<CodeSpyglass user config>/delivery-work/<repository-id>.json`; an explicit
 `--overlay` path can select a different private overlay. On POSIX, the overlay
 and its newly created directories are owner-only. On Windows, it inherits the
 user configuration folder's account ACL. Each event records the repository
@@ -73,7 +73,7 @@ identity digest, Git object format/OID, category, reviewer, rationale, UTC
 decision time, taxonomy version, confidence, and the preceding event ID. Later
 decisions append to that history; choosing Unknown withdraws an earlier label.
 
-CodeScan never creates Git tags or notes, checks out refs, fetches, or writes to
+CodeSpyglass never creates Git tags or notes, checks out refs, fetches, or writes to
 the assessed repository. The aggregate HTML/JSON omits repository IDs, commit
 OIDs, author identities, subjects, paths, reviewer names, and rationales. Keep
 the overlay private: it contains commit identifiers and reviewer-entered text.

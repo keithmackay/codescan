@@ -9,10 +9,10 @@ import zipfile
 
 import pytest
 
-from codescan import support_cli
-from codescan.assessment_models import AssessmentPlan, ProjectAssessmentProfile, WebsiteTarget
-from codescan.assessment_sessions import create_session, load_session, record_stage
-from codescan.run_contact import RunContact
+from codespyglass import support_cli
+from codespyglass.assessment_models import AssessmentPlan, ProjectAssessmentProfile, WebsiteTarget
+from codespyglass.assessment_sessions import create_session, load_session, record_stage
+from codespyglass.run_contact import RunContact
 
 RUN_ID = "00000000-0000-4000-8000-000000000123"
 

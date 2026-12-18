@@ -2,9 +2,9 @@ from dataclasses import asdict
 
 import pytest
 
-from codescan.analyzers.inventory import FileInventory
-from codescan.languages.runner import analyze_source
-from codescan.subprojects import (
+from codespyglass.analyzers.inventory import FileInventory
+from codespyglass.languages.runner import analyze_source
+from codespyglass.subprojects import (
     Subproject,
     build_project_composition,
     discover_subprojects,
@@ -179,7 +179,7 @@ def test_language_metrics_keep_generated_raw_counts_separate_and_preserve_na():
 
 
 def test_partial_measurement_does_not_become_zero_or_green():
-    from codescan.languages.runner import SourceAnalysis
+    from codespyglass.languages.runner import SourceAnalysis
 
     partial = SourceAnalysis("bad.ts", "typescript", "partial", "Tree-sitter", "1", None, None)
     result = build_project_composition([_file("bad.ts", "TypeScript")], language_analysis=[partial])

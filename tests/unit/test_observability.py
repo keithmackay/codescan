@@ -1,5 +1,5 @@
-from codescan.analyzers.dependencies import Dependency
-from codescan.analyzers.observability import analyze_observability_standards
+from codespyglass.analyzers.dependencies import Dependency
+from codespyglass.analyzers.observability import analyze_observability_standards
 
 
 def test_observability_and_standards_report_distinct_evidence_kinds(tmp_path):

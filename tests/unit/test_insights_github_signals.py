@@ -15,15 +15,15 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from codescan.cli import build_parser
-from codescan.insights.brief import build_brief
-from codescan.insights.brief_pipelines import (
+from codespyglass.cli import build_parser
+from codespyglass.insights.brief import build_brief
+from codespyglass.insights.brief_pipelines import (
     annotate_ci_evidence,
     pipeline_signals,
     pipeline_tiles,
     unmeasured_notes,
 )
-from codescan.insights.github_signals import (
+from codespyglass.insights.github_signals import (
     ALL_GROUPS,
     GROUPS,
     classify_pull_checks,
@@ -32,7 +32,7 @@ from codescan.insights.github_signals import (
     summarize_pull_checks,
     summarize_rules,
 )
-from codescan.insights.hosted import (
+from codespyglass.insights.hosted import (
     GITHUB_NEXT,
     GITHUB_REMAINING,
     HostedHttpError,
@@ -41,8 +41,8 @@ from codescan.insights.hosted import (
     collect_hosted_activity,
     summarize_issues,
 )
-from codescan.insights.thresholds import ThresholdsError, merge_overrides
-from codescan.renderers.brief import render_brief
+from codespyglass.insights.thresholds import ThresholdsError, merge_overrides
+from codespyglass.renderers.brief import render_brief
 
 NOW = datetime(2026, 12, 17, 12, tzinfo=UTC)
 TOKEN = "ghp-secret-token-123"
@@ -613,7 +613,7 @@ def test_selected_groups_limit_the_requests(tmp_path):
 
 
 def test_each_provider_runs_only_its_own_group_names():
-    from codescan.insights.ado_pipelines import collect_azure_pipelines
+    from codespyglass.insights.ado_pipelines import collect_azure_pipelines
 
     section, _ = collect_github_signals(
         {"x": (OWNER, NAME)}, TOKEN, FakeGitHub(), groups=("governance", "unknown"), now=NOW
@@ -878,8 +878,8 @@ def test_unavailable_github_groups_produce_no_grade_and_are_listed():
 
 
 def test_static_ci_finding_carries_github_run_evidence():
-    from codescan.insights.brief import Signal
-    from codescan.renderers.priority_dashboard import priority_anchor
+    from codespyglass.insights.brief import Signal
+    from codespyglass.renderers.priority_dashboard import priority_anchor
 
     static = Signal("delivery", 4, "Build and test automation", "1 CI file.",
                     anchor=priority_anchor("delivery.ci_evidence"))  # fmt: skip
@@ -995,7 +995,7 @@ def test_issue_reopens_and_first_response_from_other_accounts_only():
 
 
 def test_board_status_names_map_to_categories_without_keeping_names():
-    from codescan.insights.github_signals import _status_kind
+    from codespyglass.insights.github_signals import _status_kind
 
     names = {"To triage": "to_do", "Backlog": "to_do", "Ready": "to_do", "In progress": "in_progress",
              "In review": "in_progress", "Done": "done", "Shipped": "done", "Parked": "other",
@@ -1006,7 +1006,7 @@ def test_board_status_names_map_to_categories_without_keeping_names():
 
 
 def test_board_summary_counts_closed_items_not_marked_done_and_caps_nothing_silently():
-    from codescan.insights.github_signals import summarize_boards
+    from codespyglass.insights.github_signals import summarize_boards
 
     row = {"isArchived": False, "type": "PULL_REQUEST", "createdAt": _iso(10), "updatedAt": _iso(1),
            "fieldValueByName": {"name": "In progress"},

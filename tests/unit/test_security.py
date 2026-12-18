@@ -1,4 +1,4 @@
-from codescan.analyzers.security import analyze_python_security
+from codespyglass.analyzers.security import analyze_python_security
 
 
 def test_python_security_detects_selected_apis_with_aliases_and_no_source_excerpt(tmp_path):

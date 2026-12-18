@@ -5,8 +5,8 @@ from typing import ClassVar
 
 import pytest
 
-from codescan.integrations.base import IntegrationConfig
-from codescan.integrations.gitlab import GitLabAdapter, collect_gitlab
+from codespyglass.integrations.base import IntegrationConfig
+from codespyglass.integrations.gitlab import GitLabAdapter, collect_gitlab
 
 
 def test_gitlab_adapter_is_opt_in_and_validates_target_and_host():
@@ -156,7 +156,7 @@ def test_gitlab_http_errors_are_sanitized(monkeypatch):
                 "https://gitlab.com", _status, "secret response body", {}, None
             )
 
-        monkeypatch.setattr("codescan.integrations.gitlab.urllib.request.urlopen", urlopen)
+        monkeypatch.setattr("codespyglass.integrations.gitlab.urllib.request.urlopen", urlopen)
         _, status, message = adapter._collect_endpoint("/api/v4/projects/1/issues", "super-secret")
         assert status == "partial"
         assert message_part in message
@@ -184,7 +184,7 @@ def test_gitlab_token_is_sent_only_in_private_token_header(monkeypatch):
         captured["timeout"] = timeout
         return Response()
 
-    monkeypatch.setattr("codescan.integrations.gitlab.urllib.request.urlopen", success)
+    monkeypatch.setattr("codespyglass.integrations.gitlab.urllib.request.urlopen", success)
     payload, _ = GitLabAdapter()._request_json_with_link(
         "https://gitlab.com/api/v4/projects/1/issues", "private-token"
     )

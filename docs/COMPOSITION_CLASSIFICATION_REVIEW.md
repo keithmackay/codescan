@@ -3,7 +3,7 @@
 ## Historical diagnosis before implementation
 
 The saved Ainstein report at
-`../codescan-output/ainstein-2026-11-30-code-map-tree/results.json`
+`../codespyglass-output/ainstein-2026-11-30-code-map-tree/results.json`
 contains 962 inventoried files and 151,043 nonblank physical lines. Its inventory
 language label `unknown` includes 343 files / 51,342 lines (34.0%). Binary files
 contribute zero lines. These counts describe the saved scan, not a later checkout.
@@ -51,7 +51,7 @@ matches sourced from `ui-framework/pnpm-lock.yaml` (167 matches), root
 coverage denominators; absence of a result for finance's lockfile does not prove
 that it was or was not scanned.
 
-A separate confirmed gap exists in CodeScan's own dependency inventory:
+A separate confirmed gap exists in CodeSpyglass's own dependency inventory:
 `dependencies.py` has no pnpm lockfile reader. Its 701 saved dependency records
 come only from the SportsCube npm lockfile (687) and the API `.csproj` (14).
 The deps.dev license lookup consequently covers that narrower 701-record scope,
@@ -79,9 +79,9 @@ implementation and new scan below supersede its implementation-status statements
 ## Delivered classification and pnpm inventory
 
 The new scan is saved at
-`../codescan-output/ainstein-2026-11-30-categories-pnpm/` with HTML, Markdown,
+`../codespyglass-output/ainstein-2026-11-30-categories-pnpm/` with HTML, Markdown,
 JSON and CSV. It retains all 962 files and 151,043 nonblank physical lines.
-Classifier `codescan.file-classification` 1.0 adds known formats and exclusive
+Classifier `codespyglass.file-classification` 1.0 adds known formats and exclusive
 purpose/origin categories without changing raw inventory language labels or
 claiming broader parser coverage.
 

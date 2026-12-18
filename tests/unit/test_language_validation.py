@@ -9,8 +9,8 @@ from dataclasses import replace
 
 import pytest
 
-from codescan.languages import validation
-from codescan.languages.base import FunctionMetric
+from codespyglass.languages import validation
+from codespyglass.languages.base import FunctionMetric
 
 
 @pytest.fixture

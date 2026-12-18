@@ -10,10 +10,10 @@ from urllib.parse import unquote, urlsplit
 
 import pytest
 
-from codescan.renderers.evidence_explorer import render_evidence_report
-from codescan.renderers.html import render_html_report
-from codescan.renderers.report_header import render_report_header, source_scan_date_label
-from codescan.run_contact import RunContact
+from codespyglass.renderers.evidence_explorer import render_evidence_report
+from codespyglass.renderers.html import render_html_report
+from codespyglass.renderers.report_header import render_report_header, source_scan_date_label
+from codespyglass.run_contact import RunContact
 
 
 def _header(markup):
@@ -72,7 +72,7 @@ def test_both_headers_share_source_date_project_contact_and_relative_sibling_rou
         assert unquote(urlsplit(mail).path) == contact.email
         assert not urlsplit(mail).query and not urlsplit(mail).fragment
     normalized = [
-        header.replace("CodeScan assessment", "TITLE")
+        header.replace("CodeSpyglass assessment", "TITLE")
         .replace("Complete evidence</p>", "TITLE</p>")
         .replace(' aria-current="page"', "")
         for header in headers
@@ -99,7 +99,7 @@ def test_direct_report_fallback_json_retains_explicit_contact_and_unknown_header
     contact = RunContact("Runner", "runner@example.test")
     report = render_html_report("legacy", [], run_contact=contact)
     embedded = re.search(
-        r'<script type="application/json" id="codescan-evidence-data">(.*?)</script>',
+        r'<script type="application/json" id="codespyglass-evidence-data">(.*?)</script>',
         report,
         flags=re.DOTALL,
     ).group(1)
@@ -145,7 +145,7 @@ def test_header_escapes_every_display_field_and_ignores_unknown_contact_keys():
 
 def test_header_normalizes_unencodable_project_text_and_clips_display_without_data_mutation():
     label = "Project\udcff\x85" + "x" * 2_100
-    header = render_report_header(label, "Date not recorded", "CodeScan assessment")
+    header = render_report_header(label, "Date not recorded", "CodeSpyglass assessment")
     assert "Project?\ufffd" in header
     assert "truncated; browse full evidence below" in header
     assert "\x85" not in header

@@ -4,11 +4,11 @@ import json
 
 import pytest
 
-from codescan.advisories import advisory_url, cve_ids, cve_overviews, vulnerability_sort_key
-from codescan.analyzers.osv_scanner import Vulnerability
-from codescan.priorities import build_priority_assessments
-from codescan.renderers.json import render_results
-from codescan.renderers.markdown import render_report
+from codespyglass.advisories import advisory_url, cve_ids, cve_overviews, vulnerability_sort_key
+from codespyglass.analyzers.osv_scanner import Vulnerability
+from codespyglass.priorities import build_priority_assessments
+from codespyglass.renderers.json import render_results
+from codespyglass.renderers.markdown import render_report
 
 
 def _vulnerability(identifier="GHSA-abcd-1234-efgh", *, aliases=(), severity="CRITICAL", **kwargs):

@@ -1,5 +1,5 @@
-from codescan.models import Evidence, Finding
-from codescan.renderers.markdown import render_report
+from codespyglass.models import Evidence, Finding
+from codespyglass.renderers.markdown import render_report
 
 
 def test_report_escapes_untrusted_markdown_without_changing_identity_tokens():
@@ -30,7 +30,7 @@ def test_report_escapes_untrusted_markdown_without_changing_identity_tokens():
 
 
 def test_report_compacts_line_counts_without_changing_coordinates_or_file_names():
-    from codescan.analyzers.inventory import FileInventory
+    from codespyglass.analyzers.inventory import FileInventory
 
     item = FileInventory("src/release 123 lines.py", "Python", 12_345, 1, 12_346, 30_000)
     finding = Finding(

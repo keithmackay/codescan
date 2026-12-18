@@ -1,10 +1,10 @@
 # Metric assessment contracts
 
-CodeScan keeps two independently versioned assessment records. **Priority contract 1.0** supplies the user-authorized five-point action priorities. **Legacy metric assessment contract 1.0** preserves score-free evidence interpretations. Their identical version strings identify different contracts; neither changes the outer result schema 1.0 or language-analysis contract 2.0.
+CodeSpyglass keeps two independently versioned assessment records. **Priority contract 1.0** supplies the user-authorized five-point action priorities. **Legacy metric assessment contract 1.0** preserves score-free evidence interpretations. Their identical version strings identify different contracts; neither changes the outer result schema 1.0 or language-analysis contract 2.0.
 
 ## Priority assessment contract 1.0
 
-`results.json` adds `priority_assessment_contract_version: "1.0"` and `priority_assessments`. The individual-record schema is [`schemas/priority-assessment-v1.schema.json`](../schemas/priority-assessment-v1.schema.json); implementation and rubric live in `codescan.priorities` and [`PRIORITY_RUBRIC.md`](PRIORITY_RUBRIC.md).
+`results.json` adds `priority_assessment_contract_version: "1.0"` and `priority_assessments`. The individual-record schema is [`schemas/priority-assessment-v1.schema.json`](../schemas/priority-assessment-v1.schema.json); implementation and rubric live in `codespyglass.priorities` and [`PRIORITY_RUBRIC.md`](PRIORITY_RUBRIC.md).
 
 | Field | Contract |
 |---|---|

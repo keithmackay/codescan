@@ -1,6 +1,6 @@
 import pytest
 
-from codescan.insights.import_packages import (
+from codespyglass.insights.import_packages import (
     AMBIGUOUS,
     BUILTIN,
     LOCAL,
@@ -10,7 +10,7 @@ from codescan.insights.import_packages import (
     map_imports,
     python_import_names,
 )
-from codescan.insights.module_graph import ExternalImport
+from codespyglass.insights.module_graph import ExternalImport
 
 
 def _index(*rows, **kwargs):

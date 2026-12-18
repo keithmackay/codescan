@@ -3,11 +3,11 @@ import urllib.error
 import urllib.parse
 from datetime import UTC, datetime
 
-from codescan.integrations.azure_devops_tfvc import (
+from codespyglass.integrations.azure_devops_tfvc import (
     AzureDevOpsTfvcAdapter,
     collect_azure_devops_tfvc,
 )
-from codescan.integrations.base import IntegrationConfig
+from codespyglass.integrations.base import IntegrationConfig
 
 
 def test_tfvc_is_opt_in_and_validates_explicit_scope_and_host(monkeypatch):
@@ -113,7 +113,9 @@ def test_tfvc_http_errors_and_authorization_are_sanitized(monkeypatch):
     def denied(*_args, **_kwargs):
         raise urllib.error.HTTPError("https://example", 403, "private response", {}, None)
 
-    monkeypatch.setattr("codescan.integrations.azure_devops_tfvc.urllib.request.urlopen", denied)
+    monkeypatch.setattr(
+        "codespyglass.integrations.azure_devops_tfvc.urllib.request.urlopen", denied
+    )
     _, status, message = AzureDevOpsTfvcAdapter()._get_json(
         "https://dev.azure.com/org/project/_apis/tfvc/changesets", "private-token"
     )
@@ -140,7 +142,9 @@ def test_tfvc_http_errors_and_authorization_are_sanitized(monkeypatch):
         captured["timeout"] = timeout
         return Response()
 
-    monkeypatch.setattr("codescan.integrations.azure_devops_tfvc.urllib.request.urlopen", success)
+    monkeypatch.setattr(
+        "codespyglass.integrations.azure_devops_tfvc.urllib.request.urlopen", success
+    )
     _, status, _ = AzureDevOpsTfvcAdapter()._get_json(
         "https://dev.azure.com/org/project/_apis/tfvc/changesets", "pat-value"
     )
@@ -152,7 +156,7 @@ def test_tfvc_http_errors_and_authorization_are_sanitized(monkeypatch):
 
 def test_tfvc_reports_pagination_limit(monkeypatch):
     adapter = AzureDevOpsTfvcAdapter()
-    monkeypatch.setattr("codescan.integrations.azure_devops_tfvc.MAX_PAGES", 1)
+    monkeypatch.setattr("codespyglass.integrations.azure_devops_tfvc.MAX_PAGES", 1)
     monkeypatch.setattr(
         adapter,
         "_get_json",

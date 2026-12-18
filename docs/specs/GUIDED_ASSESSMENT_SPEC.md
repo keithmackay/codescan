@@ -4,11 +4,11 @@ Status: implementation authorized on 10 December 2026; original contract drafted
 
 ## 1. Outcome
 
-A user downloads a small launcher, runs it, chooses the folder to assess, confirms the proposed checks, and receives one navigable report. CodeScan obtains its own required components, remembers appropriate choices, and explains progress in ordinary language.
+A user downloads a small launcher, runs it, chooses the folder to assess, confirms the proposed checks, and receives one navigable report. CodeSpyglass obtains its own required components, remembers appropriate choices, and explains progress in ordinary language.
 
 The workflow must end with a usable assessment, a clearly identified partial assessment, or a saved failure with a concrete recovery action and a diagnostic package the user can choose to share. A failed check cannot become a good score, a bad score, or an unqualified success.
 
-“Automatic recovery” means repairing CodeScan-owned installation/run state and retrying safe operations within the selected scope. It does not authorize modifying the assessed software, production websites, operating-system security policies, cloud accounts, credentials, or billing.
+“Automatic recovery” means repairing CodeSpyglass-owned installation/run state and retrying safe operations within the selected scope. It does not authorize modifying the assessed software, production websites, operating-system security policies, cloud accounts, credentials, or billing.
 
 ## 2. What exists and what must be added
 
@@ -16,7 +16,7 @@ This assessment includes the current working tree, including the completed but u
 
 | Area | Existing capability | Required addition |
 |---|---|---|
-| Launch | Windows, macOS and Linux wrappers bootstrap from an already extracted CodeScan source tree. | A standalone small download that obtains an authenticated CodeScan release without requiring the repository ZIP. |
+| Launch | Windows, macOS and Linux wrappers bootstrap from an already extracted CodeSpyglass source tree. | A standalone small download that obtains an authenticated CodeSpyglass release without requiring the repository ZIP. |
 | Python | Hash-pinned uv, managed Python, locked dependencies and user caches. | Release-level verification, transactional application installation/update, recovery and component inventory. |
 | Folder selection | Optional Tk Browse dialog and quoted/pasted path fallback. | Reliable platform adapters and an interactive folder navigator when a graphical dialog is unavailable. |
 | Discovery | Languages, formats, nested projects, SQL choices and matching reviewed native extras. | A shared discovery snapshot and one project-specific assessment plan covering code, websites and extras. |
@@ -27,21 +27,21 @@ This assessment includes the current working tree, including the completed but u
 | Combined output | Repository extras are integrated; the Ainstein website collection was assembled as a specific deliverable. | A generic assessment session and report assembler, rather than relying on one-off scripts. |
 | Recovery | Bounded subprocesses, verified downloads and some typed errors. | Durable checkpoints, stage retries, stale-lock recovery, transactional report publication and support export. |
 
-Evidence: [launchers](../../install/bootstrap.sh), [Windows bootstrap](../../install/bootstrap.ps1), [wizard](../../src/codescan/setup_wizard.py), [setup preferences](../../src/codescan/setup_preferences.py), [project preferences](../../src/codescan/project_preferences.py), [contact storage](../../src/codescan/contact_config.py), [native extras](../../src/codescan/optional_tools.py), [website runtime](../../src/codescan/web_runtime.py), [website assessment](../../src/codescan/web_assessment.py), and [P24 verification](../SETUP_VERIFICATION_2026-12-02.md).
+Evidence: [launchers](../../install/bootstrap.sh), [Windows bootstrap](../../install/bootstrap.ps1), [wizard](../../src/codespyglass/setup_wizard.py), [setup preferences](../../src/codespyglass/setup_preferences.py), [project preferences](../../src/codespyglass/project_preferences.py), [contact storage](../../src/codespyglass/contact_config.py), [native extras](../../src/codespyglass/optional_tools.py), [website runtime](../../src/codespyglass/web_runtime.py), [website assessment](../../src/codespyglass/web_assessment.py), and [P24 verification](../SETUP_VERIFICATION_2026-12-02.md).
 
 ## 3. User journey
 
 ### First use
 
 1. **Download and start.** The download page offers the correct platform launcher and shows the publisher/release. The user runs it without installing Python, Node, Git or Docker manually for the advertised supported assessment profiles.
-2. **Prepare CodeScan.** Install the verified core into user-owned storage. Show the current step, approximate download size when known, progress and Cancel. This initial core preparation must work before the richer wizard is available.
+2. **Prepare CodeSpyglass.** Install the verified core into user-owned storage. Show the current step, approximate download size when known, progress and Cancel. This initial core preparation must work before the richer wizard is available.
 3. **Choose report pieces first.** Once the verified core starts, ask which report sections to run before target discovery, contact prompts or optional preparation. Offer repository/website/custom presets and explicit section IDs; omitted independent work is not executed. Agent-driven setup asks the same question before launching an unattended run.
 4. **Choose the working folder.** Open the native folder chooser. If unavailable, offer an interactive directory navigator and a paste-path option. Validate readability and the output/configuration locations.
 5. **Confirm the contact.** Preserve P33: use saved name/email/optional phone only after confirmation in interactive runs. Choosing No collects and saves a complete replacement. First entry saves it locally.
 6. **Review what was found.** Show languages/formats, application boundaries and whether Git history is present. Ask the existing nested-report and activity questions only where relevant. SQL dialect remains an explicit choice; `.sql` alone does not establish a dialect.
 7. **Choose websites.** Ask for the public website associated with the system or each application, or choose “No public website” / “Skip website checks.” Candidate URLs may be suggested with their source, but never silently selected. Confirm the exact hostname and application association.
 8. **Review the proposed assessment.** One screen shows the core assessment, relevant optional checks, website profiles, downloads, external services and important coverage limits. Restore this project's earlier choices and highlight newly applicable checks. Users can accept the recommended static checks or change selections without a series of technical installation questions.
-9. **Prepare and run.** The user starts the reviewed plan. CodeScan validates prerequisites, obtains selected components and runs the independent stages. It fixes known owned-state problems within the recovery rules below.
+9. **Prepare and run.** The user starts the reviewed plan. CodeSpyglass validates prerequisites, obtains selected components and runs the independent stages. It fixes known owned-state problems within the recovery rules below.
 10. **Read the report.** Open the combined report automatically. Show completion/coverage separately from software quality. Where something is missing, show the reason, next action and a retry option.
 11. **Get help if needed.** Offer a local, reviewable diagnostic package beside unresolved failures. The user decides whether and where to share it.
 
@@ -87,7 +87,7 @@ One reviewed component registry must describe platform/architecture, version, im
 
 | Component | When required | Provisioning policy |
 |---|---|---|
-| uv / Python / CodeScan | Core assessment | Reuse existing managed installation work and add verified application release acquisition. |
+| uv / Python / CodeSpyglass | Core assessment | Reuse existing managed installation work and add verified application release acquisition. |
 | Node/npm | Local website checks | Prepare a pinned user-scoped runtime; do not depend on Homebrew, global npm or an inherited PATH. |
 | Playwright/Chromium/Lighthouse/axe | Selected local website checks | Install the reviewed package lock and matching browser; verify actual browser readiness and preserve sandboxing. |
 | Reviewed native extras | Matching selected inputs | Reuse pinned native profiles and normalized adapters. |
@@ -116,11 +116,11 @@ Website association is explicit. A backend-only or offline project may have no p
 
 Do not mine `.env`, credentials or arbitrary source strings to choose a website. Allowlisted documentation/deployment hints may suggest candidates without executing configuration. Reject credentials in targets and preserve public-target/DNS/redirect controls. `ainstein.com` and `ainsteinai.com` illustrate why a different hostname requires confirmation.
 
-Report contact is intentionally present in local reports. API keys, proxy credentials, encryption seeds and login cookies are not stored in project profiles, run plans or report JSON. By the owner's decision (P37, 2026-12-16; plain-text storage explicitly confirmed by the owner on 2026-12-17), the Azure DevOps token and Anthropic API key entered in the guided flow are remembered in a plain-text, owner-only `.env` file in the CodeScan configuration directory, not in the OS credential facility; CodeScan also reads `GITHUB_TOKEN`/`GH_TOKEN` there and a `.env` in the launch folder, never one inside the assessed project. The file is outside every profile, plan, report, journal and support package and is never written into the contact JSON. Moving these values to the OS credential facility with an opaque reference remains a possible hardening, not a current requirement. Credential prompts appear only after the user selects the hosted-flow or ai-review section, use hidden input and can always be skipped. Unattended runs need explicit saved-contact/profile/download/network choices and cannot block on an invisible prompt.
+Report contact is intentionally present in local reports. API keys, proxy credentials, encryption seeds and login cookies are not stored in project profiles, run plans or report JSON. By the owner's decision (P37, 2026-12-16; plain-text storage explicitly confirmed by the owner on 2026-12-17), the Azure DevOps token and Anthropic API key entered in the guided flow are remembered in a plain-text, owner-only `.env` file in the CodeSpyglass configuration directory, not in the OS credential facility; CodeSpyglass also reads `GITHUB_TOKEN`/`GH_TOKEN` there and a `.env` in the launch folder, never one inside the assessed project. The file is outside every profile, plan, report, journal and support package and is never written into the contact JSON. Moving these values to the OS credential facility with an opaque reference remains a possible hardening, not a current requirement. Credential prompts appear only after the user selects the hosted-flow or ai-review section, use hidden input and can always be skipped. Unattended runs need explicit saved-contact/profile/download/network choices and cannot block on an invisible prompt.
 
 ## 7. Website and hosted-service behavior
 
-Automate local Lighthouse and axe once a valid public URL and compatible runtime are selected. Preserve mobile and desktop observations separately. Schedule local performance measurements one at a time, with no competing CodeScan downloads or CPU-heavy analyzers during their measurement window. Other applications can still affect results; record conditions and retain the normal variance caveat.
+Automate local Lighthouse and axe once a valid public URL and compatible runtime are selected. Preserve mobile and desktop observations separately. Schedule local performance measurements one at a time, with no competing CodeSpyglass downloads or CPU-heavy analyzers during their measurement window. Other applications can still affect results; record conditions and retain the normal variance caveat.
 
 PageSpeed is an optional hosted service. Preflight authorization/quota and disclose that the public URL is sent to Google. Anonymous quota zero, daily exhaustion, invalid/restricted key and API-disabled responses need setup or quota availability; repeated identical calls or alternate API hostnames are not recovery. Continue local work and report the hosted gap. See [Google's setup guide](https://developers.google.com/speed/docs/insights/v5/get-started) and [REST reference](https://developers.google.com/speed/docs/insights/rest).
 
@@ -137,7 +137,7 @@ Each unit records a state (`pending`, `running`, `succeeded`, `partial`, `blocke
 - Commit stage state before and after work. On restart, an interrupted running unit becomes pending, never succeeded.
 - Checkpoint at component boundaries initially; rerun an interrupted core repository scan as a whole. Analyzer-level caching is a later optimization.
 - Verify inputs before reusing a result: Git HEAD alone omits dirty/untracked files, nested repositories and exclusions. Maintain protected local content-based input identity for relevant files and configuration. Do not publish that identity in support exports.
-- Protect input identity during execution too. Prefer one immutable CodeScan-owned source snapshot and observed content manifest shared by core/static tools. Record the capture interval; ordinary file copying is not an atomic filesystem snapshot. Detect changes during capture and between stages using relevant content manifests/as-read digests and before/after checks. If stable capture is unavailable or checks detect edits, retain per-stage identities, mark the observation partial/non-reusable as appropriate and offer a bounded recapture/replan. Never publish mixed inputs as one stable source identity. Pin Git-history references separately and retain their observation interval.
+- Protect input identity during execution too. Prefer one immutable CodeSpyglass-owned source snapshot and observed content manifest shared by core/static tools. Record the capture interval; ordinary file copying is not an atomic filesystem snapshot. Detect changes during capture and between stages using relevant content manifests/as-read digests and before/after checks. If stable capture is unavailable or checks detect edits, retain per-stage identities, mark the observation partial/non-reusable as appropriate and offer a bounded recapture/replan. Never publish mixed inputs as one stable source identity. Pin Git-history references separately and retain their observation interval.
 - A source/configuration change invalidates affected repository units. URL/device/tool changes invalidate corresponding website units. Website reuse always discloses its observation time and offers fresh measurement.
 - Keep collection/publication time separate from component observation times. A resumed or rerendered report must not label retained older evidence as newly measured.
 - Preserve all attempts and their limits. Never select the highest performance score from retries.
@@ -189,7 +189,7 @@ assessment-<run-id>/
   support/                    # only explicitly prepared local diagnostic exports
 ```
 
-The direct `codescan scan` and `codescan-web` contracts remain compatible. The new guided collection gets its own schema and release/migration documentation; do not silently redefine repository `results.json` as a mixed collection.
+The direct `codespyglass scan` and `codespyglass-web` contracts remain compatible. The new guided collection gets its own schema and release/migration documentation; do not silently redefine repository `results.json` as a mixed collection.
 
 The combined page follows the familiar **Composition → Analysis → What is missing** flow. Put selected/completed check counts and urgent actionable findings near the top. Link to readable evidence and per-application/site/device details. Failures expand nearby with their reason, usable evidence, next step and retry action. Preserve repository risk colors, upstream website scores and unknown/grey states without an invented blended score. All pages share the supplied contact and correct source dates.
 
@@ -199,7 +199,7 @@ The portable report is an unprivileged document. Its retry/support controls expa
 
 An unresolved failure offers **Prepare diagnostic package**. Creation is local; show a readable preview and exact outgoing field manifest before export. No automatic email, issue creation, upload or benchmark publication is implied.
 
-Use a dedicated strict-allowlist schema, not a recursive ZIP of the run directory or the agent-interpretation bundle. Default contents are a fresh package UUID, public CodeScan release identifier, coarse OS/architecture, public component/profile/schema versions, stage states, durations/attempt counts, allowlisted failure/action/exit/status categories, omission counts and public installation-pin verification outcomes. “Key configured” may be a boolean; never its value.
+Use a dedicated strict-allowlist schema, not a recursive ZIP of the run directory or the agent-interpretation bundle. Default contents are a fresh package UUID, public CodeSpyglass release identifier, coarse OS/architecture, public component/profile/schema versions, stage states, durations/attempt counts, allowlisted failure/action/exit/status categories, omission counts and public installation-pin verification outcomes. “Key configured” may be a boolean; never its value.
 
 Exclude contact details, usernames/machine names, paths, target URLs/IPs, repository remotes/commits, developer identities, target dependency inventory, source/findings/snippets, browser profiles/traces/screenshots/HTML, cookies, headers, environment dumps, raw child/provider output and stack locals. Project fingerprints and other stable target identifiers stay local. Version 1 has no optional target-specific identifiers or reproduction attachments: additional context requires a separately specified future schema/consent decision. Credentials, encryption seeds, cookies, raw logs, source and identity maps cannot be enabled through a diagnostic checkbox. A public hostname can still identify confidential diligence work.
 

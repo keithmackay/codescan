@@ -2,8 +2,8 @@ import json
 
 import pytest
 
-from codescan.agent_bundle import create_agent_bundle
-from codescan.agent_commentary import AgentCommentaryError, create_agent_commentary
+from codespyglass.agent_bundle import create_agent_bundle
+from codespyglass.agent_commentary import AgentCommentaryError, create_agent_commentary
 
 
 @pytest.fixture

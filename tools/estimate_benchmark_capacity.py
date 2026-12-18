@@ -56,7 +56,7 @@ def synthetic_summary(project: int, year: int) -> str:
         {
             "schema": "proposal-v1",
             "profile": "static-plus-advisories",
-            "codescan_version": "0.1.0",
+            "codespyglass_version": "0.1.0",
             "size_band_kloc": "100-250",
             "developer_count_band": "10-19",
             "languages": [
@@ -212,7 +212,7 @@ def main() -> None:
         parser.error("retained-years must be 1..10")
     if any(not math.isfinite(value) or value < 0 or value > 1 for value in args.reuse):
         parser.error("reuse must be 0..1")
-    with tempfile.TemporaryDirectory(prefix="codescan-synthetic-capacity-") as folder:
+    with tempfile.TemporaryDirectory(prefix="codespyglass-synthetic-capacity-") as folder:
         measurements = [
             measure(packages, args.sample_projects, years, reuse, Path(folder))
             for reuse in args.reuse

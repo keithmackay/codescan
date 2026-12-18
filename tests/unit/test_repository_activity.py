@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from codescan.repository_activity import _git, _GitResult, collect_repository_activity
+from codespyglass.repository_activity import _git, _GitResult, collect_repository_activity
 
 
 def _repo(path: Path) -> None:
@@ -150,7 +150,7 @@ def test_shallow_history_and_commit_cap_remain_partial(tmp_path):
 
 
 def test_one_failed_repository_does_not_erase_others_or_fabricate_zeroes(tmp_path, monkeypatch):
-    from codescan import repository_activity as module
+    from codespyglass import repository_activity as module
 
     first, second = tmp_path / "a", tmp_path / "b"
     for repo in (first, second):
@@ -235,7 +235,7 @@ def test_shell_git_repository_overrides_cannot_redirect_activity(tmp_path, monke
 
 
 def test_git_output_limit_and_time_budget_are_explicit(tmp_path, monkeypatch):
-    from codescan import repository_activity as module
+    from codespyglass import repository_activity as module
 
     _repo(tmp_path)
     _commit(tmp_path, 1)

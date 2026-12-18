@@ -5,7 +5,7 @@ from html.parser import HTMLParser
 
 import pytest
 
-from codescan.renderers.external_tools import (
+from codespyglass.renderers.external_tools import (
     EXTERNAL_TOOLS_STYLE,
     FINDING_PREVIEW_LIMIT,
     render_external_tool_results,
@@ -32,7 +32,7 @@ def _run(**changes):
         "omitted_files": 0,
         "adapter_version": "1.0",
         "execution_mode": "native_process",
-        "configuration_mode": "codescan_managed",
+        "configuration_mode": "codespyglass_managed",
         "network": "not_intended_not_os_enforced",
         "findings": [
             {
@@ -78,7 +78,7 @@ def test_attribution_scope_rule_location_and_original_severity_without_grade():
         "Unused import.",
     ]:
         assert value in rendered
-    assert "CodeScan’s five-point metric ratings" in rendered
+    assert "CodeSpyglass’s five-point metric ratings" in rendered
     assert "no additional grade is assigned" in rendered
     assert "Tool version" in rendered
     assert "Original tool severity" in rendered
@@ -204,7 +204,7 @@ def test_descriptive_measurements_preserve_definitions_and_ignore_raw_fields():
     ]
     rendered = render_external_tool_results([run], escape=_escape)
     assert ">1k<" in rendered and "scc code-line classification" in rendered
-    assert "not CodeScan ratings" in rendered
+    assert "not CodeSpyglass ratings" in rendered
     assert "Its line definitions can differ" in rendered
     for raw in [
         "PRIVATE RAW OUTPUT",
@@ -278,3 +278,10 @@ def test_line_units_change_display_without_changing_file_counts_or_source_coordi
     assert "<td>File count</td><td>1,234</td><td>files</td>" in rendered
     assert "<td>Unknown unit</td><td>1,234</td>" in rendered
     assert ":1234" in rendered
+
+
+def test_runs_saved_before_the_rename_keep_their_managed_settings_label():
+    rendered = render_external_tool_results(
+        [_run(configuration_mode="codescan_managed")], escape=_escape
+    )
+    assert "Settings managed by CodeSpyglass" in rendered

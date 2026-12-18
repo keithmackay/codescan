@@ -4,7 +4,7 @@ import json
 from html.parser import HTMLParser
 from importlib.resources import files
 
-from codescan.renderers.composition_graph import render_composition_graph
+from codespyglass.renderers.composition_graph import render_composition_graph
 
 
 class GraphAudit(HTMLParser):
@@ -103,7 +103,9 @@ def test_graph_payload_is_lossless_and_cannot_inject_html_or_script():
     rendered = render(payload)
     audit = GraphAudit()
     audit.feed(rendered)
-    inert = next(item["text"] for item in audit.scripts if item["id"] == "codescan-code-map-data")
+    inert = next(
+        item["text"] for item in audit.scripts if item["id"] == "codespyglass-code-map-data"
+    )
     assert json.loads(inert) == payload
     assert "<" not in inert and "&" not in inert
     assert "img" not in audit.tags
@@ -142,7 +144,9 @@ def test_renderer_omits_obsolete_legacy_size_explanation_but_retains_original_da
     rendered = render(payload)
     audit = GraphAudit()
     audit.feed(rendered)
-    inert = next(item["text"] for item in audit.scripts if item["id"] == "codescan-code-map-data")
+    inert = next(
+        item["text"] for item in audit.scripts if item["id"] == "codespyglass-code-map-data"
+    )
     assert json.loads(inert) == payload
     # Old saved evidence remains intact, while the active reader explanation is current.
     assert "<li>Seven diameters" not in rendered
@@ -169,7 +173,7 @@ def test_collection_cap_with_unknown_omitted_count_is_visible():
 
 
 def test_bundled_d3_asset_is_exact_pinned_upstream_and_retains_license():
-    vendor = files("codescan.renderers").joinpath("vendor")
+    vendor = files("codespyglass.renderers").joinpath("vendor")
     source = vendor.joinpath("d3.v7.9.0.min.js").read_bytes()
     assert hashlib.sha256(source).hexdigest() == (
         "f2094bbf6141b359722c4fe454eb6c4b0f0e42cc10cc7af921fc158fceb86539"
@@ -210,7 +214,9 @@ def test_full_file_tree_metadata_is_embedded_without_turning_paths_into_markup()
     assert "All inventoried files appear here" in rendered
     assert "Not mapped" in rendered
     assert "img" not in audit.tags
-    inert = next(item["text"] for item in audit.scripts if item["id"] == "codescan-code-map-data")
+    inert = next(
+        item["text"] for item in audit.scripts if item["id"] == "codespyglass-code-map-data"
+    )
     assert json.loads(inert) == payload
     assert set(audit.inputs) <= set(audit.labels)
     assert len(audit.ids) == len(set(audit.ids))
@@ -239,7 +245,9 @@ def test_inventory_only_project_keeps_tree_when_no_module_is_mapped():
     assert "cg-canvas" in audit.ids
     assert len(audit.scripts) == 3
     assert not audit.external_scripts
-    inert = next(item["text"] for item in audit.scripts if item["id"] == "codescan-code-map-data")
+    inert = next(
+        item["text"] for item in audit.scripts if item["id"] == "codespyglass-code-map-data"
+    )
     assert json.loads(inert)["inventory_files"][0]["path"] == "README.md"
 
 
@@ -278,5 +286,7 @@ def test_single_view_button_precedes_zoom_controls_and_keeps_shared_report_data(
     assert rendered.index('id="cg-zoom-in"') < rendered.index('id="cg-zoom-out"')
     assert rendered.index('id="cg-zoom-out"') < rendered.index('id="cg-reset"')
     assert len(audit.scripts) == 3
-    inert = next(item["text"] for item in audit.scripts if item["id"] == "codescan-code-map-data")
+    inert = next(
+        item["text"] for item in audit.scripts if item["id"] == "codespyglass-code-map-data"
+    )
     assert json.loads(inert) == sample_payload()

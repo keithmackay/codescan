@@ -53,14 +53,14 @@
       "platform": "any",
       "kind": "application",
       "archive_format": "zip",
-      "download_url": "https://github.com/keithmackay/codescan/releases/download/0.1.0-dev.20261210/core.zip",
+      "download_url": "https://github.com/keithmackay/codespyglass/releases/download/0.1.0-dev.20261210/core.zip",
       "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
       "size_bytes": 12345,
-      "entrypoint": "codescan.sh",
-      "license": "LicenseRef-CodeScan-Proprietary",
+      "entrypoint": "codespyglass.sh",
+      "license": "LicenseRef-CodeSpyglass-Proprietary",
       "dependencies": [],
       "network_mode": "prepare_only",
-      "readiness_probe": "codescan_version"
+      "readiness_probe": "codespyglass_version"
     }
   ]
 }

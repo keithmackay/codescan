@@ -2,9 +2,9 @@
 
 import pytest
 
-from codescan import web_cli
-from codescan.contact_config import contact_config_path, load_saved_contact, save_saved_contact
-from codescan.run_contact import RunContact
+from codespyglass import web_cli
+from codespyglass.contact_config import contact_config_path, load_saved_contact, save_saved_contact
+from codespyglass.run_contact import RunContact
 
 
 @pytest.fixture

@@ -9,14 +9,14 @@ from html.parser import HTMLParser
 
 import pytest
 
-from codescan.renderers.developer_activity import (
+from codespyglass.renderers.developer_activity import (
     _AGGREGATION,
     _CONTROLLER,
     _LANGUAGE_AGGREGATION,
     DEVELOPER_STYLE,
     render_developer_activity,
 )
-from codescan.renderers.line_units import KLOC_JS
+from codespyglass.renderers.line_units import KLOC_JS
 
 NODE = shutil.which("node")
 
@@ -407,7 +407,7 @@ def test_public_report_is_losslessly_embedded_and_hostile_fields_stay_inert():
     assert not audit.external
     assert len(audit.scripts) == 2
     payload = next(
-        item["text"] for item in audit.scripts if item["id"] == "codescan-developer-data"
+        item["text"] for item in audit.scripts if item["id"] == "codespyglass-developer-data"
     )
     assert json.loads(payload) == report
     assert "<" not in payload and "&" not in payload
@@ -593,7 +593,11 @@ def test_static_contributor_selector_and_roster_rank_commit_totals_without_relab
     audit.feed(output)
     assert (
         json.loads(
-            next(item["text"] for item in audit.scripts if item["id"] == "codescan-developer-data")
+            next(
+                item["text"]
+                for item in audit.scripts
+                if item["id"] == "codespyglass-developer-data"
+            )
         )
         == report
     )
@@ -960,7 +964,11 @@ def test_partial_language_coverage_and_hostile_format_names_remain_explicit_and_
     assert "8 file touches were omitted" in output
     assert (
         json.loads(
-            next(item["text"] for item in audit.scripts if item["id"] == "codescan-developer-data")
+            next(
+                item["text"]
+                for item in audit.scripts
+                if item["id"] == "codespyglass-developer-data"
+            )
         )
         == report
     )
@@ -1459,7 +1467,11 @@ def test_compact_contributor_rows_keep_ai_positive_unknown_and_exact_raw_json():
     audit.feed(output)
     assert (
         json.loads(
-            next(item["text"] for item in audit.scripts if item["id"] == "codescan-developer-data")
+            next(
+                item["text"]
+                for item in audit.scripts
+                if item["id"] == "codespyglass-developer-data"
+            )
         )
         == report
     )
@@ -1610,7 +1622,11 @@ def test_compact_table_follows_charts_with_accessible_expand_control_and_complet
     assert len(audit.ids) == len(set(audit.ids))
     assert (
         json.loads(
-            next(item["text"] for item in audit.scripts if item["id"] == "codescan-developer-data")
+            next(
+                item["text"]
+                for item in audit.scripts
+                if item["id"] == "codespyglass-developer-data"
+            )
         )
         == report
     )

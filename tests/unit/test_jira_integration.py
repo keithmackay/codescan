@@ -3,8 +3,8 @@ import json
 import urllib.error
 from datetime import UTC, datetime
 
-from codescan.integrations.base import IntegrationConfig
-from codescan.integrations.jira import JiraCloudAdapter, collect_jira_cloud
+from codespyglass.integrations.base import IntegrationConfig
+from codespyglass.integrations.jira import JiraCloudAdapter, collect_jira_cloud
 
 
 def test_jira_is_opt_in_and_requires_explicit_cloud_site_and_project():
@@ -104,7 +104,7 @@ def test_jira_collects_selected_issue_fields_and_follows_continuation(monkeypatc
 
 def test_jira_marks_api_failures_and_page_limit_partial(monkeypatch):
     adapter = JiraCloudAdapter("https://example.atlassian.net")
-    monkeypatch.setattr("codescan.integrations.jira.MAX_PAGES", 1)
+    monkeypatch.setattr("codespyglass.integrations.jira.MAX_PAGES", 1)
     monkeypatch.setattr(
         adapter,
         "_get_json",
@@ -119,7 +119,7 @@ def test_jira_marks_api_failures_and_page_limit_partial(monkeypatch):
             "https://example.atlassian.net", 403, "secret response", {}, None
         )
 
-    monkeypatch.setattr("codescan.integrations.jira.urllib.request.urlopen", urlopen)
+    monkeypatch.setattr("codespyglass.integrations.jira.urllib.request.urlopen", urlopen)
     _, status, message = JiraCloudAdapter("https://example.atlassian.net")._get_json(
         "https://example.atlassian.net/rest/api/3/search/jql", "email", "private-token"
     )
@@ -147,7 +147,7 @@ def test_jira_credentials_are_only_in_authorization_header(monkeypatch):
         captured["timeout"] = timeout
         return Response()
 
-    monkeypatch.setattr("codescan.integrations.jira.urllib.request.urlopen", urlopen)
+    monkeypatch.setattr("codespyglass.integrations.jira.urllib.request.urlopen", urlopen)
     _, status, _ = JiraCloudAdapter("https://example.atlassian.net")._get_json(
         "https://example.atlassian.net/rest/api/3/search/jql", "person@example.com", "private-token"
     )
