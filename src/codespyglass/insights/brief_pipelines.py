@@ -1289,6 +1289,7 @@ _FEATURE_WORDS = {
     "not_configured": "not set up",
     "not_permitted": "not readable with this token",
     "unknown": "not visible (admin only)",
+    "not_read": "not read (collection stopped)",
 }
 
 

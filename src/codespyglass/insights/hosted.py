@@ -50,6 +50,9 @@ AZURE_MAX_PAGES = 10
 AZURE_MAX_WORK_ITEMS = 1000
 AZURE_BATCH_SIZE = 200
 DEFAULT_REVIEW_THREAD_LIMIT = 50
+# One shared budget of GitHub API requests per hosted run (--hosted-max-requests).
+DEFAULT_MAX_REQUESTS = 2000
+MAX_REQUESTS_CEILING = 50000
 AZURE_MAX_THREAD_FAILURES = 3
 
 _REMOTE = re.compile(
@@ -372,6 +375,7 @@ def _post(query: str, variables: Mapping[str, Any], token: str) -> Mapping[str, 
 GITHUB_API = "https://api.github.com"
 GITHUB_NEXT = "_codespyglass_next"
 GITHUB_REMAINING = "_codespyglass_rate_remaining"
+GITHUB_LIMIT = "_codespyglass_rate_limit"
 GITHUB_STATUS = "_codespyglass_status"
 # GitHub's own short error messages, reduced to a key; the body itself is never kept.
 _GITHUB_ERROR_KEYS = tuple(
@@ -407,7 +411,7 @@ def _github_request(
     """One GitHub REST or GraphQL call.
 
     A JSON array comes back as {"value": [...]}. The next-page link (kept only when it stays
-    on api.github.com), the remaining rate-limit budget and the status of an empty 204 reply
+    on api.github.com), the remaining and hourly rate limit and the status of an empty 204 reply
     are added under reserved keys. Errors keep their status and a key for GitHub's message
     (for example `disabled` for "Dependabot alerts are disabled for this repository.").
     """
@@ -429,6 +433,7 @@ def _github_request(
             status = response.status
             link = response.headers.get("Link") or ""
             remaining = response.headers.get("X-RateLimit-Remaining")
+            hourly = response.headers.get("X-RateLimit-Limit")
     except urllib.error.HTTPError as exc:
         exhausted = exc.headers.get("X-RateLimit-Remaining") == "0" if exc.headers else False
         key = _github_error_key(exc) if exc.code in {403, 404, 422} else None
@@ -463,6 +468,8 @@ def _github_request(
         extra[GITHUB_NEXT] = match.group(1)
     if remaining is not None and remaining.isdigit():
         extra[GITHUB_REMAINING] = int(remaining)
+    if hourly is not None and hourly.isdigit():
+        extra[GITHUB_LIMIT] = int(hourly)
     return {**payload, **extra}
 
 
@@ -1276,8 +1283,13 @@ def _github_pipeline_evidence(
     now: datetime,
     thresholds: Thresholds | None,
     flow_requests: int,
+    max_requests: int = DEFAULT_MAX_REQUESTS,
 ) -> dict[str, Any]:
-    """Run the GitHub delivery-evidence groups once per repository and attach the facts."""
+    """Run the GitHub delivery-evidence groups once per repository and attach the facts.
+
+    The groups draw from what is left of the run's request budget after the pull-request
+    and issue flow (`flow_requests`).
+    """
     from codespyglass.insights.github_signals import (
         GROUPS as GITHUB_GROUPS,
     )
@@ -1293,11 +1305,19 @@ def _github_pipeline_evidence(
                                    "repositories": [], "requests": {"total": 0}, "hosts": []}  # fmt: skip
         if selected and not targets:
             section.update(status="unavailable", reason="No GitHub repository was contacted.")
+        section["request_budget"] = {
+            "max_requests": max_requests,
+            "used": flow_requests,
+            "stopped_by": "budget" if flow_requests >= max_requests else None,
+            "rate_limit_reserve": None,
+            "lowest_rate_limit_remaining": None,
+        }
         facts: dict[str, dict[str, Any]] = {}
     else:
         section, facts = collect_github_signals(
-            targets, token, transport, groups=selected, now=now, thresholds=thresholds
-        )
+            targets, token, transport, groups=selected, now=now, thresholds=thresholds,
+            max_requests=max_requests, prior_requests=flow_requests,
+        )  # fmt: skip
         report["data_transfer"] += " " + data_transfer(section["hosts"])
         report["limitations"].extend(limitations())
     section["requests"]["pull_requests_and_issues"] = flow_requests
@@ -1377,6 +1397,7 @@ def collect_hosted_activity(
     azure_signals: Collection[str] = (),
     github_signals: Collection[str] = (),
     github_transport: AzureTransport = _github_request,
+    max_requests: int = DEFAULT_MAX_REQUESTS,
 ) -> dict[str, Any]:
     """Collect pull-request and issue flow for each repository on a selected provider.
 
@@ -1385,8 +1406,15 @@ def collect_hosted_activity(
     `azure_signals` names the Azure DevOps pipeline and policy groups to collect as well
     (see `codespyglass.insights.ado_pipelines.GROUPS`); they run once per project.
     `github_signals` does the same for GitHub (`codespyglass.insights.github_signals.GROUPS`),
-    once per repository, through `github_transport` (REST and GraphQL).
+    once per repository, through `github_transport` (REST and GraphQL). Every GitHub
+    request of the run, flow and delivery evidence alike, draws from one budget of
+    `max_requests` (`--hosted-max-requests`).
     """
+    if not 1 <= max_requests <= MAX_REQUESTS_CEILING:
+        raise ValueError(
+            f"The hosted request budget must be between 1 and {MAX_REQUESTS_CEILING:,}; "
+            f"got {max_requests}."
+        )
     selected = set(providers) if providers is not None else ({"github"} if enabled else set())
     unknown = selected - set(PROVIDERS)
     if unknown:
@@ -1426,6 +1454,12 @@ def collect_hosted_activity(
     def github_counted(
         query: str, variables: Mapping[str, Any], github_token: str
     ) -> Mapping[str, Any]:
+        if calls["github"] >= max_requests:
+            raise HostedError(
+                f"Not read: the request budget ({max_requests:,} requests, "
+                "--hosted-max-requests) was used up before this repository's pull requests "
+                "and issues were read."
+            )
         calls["github"] += 1
         return transport(query, variables, github_token)
 
@@ -1524,7 +1558,7 @@ def collect_hosted_activity(
     if "github" in selected:
         report["github"] = _github_pipeline_evidence(
             report, github_targets, credentials.get("github"), github_transport,
-            github_signals, moment, thresholds, calls["github"],
+            github_signals, moment, thresholds, calls["github"], max_requests,
         )  # fmt: skip
     report["elapsed_seconds"] = round(time.monotonic() - started, 1)
     combined = _combined(pools, moment, thresholds)
