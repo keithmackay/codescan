@@ -4,7 +4,7 @@ Uses the Dockerfile grammar bundled in pinned `tree-sitter-language-pack` 0.13.0
 
 The helper rejects other distribution versions before importing the factory. This release bundles the grammar locally; it does not download a parser at scan time. Other bundled languages are not enabled as CodeSpyglass packs by this dependency. CodeSpyglass does not invoke Docker, BuildKit, build contexts, shell scripts, mounts, image pulls or registries. The pinned grammar may not understand newer instructions/extensions; unsupported/error-recovered source is partial, never guessed.
 
-Files with no terminal newline receive a parser-only newline to accommodate the pinned grammar. Original source, byte offsets and instruction line numbers are preserved; malformed instructions still fail parsing.
+Files with no terminal newline receive a parser-only newline to accommodate the pinned grammar. An `ARG NAME=` with an empty default, which the pinned grammar rejects, is rewritten for parsing only to the equivalent `ARG NAME` (the `=` becomes a space). Original source, byte offsets and instruction line numbers are preserved; malformed instructions still fail parsing. Ignore files named after a Dockerfile, such as `Dockerfile.dockerignore`, are not Dockerfiles and are not analyzed.
 
 Metrics: documents = one nonempty Dockerfile; commands = RUN/CMD/ENTRYPOINT instruction declarations (a multiline shell script remains one declaration); dependencies = FROM image references, including references to earlier stages without resolution. Infrastructure resource count is N/A: build stages are not cloud resource declarations. These counts do not describe successful commands, unique packages, resolved images or deployed workloads.
 

@@ -23,7 +23,7 @@ from tree_sitter import Node
 from codespyglass.analyzers.inventory import FileInventory
 from codespyglass.file_classification import classification_fields
 from codespyglass.languages.runner import MAX_SOURCE_BYTES, SourceAnalysis
-from codespyglass.languages.treesitter import parse_source, text, walk
+from codespyglass.languages.treesitter import parse_source_tolerant, text, walk
 
 MAX_GRAPH_FILES = 10_000
 MAX_TOTAL_BYTES = 128 * 1024 * 1024
@@ -305,7 +305,7 @@ def _js_import(unit: _Unit, node: Node, source: bytes) -> None:
 
 
 def _treesitter(unit: _Unit, source: bytes) -> None:
-    tree = parse_source(unit.language, source, PurePosixPath(unit.path).suffix)
+    tree, _ = parse_source_tolerant(unit.language, source, PurePosixPath(unit.path).suffix)
     namespace_count = 0
     for count, node in enumerate(walk(tree)):
         if count >= MAX_SYNTAX_NODES:

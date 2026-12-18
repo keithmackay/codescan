@@ -35,7 +35,22 @@ Parser pins/licenses and new dependencies need maintainer review. A successful s
 
 Extension rules apply to reviewed imperative grammars; C and C++ are separate, `.C` follows the C++ convention, and `.h` requires explicit `--c-header-language c|cpp` to enter a pack. SQL requires `--sql-dialect` or per-path `--sql-dialect-for GLOB=DIALECT`; unknown and known-unsupported dialects are distinct. Infrastructure declares conditional filenames/path patterns or recognized schema context; generic YAML/JSON is not automatically claimed by a provider. Hidden inputs follow the scan's `--include-hidden` scope.
 
-Sources are UTF-8 with optional BOM, capped at 2 MiB. Tree-sitter parsing has a cooperative two-second deadline; Python AST, SQLFluff raw parsing and YAML/JSON composition have no hard worker-enforced deadline. YAML/JSON parsing rejects unsafe construction, duplicate keys, aliases/cycles and bounded-depth violations; supported CloudFormation intrinsic tags stay inert. Whole-scan worker isolation/resource budgets remain open.
+Sources are UTF-8 with optional BOM, capped at 2 MiB. Tree-sitter parsing has a cooperative deadline of 2 s plus 1 s per whole 256 KiB, capped at 30 s (10 s at the 2 MiB limit); a deadline is a guard against pathological input, never a performance target. A bundle's `resource_limits.parser_timeout_seconds` declares the base deadline. Python AST, SQLFluff raw parsing and YAML/JSON composition have no hard worker-enforced deadline. YAML/JSON parsing rejects unsafe construction, duplicate keys, aliases/cycles and bounded-depth violations; supported CloudFormation intrinsic tags stay inert. Whole-scan worker isolation/resource budgets remain open.
+
+### Parse status and recovered files
+
+Each per-file record carries `parse_status`, `unparsed_regions` and `first_unparsed_line`:
+
+| `parse_status` | Meaning | File `status` |
+|---|---|---|
+| `clean` | The grammar parsed the whole file. | `completed` (or `partial` for an unavailable metric) |
+| `recovered` | The grammar produced an error-recovered tree whose gaps are small and few. The file is measured and counted as parsed; every callable that contains an unparsed region is excluded, and the reason names the first unparsed line. | `completed` |
+| `not_measured` | Valid source the pack deliberately does not measure, such as a Helm template with unrendered `{{ }}` markers. It is not reported as malformed. | `partial` |
+| `deadline` | The parser deadline expired. The reason says so; the file was not judged malformed. | `partial` |
+| `unparsed` | Malformed, binary, invalid UTF-8, or more errors than the tolerance allows. When a tree existed, the reason names the first unparsed line. | `partial` |
+| `null` | Parsing was not attempted (oversized or unreadable source, unselected SQL dialect). | `partial` |
+
+An error-recovered tree is accepted when it has at most `TOLERATED_UNPARSED_REGIONS` (5) regions and their weighted size is below `TOLERATED_UNPARSED_FRACTION` (2%) of the file's bytes. A region is one outermost `ERROR` or `MISSING` node and weighs its byte length, but at least `TOLERATED_REGION_MIN_BYTES` (16), so zero-width `MISSING` nodes count and a short file with any gap is rejected. The constants live in `codespyglass/languages/treesitter.py`. Trees that are mostly errors stay unavailable; so does a grammar gap that derails the rest of the file. The `LANG-*-INCOMPLETE-001` finding lists real failures as `unparsed_source_file` evidence, recovered files as separate informational `recovered_source_file` evidence with the first unparsed line, and unmeasured templates as `not_measured_source_file`. The language status line reads "Parsed X/Y file(s); Z recovered".
 
 Never execute project imports/builds, SQL, package managers, shells, Terraform/Helm, dbt/Jinja templates or YAML constructors. Output contains relative locations, numeric measurements, stable rule IDs and canned metadata/reasons; omit source excerpts, identifiers, arguments and credential values. Relative paths themselves can contain sensitive names. Ordinary symlink escapes are rejected; hostile concurrent filesystem replacement is not an isolated security boundary. See the [review backlog](PROJECT_REVIEW_2026-11-29.md).
 

@@ -16,6 +16,15 @@ from typing import Any
 from codespyglass.analyzers.inventory import FileInventory
 from codespyglass.languages.source_origin import classify_source_origin
 
+
+def is_dockerfile_name(filename: str) -> bool:
+    """Dockerfile naming conventions, excluding ignore files such as ``Dockerfile.dockerignore``."""
+    name = filename.lower()
+    if name.endswith(".dockerignore"):
+        return False
+    return name.startswith("dockerfile") or name.endswith(".dockerfile")
+
+
 CLASSIFIER_ID = "codespyglass.file-classification"
 CLASSIFIER_VERSION = "1.0"
 CATEGORY_LABELS = {
@@ -394,6 +403,8 @@ def _format_name(filename: str, language: str, binary: bool) -> str:
         return "Visual Studio user settings"
     if filename in _NAMED_FORMATS:
         return _NAMED_FORMATS[filename]
+    if filename.endswith(".dockerignore"):
+        return "Docker ignore file"
     if filename.startswith(("dockerfile.", "containerfile.")):
         return "Dockerfile" if filename.startswith("dockerfile.") else "Containerfile"
     if filename == ".env" or filename.startswith(".env."):

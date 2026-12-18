@@ -31,6 +31,7 @@ from typing import Any, Literal
 from urllib.parse import urlsplit
 
 from codespyglass.discovery import DiscoveredFile, discover_files
+from codespyglass.file_classification import is_dockerfile_name
 from codespyglass.optional_tool_adapters import normalize_tool_output
 
 MAX_FILES = 10_000
@@ -257,7 +258,7 @@ def _matches(tool: str, relative: str) -> bool:
     if tool in {"ruff", "bandit"}:
         return suffix in {".py", ".pyi"}
     if tool == "hadolint":
-        return name.startswith("dockerfile") or name.endswith((".dockerfile", ".containerfile"))
+        return is_dockerfile_name(name) or name.endswith(".containerfile")
     if tool == "osv":
         return (
             name
