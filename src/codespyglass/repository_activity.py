@@ -6,6 +6,7 @@ across repositories; shared history in clones or worktrees is not deduplicated.
 
 from __future__ import annotations
 
+import codecs
 import hashlib
 import os
 import re
@@ -17,8 +18,13 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from pathlib import Path
-from typing import Literal
+from typing import IO, Literal
 
+from codespyglass.git_history_bounds import (
+    Truncation,
+    complete_commit_prefix,
+    truncated_window_reason,
+)
 from codespyglass.git_partial_clone import (
     PARTIAL_CLONE_REASON,
     RAW_CHANGE_ARGS,
@@ -129,9 +135,31 @@ class _GitResult:
     reason: str | None = None
     # A fixed, sanitized description of why Git failed; never raw stderr text.
     category: str | None = None
+    # Set when Git was stopped at the output or time limit. ``stdout`` then holds the
+    # valid UTF-8 prefix written so far, which history readers trim to whole commits.
+    truncated: Truncation | None = None
 
 
 MAX_GIT_ERROR_BYTES = 64 * 1024
+
+
+_STOPPED_REASONS: dict[Truncation, str] = {
+    "output": "Git output exceeded the collection limit.",
+    "timeout": "Git history collection timed out.",
+}
+
+
+def _stopped(output: IO[bytes], max_output_bytes: int, kind: Truncation) -> _GitResult:
+    """A stopped command keeps its valid UTF-8 prefix so readers can use whole commits."""
+    output.seek(0)
+    try:
+        # A non-final decode drops only an incomplete trailing character.
+        prefix = codecs.getincrementaldecoder("utf-8")().decode(
+            output.read(max_output_bytes), final=False
+        )
+    except UnicodeDecodeError:
+        prefix = ""
+    return _GitResult(None, prefix, reason=_STOPPED_REASONS[kind], truncated=kind)
 
 
 def _git(root: Path, *args: str, timeout: float, max_output_bytes: int) -> _GitResult:
@@ -187,14 +215,14 @@ def _git(root: Path, *args: str, timeout: float, max_output_bytes: int) -> _GitR
                 ):
                     process.kill()
                     process.wait()
-                    return _GitResult(None, reason="Git output exceeded the collection limit.")
+                    return _stopped(output, max_output_bytes, "output")
                 if time.monotonic() - started >= timeout:
                     process.kill()
                     process.wait()
-                    return _GitResult(None, reason="Git history collection timed out.")
+                    return _stopped(output, max_output_bytes, "timeout")
                 time.sleep(0.01)
             if os.fstat(output.fileno()).st_size > max_output_bytes:
-                return _GitResult(None, reason="Git output exceeded the collection limit.")
+                return _stopped(output, max_output_bytes, "output")
             errors.seek(0)
             category = failure_category(
                 errors.read(MAX_GIT_ERROR_BYTES).decode("utf-8", "replace"), process.returncode
@@ -240,6 +268,10 @@ def _repository_path(root: Path, value: str | Path, index: int) -> tuple[Path | 
     return resolved, relative.as_posix() or "."
 
 
+# Each record starts with a NUL at the beginning of a line (see the log format below).
+_HISTORY_HEADER = re.compile(r"^\x00", re.MULTILINE)
+
+
 def _parse_history(
     output: str,
     path: str,
@@ -248,6 +280,8 @@ def _parse_history(
     shallow: bool | None,
     commit_limit: int,
     line_counts: bool = True,
+    truncated: Truncation | None = None,
+    max_output_bytes: int = MAX_GIT_OUTPUT_BYTES,
 ) -> RepositoryActivity:
     """Parse numstat records, or blob-free raw records when ``line_counts`` is False."""
     accounts: Counter[str] = Counter()
@@ -310,6 +344,17 @@ def _parse_history(
     commits = sum(accounts.values())
     limited = commits >= commit_limit
     reasons = []
+    if truncated:
+        reasons.append(
+            truncated_window_reason(
+                truncated,
+                commits,
+                min(observed_dates) if observed_dates else None,
+                max(observed_dates) if observed_dates else None,
+                commit_limit=commit_limit,
+                max_output_bytes=max_output_bytes,
+            )
+        )
     if not line_counts:
         reasons.append(PARTIAL_CLONE_REASON)
     if shallow:
@@ -422,15 +467,32 @@ def _collect_one(
     if history.returncode not in (0, None) and is_partial_clone(run):
         history = run(*log_args, *RAW_CHANGE_ARGS, "--no-ext-diff", "--no-textconv")
         line_counts = False
-    if history.returncode != 0:
+    output = history.stdout
+    if history.truncated:
+        # Keep the commits Git wrote completely before the limit stopped it.
+        output = complete_commit_prefix(output, _HISTORY_HEADER)
+        if not output:
+            return unavailable(
+                truncated_window_reason(
+                    history.truncated,
+                    0,
+                    None,
+                    None,
+                    commit_limit=commit_limit,
+                    max_output_bytes=max_output_bytes,
+                )
+            )
+    elif history.returncode != 0:
         return unavailable(history.reason or unreadable_reason(history.category))
     return _parse_history(
-        history.stdout,
+        output,
         relative,
         name,
         shallow=shallow,
         commit_limit=commit_limit,
         line_counts=line_counts,
+        truncated=history.truncated,
+        max_output_bytes=max_output_bytes,
     )
 
 
