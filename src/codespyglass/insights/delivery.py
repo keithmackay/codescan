@@ -18,6 +18,7 @@ from statistics import median
 from typing import Any
 
 from codespyglass.developer_report import _AI_COAUTHOR_EMAILS
+from codespyglass.git_history_bounds import complete_commit_prefix, truncated_window_reason
 from codespyglass.git_partial_clone import (
     PARTIAL_CLONE_REASON,
     is_partial_clone,
@@ -278,6 +279,13 @@ def _analyze_branches(repo: _Repo) -> None:
         repo.branch_commit_counts.append(len(branch))
 
 
+_RECORD_START = re.compile("\x1e")
+
+
+def _iso(stamp: int) -> str:
+    return datetime.fromtimestamp(stamp, UTC).isoformat().replace("+00:00", "Z")
+
+
 def _collect_repo(root: Path, path: str, since: str | None, until: str | None, now: int) -> _Repo:
     directory = root if path == "." else root / path
     args = [
@@ -303,10 +311,27 @@ def _collect_repo(root: Path, path: str, since: str | None, until: str | None, n
     if result.returncode not in (0, None) and is_partial_clone(run):
         result = run(*raw_fallback_args(args), "HEAD", "--", output_limit=MAX_LOG_BYTES)
         partial_clone = True
-    if result.returncode != 0:
+    text = result.stdout
+    if result.truncated:
+        # Keep the commits Git wrote completely before the limit stopped it.
+        text = complete_commit_prefix(text, _RECORD_START)
+    elif result.returncode != 0:
         return _Repo(path, "unavailable", result.reason or unreadable_reason(result.category))
-    repo = _Repo(path, "completed", commits=_parse_log(result.stdout))
+    repo = _Repo(path, "completed", commits=_parse_log(text))
     reasons = [PARTIAL_CLONE_REASON] if partial_clone else []
+    if result.truncated:
+        stamps = [commit.committed for commit in repo.commits]
+        window = truncated_window_reason(
+            result.truncated,
+            len(repo.commits),
+            _iso(min(stamps)) if stamps else None,
+            _iso(max(stamps)) if stamps else None,
+            commit_limit=COMMIT_LIMIT,
+            max_output_bytes=MAX_LOG_BYTES,
+        )
+        if not repo.commits:
+            return _Repo(path, "unavailable", window)
+        reasons.insert(0, window)
     if len(repo.commits) > COMMIT_LIMIT:
         repo.commits = repo.commits[:COMMIT_LIMIT]
         repo.truncated = True

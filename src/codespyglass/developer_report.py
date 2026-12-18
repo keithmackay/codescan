@@ -23,6 +23,11 @@ from typing import Any
 from codespyglass.analyzers.inventory import FileInventory
 from codespyglass.discovery import detect_language, is_excluded_path
 from codespyglass.file_classification import classify_file
+from codespyglass.git_history_bounds import (
+    Truncation,
+    complete_commit_prefix,
+    truncated_window_reason,
+)
 from codespyglass.git_partial_clone import (
     PARTIAL_CLONE_REASON,
     is_partial_clone,
@@ -80,6 +85,9 @@ _AI_COAUTHOR_EMAILS = frozenset(
         "223556219+copilot@users.noreply.github.com",
     }
 )
+# A commit record starts with NUL + object id + NUL, after the previous record's NUL
+# terminator (or at the start). No path or numstat/raw token has that shape.
+_COMMIT_HEADER = re.compile(r"(?:\A|(?<=\x00))\x00(?=(?:[0-9a-f]{64}|[0-9a-f]{40})\x00)")
 _COAUTHOR_FORMAT = "%(trailers:key=Co-authored-by,separator=%x1f,key_value_separator=%x1e,unfold)"
 
 
@@ -630,6 +638,7 @@ def collect_developer_report(
             continue
         output = ""
         line_counts = True
+        truncated: Truncation | None = None
         if head.returncode:
             refs = run("for-each-ref", "--count=1", "--format=%(refname)")
             if refs.returncode != 0 or refs.stdout.strip():
@@ -668,18 +677,50 @@ def collect_developer_report(
             if history.returncode not in (0, None) and is_partial_clone(run):
                 history = run(*raw_fallback_args(log_args))
                 line_counts = False
-            if history.returncode != 0:
+            truncated = history.truncated
+            output = history.stdout
+            if truncated:
+                # Keep the commits Git wrote completely before the limit stopped it.
+                output = complete_commit_prefix(output, _COMMIT_HEADER)
+            if (not truncated and history.returncode != 0) or (truncated and not output):
                 record.update(
                     status="partial",
-                    reason=history.reason or unreadable_reason(history.category),
+                    reason=(
+                        truncated_window_reason(
+                            truncated,
+                            0,
+                            None,
+                            None,
+                            commit_limit=HISTORY_COMMIT_LIMIT,
+                            max_output_bytes=MAX_GIT_OUTPUT_BYTES,
+                        )
+                        if truncated
+                        else history.reason or unreadable_reason(history.category)
+                    ),
                 )
                 continue
-            output = history.stdout
         counts, reasons, headers = accumulator.parse(
             output, relative, since, until, line_counts=line_counts
         )
         if not line_counts:
             reasons.insert(0, PARTIAL_CLONE_REASON)
+        if truncated:
+            spans = [
+                span
+                for (repository, _), span in accumulator.repository_developer_dates.items()
+                if repository == relative
+            ]
+            reasons.insert(
+                0,
+                truncated_window_reason(
+                    truncated,
+                    counts["commits"],
+                    min(first for first, _ in spans) if spans else None,
+                    max(last for _, last in spans) if spans else None,
+                    commit_limit=HISTORY_COMMIT_LIMIT,
+                    max_output_bytes=MAX_GIT_OUTPUT_BYTES,
+                ),
+            )
         record.update(_public_counts(counts))
         record["commit_limit_reached"] = headers >= HISTORY_COMMIT_LIMIT
         if record["commit_limit_reached"]:
