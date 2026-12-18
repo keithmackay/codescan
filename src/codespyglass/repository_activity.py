@@ -20,6 +20,7 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import IO, Literal
 
+from codespyglass.analyzer_reasons import record_reasons
 from codespyglass.git_history_bounds import (
     Truncation,
     complete_commit_prefix,
@@ -639,3 +640,15 @@ def collect_repository_activity(
             "Some discovered repositories were not reviewed because collection limits were reached."
         )
     return report
+
+
+def activity_status_message(report: RepositoryActivityReport) -> str:
+    """The analyzer message: record count, presentation, and why any record is incomplete."""
+    base = f"{len(report.repositories)} repository record(s); presentation={report.display_mode}."
+    if not report.repositories:
+        return f"{base} No Git repository was found in the scan scope."
+    detail = record_reasons(
+        ((record.path, record.status, record.reason) for record in report.repositories),
+        noun="repository",
+    )
+    return f"{base} {detail}" if detail else base

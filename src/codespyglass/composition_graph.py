@@ -21,7 +21,7 @@ from typing import Any
 from tree_sitter import Node
 
 from codespyglass.analyzers.inventory import FileInventory
-from codespyglass.file_classification import classification_fields
+from codespyglass.file_classification import classification_fields, classify_file
 from codespyglass.languages.runner import MAX_SOURCE_BYTES, SourceAnalysis
 from codespyglass.languages.treesitter import parse_source, text, walk
 
@@ -564,13 +564,87 @@ def _resolve(
     return None
 
 
+MIN_GRAPH_NODES = 1
+MAX_GRAPH_NODES_LIMIT = 200_000
+
+
+def validate_graph_max_nodes(value: int) -> int:
+    """The node cap must be a whole number in the supported range."""
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, int)
+        or not MIN_GRAPH_NODES <= value <= MAX_GRAPH_NODES_LIMIT
+    ):
+        raise ValueError(
+            f"graph node cap must be an integer from {MIN_GRAPH_NODES} to "
+            f"{MAX_GRAPH_NODES_LIMIT:,}; got {value!r}"
+        )
+    return value
+
+
+def _cap_rank(item: FileInventory) -> int:
+    """0 for first-party source; 1 for files classified generated, build or third-party."""
+    return 1 if classify_file(item).category in {"generated_build", "third_party"} else 0
+
+
+def composition_status_message(graph: Mapping[str, Any]) -> str:
+    """The analyzer message: what was graphed and every cap or gap that made it partial."""
+    coverage: Mapping[str, Any] = graph.get("coverage") or {}
+    nodes, links = len(graph.get("nodes") or []), len(graph.get("links") or [])
+    parts = [f"{nodes:,} source-file nodes; {links:,} directed static call links."]
+    omitted = int(coverage.get("omitted_files") or 0)
+    if omitted:
+        eligible = int(coverage.get("eligible_files") or 0)
+        cap = coverage.get("node_cap") or MAX_GRAPH_FILES
+        generated = int(coverage.get("omitted_generated_or_third_party_files") or 0)
+        parts.append(
+            f"Stopped at the {cap:,}-node graph cap: {omitted:,} of {eligible:,} eligible source "
+            f"files not graphed ({omitted - generated:,} first-party, {generated:,} generated or "
+            "third-party; generated and third-party files were left out first). Raise "
+            "--graph-max-nodes to include them."
+        )
+    unparsed = nodes - int(coverage.get("parsed_files") or 0)
+    if unparsed > 0:
+        parts.append(f"{unparsed:,} graphed file(s) could not be parsed for calls.")
+    if coverage.get("byte_cap_reached"):
+        parts.append(
+            f"Source reading stopped at the {MAX_TOTAL_BYTES // (1024 * 1024)} MiB total byte cap."
+        )
+    if coverage.get("call_site_cap_reached"):
+        parts.append(f"Retained call sites reached the {MAX_CALL_SITES:,} cap.")
+    limited = int(coverage.get("limited_files") or 0)
+    if limited:
+        parts.append(
+            f"{limited:,} file(s) hit the per-file call-site or syntax traversal cap "
+            f"({MAX_FILE_CALL_SITES:,} calls, {MAX_SYNTAX_NODES:,} syntax nodes)."
+        )
+    unresolved = int(coverage.get("unresolved_call_sites") or 0)
+    if unresolved:
+        parts.append(
+            f"{unresolved:,} of {int(coverage.get('observed_call_sites') or 0):,} observed call "
+            "sites could not be resolved statically (dynamic dispatch, aliases or external code)."
+        )
+    if graph.get("status") == "unavailable" and nodes:
+        parts.append("No graphed file could be parsed, so no call links are available.")
+    elif not nodes:
+        parts.append("No project-origin source file in a language with call analysis was found.")
+    return " ".join(parts)
+
+
 def build_composition_graph(
     root: Path,
     inventory: Sequence[FileInventory],
     source_analysis: Sequence[SourceAnalysis],
     project_structure: dict[str, Any],
+    *,
+    max_nodes: int | None = None,
 ) -> dict[str, Any]:
-    """Collect a JSON-ready file graph without executing or importing target code."""
+    """Collect a JSON-ready file graph without executing or importing target code.
+
+    ``max_nodes`` caps the graphed files. When it applies, files the inventory classifies
+    as generated or third-party are left out before first-party source. ``None`` uses
+    ``MAX_GRAPH_FILES``."""
+    max_nodes = validate_graph_max_nodes(MAX_GRAPH_FILES if max_nodes is None else max_nodes)
     root = root.resolve(strict=True)
     items = {item.path: item for item in inventory}
     eligible = sorted(
@@ -582,15 +656,16 @@ def build_composition_graph(
             and s.source_origin == "project"
             and not items[s.path].is_binary
         ),
-        key=lambda s: s.path,
+        key=lambda s: (_cap_rank(items[s.path]), s.path),
     )
+    first_party = {s.path for s in eligible if _cap_rank(items[s.path]) == 0}
     nodes: list[dict[str, Any]] = []
     units: dict[str, _Unit] = {}
     total_bytes = 0
     call_count = 0
     limited_files = 0
     collection_capped = False
-    for source in eligible[:MAX_GRAPH_FILES]:
+    for source in eligible[:max_nodes]:
         project, project_path = _project(source.path, project_structure)
         unit = _Unit(source.path, source.language, project, project_path)
         units[source.path] = unit
@@ -647,7 +722,10 @@ def build_composition_graph(
         if item.is_binary:
             reason = "Binary file; source call analysis is not applicable."
         elif path in eligible_paths:
-            reason = "Graph file limit reached; this file remains in the complete inventory."
+            reason = (
+                f"Graph file limit ({max_nodes:,} files, --graph-max-nodes) reached; this file "
+                "remains in the complete inventory."
+            )
         elif analysis is not None and analysis.source_origin != "project":
             reason = "Generated, vendor or unknown-origin source is excluded from the call map."
         elif analysis is not None:
@@ -690,6 +768,7 @@ def build_composition_graph(
         node["internal_calls"] = internal[node["path"]]
     parsed = sum(unit.parsed for unit in units.values())
     omitted_files = max(0, len(eligible) - len(nodes))
+    omitted_first_party = sum(source.path in first_party for source in eligible[max_nodes:])
     limited = bool(
         limited_files
         or omitted_files
@@ -704,7 +783,11 @@ def build_composition_graph(
         "Module-purpose summaries are low-confidence filename/path clues, not verified behavior or business-capability descriptions. Callable counts come from existing source analysis; source text and function identifiers are not copied into graph output.",
         "Link counts are distinct statically resolved call sites, summed by directed file pair, not runtime call frequency. Same-file calls are recorded on nodes rather than links.",
         "Resolution covers explicit Python imports, relative JavaScript/TypeScript imports and unambiguous class-qualified static methods in the same Java/C#/PHP project and namespace. Local direct functions are counted where recognized. Package aliases, re-exports, dynamic dispatch, dependency injection, indirect/reflection calls, cross-language/API calls and runtime module resolution are not resolved. Unresolved calls can hide real connections.",
-        "Graph source reads require race-safe no-follow component opens. Individual files are bounded to 2 MiB, total source to 128 MiB, graph to 10,000 files, retained call sites to 200,000 (10,000 per file), and syntax traversal to 500,000 nodes per file. Counts below describe retained inspected calls only.",
+        (
+            "Graph source reads require race-safe no-follow component opens. Individual files are bounded to 2 MiB, total source to 128 MiB, "
+            f"graph to {max_nodes:,} files (--graph-max-nodes; generated and third-party files are left out first), "
+            "retained call sites to 200,000 (10,000 per file), and syntax traversal to 500,000 nodes per file. Counts below describe retained inspected calls only."
+        ),
     ]
     if limited:
         limitations.append(
@@ -727,6 +810,11 @@ def build_composition_graph(
             "parsed_files": parsed,
             "excluded_files": len(source_analysis) - len(eligible),
             "omitted_files": omitted_files,
+            "node_cap": max_nodes,
+            "omitted_first_party_files": omitted_first_party,
+            "omitted_generated_or_third_party_files": omitted_files - omitted_first_party,
+            "byte_cap_reached": total_bytes > MAX_TOTAL_BYTES or collection_capped,
+            "call_site_cap_reached": call_count >= MAX_CALL_SITES,
             "limited_files": limited_files,
             "observed_call_sites": call_count,
             "resolved_call_sites": resolved,

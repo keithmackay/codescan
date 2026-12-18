@@ -183,3 +183,21 @@ def analyze_tests_docs(
             )
         )
     return findings, "partial" if coverage_errors else "completed"
+
+
+def tests_docs_message(findings: list[Finding]) -> str | None:
+    """Why test/documentation discovery is partial: coverage artifacts it could not read."""
+    artifacts = [
+        evidence
+        for finding in findings
+        for evidence in finding.evidence
+        if evidence.kind == "coverage_artifact"
+    ]
+    unreadable = [e for e in artifacts if e.detail == "line percentage unavailable"]
+    if not unreadable:
+        return None
+    return (
+        f"Line coverage could not be read from {len(unreadable)} of {len(artifacts)} coverage "
+        f"artifact(s) (unsupported format, no line totals, or larger than "
+        f"{MAX_COVERAGE_ARTIFACT_BYTES // (1024 * 1024)} MiB), for example {unreadable[0].path}."
+    )

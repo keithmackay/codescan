@@ -17,6 +17,8 @@ Project-controlled strings are HTML-escaped in `report.html` and Markdown-escape
 
 The static summary clips individual dynamic text values above 2,000 characters and limits long evidence tables to 100 records; priority examples remain bounded at ten. These are summary display limits, not limits on collected evidence. Routine metric/finding/advisory/analyzer links open nearby bounded panels using the original detail nodes; closing or pressing Escape restores their order and focus. Dataset links open evidence.html with matching filters; individual record details open near their rows on that page. Top-level navigation remains navigational, and no-JavaScript links retain canonical anchors. In-report evidence navigation exposes complete matching records through pagination and readable record details. Raw JSON remains an expert alternative. Embedded data preserves the full normalized result; values are rendered as text, and characters that could terminate the inert JSON payload are escaped without changing their parsed values.
 
+Every analyzer status that is `partial` or `skipped` carries a specific `message` naming the limit or condition hit, with counts where they apply (for example the composition graph's node cap and how many files it left out, the history window a bounded Git read covered, or the per-file reasons a language pack could not measure); `tests/unit/test_analyzer_status_reasons.py` fails on an empty, generic or count-only reason.
+
 Vulnerability results are absent when scanning is disabled or incomplete; check analyzer status to distinguish those cases from a completed scan with no findings. Online OSV and package-license checks are enabled by default for the standard CLI profile; use `--minimal` to omit them.
 
 Dependency records include `source_path` for a primary manifest and `source_paths` for all manifests that contributed the same ecosystem/package/version/version-kind record.
@@ -218,7 +220,10 @@ or require changing the evidence contract.
 
 Coverage includes `eligible_files`, `parsed_files`, `excluded_files`,
 `omitted_files`, `limited_files`, `observed_call_sites`, `resolved_call_sites`,
-`unresolved_call_sites` and nullable `omitted_call_sites`. Observed calls equal
+`unresolved_call_sites`, nullable `omitted_call_sites`, `node_cap` (the
+`--graph-max-nodes` value), `omitted_first_party_files`,
+`omitted_generated_or_third_party_files`, `byte_cap_reached` and
+`call_site_cap_reached`. Observed calls equal
 resolved plus unresolved; resolved calls equal directed link counts plus all
 node internal counts. Zero observed calls in a partial/unavailable map is not
 evidence that the project makes no calls. Omitted call counts are null when

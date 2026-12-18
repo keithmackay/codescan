@@ -13,6 +13,7 @@ from importlib import import_module, metadata
 from pathlib import Path
 from typing import TypedDict, cast
 
+from codespyglass.analyzer_reasons import grouped_reasons
 from codespyglass.analyzers.inventory import FileInventory
 from codespyglass.discovery import is_excluded_path
 from codespyglass.languages.base import FunctionMetric, MetricValue, SecurityRule, SecuritySignal
@@ -261,7 +262,15 @@ def analyze_source(
             parser_version,
             functions,
             signals,
-            "One or more declared metrics has incomplete coverage." if partial else None,
+            _incomplete_metrics_reason(
+                [
+                    value
+                    for value in values
+                    if value.status in {"partial", "failed"} and requested(value.metric_id)
+                ]
+            )
+            if partial
+            else None,
             values,
             profile,
             getattr(tree, "dialect", dialect),
@@ -287,6 +296,18 @@ def analyze_source(
             source_origin=source_origin,
             source_origin_reason=source_origin_reason,
         )
+
+
+def _incomplete_metrics_reason(values: Sequence[MetricValue]) -> str:
+    """Name the incomplete metrics and the first recorded cause, not just that some were."""
+    names = ", ".join(value.metric_id for value in values[:4])
+    more = f" and {len(values) - 4} more" if len(values) > 4 else ""
+    cause = next((value.reason for value in values if value.reason), None)
+    return (
+        f"{len(values)} declared metric(s) incomplete ({names}{more})"
+        + (f": {cause.rstrip('.')}" if cause else "")
+        + "."
+    )
 
 
 def _read_source(root: Path, relative_path: str) -> bytes:
@@ -517,13 +538,31 @@ def summaries(results: Sequence[SourceAnalysis]) -> list[PackSummary]:
     return rows
 
 
+def _status_message(row: PackSummary, files: Sequence[SourceAnalysis]) -> str:
+    if not row["files_total"]:
+        return (
+            f"No files for the {row['name']} pack were found in the scan scope; nothing to parse."
+        )
+    message = (
+        f"Parsed {row['files_analyzed']}/{row['files_total']} file(s); "
+        f"{row['metric_profile']}; per-metric applicability and coverage are reported separately."
+    )
+    incomplete = [item for item in files if item.status != "completed"]
+    if incomplete:
+        message += (
+            f" {len(incomplete)} of {row['files_total']} file(s) not fully measured: "
+            + grouped_reasons(item.reason for item in incomplete)
+            + "."
+        )
+    return message
+
+
 def analyzer_statuses(results: Sequence[SourceAnalysis]) -> list[AnalyzerStatus]:
     return [
         AnalyzerStatus(
             f"language.{row['language']}",
             row["status"],
-            f"Parsed {row['files_analyzed']}/{row['files_total']} file(s); "
-            f"{row['metric_profile']}; per-metric applicability and coverage are reported separately.",
+            _status_message(row, [item for item in results if item.language == row["language"]]),
         )
         for row in summaries(results)
     ]

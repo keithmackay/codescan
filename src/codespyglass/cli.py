@@ -17,6 +17,7 @@ from typing import Literal, cast
 from codespyglass import TAGLINE, __version__, program_name
 from codespyglass.agent_bundle import AgentBundleError, create_agent_bundle
 from codespyglass.agent_commentary import AgentCommentaryError, create_agent_commentary
+from codespyglass.composition_graph import MAX_GRAPH_FILES, MAX_GRAPH_NODES_LIMIT, MIN_GRAPH_NODES
 from codespyglass.contact_prompt import (
     ContactPromptCancelled,
     collect_run_contact,
@@ -103,6 +104,17 @@ def _non_negative_int(value: str) -> int:
     if parsed < 0:
         raise argparse.ArgumentTypeError("must be zero or more")
     return parsed
+
+
+def _graph_max_nodes(value: str) -> int:
+    from codespyglass.composition_graph import validate_graph_max_nodes
+
+    try:
+        return validate_graph_max_nodes(int(value))
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(
+            f"must be a whole number from {MIN_GRAPH_NODES} to {MAX_GRAPH_NODES_LIMIT:,}"
+        ) from exc
 
 
 def _iso_datetime(value: str) -> datetime:
@@ -349,6 +361,17 @@ def build_parser() -> argparse.ArgumentParser:
         "--c-header-language",
         choices=("c", "cpp"),
         help="explicitly parse ambiguous .h headers as C or C++",
+    )
+    scan.add_argument(
+        "--graph-max-nodes",
+        type=_graph_max_nodes,
+        default=MAX_GRAPH_FILES,
+        metavar="N",
+        help=(
+            f"most source files in the composition graph (default {MAX_GRAPH_FILES:,}, "
+            f"{MIN_GRAPH_NODES}-{MAX_GRAPH_NODES_LIMIT:,}); generated and third-party files are "
+            "left out first"
+        ),
     )
     languages = commands.add_parser(
         "languages",
@@ -1224,6 +1247,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 sql_dialect=args.sql_dialect,
                 sql_dialect_overrides=tuple(dialect_overrides),
                 c_header_language=args.c_header_language,
+                graph_max_nodes=args.graph_max_nodes,
                 report_layout=reporting.report_layout,
                 activity_view=reporting.activity_view,
                 subproject_discovery=subproject_discovery,

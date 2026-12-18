@@ -18,6 +18,8 @@ from codespyglass.git_partial_clone import (
 from codespyglass.models import Evidence, Finding
 
 HISTORY_COMMIT_LIMIT = 10_000
+GIT_TIMEOUT_SECONDS = 20
+HistoryState = Literal["completed", "partial", "skipped"]
 
 
 def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
@@ -30,18 +32,26 @@ def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
         text=True,
         encoding="utf-8",
         errors="replace",
-        timeout=20,
+        timeout=GIT_TIMEOUT_SECONDS,
         env=environment,
     )
 
 
 def analyze_git_history(
     root: Path, since: str | None = None, until: str | None = None
-) -> tuple[list[Finding], Literal["completed", "partial", "skipped"]]:
+) -> tuple[list[Finding], HistoryState]:
+    findings, status, _ = analyze_git_history_detail(root, since, until)
+    return findings, status
+
+
+def analyze_git_history_detail(
+    root: Path, since: str | None = None, until: str | None = None
+) -> tuple[list[Finding], HistoryState, str | None]:
+    """Findings, status, and the specific reason for a partial or skipped status."""
     try:
         check = _git(root, "rev-parse", "--is-inside-work-tree")
         if check.returncode or check.stdout.strip() != "true":
-            return [], "skipped"
+            return [], "skipped", "The scan root is not inside a Git work tree; no history to read."
         window_args = [f"--since={since}T00:00:00Z"] if since else []
         if until:
             # Date-only CLI bounds include the whole final UTC day.
@@ -60,11 +70,26 @@ def analyze_git_history(
         if partial_clone:
             history = _git(root, *raw_fallback_args(log_args))
         shallow = _git(root, "rev-parse", "--is-shallow-repository")
-    except (OSError, subprocess.TimeoutExpired):
-        return [], "partial"
+    except OSError:
+        return [], "partial", "Git could not be started, so local history was not read."
+    except subprocess.TimeoutExpired:
+        return (
+            [],
+            "partial",
+            (
+                f"A Git history command exceeded its {GIT_TIMEOUT_SECONDS}-second time limit; "
+                "history was not read."
+            ),
+        )
 
     if history.returncode:
-        return [], "partial"
+        return (
+            [],
+            "partial",
+            f"git log exited with status {history.returncode}"
+            + (" even in partial-clone raw mode" if partial_clone else "")
+            + "; history was not read.",
+        )
     commits_by_author: Counter[str] = Counter()
     commits_by_year: Counter[str] = Counter()
     files_by_year: Counter[str] = Counter()
@@ -98,9 +123,16 @@ def analyze_git_history(
             if len(fields) == 3 and fields[2]:
                 files_by_year[current_year] += 1
     if not commits_by_author:
-        return [], "completed"
+        return [], "completed", "No commits in the requested history window."
     if not commit_dates:
-        return [], "partial"
+        return (
+            [],
+            "partial",
+            (
+                f"{sum(commits_by_author.values()):,} commit(s) read, but none had a parseable author "
+                "date; date-based activity is unavailable."
+            ),
+        )
 
     total = sum(commits_by_author.values())
     top_share = max(commits_by_author.values()) / total
@@ -184,4 +216,14 @@ def analyze_git_history(
                 ],
             )
         )
-    return findings, status
+    reasons = [f"{total:,} commit(s) read ({min(commit_dates)[:10]} to {max(commit_dates)[:10]})."]
+    if history_limited:
+        reasons.append(
+            f"Stopped at the {HISTORY_COMMIT_LIMIT:,}-commit history limit; older commits were "
+            "not read."
+        )
+    if shallow_history:
+        reasons.append("The clone is shallow; earlier history is not available locally.")
+    if partial_clone:
+        reasons.append(PARTIAL_CLONE_REASON)
+    return findings, status, " ".join(reasons)

@@ -68,9 +68,13 @@ Source collection never imports or executes target code. POSIX reads use no-foll
 component opens; Windows reads reject leaf reparse points and verify the final
 opened handle’s path before reading. Unsupported platforms report missing graph
 coverage. Collection
-is bounded to 2 MiB per file, 128 MiB total source, 10,000 files, 200,000 retained
-call sites, 10,000 calls per file and 500,000 syntax nodes per file. When a cap is
-reached, the total number of omitted calls is unknown, not zero.
+is bounded to 2 MiB per file, 128 MiB total source, 10,000 files by default
+(`--graph-max-nodes N`, 1 to 200,000), 200,000 retained call sites, 10,000 calls per
+file and 500,000 syntax nodes per file. When the file cap applies, files the
+inventory classifies as generated/build or third-party are left out before
+first-party source; the `composition_graph` analyzer message and `coverage` record
+the cap, how many files were left out and how many of those were first-party. When a
+cap is reached, the total number of omitted calls is unknown, not zero.
 
 The visual map shows at most 1,000 matching nodes and 3,000 links. Application and
 text filters let readers inspect smaller areas; the paginated file table retains

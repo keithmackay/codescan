@@ -6,13 +6,14 @@ import json
 import os
 import platform
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from time import perf_counter
 from typing import Any, TypeVar, cast
 
+from codespyglass.analyzer_reasons import record_reasons
 from codespyglass.analyzers.application_layers import (
     LayerClassification,
     classify_application_layers,
@@ -25,7 +26,7 @@ from codespyglass.analyzers.dependencies import (
     is_supported_manifest,
 )
 from codespyglass.analyzers.frontend_accessibility import analyze_frontend_accessibility
-from codespyglass.analyzers.git_history import analyze_git_history
+from codespyglass.analyzers.git_history import analyze_git_history_detail
 from codespyglass.analyzers.inventory import FileInventory, inventory_file
 from codespyglass.analyzers.license_files import analyze_license_files
 from codespyglass.analyzers.observability import analyze_observability_standards
@@ -37,9 +38,15 @@ from codespyglass.analyzers.package_licenses import (
 from codespyglass.analyzers.process_artifacts import analyze_process_artifacts
 from codespyglass.analyzers.repository import analyze_repository
 from codespyglass.analyzers.security import analyze_python_security
-from codespyglass.analyzers.tests_docs import analyze_tests_docs
+from codespyglass.analyzers.tests_docs import analyze_tests_docs, tests_docs_message
 from codespyglass.assessments import build_metric_assessments
-from codespyglass.composition_graph import build_composition_graph, build_inventory_tree_files
+from codespyglass.composition_graph import (
+    MAX_GRAPH_FILES,
+    build_composition_graph,
+    build_inventory_tree_files,
+    composition_status_message,
+    validate_graph_max_nodes,
+)
 from codespyglass.developer_report import DeveloperCollection, collect_developer_report
 from codespyglass.discovery import IGNORED_DIRECTORIES, discover_files
 from codespyglass.identity_crypto import encrypt_identity_map
@@ -72,6 +79,7 @@ from codespyglass.report_links import SiblingReportLink
 from codespyglass.repository_activity import (
     ActivityMode,
     RepositoryActivityReport,
+    activity_status_message,
     collect_repository_activity,
 )
 from codespyglass.run_contact import RunContact
@@ -88,6 +96,24 @@ OUTPUT_FILES = (
     "developer-identities.enc.json",
 )
 T = TypeVar("T")
+
+
+def _developer_reasons(report: Mapping[str, Any]) -> str:
+    """Counts, and why developer activity is partial, per repository record."""
+    totals = report.get("totals") or {}
+    counts = (
+        f" {totals.get('commits') or 0:,} commit(s) by {totals.get('developers') or 0:,} "
+        f"developer(s) from {len(report.get('repositories') or [])} repository record(s)."
+    )
+    detail = record_reasons(
+        (
+            (str(row.get("path")), str(row.get("status")), row.get("reason"))
+            for row in report.get("repositories") or []
+            if isinstance(row, Mapping)
+        ),
+        noun="repository",
+    )
+    return counts + (f" {detail}" if detail else "")
 
 
 def _run_isolated(
@@ -243,6 +269,7 @@ def write_scan(
     sql_dialect: str | None = None,
     sql_dialect_overrides: tuple[tuple[str, str], ...] = (),
     c_header_language: str | None = None,
+    graph_max_nodes: int = MAX_GRAPH_FILES,
     report_layout: str = "overall",
     activity_view: str = "separate",
     subproject_discovery: SubprojectDiscovery | None = None,
@@ -263,6 +290,7 @@ def write_scan(
 ) -> None:
     from codespyglass.sections import normalize_sections
 
+    validate_graph_max_nodes(graph_max_nodes)
     selected_sections = None if report_sections is None else normalize_sections(report_sections)
 
     def wanted(*section_ids: str) -> bool:
@@ -421,6 +449,7 @@ def write_scan(
                 "sql_dialect": sql_dialect,
                 "sql_dialect_overrides": sql_dialect_overrides,
                 "c_header_language": c_header_language,
+                "graph_max_nodes": graph_max_nodes,
                 "developer_pseudonyms": developer_pseudonyms,
                 "developer_decoder_path": developer_decoder_path,
                 "developer_handle_mapping_path": developer_handle_mapping_path,
@@ -610,13 +639,23 @@ def write_scan(
     git_result, git_error, git_failure = run_selected(
         "git_history",
         lambda: (
-            analyze_git_history(root, since=git_since, until=git_until)
+            analyze_git_history_detail(root, since=git_since, until=git_until)
             if discovered_projects.root_is_git
-            else ([], "skipped")
+            else (
+                [],
+                "skipped",
+                "The scan root is not a Git repository; "
+                + (
+                    f"{len(repo_paths)} nested repository/repositories are reported in "
+                    "repository_activity."
+                    if repo_paths
+                    else "no root history to read."
+                ),
+            )
         ),
-        cast(tuple[list[Finding], AnalyzerState], ([], "partial")),
+        cast(tuple[list[Finding], AnalyzerState, str | None], ([], "partial", None)),
     )
-    git_findings, git_status = git_result
+    git_findings, git_status, git_message = git_result
     process_findings, process_error, process_failure = run_selected(
         "process_artifacts",
         lambda: analyze_process_artifacts(
@@ -912,19 +951,29 @@ def write_scan(
         )
     analyzers = [
         inventory_error
-        or AnalyzerStatus(name="inventory", status="partial" if unreadable_files else "completed"),
+        or AnalyzerStatus(
+            name="inventory",
+            status="partial" if unreadable_files else "completed",
+            message=(
+                f"{len(unreadable_files)} of {len(items) + len(unreadable_files)} discovered "
+                "file(s) could not be read and are omitted from the inventory."
+                if unreadable_files
+                else f"{len(items)} file(s) inventoried."
+            ),
+        ),
         repository_error or AnalyzerStatus(name="repository_hygiene", status="completed"),
         license_error or AnalyzerStatus(name="project_license_files", status="completed"),
-        tests_docs_error or AnalyzerStatus(name="tests_docs_discovery", status=tests_docs_status),
+        tests_docs_error
+        or AnalyzerStatus(
+            name="tests_docs_discovery",
+            status=tests_docs_status,
+            message=tests_docs_message(tests_docs_findings),
+        ),
         git_error
         or AnalyzerStatus(
             name="git_history",
             status=git_status,
-            message=(
-                "The scan root is a collection; child repository activity is reported in repository_activity."
-                if not discovered_projects.root_is_git and nested_activity.repositories
-                else None
-            ),
+            message=git_message,
         ),
         process_error or AnalyzerStatus(name="process_artifacts", status="completed"),
         (
@@ -933,6 +982,7 @@ def write_scan(
                 status=developer_status,
                 message=(
                     "Pseudonymous author evidence across selected local Git roots; decoder identities are separate."
+                    + _developer_reasons(developer_data)
                     if developer_data is not None
                     else "Developer tracking was omitted. Use --developer-pseudonyms for scan-local generic labels."
                 ),
@@ -1042,7 +1092,7 @@ def write_scan(
             AnalyzerStatus(
                 "repository_activity",
                 nested_activity.status,
-                f"{len(nested_activity.repositories)} repository record(s); presentation={activity_view}.",
+                activity_status_message(nested_activity),
             ),
         ]
     )
@@ -1164,7 +1214,9 @@ def write_scan(
                     )
     composition_graph, graph_error, graph_failure = run_selected(
         "composition_graph",
-        lambda: build_composition_graph(root, items, language_results, project_structure),
+        lambda: build_composition_graph(
+            root, items, language_results, project_structure, max_nodes=graph_max_nodes
+        ),
         cast(
             dict[str, Any],
             {
@@ -1201,9 +1253,7 @@ def write_scan(
             AnalyzerStatus(
                 "composition_graph",
                 graph_status,
-                f"{len(composition_graph['nodes'])} source-file nodes; "
-                f"{len(composition_graph['links'])} directed static call links. "
-                "Unresolved calls and coverage limits are reported separately.",
+                composition_status_message(composition_graph),
             )
         )
     if graph_failure is not None:
