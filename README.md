@@ -69,11 +69,15 @@ default branch), which workflows run and how often the default branch fails and 
 each merged pull request had passing checks before the merge, change requests and unresolved
 threads at merge, test-like checks and report artifacts (GitHub has no test-result API, so no pass
 rate is given), environment approvals, deployment records and releases, whether Dependabot alerts,
-secret scanning and code scanning are on with open alert counts by severity and age, projects and
+secret scanning and code scanning are on with open alert counts by source, severity and age
+(only alerts in application code are graded; those in tests, scripts, generated and vendored code
+are counted separately), projects and
 milestones, and governance settings (merge methods, CODEOWNERS, community profile). "Not enabled",
 "not permitted with this token" and "none found" are separate states; none is graded as zero.
 Logins, titles, branch names other than the default branch, workflow, job, environment, project
-and label names, and alert details are never stored. `--hosted-signals` limits the groups (for
+and label names, secret values, advisory text and alert URLs are never stored; only the rule,
+file path, line, package and age of up to ten application-code critical and high alerts per
+repository are kept, so they can be triaged first. `--hosted-signals` limits the groups (for
 example `--hosted-signals pr-checks,pipelines`, or `none`).
 
 Each group reads its whole window (for example every pull request merged in the last 90 days, or

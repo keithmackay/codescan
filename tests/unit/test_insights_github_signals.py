@@ -494,9 +494,19 @@ def test_planted_names_never_reach_the_report_or_the_brief(tmp_path):
     report = _hosted(tmp_path, FakeGitHub())
     brief = build_brief([], hosted=report)
     rendered = render_brief({"brief": brief, "hosted": report})
-    for text in (json.dumps(report), json.dumps(brief), rendered):
+    # Application-code critical and high alerts keep their package and manifest path, and only
+    # in their examples (issue #17); everything else planted stays out.
+    kept = (PLANTED[10], PLANTED[13])
+    alerts = _group(report, "advanced-security")["alerts"]
+    assert {(e["package"], e["path"]) for e in alerts["examples"]} == {kept}
+    without = copy.deepcopy(report)
+    for entry in (_group(without, "advanced-security"), _facts(without)["advanced_security"]):
+        entry["alerts"].pop("examples", None)
+    for text in (json.dumps(without), json.dumps(brief), rendered):
         for secret in (*PLANTED, TOKEN, "ci/test", "staging", "release.yml"):
-            assert secret.casefold() not in text.casefold(), secret
+            if secret not in kept:
+                assert secret.casefold() not in text.casefold(), secret
+    assert not any(secret in json.dumps(without) for secret in kept)
 
 
 def test_feature_states_are_distinct_from_zero_alerts(tmp_path):
@@ -1270,7 +1280,10 @@ def _per_source_report(tmp_path):
 def test_alerts_are_reported_per_source_and_code_scanning_per_tool(tmp_path):
     report = _per_source_report(tmp_path)
     alerts = _group(report, "advanced-security")["alerts"]
-    assert alerts["open_by_source"] == [
+    keys = ("source", "tool", "label", "open", "open_by_severity", "oldest_open_high_days",
+            "oldest_open_days")  # fmt: skip
+    by_source = [{k: entry[k] for k in keys if k in entry} for entry in alerts["open_by_source"]]
+    assert by_source == [
         {"source": "dependabot", "label": "Dependabot (dependencies)", "open": 3,
          "open_by_severity": {"critical": 1, "high": 1, "medium": 1},
          "oldest_open_high_days": 40.0},
@@ -1295,9 +1308,10 @@ def test_tile_and_recommendation_name_each_source_never_a_merged_total(tmp_path)
     report = _per_source_report(tmp_path)
     tile = next(t for t in pipeline_tiles(report) if t["id"] == "gh-security")
     assert (
-        "Open alerts by source: Dependabot (dependencies) 3 open: 1 critical, 1 high, 1 medium; "
-        "code scanning (CodeQL) 6 open: 1 critical, 4 high, 1 medium; code scanning (Semgrep) "
-        "1 open: 0 critical, 1 high; secret scanning 1 open." in tile["detail"]
+        "Open alerts by source: Dependabot (dependencies) 3 open, 3 in application runtime "
+        "dependencies: 1 critical, 1 high, 1 medium; code scanning (CodeQL) 6 open, 6 in "
+        "application code: 1 critical, 4 high, 1 medium; code scanning (Semgrep) 1 open, 1 in "
+        "application code: 0 critical, 1 high; secret scanning 1 open." in tile["detail"]
     )
     assert "in all" not in tile["detail"]
     signal = next(s for s in pipeline_signals(report) if s.title.startswith("Open critical"))
@@ -1339,3 +1353,181 @@ def test_older_alert_facts_without_sources_keep_a_labelled_combined_total():
     signal = next(s for s in pipeline_signals(hosted) if s.title.startswith("Open critical"))
     assert "Dependabot and code-scanning alerts combined" in signal.detail
     assert signal.action == "Resolve open security alerts"
+
+
+# --- triage by location (issue #17) ----------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("path", "location"),
+    [("src/app/server.js", "application"), ("tests/helpers/fixture.js", "test"),
+     ("web/src/thing.test.ts", "test"), ("scripts/release.sh", "script_tooling"),
+     ("tools/gen.py", "script_tooling"), (".github/workflows/ci.yml", "script_tooling"),
+     ("webpack.config.js", "script_tooling"), ("dist/bundle.min.js", "generated"),
+     ("node_modules/lodash/index.js", "vendored"), ("third_party/upstream/package.json", "vendored"),
+     ("", "unknown"), (None, "unknown")],
+)  # fmt: skip
+def test_alert_locations_reuse_the_scan_path_rules(path, location):
+    from codespyglass.insights.security_alerts import classify_location
+
+    assert classify_location(path) == location
+
+
+def _dep_alert(severity, days_ago, manifest, scope="runtime", number=1, package="left-pad"):
+    return {"number": number, "state": "open", "created_at": _iso(days_ago),
+            "html_url": f"https://github.com/{OWNER}/{NAME}/security/dependabot/{number}",
+            "security_advisory": {"severity": severity, "summary": PLANTED[11]},
+            "dependency": {"package": {"name": package, "ecosystem": "npm"},
+                           "manifest_path": manifest, "scope": scope}}  # fmt: skip
+
+
+def _triage_alert(severity, days_ago, path, rule, number):
+    row = _code_alert(severity, days_ago, rule=rule, path=path)
+    row["number"] = number
+    row["html_url"] = f"https://github.com/{OWNER}/{NAME}/security/code-scanning/{number}"
+    row["most_recent_instance"]["message"] = {"text": PLANTED[11]}
+    return row
+
+
+TRIAGE_CODE = [
+    _triage_alert("critical", 60, "src/api/handler.js", "js/sql-injection", 11),
+    _triage_alert("high", 20, "src/api/parse.js", "js/polynomial-redos", 12),
+    _triage_alert("high", 30, "tests/helpers/fake.js", "js/polynomial-redos", 13),
+    _triage_alert("high", 30, "scripts/build.js", "js/file-system-race", 14),
+    _triage_alert("critical", 5, "node_modules/x/index.js", "js/polynomial-redos", 15),
+    _triage_alert("medium", 2, "src/web/view.js", "js/incomplete-sanitization", 16),
+]
+TRIAGE_DEPENDABOT = [
+    _dep_alert("high", 10, "package-lock.json", number=1),
+    _dep_alert("critical", 9, "package-lock.json", scope="development", number=2),
+    _dep_alert("critical", 8, "third_party/upstream/package-lock.json", number=3),
+    _dep_alert("medium", 7, "package-lock.json", scope=None, number=4),
+]
+CLOSED = [
+    *[{"state": "dismissed", "dismissed_reason": "false positive",
+       "rule": {"id": "js/polynomial-redos"}} for _ in range(3)],
+    {"state": "fixed", "dismissed_reason": None, "rule": {"id": "js/polynomial-redos"}},
+    {"state": "fixed", "dismissed_reason": None, "rule": {"id": "js/sql-injection"}},
+    {"state": "dismissed", "dismissed_reason": "won't fix", "rule": {"id": "js/sql-injection"}},
+    {"state": "fixed", "dismissed_reason": None, "rule": {"id": "js/sql-injection"}},
+]  # fmt: skip
+
+
+def _triage_report(tmp_path, **kwargs):
+    fake = FakeGitHub({"code-scanning/alerts?state=closed": {"value": CLOSED},
+                       "/code-scanning/alerts": {"value": TRIAGE_CODE},
+                       "/dependabot/alerts": {"value": TRIAGE_DEPENDABOT}})  # fmt: skip
+    return _hosted(tmp_path, fake, **kwargs), fake
+
+
+def test_only_application_and_runtime_alerts_are_graded(tmp_path):
+    report, fake = _triage_report(tmp_path)
+    alerts = _group(report, "advanced-security")["alerts"]
+    # Graded: two code-scanning alerts in src/ (critical, high; the medium too) and the
+    # runtime and unknown-scope Dependabot alerts in the application lockfile.
+    assert alerts["graded_by_severity"] == {"critical": 1, "high": 2, "medium": 2}
+    assert alerts["oldest_graded_high_days"] == 60.0
+    assert alerts["not_graded"] == {
+        "open": 5, "critical_high": 5,
+        "by_reason": {"test": 1, "script_tooling": 1, "vendored": 2, "development_dependency": 1},
+    }  # fmt: skip
+    code = next(e for e in alerts["open_by_source"] if e["source"] == "code_scanning")
+    assert code["graded"]["open"] == 3 and code["not_graded"]["open"] == 3
+    redos = next(rule for rule in code["by_rule"] if rule["rule"] == "js/polynomial-redos")
+    assert (redos["open"], redos["critical_high"], redos["application"]) == (3, 3, 1)
+    assert redos["low_confidence"] is True and redos["prior_dismissed_share"] == 0.75
+    injection = next(rule for rule in code["by_rule"] if rule["rule"] == "js/sql-injection")
+    assert injection["low_confidence"] is False and injection["prior_closed"] == 3
+    assert alerts["prior_dismissals"] == {"status": "completed", "closed_read": 7}
+    # One extra request for the triage history, inside the group's budget accounting.
+    assert len(fake.hits("state=closed")) == 1
+    assert report["github"]["requests"]["advanced-security"] == 4
+    dependabot = alerts["open_by_source"][0]
+    assert dependabot["graded"]["open_by_severity"] == {"high": 1, "medium": 1}
+
+
+def test_examples_list_application_critical_and_high_alerts_without_urls(tmp_path):
+    report, _ = _triage_report(tmp_path)
+    examples = _group(report, "advanced-security")["alerts"]["examples"]
+    assert [(e["source"], e["path"], e.get("line"), e["severity"]) for e in examples] == [
+        ("code_scanning", "src/api/handler.js", 7, "critical"),
+        ("code_scanning", "src/api/parse.js", 7, "high"),
+        ("dependabot", "package-lock.json", None, "high"),
+    ]
+    first = examples[0]
+    assert (first["rule"], first["tool"], first["age_days"], first["number"]) == (
+        "js/sql-injection",
+        "CodeQL",
+        60.0,
+        11,
+    )
+    assert "unverified static-analysis candidate" in first["detail"]
+    assert "repository 1" in first["detail"]
+    text = json.dumps(report)
+    assert "github.com/acme" not in text and PLANTED[11] not in text
+
+
+def test_grade_and_headline_ignore_alerts_outside_application_code(tmp_path):
+    report, _ = _triage_report(tmp_path)
+    signal = next(s for s in pipeline_signals(report) if s.title.startswith("Open critical"))
+    assert signal.level == 2  # the graded critical
+    assert "code scanning (CodeQL) 6 open, 3 in application code: 1 critical, 1 high" in (
+        signal.detail
+    )
+    assert (
+        "5 more in tests, scripts, generated, vendored code and development dependencies (5 "
+        in (signal.detail)
+    )
+    assert (
+        "1 in tests, 1 in scripts and tooling, 2 in vendored or third-party code" in signal.detail
+    )
+    assert "unverified static-analysis candidates" in signal.detail
+    assert "js/polynomial-redos 3 (1 in application code; usually dismissed here" in signal.detail
+    # The advice counts graded alerts: 2 graded critical/high from CodeQL, 1 from Dependabot.
+    assert "2 in code scanning (CodeQL), 1 in Dependabot (dependencies), 1 in secret" in signal.how
+    assert [e["path"] for e in signal.examples] == [
+        "src/api/handler.js",
+        "src/api/parse.js",
+        "package-lock.json",
+    ]
+    brief = build_brief([], hosted=report)
+    action = next(a for a in brief["actions"] if a["title"] == signal.action)
+    assert action["examples"][0]["rule"] == "js/sql-injection"
+    tile = next(t for t in pipeline_tiles(report) if t["id"] == "gh-security")
+    assert "5 more in tests, scripts" in tile["detail"]
+
+
+def test_high_alerts_only_in_tests_and_vendored_code_do_not_lower_the_grade(tmp_path):
+    code = [_triage_alert("critical", 90, "tests/x.test.js", "js/polynomial-redos", 1),
+            _triage_alert("high", 90, "vendor/lib/a.js", "js/file-system-race", 2)]  # fmt: skip
+    dependabot = [_dep_alert("critical", 90, "package-lock.json", scope="development")]
+    fake = FakeGitHub({"code-scanning/alerts?state=closed": {"value": []},
+                       "/code-scanning/alerts": {"value": code},
+                       "/dependabot/alerts": {"value": dependabot},
+                       "/secret-scanning/alerts": {"value": []}})  # fmt: skip
+    report = _hosted(tmp_path, fake)
+    signal = next(s for s in pipeline_signals(report) if "security alerts" in s.title)
+    assert signal.title == "No open high-severity security alerts" and signal.level == 4
+    assert "3 more in tests" in signal.detail and not signal.examples
+    assert _group(report, "advanced-security")["alerts"]["prior_dismissals"] == {
+        "status": "completed",
+        "closed_read": 0,
+    }
+
+
+def test_triage_history_is_skipped_when_the_budget_runs_out(tmp_path):
+    routes = {"code-scanning/alerts?state=closed": {"value": CLOSED},
+              "/code-scanning/alerts": {"value": TRIAGE_CODE},
+              "/dependabot/alerts": {"value": TRIAGE_DEPENDABOT}}  # fmt: skip
+    groups = ("advanced-security",)
+    full = _budgeted(tmp_path / "full", FakeGitHub(routes), groups=groups)
+    used = full["github"]["request_budget"]["used"]
+    fake = FakeGitHub(routes)
+    # The last request of a full run is the triage history; a budget one short skips it.
+    report = _budgeted(tmp_path / "short", fake, groups=groups, max_requests=used - 1)
+    security = _group(report, "advanced-security")
+    assert not fake.hits("state=closed")
+    assert security["alerts"]["prior_dismissals"] == {"status": "not_read"}
+    assert security["status"] == "partial"
+    code = next(e for e in security["alerts"]["open_by_source"] if e["source"] == "code_scanning")
+    assert all("low_confidence" not in rule for rule in code["by_rule"])

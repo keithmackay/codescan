@@ -57,7 +57,18 @@ from codespyglass.insights.hosted import (
     HostedRateLimited,
     _time,
 )
-from codespyglass.insights.security_alerts import source_entries, tool_name
+from codespyglass.insights.security_alerts import (
+    EXAMPLE_CAP,
+    NOT_GRADED_WORDS,
+    alert_record,
+    apply_prior,
+    prior_dismissals,
+    source_entries,
+    tool_name,
+    top_examples,
+    triage,
+)
+from codespyglass.insights.security_alerts import examples as alert_examples
 from codespyglass.insights.thresholds import Thresholds, default_thresholds
 
 CONTRACT_VERSION = "1.0"
@@ -1334,10 +1345,40 @@ def _alert_counts(
         age = _days_between(_github_time(row.get("created_at")), state.now)
         if age is not None and label in {"critical", "high", "secret"}:
             ages.append(age)
-    return {
+    summary: dict[str, Any] = {
         "open": len(rows),
         "open_by_severity": dict(sorted(severity.items())),
         "oldest_open_high_days": round(max(ages), 1) if ages else None,
+    }
+    if tool != "secret_scanning":  # classify each alert by where it lives (issue #17)
+        records = [
+            alert_record(tool, row, _alert_severity(tool, row),
+                         _days_between(_github_time(row.get("created_at")), state.now))
+            for row in rows
+        ]  # fmt: skip
+        summary.update(triage(records))
+        summary["examples"] = alert_examples(records, state.label)
+    return summary
+
+
+def _prior_dismissals(state: _Repository) -> tuple[dict[str, dict[str, int]], dict[str, Any]]:
+    """One page of closed code-scanning alerts: how often each rule was dismissed as noise.
+
+    A single optional request; a budget stop, a refusal or an odd response skips it.
+    """
+    path = f"{state.base}/code-scanning/alerts?state=closed&per_page=100"
+    try:
+        payload = state.session.optional_get("advanced-security", path)
+    except (_Stop, HostedError):
+        payload = None
+    rows = payload.get("value") if payload is not None else None
+    if not isinstance(rows, list):
+        return {}, {"status": "not_read"}
+    closed = [row for row in rows if isinstance(row, dict)]
+    more = isinstance(payload.get(GITHUB_NEXT), str) if payload is not None else False
+    return prior_dismissals(closed), {
+        "status": "sampled" if more else "completed",
+        "closed_read": len(closed),
     }
 
 
@@ -1380,6 +1421,28 @@ def _advanced_security(state: _Repository) -> tuple[dict[str, Any], str | None]:
         if tool != "secret_scanning":
             severity.update(entry.get("open_by_severity") or {})
     sources = source_entries(tools, tools["code_scanning"].pop("by_tool", None) or {})
+    graded: Counter[str] = Counter()
+    not_graded = {"open": 0, "critical_high": 0}
+    reasons: Counter[str] = Counter()
+    graded_ages: list[float] = []
+    found_examples: list[dict[str, Any]] = []
+    for tool in ("dependabot", "code_scanning"):
+        entry = tools[tool]
+        found_examples.extend(entry.pop("examples", None) or [])
+        if "graded" not in entry:
+            continue
+        graded.update(entry["graded"]["open_by_severity"])
+        if entry["graded"]["oldest_open_high_days"] is not None:
+            graded_ages.append(entry["graded"]["oldest_open_high_days"])
+        not_graded["open"] += entry["not_graded"]["open"]
+        not_graded["critical_high"] += entry["not_graded"]["critical_high"]
+        reasons.update(entry["not_graded"]["by_reason"])
+    if tools["secret_scanning"].get("oldest_open_high_days") is not None:
+        graded_ages.append(tools["secret_scanning"]["oldest_open_high_days"])
+    prior: dict[str, Any] = {"status": "not_requested"}
+    if tools["code_scanning"].get("open"):
+        prior_rules, prior = _prior_dismissals(state)
+        apply_prior(sources, prior_rules)
     enabled = "enabled" in statuses
     facts = {
         "state": "enabled"
@@ -1402,6 +1465,20 @@ def _advanced_security(state: _Repository) -> tuple[dict[str, Any], str | None]:
             # Labelled total of Dependabot and code scanning; each source is in open_by_source.
             "open_by_severity": dict(sorted(severity.items())),
             "open_by_source": sources,
+            # Graded: Dependabot and code-scanning alerts in application code (Dependabot:
+            # runtime or unknown scope); secret-scanning alerts always count.
+            "graded_by_severity": {
+                name: graded[name] for name in (*_SEVERITIES, "unknown") if graded.get(name)
+            },
+            "oldest_graded_high_days": max(graded_ages) if graded_ages else None,
+            "not_graded": {
+                **not_graded,
+                "by_reason": {
+                    name: reasons[name] for name in NOT_GRADED_WORDS if reasons.get(name)
+                },
+            },
+            "examples": top_examples(found_examples),
+            "prior_dismissals": prior,
             "open_secrets": tools["secret_scanning"].get("open"),
             "open_by_tool": {tool: entry.get("open") for tool, entry in tools.items()},
             "oldest_open_high_days": max(oldest) if oldest else None,
@@ -1419,9 +1496,17 @@ def _advanced_security(state: _Repository) -> tuple[dict[str, Any], str | None]:
         "(Dependabot; code scanning per tool, such as CodeQL; secret scanning), never as one "
         "merged count: open_by_severity is the combined Dependabot and code-scanning total, and "
         "open_by_source has each source's own counts. Secret-scanning alerts have no severity "
-        "and are counted on their own. Push protection and Dependabot security "
+        "and are counted on their own. Each Dependabot and code-scanning alert is classified "
+        "by where its file (or manifest) lives, with the scan's own path rules: application, "
+        "test, script or tooling, generated, or vendored and third-party; only application "
+        "code (and, for Dependabot, runtime or unknown scope) is graded, and the rest is "
+        "counted separately. Code-scanning alerts are unverified static-analysis candidates, "
+        "counted per rule; one page of closed alerts shows how often this repository "
+        "dismissed each rule as a false positive, won't fix or used in tests. The rule id, "
+        "file path, line, package, scope and age of up to "
+        f"{EXAMPLE_CAP} application-code critical and high alerts are kept as examples. Push protection and Dependabot security "
         "updates come from the repository's security settings, which only admins can see. "
-        "Advisory, rule, secret and file details are not stored.",
+        "Advisory text, alert messages, code, secret values and alert URLs are not stored.",
     }
     notes = ["Not readable with this token: " + ", ".join(missing) + "."] if missing else []
     for tool, entry in tools.items():
@@ -1927,7 +2012,8 @@ def data_transfer(hosts: Iterable[str]) -> str:
         "For GitHub delivery evidence it also sent, with the same token, the owner/repository "
         "name, the default branch name, workflow ids and fixed REST and GraphQL read queries "
         "to api.github.com. Responses were reduced in memory to counts, shares, durations, "
-        "dates and enabled flags."
+        "dates and enabled flags, plus the rule, file path, line, package and age of up to "
+        f"{EXAMPLE_CAP} application-code critical and high security alerts per repository."
     )
 
 
@@ -1953,8 +2039,12 @@ def limitations() -> list[str]:
         ),
         (
             "Security scanners that are not enabled or not readable with the token are "
-            "reported as such, never as zero alerts. Secret, advisory and file details are "
-            "not stored."
+            "reported as such, never as zero alerts. Only application-code alerts (and, for "
+            "Dependabot, runtime dependencies) are graded; alerts in tests, scripts, generated "
+            "and vendored code are listed separately. Code-scanning alerts are unverified "
+            "static-analysis candidates. Secret values, advisory text and alert URLs are not "
+            "stored; up to ten application-code critical and high alerts keep their rule, file "
+            "path, line, package and age."
         ),
         (
             "Project boards were read live only for a public user-owned repository with one "

@@ -450,7 +450,7 @@ stopped it, rerun after GitHub's hourly window resets.
 | `tests` | Checks (Read), Actions (Read) | GraphQL default-branch history of the window (all commits, 100 per page) with check rollups; `GET /actions/artifacts` (newest 100) | test-like checks from non-pull-request runs and their failures; merged pull requests that passed a test-like check before merge; coverage apps; report-like artifact count | Test evidence tile only (heuristic) |
 | `approvals` | Actions (Read) | `GET /environments`, `GET /actions/runs?status=waiting` (all pages) | environments by protection rule type; runs waiting for approval and their age | "Deployment approvals hold releases for days" (shared); Deployment approvals tile when environments exist |
 | `deploys` | Deployments (Read), Contents (Read) | `GET /deployments` and `GET /releases`, newest first, paged back to the start of the 365-day window | deployment records and days in 30/90/365 days, environment count, production-like share; published releases | Deploy and release cadence tile only |
-| `advanced-security` | Dependabot, Code scanning and Secret scanning alerts (Read) | `GET /dependabot/alerts?state=open`, `GET /code-scanning/alerts?state=open`, `GET /secret-scanning/alerts?state=open` (all pages); push protection and security updates from the repository object (admin only) | each scanner's state (enabled, not enabled, not set up, not permitted); open alerts by severity per source (`alerts.open_by_source`: Dependabot, code scanning per tool name such as CodeQL, secret scanning), never merged into one count in a sentence; `alerts.open_by_severity` is the labelled combined Dependabot and code-scanning total; oldest open high or secret alert | Security-alert signal (shared, only where enabled; its action and advice name the sources the critical, high and secret alerts come from); "Free GitHub security features are on/off"; GitHub security features tile (open alerts by source) |
+| `advanced-security` | Dependabot, Code scanning and Secret scanning alerts (Read) | `GET /dependabot/alerts?state=open`, `GET /code-scanning/alerts?state=open`, `GET /secret-scanning/alerts?state=open` (all pages); one page of `GET /code-scanning/alerts?state=closed` (newest 100, optional: skipped when the budget or reserve stops collection) for each rule's dismissal history; push protection and security updates from the repository object (admin only) | each scanner's state (enabled, not enabled, not set up, not permitted); open alerts by severity per source (`alerts.open_by_source`: Dependabot, code scanning per tool name such as CodeQL, secret scanning), never merged into one count in a sentence; `alerts.open_by_severity` is the labelled combined Dependabot and code-scanning total; oldest open high or secret alert; per alert triage by location (see below): `alerts.graded_by_severity`, `alerts.oldest_graded_high_days`, `alerts.not_graded` (open, critical and high, and counts `by_reason`: test, script_tooling, generated, vendored, development_dependency), per source `graded`, `not_graded` and, for code scanning, `by_rule` (open, critical and high, in application code, and from the dismissal history `prior_closed`, `prior_dismissed_share`, `low_confidence`), `alerts.prior_dismissals` and `alerts.examples` | Security-alert signal (shared, only where enabled; graded on application-code alerts only; its action and advice name the sources the critical, high and secret alerts come from; its action lists up to four application-code critical and high alerts); "Free GitHub security features are on/off"; GitHub security features tile (open alerts by source) |
 | `projects` | Issues (Read); `read:project` for boards | GraphQL: milestones and the newest 100 issues' (and newest 100 open issues') project membership; up to 10 linked projects, all of their items (paged by cursor), with Status value, item type, dates and content state | issues and open issues in a project, issues with a milestone; milestones open, overdue and closed on time; board items by status group (to do, in progress, done, other, none) and type, share without a status, oldest not-done item, done in the last 90 days, stale not-done items | Projects and milestones tile only |
 | `governance` | Metadata (Read) | `GET /community/profile`, `GET /codeowners/errors`, GraphQL `isSecurityPolicyEnabled` | merge methods, auto-merge, branch deletion, discussions, community files present, CODEOWNERS present, security policy | Repository governance tile only |
 
@@ -466,6 +466,26 @@ set up; no environments or deployment records; 2 releases; all 92 issues in a pr
 milestones. The groups made 23 requests in about 14 seconds (plus 4 for the flow), and the lowest
 remaining REST budget seen was above 3,000. Grep of the outputs for the repository's logins, pull
 request titles, branch, workflow and label names found none introduced by this evidence.
+
+**Security-alert triage.** Each open Dependabot and code-scanning alert is classified by where its
+file lives (code scanning: `most_recent_instance.location.path`; Dependabot:
+`dependency.manifest_path`) with the scan's own path rules: generated and third-party conventions
+from the file classification (paths the scan treats as vendored included), the test-path rule of
+the Git insights, and the build and tooling rules of the work-mix estimate plus `scripts/`,
+`tools/`, `tooling/`, `hack/` and CI folders. Locations are `application`, `test`,
+`script_tooling`, `generated`, `vendored` and `unknown` (no path; counted as application so
+nothing is hidden). Dependabot alerts with `dependency.scope` `development` are not graded either.
+The grade, the headline counts and the action use only the graded alerts; the rest are reported on
+a separate line ("N more in tests, scripts, generated, vendored code and development
+dependencies"). Secret-scanning alerts are always graded. Code-scanning alerts are labelled
+unverified static-analysis candidates, with the ten rules with the most open alerts per tool; a
+rule this repository dismissed as false positive, won't fix or used in tests in at least half of
+at least 3 closed alerts (in the newest 100 closed) is marked low confidence. Up to ten
+application-code critical and high alerts per repository are kept in `alerts.examples` (source,
+tool, rule, package, ecosystem, scope, severity, age in days, alert number, path, line,
+repository label); alert URLs are not kept because they name the owner and repository, which the
+report labels "repository 1". Alert paths are relative to the repository root, so a scan of a
+subfolder classifies them by the repository's layout.
 
 **Quirks that shaped the design.**
 
