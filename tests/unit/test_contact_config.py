@@ -224,7 +224,11 @@ def test_unreadable_storage_reports_static_error_without_path_or_contact(monkeyp
     def fail(*args, **kwargs):
         raise PermissionError(NAME + EMAIL)
 
-    monkeypatch.setattr(store.os, "open", fail)
+    # Windows reads through a verified handle, not os.open.
+    if os.name == "nt":
+        monkeypatch.setattr(store, "read_windows_regular_file", fail)
+    else:
+        monkeypatch.setattr(store.os, "open", fail)
     with pytest.raises(store.ContactConfigError) as error:
         store.load_saved_contact()
     assert error.value.code == "unreadable"

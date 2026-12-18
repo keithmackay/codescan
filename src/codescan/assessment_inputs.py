@@ -128,6 +128,22 @@ def _identity(metadata: os.stat_result) -> tuple[int, int, int, int, int, int, i
     )
 
 
+def _same_windows_file(path_metadata: os.stat_result, handle_metadata: os.stat_result) -> bool:
+    """Compare a path stat with a handle stat on Windows by file object only.
+
+    Since Python 3.12, os.lstat on Windows may read directory-entry metadata
+    (GetFileInformationByName) while os.fstat reads the open handle. Size and
+    timestamps from the two sources can disagree right after a write, so only
+    the volume, file ID and file type are compared across them. Content and
+    metadata changes during the read are still caught by comparing handle stats.
+    """
+    return (
+        path_metadata.st_dev == handle_metadata.st_dev
+        and path_metadata.st_ino == handle_metadata.st_ino
+        and stat.S_IFMT(path_metadata.st_mode) == stat.S_IFMT(handle_metadata.st_mode)
+    )
+
+
 def _encoded_identity(metadata: os.stat_result) -> bytes:
     """Encode verified native fields without fixed-width Windows ID assumptions.
 
@@ -320,7 +336,7 @@ def _hash_one_windows(
     try:
         opened = os.fstat(descriptor)
         _regular(opened)
-        if _identity(opened) != _identity(before) or _normalize_windows_path(
+        if not _same_windows_file(before, opened) or _normalize_windows_path(
             _final_windows_path(descriptor)
         ) != _normalize_windows_path(str(requested)):
             raise AssessmentInputError("input_changed")
@@ -338,7 +354,7 @@ def _hash_one_windows(
                 raise AssessmentInputError("input_changed")
         after = requested.lstat()
         _regular(after)
-        if _identity(after) != _identity(opened) or size != opened.st_size:
+        if not _same_windows_file(after, opened) or size != opened.st_size:
             raise AssessmentInputError("input_changed")
         relative_bytes = os.fsencode(item.relative_path)
         if len(relative_bytes) > 0xFFFFFFFF:

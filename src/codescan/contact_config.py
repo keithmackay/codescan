@@ -159,9 +159,11 @@ def _windows_directory_handles(path: Path) -> list[int]:
     handles: list[int] = []
     try:
         for candidate in reversed((path.parent, *path.parent.parents)):
-            # Metadata-only access, share read/write but NOT delete; directory
-            # backup semantics and OPEN_REPARSE_POINT avoid following a link.
-            handle = create(str(candidate), 0, 3, None, 3, 0x02200000, None)
+            # FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES, share read/write but NOT
+            # delete. Windows checks sharing only against handles with data
+            # access, so a metadata-only (0) handle would not block a rename.
+            # Backup semantics and OPEN_REPARSE_POINT avoid following a link.
+            handle = create(str(candidate), 0x0081, 3, None, 3, 0x02200000, None)
             if handle is None or handle == ctypes.c_void_p(-1).value:
                 raise ContactConfigError("unsafe_path")
             handles.append(int(handle))

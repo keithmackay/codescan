@@ -68,7 +68,9 @@ def test_create_and_append_only_stage_lifecycle(plan, project):
     assert loaded == session
     path = next((Path(os.environ["CODESCAN_CONFIG_DIR"]) / "assessment-sessions").glob("*.json"))
     raw = path.read_text()
-    assert str(project) in raw  # input paths are permitted only in this private local journal
+    # Input paths are permitted only in this private local journal. Compare in
+    # JSON-escaped form so Windows backslashes match.
+    assert json.dumps(str(project))[1:-1] in raw
     assert not raw.startswith("\ufeff")
     if os.name != "nt":
         assert stat.S_IMODE(path.stat().st_mode) == 0o600
