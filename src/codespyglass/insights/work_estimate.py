@@ -21,7 +21,7 @@ from typing import Any, Protocol
 from codespyglass.analyzers.inventory import FileInventory
 from codespyglass.file_classification import classify_file
 from codespyglass.insights.delivery import _CONVENTIONAL, _KEYWORD_TYPES, _TEST_PATH, _TYPE_ALIASES
-from codespyglass.insights.dependency_usage import is_tooling_config
+from codespyglass.insights.path_roles import is_tooling_config
 
 CONTRACT_VERSION = "1.0"
 RULES_VERSION = "1.0"

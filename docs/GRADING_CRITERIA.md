@@ -984,9 +984,9 @@ These signals come from Git history, hosted pull-request and issue data, Azure D
 
 | Signal | Grade | Condition | Notes |
 |---|---|---|---|
-| Modules depend on each other in a cycle | C | A dependency cycle exists and the largest links fewer than 6 modules. | Needs at least one import relationship between modules. |
-| Modules depend on each other in a cycle | D | The largest dependency cycle links at least 6 modules. | Needs at least one import relationship between modules. |
-| Module dependencies flow one way | A | Import relationships exist between modules and contain no cycles. |  |
+| Modules depend on each other in a cycle | C | A dependency cycle exists and the largest links fewer than 6 modules. | Needs at least one production import relationship between modules; imports from tests, build configuration and scripts/ or tools/ folders never close a cycle. |
+| Modules depend on each other in a cycle | D | The largest dependency cycle links at least 6 modules. | Needs at least one production import relationship between modules; imports from tests, build configuration and scripts/ or tools/ folders never close a cycle. |
+| Module dependencies flow one way | A | Production import relationships exist between modules and contain no cycles. |  |
 | Files in separate modules always change together | C | At least 3 file pairs in different modules without an import link change together in at least 5 commits and 60% of the less-changed file's commits. | Heuristic, from Git history. |
 
 ### Delivery process
