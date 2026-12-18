@@ -68,13 +68,40 @@ Source collection never imports or executes target code. POSIX reads use no-foll
 component opens; Windows reads reject leaf reparse points and verify the final
 opened handle’s path before reading. Unsupported platforms report missing graph
 coverage. Collection
-is bounded to 2 MiB per file, 128 MiB total source, 10,000 files by default
-(`--graph-max-nodes N`, 1 to 200,000), 200,000 retained call sites, 10,000 calls per
-file and 500,000 syntax nodes per file. When the file cap applies, files the
-inventory classifies as generated/build or third-party are left out before
-first-party source; the `composition_graph` analyzer message and `coverage` record
-the cap, how many files were left out and how many of those were first-party. When a
-cap is reached, the total number of omitted calls is unknown, not zero.
+is bounded to 2 MiB per file, 10,000 calls per file and 500,000 syntax nodes per
+file, plus three adjustable caps:
+
+| Cap | Default | Option | Range |
+| --- | --- | --- | --- |
+| Graphed files (nodes) | 25,000 | `--graph-max-nodes N` | 1 to 200,000 |
+| Total source bytes read | 1 GiB | `--graph-max-bytes SIZE` (`512M`, `2G`, or bytes) | 1 byte to 16 GiB |
+| Retained call sites | 10,000,000 | `--graph-max-call-sites N` | 1 to 50,000,000 |
+
+The defaults are sized so the first-party source of a repository of about 20,000
+source files fits. On a synthetic fixture of 20,000 Python and TypeScript files
+(267 MiB, 720 call sites per file, far denser than typical code), an uncapped build
+(14.4 million call sites) took 290 seconds and peaked at 1.35 GB RSS: about 14 ms per
+file, 20 microseconds and 90 bytes of peak RSS per retained call site. Source bytes are
+not retained after a file is parsed, so the call-site cap is what bounds memory and
+time; the byte cap bounds the read. With the defaults, the same fixture took 123
+seconds and peaked at 972 MiB RSS; all 20,000 files were graphed and the 10,000,000
+call-site cap was reached after 13,889 files, whose calls were kept. Typical source
+has far fewer call sites per file, so a ~17,000-file repository fits under the
+defaults.
+
+When the file cap applies, files are kept in this order, so the cap drops the least
+important files first: production first-party source, then first-party tests (test
+directories and test-file naming patterns), then files the inventory classifies as
+generated/build or third-party. A graphed file past the byte or call-site cap, or
+over the per-file size cap, is a node without call links and is counted as never
+read, by cause. A file that was read but could not be parsed (syntax the parser could
+not recover, invalid UTF-8 or NUL bytes) is counted separately. Call collection uses
+the tree-sitter tolerant parser when the parser module provides
+`parse_source_tolerant`, so a local syntax error does not discard a file's other
+calls; until then the strict parser is used and a file the language pack already
+failed to parse is counted as read but not parsed. The `composition_graph` analyzer
+message and `coverage` record each cap and each count. When a cap is reached, the
+total number of omitted calls is unknown, not zero.
 
 The visual map shows at most 1,000 matching nodes and 3,000 links. Application and
 text filters let readers inspect smaller areas; the paginated file table retains

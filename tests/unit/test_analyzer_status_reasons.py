@@ -9,6 +9,7 @@ must carry a specific, non-empty reason. A partial reason must include a count o
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
 import re
@@ -17,11 +18,15 @@ from pathlib import Path
 
 import pytest
 
+from codespyglass import composition_graph
 from codespyglass.analyzers.inventory import FileInventory
 from codespyglass.cli import main
 from codespyglass.composition_graph import (
     build_composition_graph,
     composition_status_message,
+    parse_byte_size,
+    validate_graph_max_bytes,
+    validate_graph_max_call_sites,
     validate_graph_max_nodes,
 )
 from codespyglass.languages.runner import analyze_languages
@@ -276,6 +281,7 @@ def test_graph_cap_drops_generated_files_before_first_party(tmp_path):
     message = composition_status_message(graph)
     assert "Stopped at the 2-node graph cap: 2 of 4 eligible source files not graphed" in message
     assert "(0 first-party, 2 generated or third-party;" in message
+    assert "then tests" in message
     uncapped = build_composition_graph(tmp_path, items, analysis, {})
     assert uncapped["coverage"]["omitted_files"] == 0
     assert "graph cap" not in composition_status_message(uncapped)
@@ -292,3 +298,158 @@ def test_graph_max_nodes_cli_option_rejects_invalid_values(tmp_path, capsys, val
     arguments = ["scan", str(tmp_path), "--output", str(tmp_path / "o")]
     assert main([*arguments, "--graph-max-nodes", value]) == 2
     assert "--graph-max-nodes" in capsys.readouterr().err
+
+
+def test_graph_cap_keeps_production_then_tests_then_generated(tmp_path):
+    items = _inventory(
+        tmp_path,
+        {
+            "a_client.generated.py": "def c():\n    return 3\n",
+            "tests/test_app.py": "def t():\n    return 2\n",
+            "z_app.py": "def a():\n    return 1\n",
+        },
+    )
+    analysis = analyze_languages(tmp_path, items)
+    kept = [
+        sorted(
+            node["path"]
+            for node in build_composition_graph(tmp_path, items, analysis, {}, max_nodes=cap)[
+                "nodes"
+            ]
+        )
+        for cap in (1, 2)
+    ]
+    assert kept == [["z_app.py"], ["tests/test_app.py", "z_app.py"]]
+
+
+def _three_files(tmp_path):
+    items = _inventory(
+        tmp_path,
+        {
+            "a.py": "def a():\n    return b()\n",
+            "b.py": "def b():\n    return c()\n",
+            "c.py": "def c():\n    return a()\n",
+        },
+    )
+    return items, analyze_languages(tmp_path, items)
+
+
+def test_byte_cap_reports_unread_files_not_unparsed(tmp_path):
+    items, analysis = _three_files(tmp_path)
+    graph = build_composition_graph(tmp_path, items, analysis, {}, max_total_bytes=items[0].bytes)
+    coverage = graph["coverage"]
+    assert coverage["parsed_files"] == 1
+    assert coverage["byte_cap"] == items[0].bytes
+    assert coverage["byte_cap_reached"] is True
+    assert coverage["unread_files"] == coverage["unread_byte_cap_files"] == 2
+    assert coverage["unparsed_files"] == 0
+    message = composition_status_message(graph)
+    assert "2 graphed file(s) were never read: 2 because the" in message
+    assert "total source byte cap was reached (raise --graph-max-bytes)" in message
+    assert "could not be parsed" not in message
+    assert reason_problem({"status": "partial", "message": message}) is None
+
+
+def test_call_site_cap_reports_unread_files(tmp_path):
+    items, analysis = _three_files(tmp_path)
+    graph = build_composition_graph(tmp_path, items, analysis, {}, max_call_sites=1)
+    coverage = graph["coverage"]
+    assert coverage["call_site_cap"] == 1
+    assert coverage["call_site_cap_reached"] is True
+    assert coverage["unread_call_site_cap_files"] == 2
+    assert coverage["unparsed_files"] == 0
+    message = composition_status_message(graph)
+    assert "the 1 retained call-site cap was reached (raise --graph-max-call-sites)" in message
+
+
+def test_per_file_size_cap_reports_unread_file(tmp_path):
+    items, analysis = _three_files(tmp_path)
+    oversized = dataclasses.replace(items[1], bytes=composition_graph.MAX_SOURCE_BYTES + 1)
+    graph = build_composition_graph(tmp_path, [items[0], oversized, items[2]], analysis, {})
+    coverage = graph["coverage"]
+    assert coverage["unread_file_size_files"] == 1
+    assert coverage["unread_files"] == 1
+    assert coverage["parsed_files"] == 2
+    assert "exceeds the 2 MiB per-file size cap" in composition_status_message(graph)
+
+
+def test_read_but_unparsable_file_is_counted_apart_from_unread(tmp_path):
+    items = _inventory(tmp_path, {"good.py": "def a():\n    return 1\n", "bad.py": "def (:\n"})
+    analysis = analyze_languages(tmp_path, items)
+    graph = build_composition_graph(tmp_path, items, analysis, {})
+    coverage = graph["coverage"]
+    assert coverage["unparsed_files"] == 1
+    assert coverage["unread_files"] == 0
+    message = composition_status_message(graph)
+    assert "1 graphed file(s) were read but could not be parsed for calls" in message
+    assert "never read" not in message
+
+
+def test_tolerant_parser_is_used_when_available(tmp_path, monkeypatch):
+    from codespyglass.languages import treesitter
+
+    path = tmp_path / "main.js"
+    path.write_text("function a() { return b(); }\nfunction b( {\n", encoding="utf-8")
+    items = [FileInventory("main.js", "JavaScript", 2, 0, 2, path.stat().st_size)]
+    analysis = analyze_languages(tmp_path, items)
+    strict = build_composition_graph(tmp_path, items, analysis, {})
+    assert strict["coverage"]["parsed_files"] == 0
+    assert strict["coverage"]["unparsed_files"] == 1
+    calls = []
+
+    def tolerant(language, source, suffix=""):
+        calls.append(language)
+        from tree_sitter import Parser
+
+        return Parser(treesitter._language(language)).parse(source).root_node, None
+
+    monkeypatch.setattr(treesitter, "parse_source_tolerant", tolerant, raising=False)
+    recovered = build_composition_graph(tmp_path, items, analysis, {})
+    assert calls == ["javascript"]
+    assert recovered["coverage"]["parsed_files"] == 1
+    assert recovered["coverage"]["unparsed_files"] == 0
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [("1048576", 1 << 20), ("512M", 512 << 20), ("512MiB", 512 << 20), ("2g", 2 << 30)],
+)
+def test_parse_byte_size(text, expected):
+    assert parse_byte_size(text) == expected
+
+
+@pytest.mark.parametrize("text", ["", "abc", "1.5G", "-1", "12T"])
+def test_parse_byte_size_rejects_invalid_text(text):
+    with pytest.raises(ValueError):
+        parse_byte_size(text)
+
+
+@pytest.mark.parametrize(
+    ("validator", "value"),
+    [
+        (validate_graph_max_bytes, 0),
+        (validate_graph_max_bytes, 17 << 30),
+        (validate_graph_max_call_sites, 0),
+        (validate_graph_max_call_sites, True),
+        (validate_graph_max_call_sites, 50_000_001),
+    ],
+)
+def test_graph_byte_and_call_site_caps_are_validated(validator, value):
+    with pytest.raises(ValueError, match="graph (source byte|call-site) cap"):
+        validator(value)
+
+
+@pytest.mark.parametrize(
+    ("option", "value"),
+    [
+        ("--graph-max-bytes", "0"),
+        ("--graph-max-bytes", "lots"),
+        ("--graph-max-bytes", "17G"),
+        ("--graph-max-call-sites", "0"),
+        ("--graph-max-call-sites", "x"),
+    ],
+)
+def test_graph_cap_cli_options_reject_invalid_values(tmp_path, capsys, option, value):
+    arguments = ["scan", str(tmp_path), "--output", str(tmp_path / "o")]
+    assert main([*arguments, option, value]) == 2
+    assert option in capsys.readouterr().err

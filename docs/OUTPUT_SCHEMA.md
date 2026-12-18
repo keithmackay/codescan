@@ -222,8 +222,13 @@ Coverage includes `eligible_files`, `parsed_files`, `excluded_files`,
 `omitted_files`, `limited_files`, `observed_call_sites`, `resolved_call_sites`,
 `unresolved_call_sites`, nullable `omitted_call_sites`, `node_cap` (the
 `--graph-max-nodes` value), `omitted_first_party_files`,
-`omitted_generated_or_third_party_files`, `byte_cap_reached` and
-`call_site_cap_reached`. Observed calls equal
+`omitted_generated_or_third_party_files`, `byte_cap` and `call_site_cap` (the
+`--graph-max-bytes` and `--graph-max-call-sites` values), `byte_cap_reached`,
+`call_site_cap_reached`, `read_bytes`, `unread_files` (graphed files never read)
+with its causes `unread_byte_cap_files`, `unread_call_site_cap_files`,
+`unread_file_size_files` and `unread_read_error_files`, and `unparsed_files`
+(files read, or already read by the language pack, that could not be parsed for
+calls; never includes unread files). Observed calls equal
 resolved plus unresolved; resolved calls equal directed link counts plus all
 node internal counts. Zero observed calls in a partial/unavailable map is not
 evidence that the project makes no calls. Omitted call counts are null when

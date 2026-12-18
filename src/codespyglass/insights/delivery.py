@@ -18,6 +18,7 @@ from statistics import median
 from typing import Any
 
 from codespyglass.developer_report import _AI_COAUTHOR_EMAILS
+from codespyglass.file_classification import TEST_PATH
 from codespyglass.git_history_bounds import complete_commit_prefix, truncated_window_reason
 from codespyglass.git_partial_clone import (
     PARTIAL_CLONE_REASON,
@@ -48,11 +49,7 @@ _CONVENTIONAL = re.compile(
 )
 _PR_REFERENCE = re.compile(r"\(#\d+\)\s*$|^Merged PR \d+|^Merge pull request #\d+", re.IGNORECASE)
 _ISSUE_REFERENCE = re.compile(r"#\d+|\b[A-Z][A-Z0-9]{1,9}-\d+\b|\bAB#\d+")
-_TEST_PATH = re.compile(
-    r"(^|/)(tests?|__tests__|specs?|e2e|testing)/|\.(test|spec)\.[A-Za-z]+$"
-    r"|_test\.(go|py|rs|rb)$|(^|/)test_[^/]*\.py$|Tests?\.(cs|java|kt)$",
-    re.IGNORECASE,
-)
+_TEST_PATH = TEST_PATH
 _CODE_SUFFIXES = frozenset(
     {
         ".py",

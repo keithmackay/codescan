@@ -45,6 +45,8 @@ from codespyglass.composition_graph import (
     build_composition_graph,
     build_inventory_tree_files,
     composition_status_message,
+    validate_graph_max_bytes,
+    validate_graph_max_call_sites,
     validate_graph_max_nodes,
 )
 from codespyglass.developer_report import DeveloperCollection, collect_developer_report
@@ -270,6 +272,8 @@ def write_scan(
     sql_dialect_overrides: tuple[tuple[str, str], ...] = (),
     c_header_language: str | None = None,
     graph_max_nodes: int = MAX_GRAPH_FILES,
+    graph_max_bytes: int | None = None,
+    graph_max_call_sites: int | None = None,
     report_layout: str = "overall",
     activity_view: str = "separate",
     subproject_discovery: SubprojectDiscovery | None = None,
@@ -291,6 +295,10 @@ def write_scan(
     from codespyglass.sections import normalize_sections
 
     validate_graph_max_nodes(graph_max_nodes)
+    if graph_max_bytes is not None:
+        validate_graph_max_bytes(graph_max_bytes)
+    if graph_max_call_sites is not None:
+        validate_graph_max_call_sites(graph_max_call_sites)
     selected_sections = None if report_sections is None else normalize_sections(report_sections)
 
     def wanted(*section_ids: str) -> bool:
@@ -450,6 +458,8 @@ def write_scan(
                 "sql_dialect_overrides": sql_dialect_overrides,
                 "c_header_language": c_header_language,
                 "graph_max_nodes": graph_max_nodes,
+                "graph_max_bytes": graph_max_bytes,
+                "graph_max_call_sites": graph_max_call_sites,
                 "developer_pseudonyms": developer_pseudonyms,
                 "developer_decoder_path": developer_decoder_path,
                 "developer_handle_mapping_path": developer_handle_mapping_path,
@@ -1215,7 +1225,13 @@ def write_scan(
     composition_graph, graph_error, graph_failure = run_selected(
         "composition_graph",
         lambda: build_composition_graph(
-            root, items, language_results, project_structure, max_nodes=graph_max_nodes
+            root,
+            items,
+            language_results,
+            project_structure,
+            max_nodes=graph_max_nodes,
+            max_total_bytes=graph_max_bytes,
+            max_call_sites=graph_max_call_sites,
         ),
         cast(
             dict[str, Any],
