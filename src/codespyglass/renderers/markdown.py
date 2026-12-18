@@ -168,13 +168,18 @@ def _priority_sections(assessments: Sequence[PriorityAssessment]) -> list[str]:
             lines.append("This is descriptive context; a five-level risk rating does not apply.")
         if item.examples:
             lines.extend(["", "**Where to start:**", ""])
-            for example in item.examples:
+            for example in item.examples[:MAX_MARKDOWN_EXAMPLES]:
                 location = (example.path or "Package-level evidence") + (
                     f":{example.line}" if example.line else ""
                 )
                 reference = f" ({_inline_code(example.ref)})" if example.ref else ""
                 lines.append(
                     f"- {_inline_code(location)} — {_prose(format_line_prose(example.detail))}{reference}"
+                )
+            if len(item.examples) > MAX_MARKDOWN_EXAMPLES:
+                lines.append(
+                    f"- {len(item.examples) - MAX_MARKDOWN_EXAMPLES:,} more example(s) in "
+                    "[results.json](results.json) under priority\\_assessments."
                 )
         lines.extend(["", "**Evidence references:** "])
         lines.append(
@@ -475,6 +480,86 @@ def _responsible_lines(usage: Mapping[str, Any] | None) -> list[str]:
 
 
 MAX_MARKDOWN_RESPONSIBLE = 20
+# report.md stays a readable summary; findings.md, evidence.html and results.json hold the rest.
+MAX_MARKDOWN_EXAMPLES = 20
+MAX_MARKDOWN_TABLE_ROWS = 200
+
+
+def _finding_anchor(finding_id: str) -> str:
+    return "finding-" + sha256(finding_id.encode("utf-8")).hexdigest()[:16]
+
+
+def _more_rows(total: int, label: str, json_key: str) -> list[str]:
+    if total <= MAX_MARKDOWN_TABLE_ROWS:
+        return []
+    return [
+        (
+            f"The first {MAX_MARKDOWN_TABLE_ROWS} of {total:,} {label} are listed; "
+            f"[evidence.html](evidence.html) and [results.json](results.json) ({json_key}) hold "
+            "every record."
+        ),
+        "",
+    ]
+
+
+def _finding_lines(findings: Sequence[Finding], limit: int | None) -> list[str]:
+    """Findings grouped by category, with at most ``limit`` evidence records each."""
+    lines: list[str] = []
+    findings_by_category: dict[str, list[Finding]] = {}
+    for finding in findings:
+        findings_by_category.setdefault(finding.category, []).append(finding)
+    for category, category_findings in findings_by_category.items():
+        lines.extend([f"### {_prose(category)}", ""])
+        for finding in category_findings:
+            lines.extend(
+                [
+                    f'<a id="{_finding_anchor(finding.id)}"></a>',
+                    "",
+                    f"#### {_prose(finding.title)} ({_inline_code(finding.id)})",
+                    "",
+                    _prose(format_line_prose(finding.summary)),
+                    "",
+                ]
+            )
+            shown = finding.evidence if limit is None else finding.evidence[:limit]
+            for evidence in shown:
+                location = _inline_code(evidence.path) if evidence.path else _prose(evidence.kind)
+                detail = (
+                    f" — {_prose(format_line_prose(evidence.detail))}" if evidence.detail else ""
+                )
+                lines.append(f"- Evidence: {location}{detail}")
+            omitted = len(finding.evidence) - len(shown)
+            if omitted:
+                lines.append(
+                    f"- {omitted:,} more evidence record(s) of {len(finding.evidence):,}: "
+                    f"[complete list in findings.md](findings.md#{_finding_anchor(finding.id)})"
+                )
+            for limitation in finding.limitations:
+                lines.append(f"- Limitation: {_prose(limitation)}")
+            lines.append("")
+    return lines
+
+
+def render_findings_report(root_label: str, findings: Sequence[Finding] = ()) -> str:
+    """Every finding with its complete evidence list, kept apart from report.md."""
+    lines = [
+        "# CodeSpyglass findings: complete evidence",
+        "",
+        f"- Project: {_inline_code(root_label)}",
+        f"- Findings: {len(findings):,}",
+        f"- Evidence records: {sum(len(finding.evidence) for finding in findings):,}",
+        "",
+        (
+            "[Back to the summary report](report.md). [results.json](results.json) holds the same "
+            "evidence as structured data."
+        ),
+        "",
+    ]
+    if findings:
+        lines.extend(_finding_lines(findings, None))
+    else:
+        lines.append("No findings were produced by the enabled analyzers.")
+    return "\n".join(lines) + "\n"
 
 
 def render_report(
@@ -538,6 +623,7 @@ def render_report(
         f"- Binary files excluded from line counts: {binary_count}",
         "",
         "[Browse complete evidence, filter records, or load saved scan JSON](evidence.html).",
+        "[Every finding with its complete evidence list](findings.md).",
         _prose(LINE_UNITS_NOTE),
         "",
     ]
@@ -751,33 +837,18 @@ def render_report(
             )
     lines.extend(["", "## Findings", ""])
     if findings:
-        findings_by_category: dict[str, list[Finding]] = {}
-        for finding in findings:
-            findings_by_category.setdefault(finding.category, []).append(finding)
-        for category, category_findings in findings_by_category.items():
-            lines.extend([f"### {_prose(category)}", ""])
-            for finding in category_findings:
-                lines.extend(
-                    [
-                        f"#### {_prose(finding.title)} ({_inline_code(finding.id)})",
-                        "",
-                        _prose(format_line_prose(finding.summary)),
-                        "",
-                    ]
-                )
-                for evidence in finding.evidence:
-                    location = (
-                        _inline_code(evidence.path) if evidence.path else _prose(evidence.kind)
-                    )
-                    detail = (
-                        f" — {_prose(format_line_prose(evidence.detail))}"
-                        if evidence.detail
-                        else ""
-                    )
-                    lines.append(f"- Evidence: {location}{detail}")
-                for limitation in finding.limitations:
-                    lines.append(f"- Limitation: {_prose(limitation)}")
-                lines.append("")
+        lines.extend(
+            [
+                (
+                    f"Each finding lists at most its first {MAX_MARKDOWN_EXAMPLES} evidence records, "
+                    "in the order the HTML report shows them. "
+                    "[findings.md](findings.md) lists every evidence record; "
+                    "[results.json](results.json) holds the structured data."
+                ),
+                "",
+            ]
+        )
+        lines.extend(_finding_lines(findings, MAX_MARKDOWN_EXAMPLES))
     else:
         lines.append("No findings were produced by the enabled analyzers.")
     lines.extend(["", "## Dependency inventory", ""])
@@ -802,7 +873,8 @@ def render_report(
                 "|---|---|---|---|---|---|---|---|---|---|",
             ]
         )
-        for item in sorted(vulnerabilities, key=vulnerability_sort_key):
+        ordered_vulnerabilities = sorted(vulnerabilities, key=vulnerability_sort_key)
+        for item in ordered_vulnerabilities[:MAX_MARKDOWN_TABLE_ROWS]:
             advisory = (
                 f"[{_table_cell(item.advisory_id)}]({item.advisory_url})"
                 if item.advisory_url
@@ -822,6 +894,18 @@ def render_report(
                 f"{fixed} | {_table_cell(item.modified or 'Not provided')} | {source} |"
             )
         lines.append("")
+        if len(ordered_vulnerabilities) > MAX_MARKDOWN_TABLE_ROWS:
+            lines.extend(
+                [
+                    (
+                        f"The {MAX_MARKDOWN_TABLE_ROWS} most severe of "
+                        f"{len(ordered_vulnerabilities):,} advisory matches are listed; "
+                        "[evidence.html](evidence.html) and [results.json](results.json) "
+                        "(vulnerabilities) hold every match."
+                    ),
+                    "",
+                ]
+            )
         lines.extend(_responsible_lines(dependency_usage))
     else:
         lines.append(
@@ -843,7 +927,7 @@ def render_report(
                 "|---|---|---|---|---|---|",
             ]
         )
-        for declaration in declared_package_licenses:
+        for declaration in declared_package_licenses[:MAX_MARKDOWN_TABLE_ROWS]:
             lines.append(
                 f"| {_table_cell(declaration.ecosystem)} | {_table_cell(declaration.package)} | "
                 f"{_table_cell(declaration.version or 'Not specified')} | "
@@ -851,6 +935,13 @@ def render_report(
                 f"{_table_cell(declaration.confidence)} |"
             )
         lines.append("")
+        lines.extend(
+            _more_rows(
+                len(declared_package_licenses),
+                "manifest declarations",
+                "declared\\_package\\_licenses",
+            )
+        )
         lines.append(
             "Manifest declarations are reported as supplied; they are not independently verified or treated as legal conclusions."
         )
@@ -863,7 +954,7 @@ def render_report(
                 "|---|---|---|---|---|---|",
             ]
         )
-        for package_license in package_licenses:
+        for package_license in package_licenses[:MAX_MARKDOWN_TABLE_ROWS]:
             source_path = _table_cell(package_license.source_path or "Not provided")
             licenses = _table_cell(", ".join(package_license.licenses) or "Unknown")
             lines.append(
@@ -878,6 +969,9 @@ def render_report(
                     f"OSV-Scanner | {package_license.confidence} |"
                 )
         lines.append("")
+        lines.extend(
+            _more_rows(len(package_licenses), "registry license records", "package\\_licenses")
+        )
         lines.append(
             "License identifiers are evidence for human/legal review, not a legal risk determination."
         )
@@ -899,12 +993,14 @@ def render_report(
                 f"- **{_prose(finding.title)}:** {_prose(format_line_prose(finding.summary))}"
             )
             if finding.evidence:
+                more = len(finding.evidence) - MAX_MARKDOWN_EXAMPLES
                 lines.append(
                     "  - Files: "
                     + ", ".join(
                         _table_cell(evidence.path or evidence.detail or "Unknown")
-                        for evidence in finding.evidence
+                        for evidence in finding.evidence[:MAX_MARKDOWN_EXAMPLES]
                     )
+                    + (f" and {more:,} more (see [findings.md](findings.md))" if more > 0 else "")
                 )
     else:
         lines.append("No project license file assessment was produced.")

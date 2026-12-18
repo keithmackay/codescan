@@ -65,7 +65,7 @@ from codespyglass.renderers.csv import render_inventory_csv
 from codespyglass.renderers.evidence_explorer import render_evidence_report
 from codespyglass.renderers.html import render_html_report
 from codespyglass.renderers.json import render_results
-from codespyglass.renderers.markdown import render_report
+from codespyglass.renderers.markdown import render_findings_report, render_report
 from codespyglass.renderers.remediation import render_remediation_report
 from codespyglass.report_context import build_report_context
 from codespyglass.report_links import SiblingReportLink
@@ -82,6 +82,7 @@ OUTPUT_FILES = (
     "report.html",
     "evidence.html",
     "report.md",
+    "findings.md",
     "files.csv",
     "results.json",
     "remediation.html",
@@ -1419,6 +1420,7 @@ def write_scan(
             ),
             False,
         ),
+        output / "findings.md": (render_findings_report(root_label, findings), False),
         output / "files.csv": (render_inventory_csv(items), False),
         output / "results.json": (serialized_results, False),
     }
