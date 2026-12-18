@@ -11,6 +11,7 @@ import json
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
+from fnmatch import fnmatchcase
 from importlib import resources
 from typing import Any
 
@@ -20,6 +21,12 @@ _ERROR = "Invalid reachability tool catalog"
 _ALIASES = {"gomod": "go", "golang": "go", "cargo": "crates.io", "packagist": "composer"}
 _LANGUAGE_ALIASES = {"c#": "csharp", "c sharp": "csharp", "c++": "cpp", "c/c++": "cpp"}
 _MAX_TEXT = 1200
+# A language counts as part of the project when its project-origin source is at least this
+# share of all scanned non-binary nonblank lines. This is the composition tables' threshold
+# (composition_formats: "at least 1% of all system nonblank lines"); the tables' other rule
+# ("has CodeScan rules") is not used because it would admit stray helper scripts.
+MIN_LANGUAGE_SHARE_PERCENT = 1.0
+_COUNTED_CATEGORY = "source_code"
 _DATE = re.compile(r"\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])")
 _MONTH = re.compile(r"\d{4}-(0[1-9]|1[0-2])")
 
@@ -72,6 +79,8 @@ class ReachabilityTool:
     distribution: str
     ecosystems: tuple[str, ...]
     languages: tuple[str, ...]
+    requires_manifests: tuple[str, ...]
+    language_notes: tuple[tuple[str, tuple[str, ...]], ...]
     ecosystem_label: str
     maintainer: str
     homepage_url: str
@@ -100,6 +109,7 @@ class ReachabilityTool:
 class RelevantTool:
     tool: ReachabilityTool
     covers: tuple[str, ...]
+    language_ids: tuple[str, ...] = ()
 
 
 def normalize_ecosystem(value: object) -> str:
@@ -127,6 +137,18 @@ def _text(value: object) -> str:
     ):
         raise ValueError(_ERROR)
     return value
+
+
+def _manifest_name(value: str) -> str:
+    if "/" in value or "\\" in value or value != value.strip():
+        raise ValueError(_ERROR)
+    return value.casefold()
+
+
+def _language_notes(value: object) -> tuple[tuple[str, tuple[str, ...]], ...]:
+    if not isinstance(value, dict):
+        raise ValueError(_ERROR)  # noqa: TRY004 - data-file schema error
+    return tuple((normalize_language(_text(key)), _strings(notes)) for key, notes in value.items())
 
 
 def _strings(value: object, *, minimum: int = 1) -> tuple[str, ...]:
@@ -190,6 +212,10 @@ def _tool(row: object) -> ReachabilityTool:
         distribution=distribution,
         ecosystems=tuple(normalize_ecosystem(item) for item in _strings(row.get("ecosystems"))),
         languages=tuple(normalize_language(item) for item in _strings(row.get("languages"))),
+        requires_manifests=tuple(
+            _manifest_name(item) for item in _strings(row.get("requires_manifests", []), minimum=0)
+        ),
+        language_notes=_language_notes(row.get("language_notes", {})),
         ecosystem_label=_text(row.get("ecosystem_label")),
         maintainer=_text(row.get("maintainer")),
         homepage_url=_url(row.get("homepage_url")) or "",
@@ -242,32 +268,75 @@ def catalog_verified_on() -> str | None:
     return value if isinstance(value, str) and _DATE.fullmatch(value) else None
 
 
-def scan_signals(results: Mapping[str, Any]) -> tuple[frozenset[str], frozenset[str]]:
-    """Ecosystems and languages a results payload actually contains.
+@dataclass(frozen=True)
+class ScanSignals:
+    ecosystems: frozenset[str]
+    languages: frozenset[str]
+    manifests: frozenset[str]
 
-    Ecosystems come from the dependency inventory and advisory records; languages come from the
-    language of each scanned non-binary source file.
+
+def _source_paths(row: Mapping[str, Any]) -> list[str]:
+    values = [row.get("source_path")]
+    extra = row.get("source_paths")
+    if isinstance(extra, list):
+        values.extend(extra)
+    return [value for value in values if isinstance(value, str) and value]
+
+
+def _project_languages(files: object) -> frozenset[str]:
+    """Languages whose project-origin source reaches MIN_LANGUAGE_SHARE_PERCENT of all lines.
+
+    Binary files and files the inventory classifies as anything but source code (generated,
+    third-party, minified, configuration, documentation) never count towards a language, but
+    their lines stay in the denominator. Rows without line counts weigh one line each.
+    """
+    if not isinstance(files, list):
+        return frozenset()
+    total = 0
+    by_language: dict[str, int] = {}
+    for row in files:
+        if not isinstance(row, dict) or row.get("is_binary") is True:
+            continue
+        loc = row.get("loc")
+        weight = loc if type(loc) is int and loc >= 0 else 1
+        total += weight
+        language = row.get("language")
+        category = row.get("file_category", _COUNTED_CATEGORY)
+        origin = row.get("source_origin", "project")
+        if (
+            isinstance(language, str)
+            and category == _COUNTED_CATEGORY
+            and origin in {"project", None}
+        ):
+            key = normalize_language(language)
+            by_language[key] = by_language.get(key, 0) + weight
+    return frozenset(
+        name
+        for name, lines in by_language.items()
+        if total and lines * 100 >= total * MIN_LANGUAGE_SHARE_PERCENT
+    )
+
+
+def scan_signals(results: Mapping[str, Any]) -> ScanSignals:
+    """Ecosystems, project languages and manifest file names a results payload contains.
+
+    Ecosystems and manifest names (the file names of every recorded source path, lowercased)
+    come from the dependency inventory and advisory records; languages come from the scanned
+    files, see `_project_languages`.
     """
     ecosystems: set[str] = set()
+    manifests: set[str] = set()
     for key in ("dependencies", "vulnerabilities"):
         rows = results.get(key)
-        if isinstance(rows, list):
-            ecosystems.update(
-                normalize_ecosystem(row["ecosystem"])
-                for row in rows
-                if isinstance(row, dict) and isinstance(row.get("ecosystem"), str)
-            )
-    languages: set[str] = set()
-    files = results.get("files")
-    if isinstance(files, list):
-        languages.update(
-            normalize_language(row["language"])
-            for row in files
-            if isinstance(row, dict)
-            and isinstance(row.get("language"), str)
-            and row.get("is_binary") is not True
-        )
-    return frozenset(ecosystems), frozenset(languages)
+        for row in rows if isinstance(rows, list) else []:
+            if not isinstance(row, dict):
+                continue
+            if isinstance(row.get("ecosystem"), str):
+                ecosystems.add(normalize_ecosystem(row["ecosystem"]))
+            manifests.update(path.rsplit("/", 1)[-1].casefold() for path in _source_paths(row))
+    return ScanSignals(
+        frozenset(ecosystems), _project_languages(results.get("files")), frozenset(manifests)
+    )
 
 
 def relevant_reachability_tools(
@@ -275,8 +344,10 @@ def relevant_reachability_tools(
 ) -> tuple[RelevantTool, ...]:
     """Catalog entries that apply to the scan, grouped and in catalog order within each group.
 
-    An entry applies when the scan has a dependency or advisory in one of its ecosystems, or a
-    source file in one of its languages. Entries that do not apply are never shown; `covers`
+    An entry that names `requires_manifests` applies only when one of those manifest or lockfile
+    names (a `*` pattern is allowed) is in the dependency inventory or advisories. Otherwise it
+    applies when the scan has a dependency or advisory in one of its ecosystems, or project
+    source in one of its languages (see `MIN_LANGUAGE_SHARE_PERCENT`). Entries that do not apply are never shown; `covers`
     names only the scanned languages (or matched ecosystems) the entry applies to. An invalid
     catalog yields no entries.
     """
@@ -285,9 +356,16 @@ def relevant_reachability_tools(
             tools = load_reachability_catalog()
         except ValueError:
             return ()
-    ecosystems, languages = scan_signals(results)
+    signals = scan_signals(results)
+    ecosystems, languages = signals.ecosystems, signals.languages
     found: list[RelevantTool] = []
     for tool in tools:
+        if tool.requires_manifests and not any(
+            fnmatchcase(name, pattern)
+            for name in signals.manifests
+            for pattern in tool.requires_manifests
+        ):
+            continue
         matched_languages = [name for name in tool.languages if name in languages]
         matched_ecosystems = [name for name in tool.ecosystems if name in ecosystems]
         if not matched_languages and not matched_ecosystems:
@@ -297,6 +375,6 @@ def relevant_reachability_tools(
             if matched_languages
             else tuple(sorted(matched_ecosystems))
         )
-        found.append(RelevantTool(tool, covers))
+        found.append(RelevantTool(tool, covers, tuple(sorted(matched_languages))))
     order = {name: index for index, name in enumerate(GROUPS)}
     return tuple(sorted(found, key=lambda item: order[item.tool.group]))

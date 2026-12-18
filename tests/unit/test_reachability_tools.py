@@ -10,6 +10,7 @@ import pytest
 
 from codescan.reachability_tools import (
     GROUPS,
+    MIN_LANGUAGE_SHARE_PERCENT,
     load_reachability_catalog,
     normalize_ecosystem,
     parse_reachability_catalog,
@@ -30,11 +31,46 @@ def _raw():
     return json.loads(text)
 
 
-def _scan(*, languages=(), ecosystems=(), vulnerability_ecosystems=()):
+_DEFAULT_MANIFEST = {
+    "crates.io": "Cargo.lock",
+    "npm": "package-lock.json",
+    "pypi": "requirements.txt",
+    "nuget": "App.csproj",
+    "rubygems": "Gemfile.lock",
+    "composer": "composer.lock",
+    "go": "go.mod",
+    "maven": "pom.xml",
+}
+
+
+def _scan(*, languages=(), ecosystems=(), vulnerability_ecosystems=(), padding=0):
+    """languages: names or (name, loc, category); ecosystems: names or (name, manifest path)."""
+    files = []
+    for index, item in enumerate(languages):
+        name, loc, category = (item, 100, "source_code") if isinstance(item, str) else item
+        files.append({"path": f"f{index}", "language": name, "loc": loc, "file_category": category})
+    if padding:
+        files.append({"path": "docs.md", "language": "unknown", "loc": padding})
+    files.append({"path": "x.bin", "language": "Go", "is_binary": True, "loc": 999})
+    dependencies = []
+    for item in ecosystems:
+        name, path = (
+            (item, _DEFAULT_MANIFEST.get(item.casefold(), "m.lock"))
+            if isinstance(item, str)
+            else item
+        )
+        dependencies.append(
+            {
+                "ecosystem": name,
+                "name": "n",
+                "version": "1",
+                "source_path": path,
+                "source_paths": [path],
+            }
+        )
     return {
-        "files": [{"path": f"f{i}", "language": name} for i, name in enumerate(languages)]
-        + [{"path": "x.bin", "language": "Go", "is_binary": True}] * bool(languages),
-        "dependencies": [{"ecosystem": e, "name": "n", "version": "1"} for e in ecosystems],
+        "files": files,
+        "dependencies": dependencies,
         "vulnerabilities": [{"ecosystem": e, "package": "n"} for e in vulnerability_ecosystems],
     }
 
@@ -136,7 +172,8 @@ def test_relevance_from_language_alone_ecosystem_alone_and_advisories():
     assert "govulncheck" in _ids(_scan(ecosystems=["go"]))
     assert "govulncheck" in _ids(_scan(vulnerability_ecosystems=["Go"]))
     assert "govulncheck" in _ids(_scan(ecosystems=["gomod"]))
-    assert "dotnet-list-vulnerable" in _ids(_scan(languages=["C#"]))
+    assert "dotnet-list-vulnerable" not in _ids(_scan(languages=["C#"]))  # needs a manifest
+    assert "owasp-dep-scan" in _ids(_scan(languages=["C#"]))
     assert "dotnet-list-vulnerable" in _ids(_scan(ecosystems=["NuGet"]))
 
 
@@ -147,7 +184,7 @@ def test_projects_with_no_applicable_entry_get_no_section_or_pointer():
     assert render_reachability_pointer((), remediation=True) == ""
     assert render_reachability_pointer((), remediation=False) == ""
     assert relevant_reachability_tools({"files": [{"language": "Go", "is_binary": True}]}) == ()
-    assert scan_signals({}) == (frozenset(), frozenset())
+    assert scan_signals({}).languages == frozenset() == scan_signals({}).manifests
     assert normalize_ecosystem("Packagist") == "composer"
     page = render_remediation_report(_plan(), relevant_reachability_tools(results))
     assert "Tools that go further" not in page and "tools-that-go-further" not in page
@@ -200,6 +237,10 @@ def test_hostile_catalog_data_is_escaped_and_cannot_inject_markup():
         lambda r: r["tools"][0]["flags"][0].update(value="2023-12"),
         lambda r: r["tools"].append(copy.deepcopy(r["tools"][0])),
         lambda r: r["tools"][0].update(ecosystems="go"),
+        lambda r: r["tools"][0].update(requires_manifests=["dir/go.mod"]),
+        lambda r: r["tools"][0].update(requires_manifests="go.mod"),
+        lambda r: r["tools"][0].update(language_notes=["x"]),
+        lambda r: r["tools"][0].update(language_notes={"go": []}),
     ],
 )
 def test_catalog_validation_fails_closed(mutate):
@@ -282,3 +323,105 @@ def test_evidence_pointer_links_to_action_plan_or_names_top_open_source_tools():
     assert "not proof the vulnerable code is called" not in render_vulnerability_evidence(
         none | {"remediation_plan": {"x": 1}}
     )
+
+
+def test_rust_service_with_stray_js_and_python_shows_no_npm_pip_or_js_tools():
+    results = _scan(
+        languages=[
+            ("Rust", 7500, "source_code"),
+            ("JavaScript", 40, "generated_build"),  # vendored/minified, not project source
+            ("JavaScript", 600, "generated_build"),
+            ("Python", 40, "source_code"),  # six helper scripts, under the 1% threshold
+        ],
+        ecosystems=[("crates.io", "Cargo.lock")],
+        padding=2000,
+    )
+    ids = _ids(results)
+    assert not {"npm-audit", "pnpm-audit", "yarn-npm-audit", "pip-audit", "jelly"} & set(ids)
+    assert {"cargo-audit", "cargo-deny", "owasp-dep-scan"} <= set(ids)
+    covers = {item.tool.id: item.covers for item in relevant_reachability_tools(results)}
+    assert covers["owasp-dep-scan"] == ("Rust",) and covers["trivy"] == ("Rust",)
+    page = render_reachability_section(relevant_reachability_tools(results))
+    assert "Python:" not in page and "JavaScript" not in page
+    assert "Rust: Needs Rust and Cargo" in page
+
+
+def test_package_manager_tools_need_their_own_lockfile():
+    ts = {"languages": ["TypeScript"]}
+    assert {"pnpm-audit"} == set(_ids(_scan(**ts, ecosystems=[("npm", "web/pnpm-lock.yaml")]))) & {
+        "npm-audit",
+        "pnpm-audit",
+        "yarn-npm-audit",
+    }
+    assert {"yarn-npm-audit"} == set(_ids(_scan(**ts, ecosystems=[("npm", "yarn.lock")]))) & {
+        "npm-audit",
+        "pnpm-audit",
+        "yarn-npm-audit",
+    }
+    both = _ids(_scan(**ts, ecosystems=[("npm", "package-lock.json"), ("npm", "pnpm-lock.yaml")]))
+    assert "npm-audit" in both and "pnpm-audit" in both and "yarn-npm-audit" not in both
+    assert "npm-audit" not in _ids(_scan(languages=["TypeScript"]))
+    assert "jelly" in _ids(_scan(**ts))
+
+
+def test_other_manifest_bound_tools_match_exact_names_case_insensitively():
+    assert "pip-audit" in _ids(_scan(ecosystems=[("pypi", "svc/PyProject.toml")]))
+    assert "pip-audit" not in _ids(_scan(languages=["Python"]))
+    assert "composer-audit" in _ids(_scan(ecosystems=[("composer", "composer.lock")]))
+    assert "bundler-audit" in _ids(_scan(ecosystems=[("rubygems", "Gemfile.lock")]))
+    assert "dotnet-list-vulnerable" in _ids(_scan(ecosystems=[("nuget", "src/Api.CSPROJ")]))
+    assert "cargo-audit" not in _ids(_scan(languages=["Rust"]))
+
+
+def test_vendored_or_minified_only_language_gets_no_tools():
+    results = _scan(
+        languages=[("JavaScript", 5000, "generated_build"), ("Rust", 500, "source_code")],
+        ecosystems=[("crates.io", "Cargo.lock")],
+    )
+    covers = [c for item in relevant_reachability_tools(results) for c in item.covers]
+    assert "JavaScript" not in covers
+    only_js = _scan(languages=[("JavaScript", 300, "generated_build")])
+    assert relevant_reachability_tools(only_js) == ()
+    origin = _scan(languages=["Python"])
+    origin["files"][0]["source_origin"] = "vendor"
+    assert relevant_reachability_tools(origin) == ()
+
+
+def test_small_but_real_second_language_above_the_threshold_gets_its_tools():
+    results = _scan(
+        languages=[("Rust", 9000, "source_code"), ("Python", 100, "source_code")],
+        ecosystems=[("crates.io", "Cargo.lock"), ("pypi", "requirements.txt")],
+    )
+    ids = _ids(results)
+    assert "pip-audit" in ids
+    covers = {item.tool.id: item.covers for item in relevant_reachability_tools(results)}
+    assert covers["owasp-dep-scan"] == ("Python", "Rust")
+    assert MIN_LANGUAGE_SHARE_PERCENT == 1.0
+    just_under = _scan(languages=[("Rust", 9901, "source_code"), ("Python", 99, "source_code")])
+    assert "Python" not in [c for i in relevant_reachability_tools(just_under) for c in i.covers]
+
+
+def test_govulncheck_appears_with_go_mod_alone_or_go_source_alone():
+    assert "govulncheck" in _ids(_scan(ecosystems=[("go", "go.mod")]))
+    assert "govulncheck" in _ids(_scan(languages=[("Go", 400, "source_code")]))
+    assert "govulncheck" not in _ids(_scan(languages=[("Go", 400, "generated_build")]))
+
+
+def test_multi_ecosystem_tools_cover_only_relevant_languages():
+    results = _scan(
+        languages=["TypeScript", ("Python", 1, "source_code")],
+        ecosystems=[("npm", "package-lock.json")],
+        padding=5000,
+    )
+    covers = {item.tool.id: item.covers for item in relevant_reachability_tools(results)}
+    assert covers["trivy"] == ("TypeScript",) and covers["snyk"] == ("TypeScript",)
+
+
+def test_evidence_pointer_uses_the_tightened_rule():
+    advisory = {"advisory_id": "A-1", "package": "p", "version": "1", "ecosystem": "crates.io"}
+    rust = _scan(
+        languages=[("Rust", 9000, "source_code"), ("JavaScript", 50, "generated_build")],
+        ecosystems=[("crates.io", "Cargo.lock")],
+    ) | {"vulnerabilities": [advisory]}
+    page = render_vulnerability_evidence(rust)
+    assert "OWASP dep-scan" in page and "Jelly" not in page and "npm" not in page

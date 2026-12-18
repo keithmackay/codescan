@@ -7,10 +7,10 @@ from collections.abc import Sequence
 
 from codescan.reachability_tools import (
     GROUPS,
-    ReachabilityTool,
     RelevantTool,
     ToolFlag,
     catalog_verified_on,
+    display_language,
 )
 
 SECTION_ID = "tools-that-go-further"
@@ -46,8 +46,17 @@ def _flag(flag: ToolFlag) -> str:
     return f'<span class="tag {tone}">{_link(flag.label, flag.source_url)}</span>'
 
 
-def _details(tool: ReachabilityTool) -> str:
-    parts = ["<ul>" + "".join(f"<li>{_e(item)}</li>" for item in tool.involves) + "</ul>"]
+def _details(item: RelevantTool) -> str:
+    tool = item.tool
+    notes = [
+        f"{display_language(language)}: {text}"
+        for language, texts in tool.language_notes
+        if language in item.language_ids
+        for text in texts
+    ]
+    parts = [
+        "<ul>" + "".join(f"<li>{_e(text)}</li>" for text in (*tool.involves, *notes)) + "</ul>"
+    ]
     if tool.commands:
         parts.append(
             "<p>Commands from its documentation:</p>"
@@ -72,7 +81,7 @@ def _row(item: RelevantTool) -> str:
     adds = "<ul>" + "".join(f"<li>{_e(text)}</li>" for text in tool.adds) + "</ul>"
     return (
         f'<tr id="tool-{_e(tool.id)}"><td><strong>{_link(tool.name, tool.docs_url)}</strong>'
-        f"{adds}{_details(tool)}</td>"
+        f"{adds}{_details(item)}</td>"
         f"<td>{_e(', '.join(item.covers))}</td>"
         f"<td>{_link(tool.license, tool.license_url)}</td>"
         f"<td>{''.join(_flag(flag) for flag in tool.flags)}</td></tr>"

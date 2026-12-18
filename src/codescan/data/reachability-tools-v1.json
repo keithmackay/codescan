@@ -53,7 +53,9 @@
         "go install golang.org/x/vuln/cmd/govulncheck@latest",
         "govulncheck ./..."
       ],
-      "checked_on": "2026-12-18"
+      "checked_on": "2026-12-18",
+      "requires_manifests": [],
+      "language_notes": {}
     },
     {
       "id": "osv-scanner-call-analysis",
@@ -103,7 +105,11 @@
         "go install github.com/google/osv-scanner/v2/cmd/osv-scanner@latest",
         "osv-scanner scan source --call-analysis=all -r ."
       ],
-      "checked_on": "2026-12-18"
+      "checked_on": "2026-12-18",
+      "requires_manifests": [
+        "Cargo.lock"
+      ],
+      "language_notes": {}
     },
     {
       "id": "owasp-dep-scan",
@@ -140,9 +146,8 @@
         "Reads your source to tell which vulnerable dependencies your code uses, and records the evidence for each finding. Its documentation lists reachability analyzers for these ecosystems."
       ],
       "involves": [
-        "Needs cdxgen (Node.js) and Python, plus each language's own toolchain: for example a JDK with Maven or Gradle for JVM projects, Node.js and a lockfile for JavaScript, Rust with Cargo and a Cargo.lock, a .NET runtime and a restored tree for .NET. cdxgen builds the dependency inventory and runs the source analyzers, so check what it invokes before running it on code you do not trust.",
-        "It downloads its vulnerability database on first use and matches locally; its README says your code never leaves the machine. A documented offline profile skips the download.",
-        "Call-level reachability for JVM, JavaScript/TypeScript, Python and PHP needs cdxgen's research profile."
+        "Needs cdxgen (Node.js) and Python, plus each language's own toolchain (listed per language below). cdxgen builds the dependency inventory and runs the source analyzers, so check what it invokes before running it on code you do not trust.",
+        "It downloads its vulnerability database on first use and matches locally; its README says your code never leaves the machine. A documented offline profile skips the download."
       ],
       "flags": [
         {
@@ -157,7 +162,37 @@
         "depscan vdb download --flavor app-only",
         "depscan scan ./my-project --reports-dir ./reports --bom-profile research"
       ],
-      "checked_on": "2026-12-18"
+      "checked_on": "2026-12-18",
+      "requires_manifests": [],
+      "language_notes": {
+        "java": [
+          "Needs a JDK (21 or newer for large projects) and Maven or Gradle. Call-level reachability needs cdxgen's research profile (the last command)."
+        ],
+        "kotlin": [
+          "Needs a JDK and Maven or Gradle; kosi handles Kotlin and Android. Call-level reachability needs cdxgen's research profile (the last command)."
+        ],
+        "scala": [
+          "Needs a JDK and Maven or Gradle. Call-level reachability needs cdxgen's research profile (the last command)."
+        ],
+        "javascript": [
+          "Needs Node.js (24 or newer) and a lockfile. Call-level reachability needs cdxgen's research profile (the last command)."
+        ],
+        "typescript": [
+          "Needs Node.js (24 or newer) and a lockfile. Call-level reachability needs cdxgen's research profile (the last command)."
+        ],
+        "python": [
+          "Needs Python 3.10 or newer. Call-level reachability needs cdxgen's research profile (the last command)."
+        ],
+        "php": [
+          "Needs PHP 7.4 or newer (or the container image). Call-level reachability needs cdxgen's research profile (the last command)."
+        ],
+        "rust": [
+          "Needs Rust and Cargo, with a populated Cargo.lock."
+        ],
+        "csharp": [
+          "Needs a .NET runtime and a restored tree for versioned results."
+        ]
+      }
     },
     {
       "id": "reachsec",
@@ -203,7 +238,11 @@
         }
       ],
       "commands": [],
-      "checked_on": "2026-12-18"
+      "checked_on": "2026-12-18",
+      "requires_manifests": [
+        "Cargo.lock"
+      ],
+      "language_notes": {}
     },
     {
       "id": "jelly",
@@ -248,7 +287,9 @@
         "npm install -g @cs-au-dk/jelly",
         "jelly --help"
       ],
-      "checked_on": "2026-12-18"
+      "checked_on": "2026-12-18",
+      "requires_manifests": [],
+      "language_notes": {}
     },
     {
       "id": "eclipse-steady",
@@ -289,7 +330,9 @@
         }
       ],
       "commands": [],
-      "checked_on": "2026-12-18"
+      "checked_on": "2026-12-18",
+      "requires_manifests": [],
+      "language_notes": {}
     },
     {
       "id": "cargo-audit",
@@ -334,7 +377,11 @@
         "cargo install cargo-audit",
         "cargo audit"
       ],
-      "checked_on": "2026-12-18"
+      "checked_on": "2026-12-18",
+      "requires_manifests": [
+        "Cargo.lock"
+      ],
+      "language_notes": {}
     },
     {
       "id": "cargo-deny",
@@ -372,7 +419,11 @@
         "cargo deny init",
         "cargo deny check advisories"
       ],
-      "checked_on": "2026-12-18"
+      "checked_on": "2026-12-18",
+      "requires_manifests": [
+        "Cargo.lock"
+      ],
+      "language_notes": {}
     },
     {
       "id": "npm-audit",
@@ -415,7 +466,12 @@
       "commands": [
         "npm audit"
       ],
-      "checked_on": "2026-12-18"
+      "checked_on": "2026-12-18",
+      "requires_manifests": [
+        "package-lock.json",
+        "npm-shrinkwrap.json"
+      ],
+      "language_notes": {}
     },
     {
       "id": "pnpm-audit",
@@ -458,7 +514,11 @@
       "commands": [
         "pnpm audit"
       ],
-      "checked_on": "2026-12-18"
+      "checked_on": "2026-12-18",
+      "requires_manifests": [
+        "pnpm-lock.yaml"
+      ],
+      "language_notes": {}
     },
     {
       "id": "yarn-npm-audit",
@@ -501,7 +561,11 @@
       "commands": [
         "yarn npm audit -R"
       ],
-      "checked_on": "2026-12-18"
+      "checked_on": "2026-12-18",
+      "requires_manifests": [
+        "yarn.lock"
+      ],
+      "language_notes": {}
     },
     {
       "id": "pip-audit",
@@ -545,7 +609,14 @@
         "python -m pip install pip-audit",
         "pip-audit -r requirements.txt"
       ],
-      "checked_on": "2026-12-18"
+      "checked_on": "2026-12-18",
+      "requires_manifests": [
+        "requirements.txt",
+        "poetry.lock",
+        "uv.lock",
+        "pyproject.toml"
+      ],
+      "language_notes": {}
     },
     {
       "id": "dotnet-list-vulnerable",
@@ -587,7 +658,13 @@
       "commands": [
         "dotnet list package --vulnerable --include-transitive"
       ],
-      "checked_on": "2026-12-18"
+      "checked_on": "2026-12-18",
+      "requires_manifests": [
+        "*.csproj",
+        "packages.lock.json",
+        "packages.config"
+      ],
+      "language_notes": {}
     },
     {
       "id": "composer-audit",
@@ -623,7 +700,11 @@
       "commands": [
         "composer audit"
       ],
-      "checked_on": "2026-12-18"
+      "checked_on": "2026-12-18",
+      "requires_manifests": [
+        "composer.lock"
+      ],
+      "language_notes": {}
     },
     {
       "id": "bundler-audit",
@@ -661,7 +742,11 @@
         "bundle-audit update",
         "bundle-audit"
       ],
-      "checked_on": "2026-12-18"
+      "checked_on": "2026-12-18",
+      "requires_manifests": [
+        "Gemfile.lock"
+      ],
+      "language_notes": {}
     },
     {
       "id": "trivy",
@@ -712,7 +797,9 @@
       "commands": [
         "trivy fs ."
       ],
-      "checked_on": "2026-12-18"
+      "checked_on": "2026-12-18",
+      "requires_manifests": [],
+      "language_notes": {}
     },
     {
       "id": "grype",
@@ -763,7 +850,9 @@
       "commands": [
         "grype dir:."
       ],
-      "checked_on": "2026-12-18"
+      "checked_on": "2026-12-18",
+      "requires_manifests": [],
+      "language_notes": {}
     },
     {
       "id": "dependency-check",
@@ -806,7 +895,9 @@
       "commands": [
         "dependency-check.sh --scan ."
       ],
-      "checked_on": "2026-12-18"
+      "checked_on": "2026-12-18",
+      "requires_manifests": [],
+      "language_notes": {}
     },
     {
       "id": "snyk",
@@ -834,7 +925,7 @@
       "license_url": "https://github.com/snyk/cli/blob/main/LICENSE",
       "privacy_url": "https://docs.snyk.io/snyk-data-and-governance/how-snyk-handles-your-data",
       "adds": [
-        "Reachability analysis for Java (Maven, Gradle), JavaScript/TypeScript (npm, Yarn, pnpm) and Python (pip, poetry, pipenv); C# (NuGet) is early access, per its documentation."
+        "Reachability analysis for the languages and package managers in its documentation (listed per language below), per its documentation."
       ],
       "involves": [
         "The CLI source is open source, but it authenticates against a Snyk account. Per its data-handling page, Snyk accesses manifest and lock files and stores dependency names and versions."
@@ -857,7 +948,25 @@
         }
       ],
       "commands": [],
-      "checked_on": "2026-12-18"
+      "checked_on": "2026-12-18",
+      "requires_manifests": [],
+      "language_notes": {
+        "java": [
+          "Maven, Gradle (generally available)."
+        ],
+        "javascript": [
+          "npm, Yarn, pnpm (generally available)."
+        ],
+        "typescript": [
+          "npm, Yarn, pnpm (generally available)."
+        ],
+        "python": [
+          "pip, poetry, pipenv (generally available)."
+        ],
+        "csharp": [
+          "NuGet, paket (early access)."
+        ]
+      }
     },
     {
       "id": "semgrep-supply-chain",
@@ -913,7 +1022,9 @@
         }
       ],
       "commands": [],
-      "checked_on": "2026-12-18"
+      "checked_on": "2026-12-18",
+      "requires_manifests": [],
+      "language_notes": {}
     },
     {
       "id": "github-dependabot-alerts",
@@ -963,7 +1074,9 @@
         }
       ],
       "commands": [],
-      "checked_on": "2026-12-18"
+      "checked_on": "2026-12-18",
+      "requires_manifests": [],
+      "language_notes": {}
     },
     {
       "id": "github-reachability",
@@ -1004,7 +1117,9 @@
         }
       ],
       "commands": [],
-      "checked_on": "2026-12-18"
+      "checked_on": "2026-12-18",
+      "requires_manifests": [],
+      "language_notes": {}
     },
     {
       "id": "gitlab-static-reachability",
@@ -1033,7 +1148,7 @@
         "Static reachability analysis for dependency scanning results in GitLab, per its documentation."
       ],
       "involves": [
-        "Documented as an Ultimate-tier feature; JavaScript/TypeScript, Java and Python are listed in its history notes."
+        "Documented as an Ultimate-tier feature; its history notes list the supported languages."
       ],
       "flags": [
         {
@@ -1043,7 +1158,9 @@
         }
       ],
       "commands": [],
-      "checked_on": "2026-12-18"
+      "checked_on": "2026-12-18",
+      "requires_manifests": [],
+      "language_notes": {}
     },
     {
       "id": "socket",
@@ -1088,7 +1205,9 @@
         }
       ],
       "commands": [],
-      "checked_on": "2026-12-18"
+      "checked_on": "2026-12-18",
+      "requires_manifests": [],
+      "language_notes": {}
     },
     {
       "id": "endor-labs",
@@ -1119,7 +1238,7 @@
       "license_url": null,
       "privacy_url": null,
       "adds": [
-        "Function-level reachability for the listed languages; JavaScript is package-level only per its documentation."
+        "Function-level reachability for the listed languages, per its documentation."
       ],
       "involves": [
         "Function-level analysis needs a successful build of your project, per its documentation."
@@ -1137,7 +1256,9 @@
         }
       ],
       "commands": [],
-      "checked_on": "2026-12-18"
+      "checked_on": "2026-12-18",
+      "requires_manifests": [],
+      "language_notes": {}
     },
     {
       "id": "mend",
@@ -1178,7 +1299,9 @@
         }
       ],
       "commands": [],
-      "checked_on": "2026-12-18"
+      "checked_on": "2026-12-18",
+      "requires_manifests": [],
+      "language_notes": {}
     },
     {
       "id": "sonatype-lifecycle",
@@ -1220,7 +1343,9 @@
         }
       ],
       "commands": [],
-      "checked_on": "2026-12-18"
+      "checked_on": "2026-12-18",
+      "requires_manifests": [],
+      "language_notes": {}
     },
     {
       "id": "jfrog-xray",
@@ -1268,7 +1393,9 @@
         }
       ],
       "commands": [],
-      "checked_on": "2026-12-18"
+      "checked_on": "2026-12-18",
+      "requires_manifests": [],
+      "language_notes": {}
     },
     {
       "id": "checkmarx-sca",
@@ -1296,7 +1423,7 @@
       "license_url": null,
       "privacy_url": null,
       "adds": [
-        "Exploitable Path reachability for Python, Java, JavaScript and C#, per its documentation; unsupported for other languages."
+        "Exploitable Path reachability for the languages on its supported-languages page; not supported for others, per its documentation."
       ],
       "involves": [
         "For Resolver-based scans a SAST scan of the project must run first, per its documentation."
@@ -1309,7 +1436,9 @@
         }
       ],
       "commands": [],
-      "checked_on": "2026-12-18"
+      "checked_on": "2026-12-18",
+      "requires_manifests": [],
+      "language_notes": {}
     },
     {
       "id": "black-duck",
@@ -1349,7 +1478,9 @@
         }
       ],
       "commands": [],
-      "checked_on": "2026-12-18"
+      "checked_on": "2026-12-18",
+      "requires_manifests": [],
+      "language_notes": {}
     }
   ]
 }
