@@ -10,3 +10,6 @@ dist/
 build/
 .worktrees/
 .env
+
+# Local example reports; they describe private projects and must not be committed.
+test-output/
