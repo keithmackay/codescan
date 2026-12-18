@@ -223,6 +223,7 @@ def scripted(monkeypatch):
 
     monkeypatch.setattr(urllib.request, "urlopen", urlopen)
     monkeypatch.setattr(network_tls, "_sleep", state["sleeps"].append)
+    monkeypatch.setattr(network_tls, "_jitter", lambda: 0.0)
     return state
 
 
@@ -239,13 +240,68 @@ def _get() -> urllib.request.Request:
         http.client.RemoteDisconnected("Remote end closed connection without response"),
     ],
 )
-def test_one_transient_handshake_failure_is_retried_once_after_a_delay(scripted, first):
+def test_one_transient_handshake_failure_is_retried_after_a_delay(scripted, first):
     response = _Ok()
     scripted["outcomes"] = [first, response]
     assert network_tls.urlopen_verified(_get(), timeout=30) is response
     assert scripted["calls"] == ["GET", "GET"]
-    assert scripted["sleeps"] == [network_tls.RETRY_DELAY_SECONDS]
-    assert 1 <= network_tls.RETRY_DELAY_SECONDS <= 2
+    assert scripted["sleeps"] == [1.0]
+
+
+def test_a_burst_of_three_handshake_failures_then_success_succeeds(scripted):
+    response = _Ok()
+    scripted["outcomes"] = [_handshake_error(), _handshake_error(), _handshake_error(), response]
+    assert network_tls.urlopen_verified(_get(), timeout=30) is response
+    assert scripted["calls"] == ["GET"] * 4
+    assert scripted["sleeps"] == [1.0, 2.0, 4.0]
+
+
+def test_persistent_handshake_failure_stops_at_the_attempt_cap(scripted):
+    scripted["outcomes"] = [_handshake_error() for _ in range(network_tls.MAX_ATTEMPTS + 2)]
+    with pytest.raises(urllib.error.URLError) as raised:
+        network_tls.urlopen_verified(_get(), timeout=30)
+    assert network_tls.MAX_ATTEMPTS == 4
+    assert len(scripted["calls"]) == network_tls.MAX_ATTEMPTS
+    assert len(scripted["sleeps"]) == network_tls.MAX_ATTEMPTS - 1
+    assert network_tls.attempts_made(raised.value) == network_tls.MAX_ATTEMPTS
+    message = network_tls.tls_failure_message("GitHub API", raised.value)
+    assert message is not None
+    assert "did not complete after 4 attempts" in message
+    assert "secret" not in message
+
+
+def test_persistent_connection_reset_reports_the_attempt_count(scripted):
+    scripted["outcomes"] = [ConnectionResetError(54, "reset") for _ in range(4)]
+    with pytest.raises(ConnectionResetError) as raised:
+        network_tls.urlopen_verified(_get(), timeout=30)
+    assert network_tls.tls_failure_message("GitHub API", raised.value) == (
+        "GitHub API request failed: the connection to the server was reset after 4 attempts."
+    )
+    # A single unretried reset keeps the caller's generic message.
+    assert network_tls.tls_failure_message("GitHub API", ConnectionResetError()) is None
+
+
+@pytest.mark.parametrize("jitter", [0.0, 0.5, 0.999])
+def test_backoff_doubles_with_bounded_jitter_and_a_cap(monkeypatch, jitter):
+    monkeypatch.setattr(network_tls, "_jitter", lambda: jitter)
+    delays = [network_tls.retry_delay(retry) for retry in range(1, 8)]
+    for retry, delay in enumerate(delays, start=1):
+        step = min(2 ** (retry - 1), network_tls.RETRY_MAX_DELAY_SECONDS)
+        assert step <= delay <= min(step * 1.25, network_tls.RETRY_MAX_DELAY_SECONDS)
+    assert max(delays) <= network_tls.RETRY_MAX_DELAY_SECONDS
+
+
+def test_backoff_never_sleeps_past_the_remaining_time_limit(scripted, monkeypatch):
+    # Attempts end at 0, 1.5 and 5.0 s of a 7 s limit: the 1 s and 2 s backoffs fit,
+    # the 4 s one would end past the limit, so the third failure is raised.
+    ticks = iter([0.0, 0.0, 1.5, 5.0])
+    monkeypatch.setattr(network_tls, "_clock", lambda: next(ticks))
+    scripted["outcomes"] = [_handshake_error() for _ in range(4)]
+    with pytest.raises(urllib.error.URLError) as raised:
+        network_tls.urlopen_verified(_get(), timeout=7)
+    assert scripted["sleeps"] == [1.0, 2.0]
+    assert len(scripted["calls"]) == 3
+    assert network_tls.attempts_made(raised.value) == 3
 
 
 @pytest.mark.parametrize(
@@ -292,14 +348,15 @@ def test_hosted_graphql_recovers_from_one_handshake_failure(scripted):
     assert scripted["calls"] == ["POST", "POST"]
 
 
-def test_hosted_reports_the_handshake_reason_after_two_failures(scripted):
-    scripted["outcomes"] = [_handshake_error(), _handshake_error()]
+def test_hosted_reports_the_handshake_reason_and_attempts_after_persistent_failure(scripted):
+    scripted["outcomes"] = [_handshake_error() for _ in range(4)]
     with pytest.raises(HostedHttpError) as raised:
         _github_request("GET", "https://api.github.com/repos/o/r/deployments", None, TOKEN)
     assert str(raised.value).startswith("GitHub API request failed: the TLS handshake")
+    assert "did not complete after 4 attempts" in str(raised.value)
     assert "secret" not in str(raised.value)
-    assert len(scripted["calls"]) == 2
-    assert len(scripted["sleeps"]) == 1
+    assert len(scripted["calls"]) == 4
+    assert len(scripted["sleeps"]) == 3
 
 
 def test_hosted_certificate_failure_is_not_retried(scripted):

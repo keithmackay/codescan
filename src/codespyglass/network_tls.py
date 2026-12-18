@@ -6,6 +6,7 @@ without injecting into ssl, changing trust stores or accepting invalid peers.
 
 from __future__ import annotations
 
+import random
 import ssl
 import time
 import urllib.error
@@ -30,9 +31,25 @@ _CERTIFICATE_UNVERIFIED = (
     "trust store)."
 )
 _HANDSHAKE_FAILED = (
-    "the TLS handshake with the server did not complete (check the network's TLS "
+    "the TLS handshake with the server did not complete{after} (check the network's TLS "
     "configuration and any TLS-inspection proxy)."
 )
+_CONNECTION_RESET = "the connection to the server was reset{after}."
+
+# Set on the exception urlopen_verified finally raises, so callers can say how many
+# attempts were made without parsing messages.
+_ATTEMPTS_ATTRIBUTE = "codespyglass_attempts"
+
+
+def attempts_made(error: BaseException) -> int:
+    """How many attempts ``urlopen_verified`` made before raising ``error`` (1 if unknown)."""
+    attempts = getattr(error, _ATTEMPTS_ATTRIBUTE, 1)
+    return attempts if isinstance(attempts, int) and attempts > 0 else 1
+
+
+def _after(error: BaseException) -> str:
+    attempts = attempts_made(error)
+    return f" after {attempts} attempts" if attempts > 1 else ""
 
 
 def tls_failure_message(service: str, error: BaseException) -> str | None:
@@ -40,12 +57,16 @@ def tls_failure_message(service: str, error: BaseException) -> str | None:
 
     ``urllib`` wraps handshake errors in ``URLError``; the raw ``ssl`` error is
     accepted too. The underlying message (which can name hosts) is never copied.
+    A handshake failure, or a connection reset that was retried, says how many
+    attempts were made.
     """
     reason = error.reason if isinstance(error, urllib.error.URLError) else error
     if isinstance(reason, ssl.SSLCertVerificationError):
         return f"{service} request failed: {_CERTIFICATE_UNVERIFIED}"
     if isinstance(reason, ssl.SSLError):
-        return f"{service} request failed: {_HANDSHAKE_FAILED}"
+        return f"{service} request failed: {_HANDSHAKE_FAILED.format(after=_after(error))}"
+    if isinstance(reason, ConnectionResetError) and attempts_made(error) > 1:
+        return f"{service} request failed: {_CONNECTION_RESET.format(after=_after(error))}"
     return None
 
 
@@ -54,14 +75,17 @@ def https_handler() -> urllib.request.HTTPSHandler:
     return urllib.request.HTTPSHandler(context=client_tls_context())
 
 
-RETRY_DELAY_SECONDS = 1.5
+MAX_ATTEMPTS = 4
+RETRY_BASE_DELAY_SECONDS = 1.0
+RETRY_MAX_DELAY_SECONDS = 8.0
 _IDEMPOTENT_METHODS = frozenset({"GET", "HEAD"})
 _sleep: Callable[[float], None] = time.sleep
 _clock: Callable[[], float] = time.monotonic
+_jitter: Callable[[], float] = random.random
 
 
 def transient_connection_failure(error: BaseException) -> bool:
-    """A TLS handshake failure or connection reset that a single retry may clear.
+    """A TLS handshake failure or connection reset that a retry may clear.
 
     Certificate-verification failures, HTTP error responses and timeouts are not
     transient in this sense and are never retried.
@@ -75,25 +99,41 @@ def transient_connection_failure(error: BaseException) -> bool:
     return isinstance(reason, (ssl.SSLError, ConnectionResetError))
 
 
+def retry_delay(retry: int) -> float:
+    """The backoff before retry ``retry`` (1-based): 1 s, 2 s, 4 s, ... capped, with jitter.
+
+    Jitter adds up to a quarter of the step, so a burst of clients does not retry in
+    lockstep; the result never exceeds ``RETRY_MAX_DELAY_SECONDS``.
+    """
+    step = min(RETRY_BASE_DELAY_SECONDS * 2.0 ** (retry - 1), RETRY_MAX_DELAY_SECONDS)
+    return min(step * (1 + 0.25 * _jitter()), RETRY_MAX_DELAY_SECONDS)
+
+
 def urlopen_verified(
     request: urllib.request.Request, *, timeout: float, read_only: bool = False
 ) -> Any:
-    """``urlopen`` with the OS trust store and one retry of a transient handshake failure.
+    """``urlopen`` with the OS trust store and bounded retries of transient failures.
 
-    Only GET/HEAD, or a POST the caller marks ``read_only`` (a query such as GraphQL
-    or WIQL), is retried, once, after ``RETRY_DELAY_SECONDS``, and only while the
-    first attempt left the request's time limit unspent.
+    A TLS handshake failure or connection reset on GET/HEAD, or on a POST the caller
+    marks ``read_only`` (a query such as GraphQL or WIQL), is retried up to
+    ``MAX_ATTEMPTS`` attempts in all, with exponential backoff and jitter
+    (``retry_delay``). A retry happens only while the request's time limit, counted
+    from the first attempt, leaves room for the backoff; a sleep never runs past it.
+    Anything else raises on the first failure. The raised error records how many
+    attempts were made (``attempts_made``), which ``tls_failure_message`` reports.
     """
     retryable = read_only or request.get_method() in _IDEMPOTENT_METHODS
     started = _clock()
-    try:
-        return urllib.request.urlopen(request, timeout=timeout, context=client_tls_context())
-    except OSError as error:
-        if (
-            not retryable
-            or not transient_connection_failure(error)
-            or _clock() - started + RETRY_DELAY_SECONDS >= timeout
-        ):
-            raise
-    _sleep(RETRY_DELAY_SECONDS)
-    return urllib.request.urlopen(request, timeout=timeout, context=client_tls_context())
+    attempt = 1
+    while True:
+        try:
+            return urllib.request.urlopen(request, timeout=timeout, context=client_tls_context())
+        except OSError as error:
+            if not retryable or not transient_connection_failure(error):
+                raise
+            delay = retry_delay(attempt)
+            if attempt >= MAX_ATTEMPTS or _clock() - started + delay >= timeout:
+                setattr(error, _ATTEMPTS_ATTRIBUTE, attempt)
+                raise
+        _sleep(delay)
+        attempt += 1

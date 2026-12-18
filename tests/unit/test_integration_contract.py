@@ -5,6 +5,7 @@ import urllib.error
 
 import pytest
 
+from codespyglass import network_tls
 from codespyglass.integrations.azure_boards import AzureBoardsAdapter
 from codespyglass.integrations.azure_devops_git import AzureDevOpsGitAdapter
 from codespyglass.integrations.azure_devops_tfvc import AzureDevOpsTfvcAdapter
@@ -130,7 +131,7 @@ def test_provider_timeouts_stay_timeouts(module, invoke, monkeypatch):
 
 
 @pytest.mark.parametrize(("module", "invoke"), PROVIDERS, ids=PROVIDER_IDS)
-def test_provider_handshake_failure_is_retried_once_then_named(module, invoke, monkeypatch):
+def test_provider_handshake_failure_is_retried_to_the_cap_then_named(module, invoke, monkeypatch):
     calls = []
 
     def fail(request, timeout, context):
@@ -141,7 +142,9 @@ def test_provider_handshake_failure_is_retried_once_then_named(module, invoke, m
     monkeypatch.setattr(f"{module}.urllib.request.urlopen", fail)
     monkeypatch.setattr("codespyglass.network_tls._sleep", sleeps.append)
     _, status, message = invoke()
-    assert len(calls) == 2 and len(sleeps) == 1
+    attempts = network_tls.MAX_ATTEMPTS
+    assert len(calls) == attempts and len(sleeps) == attempts - 1
     assert status == "partial"
     assert "tls handshake" in message.casefold()
+    assert f"after {attempts} attempts" in message
     assert "secret" not in message.casefold()
