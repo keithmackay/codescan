@@ -13,3 +13,6 @@ build/
 
 # Local example reports; they describe private projects and must not be committed.
 test-output/
+
+# macOS Finder metadata
+.DS_Store
