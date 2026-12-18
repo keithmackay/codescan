@@ -207,7 +207,7 @@ def build_development_bundle(
                         "sha256": digest,
                         "size_bytes": len(archive_bytes),
                         "entrypoint": "codespyglass.sh",
-                        "license": "LicenseRef-CodeSpyglass-Proprietary",
+                        "license": "MIT",
                         "dependencies": [],
                         "network_mode": "prepare_only",
                         "readiness_probe": "codespyglass_version",

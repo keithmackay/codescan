@@ -1,6 +1,6 @@
 # Contributing to CodeSpyglass
 
-CodeSpyglass has a documented engineering path for language-pack contributions. Public-release licensing and inbound contribution policy still need maintainer decisions: `pyproject.toml` currently declares `Proprietary`. This guide does not change that declaration or grant a license.
+CodeSpyglass has a documented engineering path for language-pack contributions. CodeSpyglass is released under the [MIT License](LICENSE); by submitting a contribution you agree that it is licensed under the same terms.
 
 Read [AGENTS.md](AGENTS.md), the [phase ledger](docs/plans/PHASES_SUMMARY.md), [metric standards](docs/METRIC_STANDARDS.md), [language contract](docs/LANGUAGE_BUNDLE_SPEC.md), and an existing pack README. Assisted contributions can use the [agent template](contrib/templates/language-bundle-agent.md); hosted adapters have a separate [contract](docs/ADAPTER_CONTRIBUTION.md).
 

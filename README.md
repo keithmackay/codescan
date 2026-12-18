@@ -2,46 +2,56 @@
 
 *Brings coding details into focus.*
 
-## Description
+[![CI](https://github.com/keithmackay/codespyglass/actions/workflows/ci.yml/badge.svg)](https://github.com/keithmackay/codespyglass/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-CodeSpyglass assesses a software project from a working folder and opens an offline HTML report. A guided launcher handles installation, folder selection and optional extra checks; the advanced command-line interface remains available. It produces an offline HTML report, a Markdown text report, and CSV/JSON evidence for codebase size and language, code quality, tests, documentation, development process maturity, contributor concentration, dependency vulnerabilities, and license risk. The MVP prioritizes useful local scans on macOS, Windows and Linux, with optional adapters for repository hosting and issue tracking platforms. AI-agent skills and adapters can enrich analysis while the core scan remains usable without a particular assistant. Outputs are designed to be shared by email or placed in a project data room for further review.
+CodeSpyglass assesses a software project from a working folder and produces an evidence-based report you can open offline and share by email or in a data room. It measures what a project contains and how it is built and run, and it says plainly where it could not measure something instead of scoring a gap as zero.
+
+It runs on macOS, Windows and Linux. The core scan is local: it never executes the code it scans and makes no network request unless you choose an online feature.
+
+## What you get
+
+- **Size and language composition:** nonblank lines by language, file purpose and project, with an offline code map of modules and calls.
+- **Quality, tests and documentation:** parser-backed metrics for 15 languages, plus SQL dialects and infrastructure files (Terraform, Kubernetes, Helm, Dockerfile, CloudFormation, Bicep, CI). Each metric states what it could and could not measure.
+- **Dependencies:** known vulnerabilities (OSV), license risk (deps.dev) and which files use each vulnerable package.
+- **Delivery and people:** Git working practice, an estimated work mix, contributor concentration, and optional pull-request, issue and pipeline evidence from GitHub or Azure DevOps.
+- **Optional AI review:** model-written interpretation of modules, hotspots and findings, clearly tagged and always additional to the measured values.
+- **A report bundle:** `report.html` (opens with a one-screen executive brief), `report.md`, `evidence.html`, `files.csv` and `results.json`.
 
 ## Start here
 
-1. Download this repository as a ZIP and extract it into a folder you will keep.
-2. Open **CodeSpyglass.cmd** on Windows or **CodeSpyglass.command** on macOS; on Linux run **bash codespyglass.sh**.
-3. Choose report sections first, then the working folder and any optional checks; CodeSpyglass opens the report when complete.
+1. Download this repository as a ZIP (or clone it) and extract it into a folder you will keep.
+2. Open **CodeSpyglass.cmd** on Windows or **CodeSpyglass.command** on macOS; on Linux run `bash codespyglass.sh`.
+3. Choose report sections first, then the working folder and any optional checks. CodeSpyglass opens the report when the scan completes.
 
-The launchers install a verified, pinned runtime and locked dependencies into your
-user cache. No Python setup, manual virtual environment, Docker, Git or admin
-access is needed for baseline scanning. The CodeSpyglass application folder and the
-code folder you analyze are separate.
+The launchers install a verified, pinned runtime and locked dependencies into your user cache. No Python setup, virtual environment, Docker, Git or admin access is needed for baseline scanning. The CodeSpyglass folder and the code folder you analyze are separate.
 
-**[End-user installation and scanning guide](docs/GETTING_STARTED.md)** covers
-first use, section selection, folder selection, extra tools, offline operation and troubleshooting.
+- **[Getting started guide](docs/GETTING_STARTED.md):** first use, section selection, folder selection, extra tools, offline operation and troubleshooting.
+- **Using an AI agent?** Point it at this folder and ask it to follow [AGENT_GUIDE.md](AGENT_GUIDE.md). It asks the same questions as the guided flow (sections, folder, contact, optional online checks, credentials you enter yourself) and then runs the assessment for you. From an installed package, `codespyglass agent-guide` prints the same guide. The shorter [install and assess prompt](docs/agents/INSTALL_AND_ASSESS_PROMPT.md) points to it.
 
-**Using an AI agent?** Point it at this folder and ask it to follow [AGENT_GUIDE.md](AGENT_GUIDE.md). It asks you the same questions as the guided flow (report sections, folder, contact, optional online checks, credentials you enter yourself) and then runs the assessment for you. From an installed package, `codespyglass agent-guide` prints the same guide (its linked documents are then in the source repository). The older [pull, install and assess prompt](docs/agents/INSTALL_AND_ASSESS_PROMPT.md) is a short starter that points to the same guide.
+## Privacy at a glance
 
-The guided flow can combine selected repository and public website checks in one
-assessment index. Remaining work is tracked in the [guided assessment
-specification](docs/specs/GUIDED_ASSESSMENT_SPEC.md) and [implementation
-plan](docs/plans/GUIDED_ASSESSMENT_PLAN.md), including standalone signed release
-packaging and clean-machine acceptance. Current local bootstrap prototypes and
-open acceptance gates are documented in [Development releases](docs/DEVELOPMENT_RELEASES.md).
+- Local by default. Online features are opt-in, and each one is documented with what it sends: OSV.dev and deps.dev (dependency names and versions), `--hosted` (read-only requests to GitHub or Azure DevOps), `--llm` (file paths, measured values and commit subjects; source excerpts only with `--llm-excerpts`) and the public-website checks.
+- Developer identities are pseudonymized or encrypted. Scanned source text and credentials are not copied into ordinary report artifacts.
+- Reports can still reveal paths, dependency versions and repository structure. Read the [privacy guidance](docs/PRIVACY.md) before emailing or uploading one.
 
-A later phase is specified in the [delivery evidence and quarterly work classification specification](docs/specs/DELIVERY_WORK_CLASSIFICATION_SPEC.md) and [plan](docs/plans/DELIVERY_WORK_CLASSIFICATION_PLAN.md). The local quarterly work-mix report and classification overlay are implemented. The versioned tracker evidence contract and offline contributor validator are also available; authenticated provider history, estimate/actual comparisons, and guided-report attachment remain in progress.
+## Contents
 
-## Executive brief (example branch)
+- [What the report contains](#what-the-report-contains)
+- [GitHub repositories](#github-repositories) and [Azure DevOps repositories](#azure-devops-ado-repositories)
+- [Running with LLM enhancements](#running-with-llm-enhancements)
+- [Assess a public website](#assess-a-public-website)
+- [Advanced installation and language coverage](#advanced-installation-and-language-coverage)
+- [Command-line usage](#command-line-usage), [reading the report](#reading-the-report) and [more capabilities](#more-capabilities)
+- [Documentation](#documentation), [contributing](#contributing) and [license](#license)
 
-`report.html` opens with a one-screen brief: an overall grade (A to F), a scorecard by area, what is good,
-the biggest risks and a numbered fix list. The full assessment stays one click away. The brief
-adds local Git working-practice insights (branch lifetime, review flow, knowledge concentration,
-change hotspots), an estimated work mix (Innovation, KTLO, Maintenance, tests, docs and chores by
-changed lines, plus commit types, with file-type checkboxes; inferred by fixed rules, no model; see
-[Work mix](docs/EXECUTIVE_BRIEF.md#work-mix-estimated-from-git-history)) and a module dependency map. Two opt-in flags add more: `--hosted github` pulls
-pull-request and issue flow, and `--llm claude-cli` or `--llm anthropic-api` adds an AI review that sends file paths, measured
-values and commit subjects to the model provider (add `--llm-excerpts` to also send bounded source excerpts). See [executive brief, insights and AI review](docs/EXECUTIVE_BRIEF.md)
-for what each option reads, sends and stores.
+## What the report contains
+
+`report.html` opens with a one-screen brief: an overall grade (A to F), a scorecard by area, what is good, the biggest risks and a numbered fix list. The full assessment stays one click away. The brief adds local Git working-practice insights (branch lifetime, review flow, knowledge concentration, change hotspots), an estimated work mix (Innovation, KTLO, Maintenance, tests, docs and chores by changed lines, plus commit types, with file-type checkboxes; inferred by fixed rules, no model; see [Work mix](docs/EXECUTIVE_BRIEF.md#work-mix-estimated-from-git-history)) and a module dependency map.
+
+Two opt-in flags add more: `--hosted github` (or `azure-devops`) pulls pull-request and issue flow, and `--llm claude-cli` or `--llm anthropic-api` adds an AI review that sends file paths, measured values and commit subjects to the model provider (add `--llm-excerpts` to also send bounded source excerpts). See [executive brief, insights and AI review](docs/EXECUTIVE_BRIEF.md) for what each option reads, sends and stores.
+
+The guided flow can combine selected repository and public website checks in one assessment index. Signed release packaging and clean-machine acceptance are still open; see the [guided assessment specification](docs/specs/GUIDED_ASSESSMENT_SPEC.md), [plan](docs/plans/GUIDED_ASSESSMENT_PLAN.md) and [development releases](docs/DEVELOPMENT_RELEASES.md). The quarterly delivery work classification is specified in its [specification](docs/specs/DELIVERY_WORK_CLASSIFICATION_SPEC.md) and [plan](docs/plans/DELIVERY_WORK_CLASSIFICATION_PLAN.md): the local work-mix report, classification overlay, tracker evidence contract and offline validator are implemented, while authenticated provider history, estimate/actual comparisons and guided-report attachment remain in progress.
 
 ## GitHub repositories
 
@@ -283,16 +293,16 @@ Two providers are available. `claude-cli` uses the Claude Code CLI you are signe
 without Claude Code. Everything below applies to both unless stated.
 
 **Prerequisites for `claude-cli`.** Install the Claude Code CLI and sign in once; see the
-[Claude Code setup guide](https://code.claude.com/docs/en/setup). For example:
+[Claude Code setup guide](https://code.claude.com/docs/en/setup) for every install option. For example:
 
 ```shell
-curl -fsSL https://claude.ai/install.sh | bash   # macOS, Linux, WSL
-claude --version                                  # check the install
-claude                                            # first run: follow the browser sign-in
+brew install --cask claude-code                 # macOS (Homebrew)
+winget install Anthropic.ClaudeCode             # Windows (WinGet)
+claude --version                                # check the install
+claude                                          # first run: follow the browser sign-in
 ```
 
-On Windows PowerShell use `irm https://claude.ai/install.ps1 | iex`. Homebrew
-(`brew install --cask claude-code`) and WinGet (`winget install Anthropic.ClaudeCode`) also work.
+Anthropic's setup guide also lists a native installer script for macOS, Linux, WSL and Windows PowerShell; download and read it from that page before running it.
 The account needs a plan that includes Claude Code. CodeSpyglass runs `claude` with all tools
 disabled, no user or project settings and no saved session, from an empty temporary directory.
 
@@ -428,7 +438,7 @@ codespyglass scan PATH --minimal --sql-dialect postgres --sql-dialect-for 'legac
 
 `languages list|validate` remains supported. SQL is never assigned a dialect from `.sql` alone. HANA/Sybase and full procedural-body analysis remain explicit gaps; Helm/templates and project commands never execute. Hidden workflow files require `--include-hidden`. The [review backlog](docs/PROJECT_REVIEW_2026-11-29.md) retains licensing, platform/release and resource-isolation decisions.
 
-## Usage
+## Command-line usage
 
 ```shell
 codespyglass --version
@@ -441,76 +451,58 @@ codespyglass scan PATH --report-layout overall --activity-view aggregate --save-
 codespyglass integrate github OWNER/REPOSITORY --output hosted/github.json
 ```
 
-Without `--osv-scanner`, a scan uses `osv-scanner` from `PATH`, otherwise the binary from `codespyglass tools prepare osv`. Advanced `codespyglass scan` defaults enable online OSV vulnerability lookup, package-license metadata lookup, and pseudonymous developer activity by default. It prompts for an encryption seed; names and emails are written only to the separately encrypted identity map. Use `--minimal` to omit all three, or individual `--vulnerability-scan disabled`, `--no-license-scan`, and `--no-developer-tracking` flags to tailor a scan. Reports label the profile (`full`, `custom`, or `minimal`) and expose analyzer status so omitted or unavailable evidence is not mistaken for a clean result. Online lookups send dependency metadata to OSV.dev and deps.dev; see [privacy guidance](docs/PRIVACY.md) and [OSV-Scanner integration](docs/OSV_SCANNER.md).
+**Online lookups and profiles.** Without `--osv-scanner`, a scan uses `osv-scanner` from `PATH`, otherwise the binary from `codespyglass tools prepare osv`. Advanced `codespyglass scan` defaults enable online OSV vulnerability lookup, package-license metadata lookup, and pseudonymous developer activity. It prompts for an encryption seed; names and emails are written only to the separately encrypted identity map. Use `--minimal` to omit all three, or individual `--vulnerability-scan disabled`, `--no-license-scan` and `--no-developer-tracking` flags to tailor a scan. Reports label the profile (`full`, `custom` or `minimal`) and expose analyzer status so omitted or unavailable evidence is not mistaken for a clean result. Online lookups send dependency metadata to OSV.dev and deps.dev; see [privacy guidance](docs/PRIVACY.md) and [OSV-Scanner integration](docs/OSV_SCANNER.md).
 
-Guided setup offers reviewed optional checks matched to the folder: Gitleaks and scc for general code, Ruff/Bandit for Python, Hadolint for Dockerfiles and managed OSV dependency checks. Tools are explicitly prepared with pinned hashes. Static extras run on bounded owned copies, while OSV uses the existing advisory adapter; project packages, builds, tests and plugins are not executed. Upstream findings remain attributed separately from CodeSpyglass ratings. See [native tool profiles](docs/NATIVE_TOOLS.md).
+**Optional tools.** Guided setup offers reviewed optional checks matched to the folder: Gitleaks and scc for general code, Ruff and Bandit for Python, Hadolint for Dockerfiles and managed OSV dependency checks. Tools are explicitly prepared with pinned hashes. Static extras run on bounded owned copies, while OSV uses the existing advisory adapter; project packages, builds, tests and plugins are not executed. Upstream findings remain attributed separately from CodeSpyglass ratings. See [native tool profiles](docs/NATIVE_TOOLS.md).
 
-Interactive runs ask for a run contact before analysis: name and email are required; phone is optional. The assessment and complete evidence pages share the same project/date/contact header, including a mailto email link and relative links to each other. Unattended scans can supply `--contact-name`, `--contact-email` and optional `--contact-phone`; legacy unattended omission remains supported. Interactive runs save the contact locally and ask whether to use it next time; choosing No replaces it with newly entered details. Unattended runs can explicitly select `--use-saved-contact`. Contact configuration stays outside the scanned project and is excluded from benchmark previews.
+**Run contact.** Interactive runs ask for a run contact before analysis: name and email are required; phone is optional. The assessment and evidence pages share the same project/date/contact header, including a mailto link and relative links to each other. Unattended scans can supply `--contact-name`, `--contact-email` and optional `--contact-phone`, or select the saved contact with `--use-saved-contact`. Contact configuration stays outside the scanned project and is excluded from benchmark previews.
 
-An overall scan writes `report.html`, the separate complete browser `evidence.html`, `report.md`, `files.csv`, and normalized `results.json`. Keep the bundle together when sharing. Critical advisory matches also produce a linked `remediation.html` action plan, grouped by app/project with explicit review status; see [review and sharing standards](docs/REMEDIATION.md). Nested scans offer `overall`, `subprojects` or `both` layouts and separate or aggregate repository activity. Interactive choices are remembered outside the target checkout; unattended scans use explicit flags or saved preferences. Separate layouts add a collection index and independent child report bundles. See [nested projects and saved preferences](docs/NESTED_PROJECTS.md). Review the [artifact-by-artifact privacy and sharing guidance](docs/PRIVACY.md) before emailing or uploading reports; paths, dependency versions, findings, and repository structure can be sensitive.
+**Output.** An overall scan writes `report.html`, the separate complete browser `evidence.html`, `report.md`, `files.csv` and normalized `results.json`. Keep the bundle together when sharing. Critical advisory matches also produce a linked `remediation.html` action plan, grouped by app/project with explicit review status; see [review and sharing standards](docs/REMEDIATION.md). Nested scans offer `overall`, `subprojects` or `both` layouts and separate or aggregate repository activity. Interactive choices are remembered outside the target checkout; unattended scans use explicit flags or saved preferences. Separate layouts add a collection index and independent child report bundles. See [nested projects and saved preferences](docs/NESTED_PROJECTS.md). Review the [artifact-by-artifact privacy and sharing guidance](docs/PRIVACY.md) before emailing or uploading reports.
 
-The HTML report follows **1. Composition → 2. Analysis → 3. What is missing**. Language composition and LOC percentages appear first, including per-project breakdowns. Metric priorities then use **1 red Must fix; 2 orange Strongly recommend fixing; 3 yellow Fix opportunistically; 4 light green Improve for best practice; 5 dark green Best practice**. Open a metric for evidence, a next action and its conditional improvement target. Supported source metrics are graded independently by language and project; global dependency/testing/documentation evidence is not assigned to languages by guesswork. Child Git histories are reviewed even when the parent folder has no repository. Aggregate activity retains per-repository drilldowns and never sums author identities.
+## Reading the report
 
-Critical advisory details include linked CVE IDs when supplied. `evidence.html` opens with **Known dependency advisories by severity**: every advisory match, with no cap, in collapsed Critical, High, Medium, Low and Unclassified sections (zero-count severities are omitted from the sections but shown in the count line). Each row gives the package and version, ecosystem, advisory and CVE links, fixed versions (or "no fixed version recorded"), every lockfile or manifest it was found in, a one-line summary and the advisory's modified date. The sections are native disclosures and work without JavaScript; expand/collapse-all and a filter box are optional. A skipped, failed, partial or not-run lookup is stated explicitly and is never shown as "No advisories matched". The report's "medium or unclassified" figure equals Medium plus Unclassified here; the report counts distinct package-version/advisory pairs, while this listing has one row per match record, so a match found in several lockfiles has a row for each. The listing describes the scan the page was generated from; loading another saved scan changes only the record browser below it. Severity counts in the main report link to these sections. Each advisory row also says which project files import the package ("Used by"), whether it is a direct or transitive dependency (naming the direct dependency that brings it in, with a path, and whether it is development-only), and the section opens with the direct dependencies responsible for the advisories; the action plan names the direct dependency to upgrade and the files to retest. An import shows use, not that vulnerable code is called; see [which files use each vulnerable package](docs/DEPENDENCIES.md#which-files-use-each-vulnerable-package-used-by). The linked evidence.html page embeds complete JSON behind searchable/filterable views and record details; readers can also load a local result file without uploading it. Main-report metric and finding drilldowns still open nearby. Displayed line counts use rounded thousands (k); raw data and scoring thresholds stay exact. Review HTML as carefully as full JSON before sharing. Unknown/context/N/A evidence stays ungraded; no combined score is produced. Source-quality priorities focus on project-origin files, while raw metrics retain generated/vendor evidence and dependency exposure remains included. See the [metric priority rubric](docs/PRIORITY_RUBRIC.md) and [scoring policy](docs/REPORT_SCORING.md).
+The HTML report follows **1. Composition → 2. Analysis → 3. What is missing**. Language composition and LOC percentages appear first, including per-project breakdowns. LOC means nonblank physical lines; NUL-containing binary files have zero LOC and are marked in inventory. Language is inferred from file extension.
 
-Seeded mode uses a seed-scoped encrypted identity map; see [Developer identity workflow](docs/DEVELOPER_IDENTITIES.md). Hosted integrations for GitHub, GitLab, Bitbucket Cloud, Azure DevOps Git and TFVC, Azure Boards, Jira Cloud, and YouTrack are separately invoked, explicitly scoped, and write their own JSON artifacts; reviewer/author pseudonymization is available with `--encrypt-developer-identities`.
+Metric priorities then use **1 red Must fix; 2 orange Strongly recommend fixing; 3 yellow Fix opportunistically; 4 light green Improve for best practice; 5 dark green Best practice**. Open a metric for evidence, a next action and its conditional improvement target. Supported source metrics are graded independently by language and project; global dependency, testing and documentation evidence is not assigned to languages by guesswork. Child Git histories are reviewed even when the parent folder has no repository. Aggregate activity keeps per-repository drilldowns and never sums author identities. Unknown, context and N/A evidence stays ungraded, and no combined score is produced. Source-quality priorities focus on project-origin files, while raw metrics retain generated and vendor evidence and dependency exposure remains included. See the [metric priority rubric](docs/PRIORITY_RUBRIC.md) and [scoring policy](docs/REPORT_SCORING.md).
 
-The [developer dashboard](docs/DEVELOPER_ACTIVITY.md) adds generic contributor
-rosters, product/developer filters, monthly commits, commits per repository,
-changed-area summaries and a sortable language/year additions/removals table
-across nested repositories. Use `--developer-pseudonyms`
-for seed-free report-local labels and `--developer-decoder PRIVATE.csv` for an
-explicit separate identity decoder. GitHub handles require a verified commit
-association or an exact private Git identity mapping; no handles are guessed.
+**Composition.** Composition separates source code, configuration/data, dependency metadata, documentation, generated/build output, third-party files, assets/binary and genuinely unknown formats. All-file and classified source-code LOC remain separate, with per-project breakdowns and category links to the complete file inventory, largest first. Recognized formats do not imply analyzer coverage. Format tables show languages with CodeSpyglass rules and formats representing at least 1% of system LOC; an expandable Other row holds the rest, and complete detail stays in the JSON.
 
-For a reviewed quarterly work-purpose mix, the separate `codespyglass delivery`
-commands keep **Innovation**, **KTLO**, **Maintenance**, and **Unknown** labels
-in a private append-only overlay without changing Git history. Unknown remains
-in the denominator and weak commit-message signals are not auto-classified.
-See [quarterly delivery-work classification](docs/DELIVERY_WORK_CLASSIFICATION.md)
-for commands, the static stacked chart, privacy handling and current scope. To
-validate a normalized tracker evidence contribution before submitting it, run
-`codespyglass delivery validate /path/to/evidence.json`; the validator is local
-only. The schema and [minimal valid example](examples/delivery-tracker/minimal-snapshot.json)
-are available for contributors.
+**Dependencies and advisories.** Dependency and license inventory covers supported lockfiles, including v5/v6/v9 `pnpm-lock.yaml`; merged package coordinates retain all source manifests. See [dependency coverage and limits](docs/DEPENDENCIES.md). `evidence.html` opens with **Known dependency advisories by severity**: every advisory match, with no cap, in collapsed Critical, High, Medium, Low and Unclassified sections. Each row gives the package and version, ecosystem, advisory and CVE links, fixed versions (or "no fixed version recorded"), every lockfile or manifest it was found in, a one-line summary and the advisory's modified date. It also says which project files import the package ("Used by"), whether the dependency is direct or transitive (naming the direct dependency that brings it in, and whether it is development-only), and the section opens with the direct dependencies responsible. The action plan names the direct dependency to upgrade and the files to retest. An import shows use, not that vulnerable code is called; see [which files use each vulnerable package](docs/DEPENDENCIES.md#which-files-use-each-vulnerable-package-used-by). A skipped, failed, partial or not-run lookup is stated explicitly and is never shown as "No advisories matched". The report counts distinct package-version/advisory pairs, while the listing has one row per match record, so a match found in several lockfiles has a row for each.
 
-The [public benchmark proposal](docs/PUBLIC_BENCHMARKS_PROPOSAL.md) describes
-opt-in aggregate comparisons of size, languages, quality, coverage and scan
-duration. CodeSpyglass does not publish benchmark contributions. New JSON results
-separate local analysis time from advisory lookup and optional-tool time.
+**Evidence browser.** The linked `evidence.html` embeds complete JSON behind searchable, filterable views and record details; readers can also load a local result file without uploading it. Displayed line counts use rounded thousands (k); raw data and scoring thresholds stay exact. Review HTML as carefully as full JSON before sharing.
 
-Use `codespyglass benchmarks preview REPORT_DIR/results.json --output PRIVATE_DIR/benchmark-preview.json`
-to review the exact proposed fields in JSON and a readable HTML page, entirely
-locally. Public library/version/CVE records require a separate explicit selection
-and reviewed catalog; no upload occurs. See [benchmark preview instructions](docs/BENCHMARK_PREVIEW.md).
+**Code map.** Composition also includes an [offline D3 code map](docs/COMPOSITION_GRAPH.md). Source files and modules use continuous LOC-proportional diameters, and a deterministic force-directed overview groups modules by application with zoom. A toggle switches to a Mekko chart of application and file LOC shares. Darker, thicker links show more resolved static call sites. Filter or select a module for its inferred role, LOC and incoming/outgoing calls. A collapsible project file tree uses matching colors and opens the same module details; the complete file table is also available. Unresolved calls and coverage limits are shown explicitly. The graph is descriptive, not runtime traffic or a risk score.
 
-The `agent-bundle` command creates a selective, redacted JSON bundle without sending it anywhere; `agent-commentary` validates references and stores an attributed assistant response separately. See [agent bundle documentation](docs/AGENT_BUNDLE.md) and [commentary artifact/privacy](docs/AGENT_COMMENTARY.md). See the [hosted integration capability matrix](docs/INTEGRATIONS.md).
+## More capabilities
 
-LOC means nonblank physical lines; NUL-containing binary files have zero LOC and are marked in inventory. Language is inferred from file extension. Additional hosted providers remain planned.
+**Developer activity.** The [developer dashboard](docs/DEVELOPER_ACTIVITY.md) adds contributor rosters, product and developer filters, monthly commits, commits per repository, changed-area summaries and a sortable language/year additions and removals table across nested repositories. Use `--developer-pseudonyms` for seed-free report-local labels and `--developer-decoder PRIVATE.csv` for an explicit separate identity decoder. Seeded mode uses a seed-scoped encrypted identity map; see [developer identity workflow](docs/DEVELOPER_IDENTITIES.md). GitHub handles require a verified commit association or an exact private Git identity mapping; no handles are guessed.
 
-Composition separates source code, configuration/data, dependency metadata,
-documentation, generated/build output, third-party files, assets/binary and
-genuinely unknown formats. All-file and classified source-code LOC remain
-separate, with per-project breakdowns and category links to the complete file
-inventory, largest first. Recognized formats do not imply analyzer coverage.
-Format tables show languages with CodeSpyglass rules and formats representing at
-least 1% of system LOC; an expandable Other row contains the rest. Project tables
-use the same format selection, with complete detail retained in JSON.
-Dependency and license inventory now includes supported v5/v6/v9
-`pnpm-lock.yaml` files; merged package coordinates retain all source manifests.
-See [dependency coverage and limits](docs/DEPENDENCIES.md).
+**Hosted integrations.** GitHub, GitLab, Bitbucket Cloud, Azure DevOps Git and TFVC, Azure Boards, Jira Cloud and YouTrack are separately invoked, explicitly scoped, and write their own JSON artifacts; reviewer and author pseudonymization is available with `--encrypt-developer-identities`. See the [hosted integration capability matrix](docs/INTEGRATIONS.md).
 
-Composition also includes an [offline D3 code map](docs/COMPOSITION_GRAPH.md).
-Source files/modules use continuous LOC-proportional base diameters. A deterministic
-force-directed overview groups modules by application and fits the viewing window,
-with zoom in/out. A toggle switches to a Mekko chart of application/file LOC shares.
-The shared application legend sits above the chart and tree.
-Darker, thicker links show more resolved static call sites. Filter or select a module for its inferred
-role, LOC and incoming/outgoing calls. A collapsible project file tree uses matching
-colors, includes unmapped files and opens the same module details. The complete
-file table is also available. Unresolved calls and coverage limits are shown
-explicitly. The graph is descriptive, not runtime traffic or a risk score.
+**Delivery work mix.** The separate `codespyglass delivery` commands keep **Innovation**, **KTLO**, **Maintenance** and **Unknown** labels for a reviewed quarterly work-purpose mix in a private append-only overlay, without changing Git history. Unknown stays in the denominator and weak commit-message signals are not auto-classified. See [quarterly delivery-work classification](docs/DELIVERY_WORK_CLASSIFICATION.md) for commands, the static stacked chart, privacy handling and current scope. To validate a normalized tracker evidence contribution before submitting it, run `codespyglass delivery validate /path/to/evidence.json`; the validator is local only. The schema and [minimal valid example](examples/delivery-tracker/minimal-snapshot.json) are available for contributors.
+
+**Benchmarks.** The [public benchmark proposal](docs/PUBLIC_BENCHMARKS_PROPOSAL.md) describes opt-in aggregate comparisons of size, languages, quality, coverage and scan duration. CodeSpyglass does not publish benchmark contributions. Use `codespyglass benchmarks preview REPORT_DIR/results.json --output PRIVATE_DIR/benchmark-preview.json` to review the exact proposed fields in JSON and a readable HTML page, entirely locally. Public library, version and CVE records require a separate explicit selection and reviewed catalog; no upload occurs. See [benchmark preview instructions](docs/BENCHMARK_PREVIEW.md).
+
+**Agent bundles.** The `agent-bundle` command creates a selective, redacted JSON bundle without sending it anywhere; `agent-commentary` validates references and stores an attributed assistant response separately. See [agent bundle documentation](docs/AGENT_BUNDLE.md) and [commentary artifact and privacy](docs/AGENT_COMMENTARY.md).
+
+## Documentation
+
+| Topic | Where |
+|---|---|
+| First use, troubleshooting | [Getting started](docs/GETTING_STARTED.md) |
+| Every command and flag | [CLI reference](docs/CLI.md) |
+| What is sent where, sharing reports | [Privacy](docs/PRIVACY.md) |
+| Executive brief, insights, hosted flow, AI review | [Executive brief](docs/EXECUTIVE_BRIEF.md) |
+| Result file format | [Output schema](docs/OUTPUT_SCHEMA.md) |
+| Grading and scoring | [Grading criteria](docs/GRADING_CRITERIA.md), [priority rubric](docs/PRIORITY_RUBRIC.md), [scoring](docs/REPORT_SCORING.md) |
+| Language and infrastructure coverage | [Enterprise pack roadmap](docs/ENTERPRISE_PACK_ROADMAP.md), [capability profiles](docs/CAPABILITY_PROFILES.md) |
+| Running an assessment with an AI agent | [AGENT_GUIDE.md](AGENT_GUIDE.md) |
+| Development and testing | [Development](docs/DEVELOPMENT.md), [testing](docs/TESTING.md) |
+
+## Contributing
+
+Contributions are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) covers the language-pack path, [AGENTS.md](AGENTS.md) and [CLAUDE.md](CLAUDE.md) describe the repository conventions and progress tracking, and the [phase ledger](docs/plans/PHASES_SUMMARY.md) lists open work. Report bugs and ideas as [GitHub issues](https://github.com/keithmackay/codespyglass/issues). Please do not post scanned source text, credentials or raw developer identities in an issue.
 
 ## License
 
-Proprietary. See the repository owner for licensing terms.
+CodeSpyglass is released under the [MIT License](LICENSE). Bundled third-party website-analysis tools keep their own licenses, which ship with them under `src/codespyglass/data/web_tools/licenses/`.

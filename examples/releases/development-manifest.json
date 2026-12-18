@@ -57,7 +57,7 @@
       "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
       "size_bytes": 12345,
       "entrypoint": "codespyglass.sh",
-      "license": "LicenseRef-CodeSpyglass-Proprietary",
+      "license": "MIT",
       "dependencies": [],
       "network_mode": "prepare_only",
       "readiness_probe": "codespyglass_version"
