@@ -225,7 +225,7 @@ def _retest_files(imports: Mapping[str, Any], key: str, limit: int) -> list[dict
     return [
         {
             name: item.get(name)
-            for name in ("path", "line", "test", "confidence")
+            for name in ("path", "line", "test", "tooling", "confidence")
             if item.get(name) is not None
         }
         for item in (files or [])[:limit]
@@ -265,6 +265,7 @@ def _usage_guidance(
             "total": int(own_imports.get("total") or 0),
             "production": int(own_imports.get("production") or 0),
             "test": int(own_imports.get("test") or 0),
+            "tooling": int(own_imports.get("tooling") or 0),
             "files": _retest_files(
                 imports, package_key(ecosystem, str(entry.get("name"))), MAX_RETEST_FILES
             ),
@@ -301,7 +302,8 @@ def _usage_actions(guidance: Mapping[str, Any], package: str) -> list[str]:
     if files["total"]:
         actions.append(
             f"Retest the {files['total']} file(s) that import {package} "
-            f"({files['production']} production, {files['test']} test)."
+            f"({files['production']} production, {files['test']} test, "
+            f"{files.get('tooling', 0)} build or test tooling)."
         )
     return actions
 

@@ -387,3 +387,34 @@ def test_import_lines_skip_blank_lines_and_rust_comments_are_not_imports(tmp_pat
     lines = {(item.path, item.spec): item.line for item in scan.externals}
     assert lines[("web/next.config.ts", "next")] == 5
     assert lines[("src/lib.rs", "serde_json")] == 3  # the code line, not the doc comments
+
+
+def test_tooling_config_importers_are_counted_apart_from_production(tmp_path):
+    payload = _payload(tmp_path)
+    payload["files"] = [row for row in payload["files"] if row["path"] != "tools/run.js"]
+    config = "import _ from 'lodash'\n"
+    (tmp_path / "tools/vitest.config.ts").write_text(config, encoding="utf-8")
+    payload["files"].append(
+        {
+            "path": "tools/vitest.config.ts",
+            "loc": 1,
+            "language": "TypeScript",
+            "is_binary": False,
+            "file_category": "source_code",
+        }
+    )
+    scan = collect_imports(tmp_path, payload["files"], payload["project_structure"])
+    usage = build_dependency_usage(tmp_path, payload, scan)
+
+    lodash = _entry(usage, "lodash", "4.17.20")
+    assert lodash["imports"]["production"] == 0
+    assert lodash["imports"]["test"] == 0
+    assert lodash["imports"]["tooling"] == 1
+    assert usage["imports"]["npm:lodash"]["files"][0]["tooling"] is True
+    summary = usage["summary"]
+    assert summary["with_tooling_only_import"] == 1
+    assert (
+        summary["with_production_import"] == 3
+    )  # next and postcss; lodash is tooling only, nanoid lost its importer
+    html = render_vulnerability_evidence({**payload, "dependency_usage": usage})
+    assert "build or test tooling" in html

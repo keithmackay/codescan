@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from codescan.analyzers.pnpm import parse_pnpm_lock
-from codescan.discovery import discover_files
+from codescan.scope import scoped_files
 
 MAX_MANIFEST_BYTES = 20 * 1024 * 1024
 PYTHON_REQUIREMENT = re.compile(
@@ -430,11 +430,19 @@ def discover_dependencies(
     include_errors: bool = False,
     excludes: tuple[str, ...] = (),
     exclude_paths: tuple[Path, ...] = (),
+    *,
+    include_hidden: bool = False,
+    scope_paths: frozenset[str] | None = None,
 ) -> list[Dependency] | tuple[list[Dependency], list[str]]:
+    """Read supported manifests inside the scan scope (``scope_paths``, else derived)."""
     dependencies: set[Dependency] = set()
     errors: list[str] = []
-    for entry in discover_files(
-        root, excludes=excludes, include_hidden=True, exclude_paths=exclude_paths
+    for entry in scoped_files(
+        root,
+        scope_paths,
+        excludes=excludes,
+        include_hidden=include_hidden,
+        exclude_paths=exclude_paths,
     ):
         parser_entry = PARSERS.get(Path(entry.relative_path).name.lower())
         if not is_supported_manifest(entry.path):

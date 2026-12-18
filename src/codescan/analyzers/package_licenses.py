@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from codescan.analyzers.dependencies import MAX_MANIFEST_BYTES
-from codescan.discovery import discover_files
+from codescan.scope import scoped_files
 
 
 @dataclass(frozen=True)
@@ -133,12 +133,19 @@ def discover_declared_package_licenses(
     root: Path,
     excludes: tuple[str, ...] = (),
     exclude_paths: tuple[Path, ...] = (),
+    *,
+    include_hidden: bool = False,
+    scope_paths: frozenset[str] | None = None,
 ) -> tuple[list[DeclaredPackageLicense], list[str]]:
     """Read a small set of common manifests; return declaration evidence and parse errors."""
     records: set[DeclaredPackageLicense] = set()
     errors: list[str] = []
-    for entry in discover_files(
-        root, excludes=excludes, include_hidden=True, exclude_paths=exclude_paths
+    for entry in scoped_files(
+        root,
+        scope_paths,
+        excludes=excludes,
+        include_hidden=include_hidden,
+        exclude_paths=exclude_paths,
     ):
         if (
             entry.path.name.casefold()

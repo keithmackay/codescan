@@ -39,7 +39,6 @@ from codescan.assessments import build_metric_assessments
 from codescan.composition_graph import build_composition_graph, build_inventory_tree_files
 from codescan.developer_report import DeveloperCollection, collect_developer_report
 from codescan.discovery import IGNORED_DIRECTORIES, discover_files
-from codescan.file_classification import classify_file
 from codescan.identity_crypto import encrypt_identity_map
 from codescan.identity_mapping import IdentityMapping
 from codescan.insights.enrich import InsightOptions, build_insights
@@ -73,6 +72,7 @@ from codescan.repository_activity import (
     collect_repository_activity,
 )
 from codescan.run_contact import RunContact
+from codescan.scope import in_scope_paths
 from codescan.subprojects import SubprojectDiscovery, discover_subprojects
 
 OUTPUT_FILES = (
@@ -162,28 +162,41 @@ def _atomic_write_artifacts(artifacts: dict[Path, tuple[str, bool]]) -> None:
             temporary.unlink(missing_ok=True)
 
 
-_OUT_OF_SCOPE_CATEGORIES = {"generated_build", "third_party"}
-
-
 def osv_scope_paths(
     root: Path,
     excludes: tuple[str, ...] = (),
     include_hidden: bool = False,
     exclude_paths: tuple[Path, ...] = (),
 ) -> frozenset[str]:
-    """Relative files the scan inventories, minus generated/build and third-party output.
-
-    OSV-Scanner walks the tree itself; its findings are kept only for lockfiles in
-    this set so user excludes, ignored and hidden folders and build output apply.
-    """
-    scope: set[str] = set()
-    for entry in discover_files(
+    """Compatibility name for the shared scope set (see codescan.scope.in_scope_paths)."""
+    return in_scope_paths(
         root, excludes=excludes, include_hidden=include_hidden, exclude_paths=exclude_paths
-    ):
-        probe = FileInventory(entry.relative_path, "", 0, 0, 0, 0)
-        if classify_file(probe).category not in _OUT_OF_SCOPE_CATEGORIES:
-            scope.add(entry.relative_path)
-    return frozenset(scope)
+    )
+
+
+def _dependency_inventory_message(
+    in_scope: int, skipped_hidden: int, skipped_other: int, parse_errors: int
+) -> str | None:
+    """Count-only scope statement for the dependency inventory status."""
+    parts: list[str] = []
+    if parse_errors:
+        parts.append(f"{parse_errors} manifest parse error(s).")
+    if in_scope:
+        parts.append(f"{in_scope} manifest(s) in scope.")
+    elif not (skipped_hidden or skipped_other):
+        parts.append("No supported dependency manifest detected.")
+    else:
+        parts.append("No supported dependency manifest detected in scope.")
+    skipped = skipped_hidden + skipped_other
+    if skipped:
+        detail = f"{skipped} manifest(s) skipped as out of scope"
+        if skipped_hidden:
+            detail += (
+                f" ({skipped_hidden} inside hidden folders, which are skipped by default; "
+                "use --include-hidden to include them)"
+            )
+        parts.append(detail + ".")
+    return " ".join(parts)
 
 
 def collect_inventory(
@@ -608,6 +621,37 @@ def write_scan(
         ),
         cast(list[Finding], []),
     )
+    try:
+        dependency_scope: frozenset[str] | None = in_scope_paths(
+            root,
+            excludes=excludes,
+            include_hidden=include_hidden,
+            exclude_paths=analyzer_excluded_paths,
+        )
+    except (OSError, ValueError):
+        dependency_scope = None  # each reader then reports the failure in its own status
+
+    def count_dependency_manifests() -> tuple[int, int, int]:
+        """In-scope manifests, skipped inside hidden folders, skipped as other out-of-scope."""
+        in_scope = skipped_hidden = skipped_other = 0
+        for entry in discover_files(
+            root,
+            excludes=excludes,
+            include_hidden=True,
+            exclude_paths=analyzer_excluded_paths,
+        ):
+            if not is_supported_manifest(entry.path):
+                continue
+            if dependency_scope is not None and entry.relative_path in dependency_scope:
+                in_scope += 1
+            elif not include_hidden and any(
+                part.startswith(".") for part in entry.relative_path.split("/")
+            ):
+                skipped_hidden += 1
+            else:
+                skipped_other += 1
+        return in_scope, skipped_hidden, skipped_other
+
     dependency_result, dependency_failure_status, dependency_failure = run_selected(
         "dependency_inventory",
         lambda: (
@@ -618,21 +662,25 @@ def write_scan(
                     include_errors=True,
                     excludes=excludes,
                     exclude_paths=analyzer_excluded_paths,
+                    include_hidden=include_hidden,
+                    scope_paths=dependency_scope,
                 ),
             ),
-            sum(
-                is_supported_manifest(entry.path)
-                for entry in discover_files(
-                    root,
-                    excludes=excludes,
-                    include_hidden=True,
-                    exclude_paths=analyzer_excluded_paths,
-                )
-            ),
+            count_dependency_manifests(),
         ),
-        cast(tuple[tuple[list[Dependency], list[str]], int], (([], []), 0)),
+        cast(
+            tuple[tuple[list[Dependency], list[str]], tuple[int, int, int]],
+            (([], []), (0, 0, 0)),
+        ),
     )
-    (dependencies, dependency_errors), manifest_count = dependency_result
+    (
+        (dependencies, dependency_errors),
+        (
+            manifest_count,
+            manifests_skipped_hidden,
+            manifests_skipped_other,
+        ),
+    ) = dependency_result
     if dependency_errors:
         process_findings.append(
             Finding(
@@ -655,6 +703,8 @@ def write_scan(
             root,
             excludes=excludes,
             exclude_paths=analyzer_excluded_paths,
+            include_hidden=include_hidden,
+            scope_paths=dependency_scope,
         ),
         cast(tuple[list[DeclaredPackageLicense], list[str]], ([], [])),
     )
@@ -768,7 +818,9 @@ def write_scan(
             lambda: run_osv_scanner(
                 root,
                 executable=osv_scanner,
-                scope_paths=osv_scope_paths(
+                scope_paths=dependency_scope
+                if dependency_scope is not None
+                else in_scope_paths(
                     root,
                     excludes=excludes,
                     include_hidden=include_hidden,
@@ -938,10 +990,11 @@ def write_scan(
             status=(
                 "partial" if dependency_errors else ("completed" if manifest_count else "skipped")
             ),
-            message=(
-                f"{len(dependency_errors)} manifest parse error(s)."
-                if dependency_errors
-                else (None if manifest_count else "No supported dependency manifest detected.")
+            message=_dependency_inventory_message(
+                manifest_count,
+                manifests_skipped_hidden,
+                manifests_skipped_other,
+                len(dependency_errors),
             ),
         ),
         vulnerability_error

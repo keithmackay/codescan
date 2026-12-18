@@ -88,6 +88,7 @@ def _files(files: Sequence[Mapping[str, Any]], directories: set[str], total: int
         key=lambda row: (
             row.get("scope") not in directories,
             bool(row.get("test")),
+            bool(row.get("tooling")),
             str(row.get("path")),
         ),
     )[:MAX_ROW_FILES]
@@ -98,6 +99,8 @@ def _files(files: Sequence[Mapping[str, Any]], directories: set[str], total: int
         tags = []
         if row.get("test"):
             tags.append("test")
+        elif row.get("tooling"):
+            tags.append("build or test tooling")
         if row.get("type_only"):
             tags.append("type-only import")
         if row.get("confidence") == "namespace-prefix":
@@ -175,7 +178,8 @@ def render_usage(
             scope = "; every listed importer is outside the folder of the lockfile that pins this version"
         parts.append(
             f'<details class="vuln-files"><summary>Imported by {int(own.get("production") or 0):,} '
-            f"production and {int(own.get('test') or 0):,} test file(s) · {escape(label)}{scope}"
+            f"production, {int(own.get('test') or 0):,} test and {int(own.get('tooling') or 0):,} "
+            f"build or test tooling file(s) · {escape(label)}{scope}"
             "</summary>" + _files(own.get("files") or [], directories, total) + "</details>"
         )
         terms.extend(
@@ -221,7 +225,8 @@ def render_responsible(results: Mapping[str, Any]) -> str:
         f"direct {int(summary.get('direct') or 0):,} · transitive {int(summary.get('transitive') or 0):,} · "
         f"unknown {int(summary.get('unknown') or 0):,} · imported by production code "
         f"{int(summary.get('with_production_import') or 0):,} · test code only "
-        f"{int(summary.get('with_test_only_import') or 0):,} · no importing file found "
+        f"{int(summary.get('with_test_only_import') or 0):,} · build or test tooling only "
+        f"{int(summary.get('with_tooling_only_import') or 0):,} · no importing file found "
         f"{int(summary.get('without_import') or 0):,} · reachable only through development "
         f"dependencies {int(summary.get('development_only') or 0):,}.</p>",
         f'<p class="vuln-usage">{_t(usage.get("totals_basis"), 600)}</p>',
@@ -249,7 +254,7 @@ def render_responsible(results: Mapping[str, Any]) -> str:
                 )
                 + f'<td class="num">{int(matches.get("total") or 0):,}</td>'
                 f'<td class="num">{int(row.get("vulnerable_packages") or 0):,}</td>'
-                f"<td>{int(imported.get('production') or 0):,} production, {int(imported.get('test') or 0):,} test</td></tr>"
+                f"<td>{int(imported.get('production') or 0):,} production, {int(imported.get('test') or 0):,} test, {int(imported.get('tooling') or 0):,} tooling</td></tr>"
             )
         hidden = int(usage.get("responsible_total") or len(rows)) - len(rows)
         if hidden > 0:

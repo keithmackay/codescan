@@ -450,7 +450,7 @@ def _responsible_lines(usage: Mapping[str, Any] | None) -> list[str]:
         + EVIDENCE_ANCHOR
         + "). An import shows use, not that the vulnerable code is called.",
         "",
-        "| Direct dependency | Project | Kind | Critical | High | Medium | Low | Unclassified | Matches | Imported by (production / test) |",
+        "| Direct dependency | Project | Kind | Critical | High | Medium | Low | Unclassified | Matches | Imported by (production / test / tooling) |",
         "|---|---|---|---:|---:|---:|---:|---:|---:|---|",
     ]
     for row in rows[:MAX_MARKDOWN_RESPONSIBLE]:
@@ -462,7 +462,7 @@ def _responsible_lines(usage: Mapping[str, Any] | None) -> list[str]:
                 str(int(matches.get(name) or 0))
                 for name in ("critical", "high", "medium", "low", "unknown")
             )
-            + f" | {int(matches.get('total') or 0)} | {int(imports.get('production') or 0)} / {int(imports.get('test') or 0)} |"
+            + f" | {int(matches.get('total') or 0)} | {int(imports.get('production') or 0)} / {int(imports.get('test') or 0)} / {int(imports.get('tooling') or 0)} |"
         )
     hidden = int((usage or {}).get("responsible_total") or len(rows)) - min(
         len(rows), MAX_MARKDOWN_RESPONSIBLE

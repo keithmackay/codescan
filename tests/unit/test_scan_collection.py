@@ -403,3 +403,38 @@ def test_real_minimal_collection_produces_complete_child_artifacts(tmp_path, lay
         overall = json.loads((output / "results.json").read_text())
         assert overall["scope"]["report_layout"] == "both"
         assert len(overall["project_structure"]["subproject_reports"]) == 3
+
+
+@pytest.mark.parametrize("layout", ["subprojects", "both"])
+def test_collection_inventories_each_projects_manifests_once_and_skips_hidden_copies(
+    tmp_path, layout
+):
+    from codescan.scan import write_scan
+
+    root, output = tmp_path / "system", tmp_path / "reports"
+    _file(root, "app/main.py", "def useful(value):\n    return value\n")
+    _file(root, "worker/main.ts", "function useful(value: number) { return value; }\n")
+    _file(root, "app/requirements.txt", "alpha==1.0.0\n")
+    _file(root, "worker/requirements.txt", "beta==2.0.0\n")
+    _file(root, "app/.worktrees/copy/requirements.txt", "alpha==1.0.0\n")
+    _file(root, ".claude/worktrees/x/requirements.txt", "gamma==3.0.0\n")
+    write_scan(
+        root,
+        output,
+        vulnerability_mode=None,
+        report_layout=layout,
+        activity_view="aggregate",
+        subproject_discovery=_discovery("app", "worker"),
+    )
+    collection = json.loads((output / "collection.json").read_text())
+    seen: list[str] = []
+    for record in collection["reports"]:
+        child = json.loads((output / record["results_path"]).read_text())
+        if record.get("path") not in ("app", "worker") and layout == "both":
+            continue
+        seen.extend(f"{d['name']}@{p}" for d in child["dependencies"] for p in d["source_paths"])
+    assert seen.count("alpha@requirements.txt") == 1  # the hidden copy is not a second source
+    assert seen.count("beta@requirements.txt") == 1
+    names = {entry.split("@")[0] for entry in seen}
+    assert "gamma" not in names
+    assert not any(".worktrees" in entry for entry in seen)

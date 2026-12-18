@@ -83,12 +83,16 @@ def _usage(row: Mapping[str, Any]) -> str:
     if listed:
         out.append(
             f"<p><strong>Files to retest</strong> ({_e(files.get('production'))} production, "
-            f"{_e(files.get('test'))} test; an import shows use, not that the vulnerable code runs):</p><ul>"
+            f"{_e(files.get('test'))} test, {_e(files.get('tooling') or 0)} build or test tooling; an import shows use, not that the vulnerable code runs):</p><ul>"
             + "".join(
                 f"<li><code>{_e(item.get('path'))}"
                 + (f":{_e(item.get('line'))}" if item.get("line") else "")
                 + "</code>"
-                + (" (test)" if item.get("test") else "")
+                + (
+                    " (test)"
+                    if item.get("test")
+                    else (" (build or test tooling)" if item.get("tooling") else "")
+                )
                 + (
                     " (likely, namespace prefix)"
                     if item.get("confidence") == "namespace-prefix"

@@ -1,4 +1,5 @@
 import json
+import re
 from datetime import UTC, datetime
 from html.parser import HTMLParser
 
@@ -250,7 +251,7 @@ def test_scorecard_and_thresholds_render_collapsed_and_escaped(tmp_path):
 
     assert "<script>alert" not in rendered + closing
     assert "&lt;script&gt;alert(1)&lt;/script&gt; best" in rendered
-    assert "To reach A</span></span></summary>" in rendered
+    assert '<span class="lbl-closed">To reach A</span>' in rendered
     assert "<details open" not in rendered
     assert "To reach A overall" in rendered
     assert "Measure first:" in rendered
@@ -259,6 +260,46 @@ def test_scorecard_and_thresholds_render_collapsed_and_escaped(tmp_path):
     assert "--thresholds FILE" in closing
     HTMLParser().feed(rendered + closing)
     assert render_thresholds({}) == ""
+
+
+def test_scorecard_tiles_center_grade_and_swap_toggle_label():
+    from codescan.renderers.brief import BRIEF_STYLE
+
+    brief = build_brief(PRIORITIES, hosted=HOSTED)
+    rendered = render_brief({"brief": brief})
+    tiles = re.findall(
+        r"<li>(.*?)</li>(?=<li>|</ol>)", rendered.split('class="scorecard"')[1], re.DOTALL
+    )
+    assert tiles
+    for area in brief["areas"]:
+        title = area["title"].replace("&", "&amp;")
+        assert re.search(
+            rf'<span class="score-letter [^"]*" role="img" aria-label="{re.escape(title)}: '
+            r'(grade [A-F]|not graded)">',
+            rendered,
+        )
+    # grade square and text share the summary row; the disclosure body is a sibling of it
+    assert re.search(
+        r'<details><summary class="score-row"><span class="score-letter.*?</span>'
+        r'<span class="score-text">.*?</span></span></summary><div class="to-reach-a">',
+        rendered,
+        re.DOTALL,
+    )
+    both = (
+        '<span class="lbl-closed">To reach A</span><span class="lbl-open">Collapse section</span>'
+    )
+    assert both in rendered
+    if '<details class="to-a-overall">' in rendered:
+        assert (
+            '<span class="lbl-closed">To reach A overall</span>'
+            '<span class="lbl-open">Collapse section</span>'
+        ) in rendered
+    assert ".brief details[open]>summary .lbl-closed{display:none}" in BRIEF_STYLE
+    assert (
+        ".brief summary .lbl-open" in BRIEF_STYLE
+        and "display:flex;flex-direction:column" in BRIEF_STYLE
+    )
+    HTMLParser().feed(rendered)
 
 
 def test_insights_and_report_carry_effective_thresholds(tmp_path):

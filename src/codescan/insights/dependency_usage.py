@@ -24,6 +24,7 @@ from codescan.insights.import_packages import (
     map_imports,
 )
 from codescan.insights.module_graph import ImportScan
+from codescan.scope import is_scope_category
 
 CONTRACT_VERSION = "1.0"
 MAX_FILES_PER_PACKAGE = 30
@@ -92,6 +93,24 @@ def _governing(path: str, directories: Iterable[str]) -> str | None:
     return best
 
 
+_TOOLING_CONFIG = re.compile(
+    r"(^|/)(?:"
+    r"(?:vitest|jest|playwright|cypress|webpack|vite|rollup|eslint|babel|tailwind|postcss|tsup)"
+    r"\.config(?:\.[^/.]+)+"
+    r"|karma\.conf(?:\.[^/.]+)+"
+    r"|\.eslintrc(?:\.[^/]+)?"
+    r"|conftest\.py|noxfile\.py|setup\.py|build\.rs"
+    r"|Gruntfile(?:\.[^/.]+)+|gulpfile(?:\.[^/.]+)+"
+    r")$",
+    re.IGNORECASE,
+)
+
+
+def is_tooling_config(path: str) -> bool:
+    """Well-known test/build tool configuration; labels an importing file, nothing else."""
+    return bool(_TOOLING_CONFIG.search(path))
+
+
 def _import_index(
     found: Sequence[PackageImport],
     imports: ImportScan,
@@ -110,6 +129,7 @@ def _import_index(
                 "path": item.path,
                 "line": item.line,
                 "test": bool(_TEST_PATH.search(item.path)),
+                "tooling": not _TEST_PATH.search(item.path) and is_tooling_config(item.path),
                 "module": imports.assigned.get(item.path, ("", "", ""))[0] or None,
                 "confidence": item.confidence,
                 "type_only": item.type_only,
@@ -120,12 +140,13 @@ def _import_index(
             record["type_only"] = record["type_only"] and item.type_only
     index: dict[str, dict[str, Any]] = {}
     for key, files in sorted(by_package.items()):
-        ordered = sorted(files.values(), key=lambda row: (row["test"], row["path"]))
+        ordered = sorted(files.values(), key=lambda row: (row["test"], row["tooling"], row["path"]))
         confidences = {row["confidence"] for row in ordered}
         index[key] = {
             "total": len(ordered),
-            "production": sum(not row["test"] for row in ordered),
+            "production": sum(not row["test"] and not row["tooling"] for row in ordered),
             "test": sum(row["test"] for row in ordered),
+            "tooling": sum(row["tooling"] for row in ordered),
             "confidence": next(
                 (
                     label
@@ -141,7 +162,7 @@ def _import_index(
 
 def _import_summary(index: Mapping[str, Mapping[str, Any]], key: str) -> dict[str, int]:
     row = index.get(key) or {}
-    return {name: int(row.get(name) or 0) for name in ("total", "production", "test")}
+    return {name: int(row.get(name) or 0) for name in ("total", "production", "test", "tooling")}
 
 
 def _project_of(directory: str, structure: Mapping[str, Any]) -> str:
@@ -158,7 +179,11 @@ def build_dependency_usage(
     dependencies = [row for row in payload.get("dependencies") or [] if isinstance(row, dict)]
     vulnerabilities = [row for row in payload.get("vulnerabilities") or [] if isinstance(row, dict)]
     structure: Mapping[str, Any] = payload.get("project_structure") or {}
-    inventory = [str(row.get("path")) for row in payload.get("files") or [] if row.get("path")]
+    inventory = [
+        str(row.get("path"))
+        for row in payload.get("files") or []
+        if row.get("path") and is_scope_category(str(row.get("path")))
+    ]
 
     lockfiles_by_version: dict[str, set[str]] = defaultdict(set)
     lock_dirs: dict[str, set[str]] = defaultdict(set)
@@ -225,6 +250,7 @@ def build_dependency_usage(
         "unknown": 0,
         "with_production_import": 0,
         "with_test_only_import": 0,
+        "with_tooling_only_import": 0,
         "without_import": 0,
         "development_only": 0,
         "traced_to_direct": 0,
@@ -246,6 +272,8 @@ def build_dependency_usage(
             summary["with_production_import"] += count
         elif imported["test"]:
             summary["with_test_only_import"] += count
+        elif imported["tooling"]:
+            summary["with_tooling_only_import"] += count
         else:
             summary["without_import"] += count
         if entry["development_only"]:
@@ -476,7 +504,12 @@ def responsible_examples(usage: Mapping[str, Any] | None, limit: int = 3) -> lis
                 + f": {matches['total']} advisory match(es) through it ("
                 + ", ".join(parts)
                 + f"); imported by {imports['production']} production and "
-                f"{imports['test']} test file(s)",
+                f"{imports['test']} test file(s)"
+                + (
+                    f" and {imports['tooling']} build or test tooling file(s)"
+                    if imports.get("tooling")
+                    else ""
+                ),
             }
         )
     return examples

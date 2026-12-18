@@ -65,10 +65,12 @@ BRIEF_STYLE = (
 .tag{display:inline-block;padding:.08rem .45rem;border-radius:999px;border:1px solid var(--line);background:var(--wash);color:var(--muted);font-size:.72rem;font-weight:600;white-space:nowrap;vertical-align:middle}
 .tag-model{background:#efe9fb;border-color:#cdbdf0;color:#4b3492}.tag-heuristic{background:var(--amberwash);border-color:#ecd49a;color:var(--amber)}
 .scorecard{list-style:none;margin:1rem 0 0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(11.5rem,1fr));gap:.6rem}
-.scorecard>li{background:var(--paper);border:1px solid var(--line);border-radius:10px}
+.scorecard>li{background:var(--paper);border:1px solid var(--line);border-radius:10px;display:flex;flex-direction:column}
 .score-row{display:flex;gap:.65rem;align-items:center;padding:.6rem .7rem}
-.scorecard details,.brief details.to-a-overall{border:0;background:none;padding:0;margin:0;box-shadow:none}
-.scorecard summary{list-style:none;font-weight:400}.scorecard summary::-webkit-details-marker{display:none}
+.scorecard>li>.score-row,.scorecard>li>details{flex:1 1 auto}.scorecard details{display:flex;flex-direction:column}
+.scorecard details:not([open])>summary{flex:1 1 auto}.scorecard details[open]>summary{flex:0 0 auto}
+.brief summary .lbl-closed{display:inline}.brief summary .lbl-open,.brief details[open]>summary .lbl-closed{display:none}
+.brief details[open]>summary .lbl-open{display:inline}
 .scorecard>li:has(details[open]){grid-column:1/-1}
 .score-text span.score-more{color:var(--blue);font-weight:600}
 .to-reach-a{padding:0 .8rem .75rem;font-size:.86rem}.to-reach-a p{margin:.3rem 0}
@@ -236,6 +238,15 @@ def _hero(brief: Mapping[str, Any], narrative: Mapping[str, Any] | None) -> str:
     )
 
 
+def _toggle_label(closed: str, cls: str = "") -> str:
+    """Two CSS-switched labels so the summary reads right open or closed without JS."""
+    attr = f' class="{cls}"' if cls else ""
+    return (
+        f'<span{attr}><span class="lbl-closed">{_e(closed)}</span>'
+        '<span class="lbl-open">Collapse section</span></span>'
+    )
+
+
 def _path_to_a(path: Mapping[str, Any]) -> str:
     steps = "".join(
         f"<li><strong>{_e(step.get('title'))}</strong>"
@@ -273,7 +284,9 @@ def _overall_path_to_a(brief: Mapping[str, Any]) -> str:
     )
     missing = path.get("unmeasured_areas") or []
     return (
-        '<details class="to-a-overall"><summary>To reach A overall</summary>'
+        '<details class="to-a-overall"><summary>'
+        + _toggle_label("To reach A overall")
+        + "</summary>"
         f"<p>{_e(path.get('summary'))} Open an area above for its own steps.</p>"
         + (f"<p>Raise these areas to A:</p><ul>{rows}</ul>" if rows else "")
         + (
@@ -291,15 +304,18 @@ def _scorecard(brief: Mapping[str, Any]) -> str:
     for area in brief.get("areas") or []:
         grade = canonical_grade(area.get("grade"))
         path = area.get("to_reach_a")
+        title = str(area.get("title") or "")
+        spoken = f"grade {grade}" if grade else "not graded"
         row = (
-            f'<span class="score-letter {_grade_class(grade)}">{_e(grade or "?")}</span>'
+            f'<span class="score-letter {_grade_class(grade)}" role="img" '
+            f'aria-label="{_e(title)}: {_e(spoken)}">{_e(grade or "?")}</span>'
             f'<span class="score-text"><strong>{_e(area.get("title"))}</strong>'
             f"<span>{_e(area.get('headline'))}</span>"
         )
         if isinstance(path, Mapping):
             items.append(
                 f'<li><details><summary class="score-row">{row}'
-                '<span class="score-more">To reach A</span></span></summary>'
+                f"{_toggle_label('To reach A', 'score-more')}</span></summary>"
                 f"{_path_to_a(path)}</details></li>"
             )
         else:
