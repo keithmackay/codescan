@@ -126,6 +126,11 @@ class ScanScope:
     report_layout: str = "overall"
     activity_view: str = "separate"
     subproject_boundaries: tuple[str, ...] = ()
+    # How ``sql_dialect`` was chosen: explicit, inferred, ambiguous, unselected or
+    # not_applicable (no SQL files). Inferred dialects carry the signals they rest on.
+    sql_dialect_basis: str = "not_applicable"
+    sql_dialect_evidence: tuple[str, ...] = ()
+    sql_dialect_candidates: tuple[tuple[str, int], ...] = ()
 
 
 @dataclass(frozen=True)

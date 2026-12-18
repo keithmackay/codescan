@@ -76,6 +76,11 @@ from codespyglass.repository_activity import (
 )
 from codespyglass.run_contact import RunContact
 from codespyglass.scope import in_scope_paths
+from codespyglass.sql_dialect_inference import (
+    SqlDialectSelection,
+    select_sql_dialect,
+    selection_findings,
+)
 from codespyglass.subprojects import SubprojectDiscovery, discover_subprojects
 
 OUTPUT_FILES = (
@@ -511,19 +516,39 @@ def write_scan(
         cast(tuple[list[FileInventory], list[str]], ([], [])),
     )
     items, unreadable_files = inventory_result
-    language_bundle, language_error, language_failure = run_selected(
-        "language_packs",
-        lambda: analyze_language_bundle(
+    sql_parsed = selected_sections is None or wanted("security", "architecture")
+
+    def language_packs() -> tuple[list[SourceAnalysis], list[Finding], SqlDialectSelection]:
+        selection = (
+            select_sql_dialect(root, items, explicit=sql_dialect, overrides=sql_dialect_overrides)
+            if sql_parsed
+            else SqlDialectSelection(sql_dialect, "explicit" if sql_dialect else "not_applicable")
+        )
+        results, findings = analyze_language_bundle(
             root,
             items,
-            sql_dialect=sql_dialect,
+            sql_dialect=selection.dialect,
             sql_dialect_overrides=sql_dialect_overrides,
             c_header_language=c_header_language,
             **language_options,
+            sql_dialect_inferred=selection.basis == "inferred",
+            sql_unselected_reason=selection.describe() if selection.unselected_files else None,
+        )
+        return results, [*findings, *selection_findings(selection)], selection
+
+    language_bundle, language_error, language_failure = run_selected(
+        "language_packs",
+        language_packs,
+        cast(
+            tuple[list[SourceAnalysis], list[Finding], SqlDialectSelection],
+            (
+                [],
+                [],
+                SqlDialectSelection(sql_dialect, "explicit" if sql_dialect else "not_applicable"),
+            ),
         ),
-        cast(tuple[list[SourceAnalysis], list[Finding]], ([], [])),
     )
-    language_results, language_findings = language_bundle
+    language_results, language_findings, sql_selection = language_bundle
     application_layers, layer_error, layer_failure = run_selected(
         "application_layer_context",
         lambda: classify_application_layers(items),
@@ -1056,14 +1081,17 @@ def write_scan(
         history_until=git_until,
         excluded_output_paths=output_scope_paths,
         identity_mapping_file_excluded=identity_mapping_file_excluded,
-        sql_dialect=sql_dialect,
+        sql_dialect=sql_selection.dialect,
         sql_dialect_overrides=sql_dialect_overrides,
+        sql_dialect_basis=sql_selection.basis,
+        sql_dialect_evidence=sql_selection.evidence,
+        sql_dialect_candidates=sql_selection.candidates,
         c_header_language=c_header_language,
         report_layout=report_layout,
         activity_view=activity_view,
         subproject_boundaries=tuple(project.path for project in discovered_projects.projects),
     )
-    analyzers.extend(analyzer_statuses(language_results))
+    analyzers.extend(analyzer_statuses(language_results, sql_note=sql_selection.describe()))
     if "language_packs" in not_requested:
         not_requested.update(
             analyzer.name for analyzer in analyzers if analyzer.name.startswith("language.")

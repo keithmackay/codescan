@@ -336,7 +336,8 @@ def build_parser() -> argparse.ArgumentParser:
     scan.add_argument(
         "--sql-dialect",
         choices=tuple(manifest("sql")["dialects"]),
-        help="explicit SQL dialect; .sql alone never selects a dialect",
+        help="explicit SQL dialect; wins over the dialect CodeSpyglass infers from drivers, "
+        "server images and dialect-only syntax (.sql alone never selects one)",
     )
     scan.add_argument(
         "--sql-dialect-for",
