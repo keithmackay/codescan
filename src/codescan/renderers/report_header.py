@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from html import escape
 from typing import Any, Literal
 
+from codescan.report_links import SiblingReportLink, render_sibling_links
 from codescan.run_contact import RunContact, RunContactError, mailto_href, parse_run_contact
 
 REPORT_HEADER_STYLE = """
@@ -60,6 +61,7 @@ def render_report_header(
     title: str,
     contact: Mapping[str, Any] | RunContact | None = None,
     active_page: Literal["report", "evidence"] = "report",
+    sibling_links: Sequence[SiblingReportLink] = (),
 ) -> str:
     """Render validated contact metadata; omit malformed legacy contact records."""
     try:
@@ -106,6 +108,7 @@ def render_report_header(
         + contact_markup
         + '<nav class="report-header-pages" aria-label="Report pages">'
         + links
+        + render_sibling_links(sibling_links)
         + "</nav>"
         "</div></header>"
     )

@@ -5,10 +5,12 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from codescan.report_links import SiblingReportLink
 from codescan.run_contact import RunContact, run_contact_to_dict
 from codescan.web_runtime import WebRuntimeError, run_browser_tools
 from codescan.web_targets import PublicWebProxy, normalize_public_url, resolve_public_target
@@ -124,7 +126,11 @@ def assess_website(
     }
 
 
-def write_website_report(payload: dict[str, Any], output: Path) -> Path:
+def write_website_report(
+    payload: dict[str, Any],
+    output: Path,
+    sibling_links: Sequence[SiblingReportLink] = (),
+) -> Path:
     from codescan.renderers.website import render_website_report
 
     output = output.expanduser().absolute()
@@ -133,7 +139,7 @@ def write_website_report(payload: dict[str, Any], output: Path) -> Path:
     output.mkdir(parents=True, exist_ok=True)
     artifacts = {
         "results.json": json.dumps(payload, indent=2, ensure_ascii=False, allow_nan=False) + "\n",
-        "report.html": render_website_report(payload),
+        "report.html": render_website_report(payload, sibling_links),
     }
     for name in artifacts:
         destination = output / name

@@ -189,9 +189,9 @@ def backend(monkeypatch):
             payload["unexpected_provider_metadata"] = {"key": kwargs["pagespeed_key"]}
         return payload
 
-    def write_website(payload, output):
-        state.calls.append(("write_website", {"output": output}))
-        return real_write_website_report(payload, output)
+    def write_website(payload, output, sibling_links=()):
+        state.calls.append(("write_website", {"output": output, "sibling_links": sibling_links}))
+        return real_write_website_report(payload, output, sibling_links)
 
     def publish(*args, **kwargs):
         state.calls.append(("publication", kwargs))
@@ -790,7 +790,10 @@ def test_provider_key_literal_is_rejected_before_child_writer(tmp_path, backend,
     report = runner.run_composed_assessment(plan, pagespeed_key=key)
     assert report.is_file() and _latest(plan, "repository").state == "succeeded"
     assert _latest(plan, "website-001-mobile").state == "failed"
-    assert not _calls(backend, "write_website")
+    # The leaking payload is never written; only the key-free unavailable stub that keeps the
+    # repository report's website link valid may be.
+    stored = (plan.output / "websites/public-site/mobile/results.json").read_text()
+    assert json.loads(stored)["runs"] == [] and "unexpected_provider_metadata" not in stored
     assert key.encode() not in _persisted_bytes(plan)
     assert json.dumps(key)[1:-1].encode() not in _persisted_bytes(plan)
 

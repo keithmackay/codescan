@@ -6,7 +6,7 @@ import json
 import os
 import platform
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import asdict, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -64,6 +64,7 @@ from codescan.renderers.json import render_results
 from codescan.renderers.markdown import render_report
 from codescan.renderers.remediation import render_remediation_report
 from codescan.report_context import build_report_context
+from codescan.report_links import SiblingReportLink
 from codescan.repository_activity import (
     ActivityMode,
     RepositoryActivityReport,
@@ -240,6 +241,7 @@ def write_scan(
     run_contact: RunContact | None = None,
     report_sections: tuple[str, ...] | None = None,
     insight_options: InsightOptions | None = None,
+    sibling_links: Sequence[SiblingReportLink] = (),
 ) -> None:
     from codescan.sections import normalize_sections
 
@@ -384,6 +386,7 @@ def write_scan(
             report_layout=report_layout,
             activity_view=activity_view,
             scan=write_scan,
+            sibling_links=sibling_links,
             scan_kwargs={
                 "excludes": excludes,
                 "include_hidden": include_hidden,
@@ -1316,10 +1319,14 @@ def write_scan(
                 separate_evidence_page=True,
                 run_contact=run_contact,
                 insights=insights,
+                sibling_links=sibling_links,
             ),
             False,
         ),
-        output / "evidence.html": (render_evidence_report(serialized_results), False),
+        output / "evidence.html": (
+            render_evidence_report(serialized_results, sibling_links),
+            False,
+        ),
         output / "report.md": (
             render_report(
                 root_label,

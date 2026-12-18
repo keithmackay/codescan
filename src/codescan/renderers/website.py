@@ -5,13 +5,14 @@ from __future__ import annotations
 import json
 import math
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from html import escape
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
 from codescan.renderers.report_header import REPORT_HEADER_STYLE, source_scan_date_label
 from codescan.renderers.website_brief import WEBSITE_BRIEF_STYLE, render_website_brief
+from codescan.report_links import SiblingReportLink, render_sibling_links
 from codescan.run_contact import RunContactError, mailto_href, parse_run_contact
 
 _STYLE = """
@@ -214,7 +215,9 @@ def _finding(row: Mapping[str, Any], tool: str, *, manual: bool = False) -> str:
     return "".join(out)
 
 
-def _header(payload: Mapping[str, Any], target: str) -> str:
+def _header(
+    payload: Mapping[str, Any], target: str, sibling_links: Sequence[SiblingReportLink] = ()
+) -> str:
     try:
         contact = parse_run_contact(payload.get("run_contact"))
     except (RunContactError, TypeError):
@@ -239,11 +242,15 @@ def _header(payload: Mapping[str, Any], target: str) -> str:
         + _e(source_scan_date_label(payload.get("finished_at"), payload.get("started_at")))
         + "</p></div>"
         + address
-        + '<nav class="report-header-pages" aria-label="Website report"><a href="#main">Assessment</a><a href="#complete-data">Inspect complete data</a><a href="results.json" download>Download JSON</a></nav></div></header>'
+        + '<nav class="report-header-pages" aria-label="Website report"><a href="#main">Assessment</a><a href="#complete-data">Inspect complete data</a><a href="results.json" download>Download JSON</a>'
+        + render_sibling_links(sibling_links)
+        + "</nav></div></header>"
     )
 
 
-def render_website_report(payload: dict[str, Any]) -> str:
+def render_website_report(
+    payload: dict[str, Any], sibling_links: Sequence[SiblingReportLink] = ()
+) -> str:
     """Render normalized website evidence without assigning repository grades."""
     runs = _rows(payload.get("runs"))
     target = _object(payload.get("target")).get("url", "Target not recorded")
@@ -263,7 +270,7 @@ def render_website_report(payload: dict[str, Any]) -> str:
         + _STYLE
         + WEBSITE_BRIEF_STYLE
         + '</style></head><body><a class="skip" href="#main">Skip to assessment</a>',
-        _header(payload, target_text),
+        _header(payload, target_text, sibling_links),
         '<main id="main">'
         + render_website_brief(payload, _safe_url)
         + '<details class="wb-full" id="full-detail"><summary>Show the full assessment</summary>'

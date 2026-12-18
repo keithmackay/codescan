@@ -9,6 +9,8 @@ from collections.abc import Mapping, Sequence
 from html import escape
 from typing import Any
 
+from codescan.insights.brief import GRADE_ORDER, GRADE_SCALE_NOTE, canonical_grade
+
 AREA_TITLES = {
     "security": "Security",
     "testing": "Testing",
@@ -56,7 +58,7 @@ BRIEF_STYLE = """
 .brief-hero{display:flex;gap:1.2rem;align-items:center;padding:1.2rem 1.3rem;background:var(--paper);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow)}
 .grade-badge{flex:0 0 auto;width:6.2rem;height:6.2rem;border-radius:50%;display:flex;flex-direction:column;align-items:center;justify-content:center;color:#fff;font-weight:700}
 .grade-badge .grade-letter{font-size:2.9rem;line-height:1}.grade-badge small{font-size:.72rem;letter-spacing:.06em;text-transform:uppercase;font-weight:600}
-.g-A{background:#176b52}.g-B{background:#4c8a3a}.g-C{background:#a87a06}.g-D{background:#b9601a}.g-E{background:#8e2b24}.g-none{background:#6b7785}
+.g-A{background:#176b52}.g-B{background:#4c8a3a}.g-C{background:#a87a06}.g-D{background:#b9601a}.g-F{background:#8e2b24}.g-none{background:#6b7785}
 .brief-lede{margin:.2rem 0;font-size:1.02rem;max-width:70ch}.brief-note{margin:.35rem 0 0;color:var(--muted);font-size:.84rem;max-width:80ch}
 .tag{display:inline-block;padding:.08rem .45rem;border-radius:999px;border:1px solid var(--line);background:var(--wash);color:var(--muted);font-size:.72rem;font-weight:600;white-space:nowrap;vertical-align:middle}
 .tag-model{background:#efe9fb;border-color:#cdbdf0;color:#4b3492}.tag-heuristic{background:var(--amberwash);border-color:#ecd49a;color:var(--amber)}
@@ -196,12 +198,13 @@ def _basis_tag(basis: object) -> str:
 
 
 def _grade_class(grade: object) -> str:
-    return f"g-{grade}" if grade in {"A", "B", "C", "D", "E"} else "g-none"
+    grade = canonical_grade(grade)
+    return f"g-{grade}" if grade in GRADE_ORDER else "g-none"
 
 
 def _hero(brief: Mapping[str, Any], narrative: Mapping[str, Any] | None) -> str:
     overall = brief.get("overall") or {}
-    grade = overall.get("grade")
+    grade = canonical_grade(overall.get("grade"))
     risks, strengths, actions = (brief.get(key) or [] for key in ("risks", "strengths", "actions"))
     if narrative and narrative.get("summary"):
         headline = _e(narrative.get("headline") or overall.get("label"))
@@ -222,7 +225,7 @@ def _hero(brief: Mapping[str, Any], narrative: Mapping[str, Any] | None) -> str:
         f'aria-label="Overall grade {_e(grade or "not graded")}">'
         f'<span class="grade-letter">{_e(grade or "–")}</span><small>Overall</small></div>'
         f'<div><h2 id="brief-heading">{headline}</h2><p class="brief-lede">{lede}</p>'
-        f'<p class="brief-note">Grades run A (healthy) to E (critical). '
+        f'<p class="brief-note">{_e(GRADE_SCALE_NOTE)} '
         f"{_e(overall.get('areas_graded'))} of {_e(overall.get('areas_total'))} areas had enough "
         f'evidence to grade. <span class="tag tag-heuristic">Inferred</span> {_e(overall.get("basis"))}</p>'
         "</div></div>"
@@ -233,7 +236,7 @@ def _path_to_a(path: Mapping[str, Any]) -> str:
     steps = "".join(
         f"<li><strong>{_e(step.get('title'))}</strong>"
         + (
-            f' <span class="tag">Now {_e(step["grade"])}</span>'
+            f' <span class="tag">Now {_e(canonical_grade(step["grade"]))}</span>'
             if step.get("grade")
             else ' <span class="tag">Not measured</span>'
         )
@@ -259,7 +262,7 @@ def _overall_path_to_a(brief: Mapping[str, Any]) -> str:
     if not isinstance(path, Mapping):
         return ""
     rows = "".join(
-        f"<li>{_e(row.get('title'))}: now {_e(row.get('grade'))}"
+        f"<li>{_e(row.get('title'))}: now {_e(canonical_grade(row.get('grade')))}"
         + (" (holds the overall grade down)" if row.get("blocking") else "")
         + "</li>"
         for row in path.get("raise") or []
@@ -282,7 +285,7 @@ def _overall_path_to_a(brief: Mapping[str, Any]) -> str:
 def _scorecard(brief: Mapping[str, Any]) -> str:
     items = []
     for area in brief.get("areas") or []:
-        grade = area.get("grade")
+        grade = canonical_grade(area.get("grade"))
         path = area.get("to_reach_a")
         row = (
             f'<span class="score-letter {_grade_class(grade)}">{_e(grade or "?")}</span>'

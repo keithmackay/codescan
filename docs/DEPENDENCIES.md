@@ -50,6 +50,10 @@ Yarn, Cargo and uv lockfiles share the manifest limits above: 20 MiB per file, a
 
 When `--osv-scanner` is not given, the scan uses `osv-scanner` on `PATH` if present, otherwise the pinned binary installed by `codescan tools prepare osv` if it is ready for this platform. An explicit `--osv-scanner VALUE` is always used as given. Nothing is downloaded during a scan; if neither exists the advisory lookup is `skipped` and the message names `codescan tools prepare osv`. `--extra-tool osv` follows the same resolution. The vulnerability message records the source as `path`, `prepared` or `explicit`, never a local path.
 
+### Listing advisories in `evidence.html`
+
+`evidence.html` opens with **Known dependency advisories by severity**: every advisory match, with no cap, in collapsed Critical, High, Medium, Low and Unclassified sections (zero-count severities are omitted from the sections but shown in the count line). Each row gives the package and version, ecosystem, advisory and CVE links, fixed versions (or "no fixed version recorded"), every lockfile or manifest it was found in, a one-line summary and the advisory's modified date. The sections are native disclosures and work without JavaScript; expand/collapse-all and a filter box are optional. A skipped, failed, partial or not-run lookup is stated explicitly and is never shown as "No advisories matched". The report's "medium or unclassified" figure equals Medium plus Unclassified here; the report counts distinct package-version/advisory pairs, while this listing has one row per match record, so a match found in several lockfiles has a row for each. The listing describes the scan the page was generated from; loading another saved scan changes only the record browser below it. Severity counts in the main report link to these sections.
+
 ### Advisory lookup states
 
 - `skipped` with "not installed or not found": no executable; no advisories were checked.

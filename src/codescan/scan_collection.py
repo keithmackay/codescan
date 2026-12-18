@@ -17,6 +17,7 @@ from codescan.analyzers.inventory import FileInventory
 from codescan.discovery import is_excluded_path
 from codescan.renderers.csv import render_inventory_csv
 from codescan.renderers.line_units import format_kloc
+from codescan.report_links import SiblingReportLink, render_sibling_links
 from codescan.subprojects import (
     Subproject,
     SubprojectDiscovery,
@@ -272,7 +273,7 @@ def _report_summary(plan: _Plan, output: Path) -> dict[str, Any]:
     return record
 
 
-def _index_html(payload: dict[str, Any]) -> str:
+def _index_html(payload: dict[str, Any], sibling_links: Sequence[SiblingReportLink] = ()) -> str:
     composition, reports = payload["composition"], payload["reports"]
     out = [
         '<!doctype html><html lang="en"><head><meta charset="utf-8">',
@@ -280,7 +281,9 @@ def _index_html(payload: dict[str, Any]) -> str:
         f"<title>CodeScan project collection — {_text(payload['root_label'])}</title>",
         "<style>body{font:16px/1.5 system-ui,sans-serif;color:#10283f;background:#f3f6f9;margin:0}main{max-width:1100px;margin:auto;padding:1.5rem}h1,h2{line-height:1.2}section{margin:2rem 0}a{color:#075985;overflow-wrap:anywhere}a:focus-visible,.tables:focus-visible{outline:3px solid #f1a82b;outline-offset:3px}.tables{overflow-x:auto;background:#fff;border:1px solid #cbd5e1;border-radius:8px}table{border-collapse:collapse;width:100%;min-width:550px}th,td{text-align:left;vertical-align:top;padding:.65rem;border-bottom:1px solid #cbd5e1}th{background:#eaf0f5}.muted{color:#40596b}code{overflow-wrap:anywhere}.grade{display:inline-block;border-radius:4px;padding:.15rem .35rem;margin:.1rem;font-size:.85rem}.p1{background:#b91c1c;color:#fff}.p2{background:#fb923c;color:#431407}.p3{background:#facc15;color:#422006}.p4{background:#bbf7d0;color:#14532d}.p5{background:#15803d;color:#fff}.notice{background:#fff7ed;border-left:4px solid #c2410c;padding:.7rem}li{overflow-wrap:anywhere}</style></head><body><main>",
         f"<h1>{_text(payload['root_label'])} · project reports</h1>",
-        '<nav aria-label="Collection navigation"><a href="#what-it-is">Composition</a> · <a href="#how-it-scored">Analysis</a> · <a href="#what-is-missing">What is missing</a> · <a href="collection.json">Collection summary JSON</a> · <a href="files.csv">File inventory</a></nav>',
+        '<nav aria-label="Collection navigation"><a href="#what-it-is">Composition</a> · <a href="#how-it-scored">Analysis</a> · <a href="#what-is-missing">What is missing</a> · <a href="collection.json">Collection summary JSON</a> · <a href="files.csv">File inventory</a>'
+        + render_sibling_links(sibling_links)
+        + "</nav>",
         '<section id="what-it-is"><h2>1. Composition</h2>',
         f"<p>{composition['files']:,} files · {_text(format_kloc(composition['loc']))} nonblank lines · {len(reports)} project reports.</p>",
         '<p class="muted">Each file belongs to its deepest detected project boundary. Shared/root files have their own report. Boundaries describe checkout/package structure, not verified deployed applications.</p>',
@@ -370,6 +373,7 @@ def write_scan_collection(
     activity_view: str,
     scan: Callable[..., None],
     scan_kwargs: dict[str, Any],
+    sibling_links: Sequence[SiblingReportLink] = (),
 ) -> None:
     """Preflight, scan each disjoint scope, then write an index or overall report."""
     from codescan.scan import _atomic_write_artifacts, collect_inventory
@@ -541,11 +545,11 @@ def write_scan_collection(
             _collection_dispatch=False,
             _subproject_reports=tuple(records),
         )
-        scan(root, output, **kwargs)
+        scan(root, output, sibling_links=sibling_links, **kwargs)
         artifacts = {output / "collection.json": (json.dumps(payload, indent=2) + "\n", False)}
     else:
         artifacts = {
-            output / "report.html": (_index_html(payload), False),
+            output / "report.html": (_index_html(payload, sibling_links), False),
             output / "collection.json": (json.dumps(payload, indent=2) + "\n", False),
             output / "files.csv": (render_inventory_csv(items), False),
         }

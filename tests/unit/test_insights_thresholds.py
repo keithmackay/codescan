@@ -197,7 +197,7 @@ def test_path_to_a_is_listed_for_sub_a_areas_and_absent_for_a_areas():
     code = areas["code"]["to_reach_a"]
     assert code["status"] == "graded" and code["measure"] is None
     assert code["steps"][0]["target"] == "Scores are 5 or lower."
-    assert code["steps"][0]["grade"] == "E"
+    assert code["steps"][0]["grade"] == "F"
     delivery = areas["delivery"]["to_reach_a"]
     assert {step["target"] for step in delivery["steps"]} >= {
         "At least 90% of merged pull requests have a review from someone other than the author.",

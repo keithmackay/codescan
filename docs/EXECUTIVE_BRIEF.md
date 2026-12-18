@@ -11,7 +11,7 @@ thresholds is pending. Recorded as the interstitial Drop-in phase P37 in
 `report.html` now opens with a one-screen brief. Everything the report showed before is still
 there, collapsed under **Show the full assessment**.
 
-1. **Overall grade and one-line verdict**, A (healthy) to E (critical).
+1. **Overall grade and one-line verdict**, A (healthy) to F (critical). The scale is A, B, C, D, F; there is no E. Results written before 2026-12-18 used E for the lowest grade, and a report re-rendered from such a `results.json` shows it as F.
 2. **Scorecard** for eight areas: security, testing, code health, architecture, delivery process,
    team and knowledge, dependencies, documentation. An area with no evidence shows `?` and is left
    out of the overall grade; it is never assumed healthy. Each tile below A opens to show
@@ -602,7 +602,7 @@ description and the grade, signal or tile it drives. The grade roll-up parameter
 Collection limits (commit caps, time-outs, response sizes) are not thresholds and are not
 configurable here.
 
-[GRADING_CRITERIA.md](GRADING_CRITERIA.md) states what an A to E grade means for every metric and
+[GRADING_CRITERIA.md](GRADING_CRITERIA.md) states what a grade from A to F means for every metric and
 language and for each derived signal. It is generated from the code and thresholds catalog.
 
 To see the values used for a report, open **Thresholds used in this report** at the end of

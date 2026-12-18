@@ -17,8 +17,10 @@ import sys
 from collections.abc import Callable, Mapping
 from contextlib import suppress
 from dataclasses import asdict, dataclass, replace
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
+from urllib.parse import urlsplit
 
 from codescan.assessment_inputs import (
     AssessmentInputError,
@@ -54,6 +56,8 @@ from codescan.contact_config import (
 )
 from codescan.insights.enrich import InsightOptions
 from codescan.release_loader import installation_lock
+from codescan.report_links import SiblingReportLink
+from codescan.run_contact import run_contact_to_dict
 from codescan.scan import write_scan
 from codescan.sections import REPOSITORY_SECTIONS, needs_repository_scan
 from codescan.subprojects import SubprojectDiscovery
@@ -247,6 +251,71 @@ def _collection_child(plan: AssessmentPlan) -> tuple[CollectionReference, dict[s
         hashlib.sha256(raw).hexdigest(),
         hashlib.sha256(report).hexdigest(),
     ), value
+
+
+def _website_labels(plan: AssessmentPlan) -> dict[tuple[str, str], str]:
+    """Visible link labels naming each site by host; ids only disambiguate shared hosts."""
+    hosts = {
+        target.id: urlsplit(target.url).hostname or target.id for target in plan.profile.websites
+    }
+    shared = {host for host in hosts.values() if list(hosts.values()).count(host) > 1}
+    return {
+        (target.id, device): "Website report: "
+        + (target.id + " / " if hosts[target.id] in shared else "")
+        + hosts[target.id]
+        + f" ({device})"
+        for target in plan.profile.websites
+        for device in target.devices
+    }
+
+
+def _links_to_websites(plan: AssessmentPlan) -> tuple[SiblingReportLink, ...]:
+    """Links for pages under ``code/``, derived from the frozen plan (websites run later)."""
+    if "website" not in plan.profile.sections:
+        return ()
+    labels = _website_labels(plan)
+    return tuple(
+        SiblingReportLink(
+            "website", labels[(target.id, device)], f"../websites/{target.id}/{device}/report.html"
+        )
+        for target in plan.profile.websites
+        for device in target.devices
+    )
+
+
+def _links_to_repository(
+    plan: AssessmentPlan, repository: RepositoryReference | None, status: str
+) -> tuple[SiblingReportLink, ...]:
+    """Links for pages under ``websites/<id>/<device>/`` to a repository stage that published."""
+    if repository is None:
+        return ()
+    state: Literal["partial"] | None = "partial" if status == "partial" else None
+    prefix = "../../../code/"
+    if plan.profile.report_layout == "subprojects":
+        return (
+            SiblingReportLink("collection", "Project collection", prefix + "report.html", state),
+        )
+    return (
+        SiblingReportLink("repository", "Repository assessment", prefix + "report.html", state),
+        SiblingReportLink("evidence", "Repository evidence", prefix + "evidence.html", state),
+    )
+
+
+def _unavailable_website_payload(plan: AssessmentPlan, url: str, device: str) -> dict[str, Any]:
+    now = datetime.now(UTC).isoformat()
+    return {
+        "schema_version": "1.0",
+        "target": {"url": url},
+        "started_at": now,
+        "finished_at": now,
+        "run_contact": run_contact_to_dict(plan.contact),
+        "status": "unavailable",
+        "device": device,
+        "runs": [],
+        "limitations": [
+            "No results were produced for this target. The guided assessment records the stage as failed; this page only keeps links from the repository report valid."
+        ],
+    }
 
 
 def _repository_status(value: dict[str, Any]) -> str:
@@ -677,7 +746,13 @@ def run_composed_assessment(
                     _private_directory(plan.output / "code")
                     if plan.root is None:
                         raise AssessmentRunnerError("invalid_input")
-                    write_scan(plan.root, plan.output / "code", **scan_options)
+                    links = _links_to_websites(plan)
+                    write_scan(
+                        plan.root,
+                        plan.output / "code",
+                        **scan_options,
+                        sibling_links=links,
+                    )
                     input_after = _snapshot_hash(plan)
                     repository_reference: RepositoryReference
                     if plan.profile.report_layout == "subprojects":
@@ -730,6 +805,10 @@ def run_composed_assessment(
                         input_sha256=input_before,
                     )
                     unavailable.append(UnavailablePart("repository", "stage_failed"))
+            repository_status = "partial"
+            if repository is not None:
+                repository_status = "partial" if provenance != "recorded_child" else status
+            repository_links = _links_to_repository(plan, repository, repository_status)
             if websites_requested:
                 for index, target in enumerate(plan.profile.websites, 1):
                     for device in target.devices:
@@ -756,7 +835,11 @@ def run_composed_assessment(
                                 ):
                                     raise ValueError
                             _private_directory(plan.output / relative)
-                            write_website_report(payload, plan.output / relative)
+                            write_website_report(
+                                payload,
+                                plan.output / relative,
+                                *((repository_links,) if repository_links else ()),
+                            )
                             reference, _ = _child(plan, relative)
                             artifact = _receipt(plan, stage, reference, status)
                             _finish(
@@ -778,6 +861,15 @@ def run_composed_assessment(
                         except Exception:  # noqa: BLE001 -- normalize all provider failures to static codes.
                             _finish(plan, stage, "failed", error_code="stage_failed")
                             unavailable.append(UnavailablePart("website", "stage_failed"))
+                            if repository is not None and _links_to_websites(plan):
+                                # The repository report already links here; keep that link valid.
+                                with suppress(Exception):
+                                    _private_directory(plan.output / relative)
+                                    write_website_report(
+                                        _unavailable_website_payload(plan, target.url, device),
+                                        plan.output / relative,
+                                        *((repository_links,) if repository_links else ()),
+                                    )
             return _publish(plan, repository, websites, unavailable)
     except AssessmentRunnerError:
         raise

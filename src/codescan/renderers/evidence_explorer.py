@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Sequence
 from html import escape
 from html.parser import HTMLParser
 from urllib.parse import quote, urlencode
@@ -19,6 +20,13 @@ from codescan.renderers.report_header import (
     render_report_header,
     source_scan_date_label,
 )
+from codescan.renderers.vulnerability_evidence import (
+    VULNERABILITY_SCRIPT,
+    VULNERABILITY_STYLE,
+    render_vulnerability_evidence,
+    vulnerability_section_url,
+)
+from codescan.report_links import SiblingReportLink
 
 MAX_IMPORTED_JSON_BYTES = 100 * 1024 * 1024
 _FILTER_KEYS = (
@@ -69,7 +77,10 @@ class _EvidenceLinkAdapter(HTMLParser):
                 if key.startswith("data-explorer-") and value is not None
             }
             section = filters.pop("section", "vulnerabilities")
-            href = escape(evidence_url(section, **filters), quote=True)
+            route = None
+            if section == "vulnerabilities" and set(filters) <= {"severity"}:
+                route = vulnerability_section_url(filters.get("severity"))
+            href = escape(route or evidence_url(section, **filters), quote=True)
             if "href" in values:
                 raw = re.sub(
                     r"\bhref\s*=\s*(['\"]).*?\1",
@@ -517,7 +528,7 @@ _CONTROLLER = r"""
   byId('evx-app').hidden=false; activate(original,originalText,false);
   if (standalone) {
     applyEvidenceFilters(readEvidenceFilters(window.location.hash));
-    window.addEventListener('hashchange',() => { if (imported) activate(original,originalText,false); else { importRequest++; byId('evx-file').value=''; } error(''); container.open=true; applyEvidenceFilters(readEvidenceFilters(window.location.hash)); });
+    window.addEventListener('hashchange',() => { if (/^#vulnerabilities(-|$)/.test(window.location.hash)) return; if (imported) activate(original,originalText,false); else { importRequest++; byId('evx-file').value=''; } error(''); container.open=true; applyEvidenceFilters(readEvidenceFilters(window.location.hash)); });
   }
 })();
 """
@@ -557,7 +568,9 @@ def render_evidence_explorer(results_json: str, *, standalone: bool = False) -> 
     )
 
 
-def render_evidence_report(results_json: str) -> str:
+def render_evidence_report(
+    results_json: str, sibling_links: Sequence[SiblingReportLink] = ()
+) -> str:
     """Render the complete, offline evidence artifact for one normalized scan."""
     value = json.loads(results_json, parse_constant=_invalid_constant)
     if not isinstance(value, dict):
@@ -578,6 +591,7 @@ def render_evidence_report(results_json: str) -> str:
             + style
             + REPORT_HEADER_STYLE
             + EXPLORER_STYLE
+            + VULNERABILITY_STYLE
             + "</style></head><body>",
             '<a class="skip-link" href="#evx-heading">Skip to complete evidence</a>',
             render_report_header(
@@ -586,12 +600,17 @@ def render_evidence_report(results_json: str) -> str:
                 "Complete evidence",
                 value.get("run_contact"),
                 "evidence",
+                sibling_links,
             ),
             '<main><nav aria-label="Evidence downloads">'
             + action
+            + '<a href="#vulnerabilities">Dependency advisories by severity</a>'
+            + '<a href="#evidence-explorer">Complete evidence browser</a>'
             + '<a href="results.json" download>Download original JSON</a></nav>',
             "<p>Search the complete scan records or load another saved scan locally. The linked assessment stays unchanged.</p>",
+            render_vulnerability_evidence(value),
             render_evidence_explorer(results_json, standalone=True),
+            "<script>" + VULNERABILITY_SCRIPT + "</script>",
             "</main></body></html>",
         ]
     )

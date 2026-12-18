@@ -58,7 +58,7 @@ def test_unmeasured_areas_are_excluded_from_grades_not_treated_as_healthy():
     areas = {area["id"]: area for area in brief["areas"]}
 
     assert areas["dependencies"]["grade"] is None
-    assert areas["code"]["grade"] == "E" and areas["docs"]["grade"] == "A"
+    assert areas["code"]["grade"] == "F" and areas["docs"]["grade"] == "A"
     assert brief["overall"]["areas_graded"] == 3
     assert brief["unmeasured"] == ["Known vulnerabilities: Known vulnerabilities summary"]
     assert "context" not in str(brief["actions"])

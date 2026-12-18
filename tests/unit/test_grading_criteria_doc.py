@@ -29,7 +29,7 @@ def test_every_metric_and_language_is_present() -> None:
         assert f"(`{language_id}`)" in text
 
 
-def test_every_rubric_table_has_five_rows_a_to_e() -> None:
+def test_every_rubric_table_has_five_rows_a_b_c_d_f() -> None:
     lines = render_grading_criteria().splitlines()
     tables = 0
     for index, line in enumerate(lines):
@@ -42,7 +42,7 @@ def test_every_rubric_table_has_five_rows_a_to_e() -> None:
             rows.append(row.split("|")[1].strip())
         if "Criterion" in line or "(`" in line:
             tables += 1
-            assert rows == ["A", "B", "C", "D", "E"], line
+            assert rows == ["A", "B", "C", "D", "F"], line
     assert tables >= len(RUBRICS)
 
 

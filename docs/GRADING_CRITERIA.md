@@ -6,7 +6,7 @@ Generated file. Do not edit by hand; a test fails if it differs from the code. R
 uv run python -m codescan.insights.grading_doc > docs/GRADING_CRITERIA.md
 ```
 
-Every metric is graded on a five-point level, 1 (worst) to 5 (best), shown as a letter (A = 5, B = 4, C = 3, D = 2, E = 1).
+Every metric is graded on a five-point level, 1 (worst) to 5 (best), shown as a letter (A = 5, B = 4, C = 3, D = 2, F = 1). The scale skips E: there is no E grade.
 
 | Grade | Level | Meaning |
 |---|---|---|
@@ -14,7 +14,7 @@ Every metric is graded on a five-point level, 1 (worst) to 5 (best), shown as a 
 | B | 4 | Good, with minor gaps |
 | C | 3 | Workable; needs targeted fixes |
 | D | 2 | Significant risks to address |
-| E | 1 | Critical issues come first |
+| F | 1 | Critical issues come first |
 
 The criteria are review prompts with stated limits, not industry benchmarks or proof of quality. A syntax match is a candidate for review, not a confirmed defect. Missing or partial evidence never earns a green grade: the metric is left ungraded or capped.
 
@@ -32,7 +32,7 @@ These grade repository-level evidence (dependencies, tests, CI, documentation, s
 | B | Only low-severity advisory matches remain. |
 | C | No critical/high match; a medium/moderate or unknown-severity advisory matches. |
 | D | No critical match; at least one published high-severity advisory matches. |
-| E | At least one published critical-severity advisory matches an inventoried package version. |
+| F | At least one published critical-severity advisory matches an inventoried package version. |
 
 ### Package license visibility (`dependencies.license_visibility`)
 
@@ -42,7 +42,7 @@ These grade repository-level evidence (dependencies, tests, CI, documentation, s
 | B | All inventoried versions have identifiers, but lookup freshness/completion still needs confirmation. |
 | C | At least 75%, but fewer than 100%, of versions have usable license identifiers. |
 | D | Returned records identify licenses for 25% to less than 75% of versions. |
-| E | Returned records identify licenses for fewer than 25% of inventoried package versions. |
+| F | Returned records identify licenses for fewer than 25% of inventoried package versions. |
 
 ### Test coverage evidence (`testing.coverage_evidence`)
 
@@ -52,7 +52,7 @@ These grade repository-level evidence (dependencies, tests, CI, documentation, s
 | B | Every supplied valid artifact reports at least 80%, with a lowest value below 90%. |
 | C | The lowest artifact reports 50% to less than 80%, or tests are visible but usable coverage evidence is missing. |
 | D | The lowest artifact reports 20% to less than 50%, or conventional tests and usable coverage evidence are both absent. |
-| E | The lowest valid supplied line-coverage artifact reports less than 20%. |
+| F | The lowest valid supplied line-coverage artifact reports less than 20%. |
 
 ### Build and test automation (`delivery.ci_evidence`)
 
@@ -62,7 +62,7 @@ These grade repository-level evidence (dependencies, tests, CI, documentation, s
 | B | Recognized CI configuration parses with no selected permission candidates; required checks and successful execution are still unverified. |
 | C | A selected workflow permission candidate remains, or configuration is present but cannot be fully checked. |
 | D | A high-confidence high-severity workflow issue is reported, or no conventional CI configuration is found in the checked scope. |
-| E | A critical workflow issue has explicit validated/confirmed evidence; missing configuration alone cannot trigger this level. |
+| F | A critical workflow issue has explicit validated/confirmed evidence; missing configuration alone cannot trigger this level. |
 
 ### Documentation entry points (`documentation.entry_points`)
 
@@ -72,7 +72,7 @@ These grade repository-level evidence (dependencies, tests, CI, documentation, s
 | B | A README and additional project documentation are discoverable, but one or more architecture/development/operations entry points are missing. |
 | C | Only a README or an unstructured documentation set is discoverable. |
 | D | Neither a README nor conventional project documentation is found in the checked scope. |
-| E | A blocking documentation failure is independently confirmed; filename absence alone cannot trigger this level. |
+| F | A blocking documentation failure is independently confirmed; filename absence alone cannot trigger this level. |
 
 ### Secret-like files (`security.secret_files`)
 
@@ -82,7 +82,7 @@ These grade repository-level evidence (dependencies, tests, CI, documentation, s
 | B | Only low-severity secret-handling review candidates remain. |
 | C | One or more filenames suggest local secrets/configuration and need contents/tracking review. |
 | D | A high-confidence high-severity credential-exposure finding is reported. |
-| E | A critical credential-exposure finding has explicit validated/confirmed evidence; filenames alone cannot trigger this level. |
+| F | A critical credential-exposure finding has explicit validated/confirmed evidence; filenames alone cannot trigger this level. |
 
 ### Data types to review (`data.type_review`)
 
@@ -92,7 +92,7 @@ These grade repository-level evidence (dependencies, tests, CI, documentation, s
 | B | The flagged fields have low-severity residual review work after domain validation. |
 | C | Selected monetary-looking floating-point or other defined type candidates need domain review. |
 | D | A high-confidence high-severity data-type issue is reported. |
-| E | A critical data-loss/precision issue has explicit validated/confirmed evidence. |
+| F | A critical data-loss/precision issue has explicit validated/confirmed evidence. |
 
 ### Accessibility barriers to review (`frontend.accessibility`)
 
@@ -102,7 +102,7 @@ These grade repository-level evidence (dependencies, tests, CI, documentation, s
 | B | Automated barriers have been resolved and a documented manual review remains. |
 | C | Static source candidates need rendered-page and assistive-technology review. |
 | D | A serious rendered barrier is confirmed and requires prompt remediation. |
-| E | A critical rendered accessibility barrier has explicit validated/confirmed evidence. |
+| F | A critical rendered accessibility barrier has explicit validated/confirmed evidence. |
 
 ### Checks still to complete (`analysis.source_coverage`)
 
@@ -112,7 +112,7 @@ These grade repository-level evidence (dependencies, tests, CI, documentation, s
 | B | At least 95%, but fewer than 100%, completed their supported checks. |
 | C | At least 75%, but fewer than 95%, completed their supported checks. |
 | D | At least 25%, but fewer than 75%, completed their supported checks. |
-| E | Fewer than 25% of selected project-source files completed their supported checks. |
+| F | Fewer than 25% of selected project-source files completed their supported checks. |
 
 ## By language
 
@@ -143,7 +143,7 @@ Function metrics are graded from the highest value found in project source (gene
 | B | All measured decision scores are 10 or lower, with at least one 6–10. | The longest project function spans 51–100 physical lines. | The deepest measured control flow has 4 levels. |
 | C | The highest measured decision score is 11–20. | The longest project function spans 101–250 physical lines. | The deepest measured control flow has 5–6 levels. |
 | D | The highest measured decision score is 21–49. | The longest project function spans 251–1,000 physical lines. | The deepest measured control flow has 7–9 levels. |
-| E | The highest measured project-function decision score is at least 50. | At least one project function spans more than 1,000 physical lines. | Project-function control flow reaches at least 10 nested levels. |
+| F | The highest measured project-function decision score is at least 50. | At least one project function spans more than 1,000 physical lines. | Project-function control flow reaches at least 10 nested levels. |
 
 #### Risky source patterns (`security.source_patterns`)
 
@@ -153,7 +153,7 @@ Function metrics are graded from the highest value found in project source (gene
 | B | Only low-severity source review candidates remain. |
 | C | Selected medium/unknown-severity API or syntax candidates need contextual review. |
 | D | A high-severity source issue has high-confidence concrete evidence; review reachability before choosing the remedy. |
-| E | A critical source issue has explicit validated/confirmed evidence; syntax presence alone cannot trigger this level. |
+| F | A critical source issue has explicit validated/confirmed evidence; syntax presence alone cannot trigger this level. |
 
 Review rules that feed this metric:
 
@@ -161,7 +161,7 @@ Review rules that feed this metric:
 |---|---|---|---|
 | `SEC-BASH-EVAL-001` | Shell eval command candidate | medium | medium |
 
-A match on a medium-severity rule gives C (candidates need contextual review). A syntax match cannot reach D or E on its own: those need concrete high-confidence or validated evidence from a reviewer.
+A match on a medium-severity rule gives C (candidates need contextual review). A syntax match cannot reach D or F on its own: those need concrete high-confidence or validated evidence from a reviewer.
 
 ### C (`c`)
 
@@ -180,7 +180,7 @@ Function metrics are graded from the highest value found in project source (gene
 | B | All measured decision scores are 10 or lower, with at least one 6–10. | The longest project function spans 51–100 physical lines. | The deepest measured control flow has 4 levels. |
 | C | The highest measured decision score is 11–20. | The longest project function spans 101–250 physical lines. | The deepest measured control flow has 5–6 levels. |
 | D | The highest measured decision score is 21–49. | The longest project function spans 251–1,000 physical lines. | The deepest measured control flow has 7–9 levels. |
-| E | The highest measured project-function decision score is at least 50. | At least one project function spans more than 1,000 physical lines. | Project-function control flow reaches at least 10 nested levels. |
+| F | The highest measured project-function decision score is at least 50. | At least one project function spans more than 1,000 physical lines. | Project-function control flow reaches at least 10 nested levels. |
 
 #### Risky source patterns (`security.source_patterns`)
 
@@ -190,7 +190,7 @@ Function metrics are graded from the highest value found in project source (gene
 | B | Only low-severity source review candidates remain. |
 | C | Selected medium/unknown-severity API or syntax candidates need contextual review. |
 | D | A high-severity source issue has high-confidence concrete evidence; review reachability before choosing the remedy. |
-| E | A critical source issue has explicit validated/confirmed evidence; syntax presence alone cannot trigger this level. |
+| F | A critical source issue has explicit validated/confirmed evidence; syntax presence alone cannot trigger this level. |
 
 Review rules that feed this metric:
 
@@ -200,7 +200,7 @@ Review rules that feed this metric:
 | `SEC-C-STRCPY-001` | C unbounded string-copy API candidate | medium | medium |
 | `SEC-C-SYSTEM-001` | C command-processor API candidate | medium | medium |
 
-A match on a medium-severity rule gives C (candidates need contextual review). A syntax match cannot reach D or E on its own: those need concrete high-confidence or validated evidence from a reviewer.
+A match on a medium-severity rule gives C (candidates need contextual review). A syntax match cannot reach D or F on its own: those need concrete high-confidence or validated evidence from a reviewer.
 
 ### C# (`csharp`)
 
@@ -219,7 +219,7 @@ Function metrics are graded from the highest value found in project source (gene
 | B | All measured decision scores are 10 or lower, with at least one 6–10. | The longest project function spans 51–100 physical lines. | The deepest measured control flow has 4 levels. |
 | C | The highest measured decision score is 11–20. | The longest project function spans 101–250 physical lines. | The deepest measured control flow has 5–6 levels. |
 | D | The highest measured decision score is 21–49. | The longest project function spans 251–1,000 physical lines. | The deepest measured control flow has 7–9 levels. |
-| E | The highest measured project-function decision score is at least 50. | At least one project function spans more than 1,000 physical lines. | Project-function control flow reaches at least 10 nested levels. |
+| F | The highest measured project-function decision score is at least 50. | At least one project function spans more than 1,000 physical lines. | Project-function control flow reaches at least 10 nested levels. |
 
 #### Risky source patterns (`security.source_patterns`)
 
@@ -229,7 +229,7 @@ Function metrics are graded from the highest value found in project source (gene
 | B | Only low-severity source review candidates remain. |
 | C | Selected medium/unknown-severity API or syntax candidates need contextual review. |
 | D | A high-severity source issue has high-confidence concrete evidence; review reachability before choosing the remedy. |
-| E | A critical source issue has explicit validated/confirmed evidence; syntax presence alone cannot trigger this level. |
+| F | A critical source issue has explicit validated/confirmed evidence; syntax presence alone cannot trigger this level. |
 
 Review rules that feed this metric:
 
@@ -239,7 +239,7 @@ Review rules that feed this metric:
 | `SEC-CSHARP-BINARYFORMATTER-001` | C# BinaryFormatter construction candidate detected | medium | medium |
 | `SEC-CSHARP-PROCESS-START-001` | C# process execution API candidate detected | medium | medium |
 
-A match on a medium-severity rule gives C (candidates need contextual review). A syntax match cannot reach D or E on its own: those need concrete high-confidence or validated evidence from a reviewer.
+A match on a medium-severity rule gives C (candidates need contextual review). A syntax match cannot reach D or F on its own: those need concrete high-confidence or validated evidence from a reviewer.
 
 ### C++ (`cpp`)
 
@@ -258,7 +258,7 @@ Function metrics are graded from the highest value found in project source (gene
 | B | All measured decision scores are 10 or lower, with at least one 6–10. | The longest project function spans 51–100 physical lines. | The deepest measured control flow has 4 levels. |
 | C | The highest measured decision score is 11–20. | The longest project function spans 101–250 physical lines. | The deepest measured control flow has 5–6 levels. |
 | D | The highest measured decision score is 21–49. | The longest project function spans 251–1,000 physical lines. | The deepest measured control flow has 7–9 levels. |
-| E | The highest measured project-function decision score is at least 50. | At least one project function spans more than 1,000 physical lines. | Project-function control flow reaches at least 10 nested levels. |
+| F | The highest measured project-function decision score is at least 50. | At least one project function spans more than 1,000 physical lines. | Project-function control flow reaches at least 10 nested levels. |
 
 #### Risky source patterns (`security.source_patterns`)
 
@@ -268,7 +268,7 @@ Function metrics are graded from the highest value found in project source (gene
 | B | Only low-severity source review candidates remain. |
 | C | Selected medium/unknown-severity API or syntax candidates need contextual review. |
 | D | A high-severity source issue has high-confidence concrete evidence; review reachability before choosing the remedy. |
-| E | A critical source issue has explicit validated/confirmed evidence; syntax presence alone cannot trigger this level. |
+| F | A critical source issue has explicit validated/confirmed evidence; syntax presence alone cannot trigger this level. |
 
 Review rules that feed this metric:
 
@@ -278,7 +278,7 @@ Review rules that feed this metric:
 | `SEC-CPP-STRCPY-001` | C++ unbounded string-copy API candidate | medium | medium |
 | `SEC-CPP-SYSTEM-001` | C++ command-processor API candidate | medium | medium |
 
-A match on a medium-severity rule gives C (candidates need contextual review). A syntax match cannot reach D or E on its own: those need concrete high-confidence or validated evidence from a reviewer.
+A match on a medium-severity rule gives C (candidates need contextual review). A syntax match cannot reach D or F on its own: those need concrete high-confidence or validated evidence from a reviewer.
 
 ### Go (`go`)
 
@@ -297,7 +297,7 @@ Function metrics are graded from the highest value found in project source (gene
 | B | All measured decision scores are 10 or lower, with at least one 6–10. | The longest project function spans 51–100 physical lines. | The deepest measured control flow has 4 levels. |
 | C | The highest measured decision score is 11–20. | The longest project function spans 101–250 physical lines. | The deepest measured control flow has 5–6 levels. |
 | D | The highest measured decision score is 21–49. | The longest project function spans 251–1,000 physical lines. | The deepest measured control flow has 7–9 levels. |
-| E | The highest measured project-function decision score is at least 50. | At least one project function spans more than 1,000 physical lines. | Project-function control flow reaches at least 10 nested levels. |
+| F | The highest measured project-function decision score is at least 50. | At least one project function spans more than 1,000 physical lines. | Project-function control flow reaches at least 10 nested levels. |
 
 #### Risky source patterns (`security.source_patterns`)
 
@@ -307,7 +307,7 @@ Function metrics are graded from the highest value found in project source (gene
 | B | Only low-severity source review candidates remain. |
 | C | Selected medium/unknown-severity API or syntax candidates need contextual review. |
 | D | A high-severity source issue has high-confidence concrete evidence; review reachability before choosing the remedy. |
-| E | A critical source issue has explicit validated/confirmed evidence; syntax presence alone cannot trigger this level. |
+| F | A critical source issue has explicit validated/confirmed evidence; syntax presence alone cannot trigger this level. |
 
 Review rules that feed this metric:
 
@@ -316,7 +316,7 @@ Review rules that feed this metric:
 | `SEC-GO-HASH-WEAK-001` | Go MD5/SHA-1 digest API candidate | medium | medium |
 | `SEC-GO-SHELL-001` | Go explicit command-shell invocation candidate | medium | medium |
 
-A match on a medium-severity rule gives C (candidates need contextual review). A syntax match cannot reach D or E on its own: those need concrete high-confidence or validated evidence from a reviewer.
+A match on a medium-severity rule gives C (candidates need contextual review). A syntax match cannot reach D or F on its own: those need concrete high-confidence or validated evidence from a reviewer.
 
 ### Java (`java`)
 
@@ -335,7 +335,7 @@ Function metrics are graded from the highest value found in project source (gene
 | B | All measured decision scores are 10 or lower, with at least one 6–10. | The longest project function spans 51–100 physical lines. | The deepest measured control flow has 4 levels. |
 | C | The highest measured decision score is 11–20. | The longest project function spans 101–250 physical lines. | The deepest measured control flow has 5–6 levels. |
 | D | The highest measured decision score is 21–49. | The longest project function spans 251–1,000 physical lines. | The deepest measured control flow has 7–9 levels. |
-| E | The highest measured project-function decision score is at least 50. | At least one project function spans more than 1,000 physical lines. | Project-function control flow reaches at least 10 nested levels. |
+| F | The highest measured project-function decision score is at least 50. | At least one project function spans more than 1,000 physical lines. | Project-function control flow reaches at least 10 nested levels. |
 
 #### Risky source patterns (`security.source_patterns`)
 
@@ -345,7 +345,7 @@ Function metrics are graded from the highest value found in project source (gene
 | B | Only low-severity source review candidates remain. |
 | C | Selected medium/unknown-severity API or syntax candidates need contextual review. |
 | D | A high-severity source issue has high-confidence concrete evidence; review reachability before choosing the remedy. |
-| E | A critical source issue has explicit validated/confirmed evidence; syntax presence alone cannot trigger this level. |
+| F | A critical source issue has explicit validated/confirmed evidence; syntax presence alone cannot trigger this level. |
 
 Review rules that feed this metric:
 
@@ -355,7 +355,7 @@ Review rules that feed this metric:
 | `SEC-JAVA-RUNTIME-EXEC-001` | Java Runtime process execution API candidate detected | medium | medium |
 | `SEC-JAVA-OBJECTINPUTSTREAM-001` | Java object deserialization stream construction candidate detected | medium | medium |
 
-A match on a medium-severity rule gives C (candidates need contextual review). A syntax match cannot reach D or E on its own: those need concrete high-confidence or validated evidence from a reviewer.
+A match on a medium-severity rule gives C (candidates need contextual review). A syntax match cannot reach D or F on its own: those need concrete high-confidence or validated evidence from a reviewer.
 
 ### JavaScript (`javascript`)
 
@@ -374,7 +374,7 @@ Function metrics are graded from the highest value found in project source (gene
 | B | All measured decision scores are 10 or lower, with at least one 6–10. | The longest project function spans 51–100 physical lines. | The deepest measured control flow has 4 levels. |
 | C | The highest measured decision score is 11–20. | The longest project function spans 101–250 physical lines. | The deepest measured control flow has 5–6 levels. |
 | D | The highest measured decision score is 21–49. | The longest project function spans 251–1,000 physical lines. | The deepest measured control flow has 7–9 levels. |
-| E | The highest measured project-function decision score is at least 50. | At least one project function spans more than 1,000 physical lines. | Project-function control flow reaches at least 10 nested levels. |
+| F | The highest measured project-function decision score is at least 50. | At least one project function spans more than 1,000 physical lines. | Project-function control flow reaches at least 10 nested levels. |
 
 #### Risky source patterns (`security.source_patterns`)
 
@@ -384,7 +384,7 @@ Function metrics are graded from the highest value found in project source (gene
 | B | Only low-severity source review candidates remain. |
 | C | Selected medium/unknown-severity API or syntax candidates need contextual review. |
 | D | A high-severity source issue has high-confidence concrete evidence; review reachability before choosing the remedy. |
-| E | A critical source issue has explicit validated/confirmed evidence; syntax presence alone cannot trigger this level. |
+| F | A critical source issue has explicit validated/confirmed evidence; syntax presence alone cannot trigger this level. |
 
 Review rules that feed this metric:
 
@@ -394,7 +394,7 @@ Review rules that feed this metric:
 | `SEC-JS-FUNCTION-001` | JavaScript Function constructor candidate | medium | medium |
 | `SEC-JS-SHELL-001` | Node.js shell execution API candidate | medium | medium |
 
-A match on a medium-severity rule gives C (candidates need contextual review). A syntax match cannot reach D or E on its own: those need concrete high-confidence or validated evidence from a reviewer.
+A match on a medium-severity rule gives C (candidates need contextual review). A syntax match cannot reach D or F on its own: those need concrete high-confidence or validated evidence from a reviewer.
 
 ### Kotlin (`kotlin`)
 
@@ -413,7 +413,7 @@ Function metrics are graded from the highest value found in project source (gene
 | B | All measured decision scores are 10 or lower, with at least one 6–10. | The longest project function spans 51–100 physical lines. | The deepest measured control flow has 4 levels. |
 | C | The highest measured decision score is 11–20. | The longest project function spans 101–250 physical lines. | The deepest measured control flow has 5–6 levels. |
 | D | The highest measured decision score is 21–49. | The longest project function spans 251–1,000 physical lines. | The deepest measured control flow has 7–9 levels. |
-| E | The highest measured project-function decision score is at least 50. | At least one project function spans more than 1,000 physical lines. | Project-function control flow reaches at least 10 nested levels. |
+| F | The highest measured project-function decision score is at least 50. | At least one project function spans more than 1,000 physical lines. | Project-function control flow reaches at least 10 nested levels. |
 
 #### Risky source patterns (`security.source_patterns`)
 
@@ -423,7 +423,7 @@ Function metrics are graded from the highest value found in project source (gene
 | B | Only low-severity source review candidates remain. |
 | C | Selected medium/unknown-severity API or syntax candidates need contextual review. |
 | D | A high-severity source issue has high-confidence concrete evidence; review reachability before choosing the remedy. |
-| E | A critical source issue has explicit validated/confirmed evidence; syntax presence alone cannot trigger this level. |
+| F | A critical source issue has explicit validated/confirmed evidence; syntax presence alone cannot trigger this level. |
 
 Review rules that feed this metric:
 
@@ -431,7 +431,7 @@ Review rules that feed this metric:
 |---|---|---|---|
 | `SEC-KOTLIN-HASH-WEAK-001` | Legacy MD5 or SHA-1 digest API candidate | medium | medium |
 
-A match on a medium-severity rule gives C (candidates need contextual review). A syntax match cannot reach D or E on its own: those need concrete high-confidence or validated evidence from a reviewer.
+A match on a medium-severity rule gives C (candidates need contextual review). A syntax match cannot reach D or F on its own: those need concrete high-confidence or validated evidence from a reviewer.
 
 ### PHP (`php`)
 
@@ -450,7 +450,7 @@ Function metrics are graded from the highest value found in project source (gene
 | B | All measured decision scores are 10 or lower, with at least one 6–10. | The longest project function spans 51–100 physical lines. | The deepest measured control flow has 4 levels. |
 | C | The highest measured decision score is 11–20. | The longest project function spans 101–250 physical lines. | The deepest measured control flow has 5–6 levels. |
 | D | The highest measured decision score is 21–49. | The longest project function spans 251–1,000 physical lines. | The deepest measured control flow has 7–9 levels. |
-| E | The highest measured project-function decision score is at least 50. | At least one project function spans more than 1,000 physical lines. | Project-function control flow reaches at least 10 nested levels. |
+| F | The highest measured project-function decision score is at least 50. | At least one project function spans more than 1,000 physical lines. | Project-function control flow reaches at least 10 nested levels. |
 
 #### Risky source patterns (`security.source_patterns`)
 
@@ -460,7 +460,7 @@ Function metrics are graded from the highest value found in project source (gene
 | B | Only low-severity source review candidates remain. |
 | C | Selected medium/unknown-severity API or syntax candidates need contextual review. |
 | D | A high-severity source issue has high-confidence concrete evidence; review reachability before choosing the remedy. |
-| E | A critical source issue has explicit validated/confirmed evidence; syntax presence alone cannot trigger this level. |
+| F | A critical source issue has explicit validated/confirmed evidence; syntax presence alone cannot trigger this level. |
 
 Review rules that feed this metric:
 
@@ -470,7 +470,7 @@ Review rules that feed this metric:
 | `SEC-PHP-UNSERIALIZE-001` | PHP deserialization API candidate detected | medium | medium |
 | `SEC-PHP-SHELL-EXEC-001` | PHP shell execution API or operator detected | medium | medium |
 
-A match on a medium-severity rule gives C (candidates need contextual review). A syntax match cannot reach D or E on its own: those need concrete high-confidence or validated evidence from a reviewer.
+A match on a medium-severity rule gives C (candidates need contextual review). A syntax match cannot reach D or F on its own: those need concrete high-confidence or validated evidence from a reviewer.
 
 ### PowerShell (`powershell`)
 
@@ -489,7 +489,7 @@ Function metrics are graded from the highest value found in project source (gene
 | B | All measured decision scores are 10 or lower, with at least one 6–10. | The longest project function spans 51–100 physical lines. | The deepest measured control flow has 4 levels. |
 | C | The highest measured decision score is 11–20. | The longest project function spans 101–250 physical lines. | The deepest measured control flow has 5–6 levels. |
 | D | The highest measured decision score is 21–49. | The longest project function spans 251–1,000 physical lines. | The deepest measured control flow has 7–9 levels. |
-| E | The highest measured project-function decision score is at least 50. | At least one project function spans more than 1,000 physical lines. | Project-function control flow reaches at least 10 nested levels. |
+| F | The highest measured project-function decision score is at least 50. | At least one project function spans more than 1,000 physical lines. | Project-function control flow reaches at least 10 nested levels. |
 
 #### Risky source patterns (`security.source_patterns`)
 
@@ -499,7 +499,7 @@ Function metrics are graded from the highest value found in project source (gene
 | B | Only low-severity source review candidates remain. |
 | C | Selected medium/unknown-severity API or syntax candidates need contextual review. |
 | D | A high-severity source issue has high-confidence concrete evidence; review reachability before choosing the remedy. |
-| E | A critical source issue has explicit validated/confirmed evidence; syntax presence alone cannot trigger this level. |
+| F | A critical source issue has explicit validated/confirmed evidence; syntax presence alone cannot trigger this level. |
 
 Review rules that feed this metric:
 
@@ -507,7 +507,7 @@ Review rules that feed this metric:
 |---|---|---|---|
 | `SEC-POWERSHELL-INVOKE-EXPRESSION-001` | PowerShell Invoke-Expression command candidate | medium | medium |
 
-A match on a medium-severity rule gives C (candidates need contextual review). A syntax match cannot reach D or E on its own: those need concrete high-confidence or validated evidence from a reviewer.
+A match on a medium-severity rule gives C (candidates need contextual review). A syntax match cannot reach D or F on its own: those need concrete high-confidence or validated evidence from a reviewer.
 
 ### Python (`python`)
 
@@ -526,7 +526,7 @@ Function metrics are graded from the highest value found in project source (gene
 | B | All measured decision scores are 10 or lower, with at least one 6–10. | The longest project function spans 51–100 physical lines. | The deepest measured control flow has 4 levels. |
 | C | The highest measured decision score is 11–20. | The longest project function spans 101–250 physical lines. | The deepest measured control flow has 5–6 levels. |
 | D | The highest measured decision score is 21–49. | The longest project function spans 251–1,000 physical lines. | The deepest measured control flow has 7–9 levels. |
-| E | The highest measured project-function decision score is at least 50. | At least one project function spans more than 1,000 physical lines. | Project-function control flow reaches at least 10 nested levels. |
+| F | The highest measured project-function decision score is at least 50. | At least one project function spans more than 1,000 physical lines. | Project-function control flow reaches at least 10 nested levels. |
 
 #### Risky source patterns (`security.source_patterns`)
 
@@ -536,7 +536,7 @@ Function metrics are graded from the highest value found in project source (gene
 | B | Only low-severity source review candidates remain. |
 | C | Selected medium/unknown-severity API or syntax candidates need contextual review. |
 | D | A high-severity source issue has high-confidence concrete evidence; review reachability before choosing the remedy. |
-| E | A critical source issue has explicit validated/confirmed evidence; syntax presence alone cannot trigger this level. |
+| F | A critical source issue has explicit validated/confirmed evidence; syntax presence alone cannot trigger this level. |
 
 Review rules that feed this metric:
 
@@ -551,7 +551,7 @@ Review rules that feed this metric:
 | `SEC-PY-HASH-WEAK-001` | Legacy MD5 or SHA-1 hash constructor detected | medium | medium |
 | `SEC-PY-YAML-UNSAFE-LOAD-001` | PyYAML load call uses an unsafe or unspecified loader | medium | medium |
 
-A match on a medium-severity rule gives C (candidates need contextual review). A syntax match cannot reach D or E on its own: those need concrete high-confidence or validated evidence from a reviewer.
+A match on a medium-severity rule gives C (candidates need contextual review). A syntax match cannot reach D or F on its own: those need concrete high-confidence or validated evidence from a reviewer.
 
 ### Ruby (`ruby`)
 
@@ -570,7 +570,7 @@ Function metrics are graded from the highest value found in project source (gene
 | B | All measured decision scores are 10 or lower, with at least one 6–10. | The longest project function spans 51–100 physical lines. | The deepest measured control flow has 4 levels. |
 | C | The highest measured decision score is 11–20. | The longest project function spans 101–250 physical lines. | The deepest measured control flow has 5–6 levels. |
 | D | The highest measured decision score is 21–49. | The longest project function spans 251–1,000 physical lines. | The deepest measured control flow has 7–9 levels. |
-| E | The highest measured project-function decision score is at least 50. | At least one project function spans more than 1,000 physical lines. | Project-function control flow reaches at least 10 nested levels. |
+| F | The highest measured project-function decision score is at least 50. | At least one project function spans more than 1,000 physical lines. | Project-function control flow reaches at least 10 nested levels. |
 
 #### Risky source patterns (`security.source_patterns`)
 
@@ -580,7 +580,7 @@ Function metrics are graded from the highest value found in project source (gene
 | B | Only low-severity source review candidates remain. |
 | C | Selected medium/unknown-severity API or syntax candidates need contextual review. |
 | D | A high-severity source issue has high-confidence concrete evidence; review reachability before choosing the remedy. |
-| E | A critical source issue has explicit validated/confirmed evidence; syntax presence alone cannot trigger this level. |
+| F | A critical source issue has explicit validated/confirmed evidence; syntax presence alone cannot trigger this level. |
 
 Review rules that feed this metric:
 
@@ -588,7 +588,7 @@ Review rules that feed this metric:
 |---|---|---|---|
 | `SEC-RUBY-EVAL-001` | Ruby dynamic evaluation API candidate | medium | medium |
 
-A match on a medium-severity rule gives C (candidates need contextual review). A syntax match cannot reach D or E on its own: those need concrete high-confidence or validated evidence from a reviewer.
+A match on a medium-severity rule gives C (candidates need contextual review). A syntax match cannot reach D or F on its own: those need concrete high-confidence or validated evidence from a reviewer.
 
 ### Rust (`rust`)
 
@@ -607,7 +607,7 @@ Function metrics are graded from the highest value found in project source (gene
 | B | All measured decision scores are 10 or lower, with at least one 6–10. | The longest project function spans 51–100 physical lines. | The deepest measured control flow has 4 levels. |
 | C | The highest measured decision score is 11–20. | The longest project function spans 101–250 physical lines. | The deepest measured control flow has 5–6 levels. |
 | D | The highest measured decision score is 21–49. | The longest project function spans 251–1,000 physical lines. | The deepest measured control flow has 7–9 levels. |
-| E | The highest measured project-function decision score is at least 50. | At least one project function spans more than 1,000 physical lines. | Project-function control flow reaches at least 10 nested levels. |
+| F | The highest measured project-function decision score is at least 50. | At least one project function spans more than 1,000 physical lines. | Project-function control flow reaches at least 10 nested levels. |
 
 #### Risky source patterns (`security.source_patterns`)
 
@@ -617,7 +617,7 @@ Function metrics are graded from the highest value found in project source (gene
 | B | Only low-severity source review candidates remain. |
 | C | Selected medium/unknown-severity API or syntax candidates need contextual review. |
 | D | A high-severity source issue has high-confidence concrete evidence; review reachability before choosing the remedy. |
-| E | A critical source issue has explicit validated/confirmed evidence; syntax presence alone cannot trigger this level. |
+| F | A critical source issue has explicit validated/confirmed evidence; syntax presence alone cannot trigger this level. |
 
 Review rules that feed this metric:
 
@@ -645,7 +645,7 @@ Function metrics are graded from the highest value found in project source (gene
 | B | All measured decision scores are 10 or lower, with at least one 6–10. | The longest project function spans 51–100 physical lines. | The deepest measured control flow has 4 levels. |
 | C | The highest measured decision score is 11–20. | The longest project function spans 101–250 physical lines. | The deepest measured control flow has 5–6 levels. |
 | D | The highest measured decision score is 21–49. | The longest project function spans 251–1,000 physical lines. | The deepest measured control flow has 7–9 levels. |
-| E | The highest measured project-function decision score is at least 50. | At least one project function spans more than 1,000 physical lines. | Project-function control flow reaches at least 10 nested levels. |
+| F | The highest measured project-function decision score is at least 50. | At least one project function spans more than 1,000 physical lines. | Project-function control flow reaches at least 10 nested levels. |
 
 #### Risky source patterns (`security.source_patterns`)
 
@@ -655,7 +655,7 @@ Function metrics are graded from the highest value found in project source (gene
 | B | Only low-severity source review candidates remain. |
 | C | Selected medium/unknown-severity API or syntax candidates need contextual review. |
 | D | A high-severity source issue has high-confidence concrete evidence; review reachability before choosing the remedy. |
-| E | A critical source issue has explicit validated/confirmed evidence; syntax presence alone cannot trigger this level. |
+| F | A critical source issue has explicit validated/confirmed evidence; syntax presence alone cannot trigger this level. |
 
 Review rules that feed this metric:
 
@@ -663,7 +663,7 @@ Review rules that feed this metric:
 |---|---|---|---|
 | `SEC-SCALA-HASH-WEAK-001` | Legacy MD5 or SHA-1 digest API candidate | medium | medium |
 
-A match on a medium-severity rule gives C (candidates need contextual review). A syntax match cannot reach D or E on its own: those need concrete high-confidence or validated evidence from a reviewer.
+A match on a medium-severity rule gives C (candidates need contextual review). A syntax match cannot reach D or F on its own: those need concrete high-confidence or validated evidence from a reviewer.
 
 ### SQL (`sql`)
 
@@ -685,7 +685,7 @@ Complicated functions, Long functions and Deeply nested logic are not graded for
 | B | Only low-severity source review candidates remain. |
 | C | Selected medium/unknown-severity API or syntax candidates need contextual review. |
 | D | A high-severity source issue has high-confidence concrete evidence; review reachability before choosing the remedy. |
-| E | A critical source issue has explicit validated/confirmed evidence; syntax presence alone cannot trigger this level. |
+| F | A critical source issue has explicit validated/confirmed evidence; syntax presence alone cannot trigger this level. |
 
 Review rules that feed this metric:
 
@@ -694,7 +694,7 @@ Review rules that feed this metric:
 | `SEC-SQL-WRITE-NO-WHERE-001` | SQL write statement has no WHERE clause | medium | high |
 | `SEC-SQL-GRANT-PUBLIC-001` | SQL privilege granted to PUBLIC | medium | medium |
 
-A match on a medium-severity rule gives C (candidates need contextual review). A syntax match cannot reach D or E on its own: those need concrete high-confidence or validated evidence from a reviewer.
+A match on a medium-severity rule gives C (candidates need contextual review). A syntax match cannot reach D or F on its own: those need concrete high-confidence or validated evidence from a reviewer.
 
 ### TypeScript (`typescript`)
 
@@ -713,7 +713,7 @@ Function metrics are graded from the highest value found in project source (gene
 | B | All measured decision scores are 10 or lower, with at least one 6–10. | The longest project function spans 51–100 physical lines. | The deepest measured control flow has 4 levels. |
 | C | The highest measured decision score is 11–20. | The longest project function spans 101–250 physical lines. | The deepest measured control flow has 5–6 levels. |
 | D | The highest measured decision score is 21–49. | The longest project function spans 251–1,000 physical lines. | The deepest measured control flow has 7–9 levels. |
-| E | The highest measured project-function decision score is at least 50. | At least one project function spans more than 1,000 physical lines. | Project-function control flow reaches at least 10 nested levels. |
+| F | The highest measured project-function decision score is at least 50. | At least one project function spans more than 1,000 physical lines. | Project-function control flow reaches at least 10 nested levels. |
 
 #### Risky source patterns (`security.source_patterns`)
 
@@ -723,7 +723,7 @@ Function metrics are graded from the highest value found in project source (gene
 | B | Only low-severity source review candidates remain. |
 | C | Selected medium/unknown-severity API or syntax candidates need contextual review. |
 | D | A high-severity source issue has high-confidence concrete evidence; review reachability before choosing the remedy. |
-| E | A critical source issue has explicit validated/confirmed evidence; syntax presence alone cannot trigger this level. |
+| F | A critical source issue has explicit validated/confirmed evidence; syntax presence alone cannot trigger this level. |
 
 Review rules that feed this metric:
 
@@ -733,7 +733,7 @@ Review rules that feed this metric:
 | `SEC-TS-FUNCTION-001` | TypeScript Function constructor candidate | medium | medium |
 | `SEC-TS-SHELL-001` | Node.js shell execution API candidate | medium | medium |
 
-A match on a medium-severity rule gives C (candidates need contextual review). A syntax match cannot reach D or E on its own: those need concrete high-confidence or validated evidence from a reviewer.
+A match on a medium-severity rule gives C (candidates need contextual review). A syntax match cannot reach D or F on its own: those need concrete high-confidence or validated evidence from a reviewer.
 
 ### Bicep (`bicep`)
 
@@ -755,7 +755,7 @@ Complicated functions, Long functions and Deeply nested logic are not graded for
 | B | Only low-severity infrastructure candidates remain. |
 | C | Selected configuration candidates need deployment-context review. |
 | D | A selected high-severity, high-confidence infrastructure setting needs prompt review. |
-| E | A critical infrastructure issue has explicit validated/confirmed evidence; a public literal alone is not enough. |
+| F | A critical infrastructure issue has explicit validated/confirmed evidence; a public literal alone is not enough. |
 
 Review rules that feed this metric:
 
@@ -763,7 +763,7 @@ Review rules that feed this metric:
 |---|---|---|---|
 | `SEC-BICEP-PUBLIC-SOURCE-001` | Bicep broad network source candidate | medium | medium |
 
-A match on a medium-severity rule gives C (candidates need contextual review). A syntax match cannot reach D or E on its own: those need concrete high-confidence or validated evidence from a reviewer.
+A match on a medium-severity rule gives C (candidates need contextual review). A syntax match cannot reach D or F on its own: those need concrete high-confidence or validated evidence from a reviewer.
 
 ### CI configuration (`ci`)
 
@@ -785,7 +785,7 @@ Complicated functions, Long functions and Deeply nested logic are not graded for
 | B | Only low-severity infrastructure candidates remain. |
 | C | Selected configuration candidates need deployment-context review. |
 | D | A selected high-severity, high-confidence infrastructure setting needs prompt review. |
-| E | A critical infrastructure issue has explicit validated/confirmed evidence; a public literal alone is not enough. |
+| F | A critical infrastructure issue has explicit validated/confirmed evidence; a public literal alone is not enough. |
 
 Review rules that feed this metric:
 
@@ -793,7 +793,7 @@ Review rules that feed this metric:
 |---|---|---|---|
 | `SEC-CI-GITHUB-WRITEALL-001` | GitHub Actions write-all token permission candidate | medium | medium |
 
-A match on a medium-severity rule gives C (candidates need contextual review). A syntax match cannot reach D or E on its own: those need concrete high-confidence or validated evidence from a reviewer.
+A match on a medium-severity rule gives C (candidates need contextual review). A syntax match cannot reach D or F on its own: those need concrete high-confidence or validated evidence from a reviewer.
 
 ### CloudFormation (`cloudformation`)
 
@@ -815,7 +815,7 @@ Complicated functions, Long functions and Deeply nested logic are not graded for
 | B | Only low-severity infrastructure candidates remain. |
 | C | Selected configuration candidates need deployment-context review. |
 | D | A selected high-severity, high-confidence infrastructure setting needs prompt review. |
-| E | A critical infrastructure issue has explicit validated/confirmed evidence; a public literal alone is not enough. |
+| F | A critical infrastructure issue has explicit validated/confirmed evidence; a public literal alone is not enough. |
 
 Review rules that feed this metric:
 
@@ -823,7 +823,7 @@ Review rules that feed this metric:
 |---|---|---|---|
 | `SEC-CLOUDFORMATION-PUBLIC-INGRESS-001` | CloudFormation broad ingress candidate | medium | medium |
 
-A match on a medium-severity rule gives C (candidates need contextual review). A syntax match cannot reach D or E on its own: those need concrete high-confidence or validated evidence from a reviewer.
+A match on a medium-severity rule gives C (candidates need contextual review). A syntax match cannot reach D or F on its own: those need concrete high-confidence or validated evidence from a reviewer.
 
 ### Dockerfile (`dockerfile`)
 
@@ -845,7 +845,7 @@ Complicated functions, Long functions and Deeply nested logic are not graded for
 | B | Only low-severity infrastructure candidates remain. |
 | C | Selected configuration candidates need deployment-context review. |
 | D | A selected high-severity, high-confidence infrastructure setting needs prompt review. |
-| E | A critical infrastructure issue has explicit validated/confirmed evidence; a public literal alone is not enough. |
+| F | A critical infrastructure issue has explicit validated/confirmed evidence; a public literal alone is not enough. |
 
 Review rules that feed this metric:
 
@@ -854,7 +854,7 @@ Review rules that feed this metric:
 | `SEC-DOCKERFILE-LATEST-001` | Dockerfile floating latest base-image candidate | medium | medium |
 | `SEC-DOCKERFILE-ROOT-001` | Dockerfile explicit root-user candidate | medium | medium |
 
-A match on a medium-severity rule gives C (candidates need contextual review). A syntax match cannot reach D or E on its own: those need concrete high-confidence or validated evidence from a reviewer.
+A match on a medium-severity rule gives C (candidates need contextual review). A syntax match cannot reach D or F on its own: those need concrete high-confidence or validated evidence from a reviewer.
 
 ### Helm static chart metadata (`helm`)
 
@@ -876,7 +876,7 @@ Complicated functions, Long functions and Deeply nested logic are not graded for
 | B | Only low-severity infrastructure candidates remain. |
 | C | Selected configuration candidates need deployment-context review. |
 | D | A selected high-severity, high-confidence infrastructure setting needs prompt review. |
-| E | A critical infrastructure issue has explicit validated/confirmed evidence; a public literal alone is not enough. |
+| F | A critical infrastructure issue has explicit validated/confirmed evidence; a public literal alone is not enough. |
 
 Review rules that feed this metric:
 
@@ -884,7 +884,7 @@ Review rules that feed this metric:
 |---|---|---|---|
 | `SEC-HELM-HTTP-REPOSITORY-001` | Helm cleartext chart repository candidate | medium | medium |
 
-A match on a medium-severity rule gives C (candidates need contextual review). A syntax match cannot reach D or E on its own: those need concrete high-confidence or validated evidence from a reviewer.
+A match on a medium-severity rule gives C (candidates need contextual review). A syntax match cannot reach D or F on its own: those need concrete high-confidence or validated evidence from a reviewer.
 
 ### Kubernetes manifests (`kubernetes`)
 
@@ -906,7 +906,7 @@ Complicated functions, Long functions and Deeply nested logic are not graded for
 | B | Only low-severity infrastructure candidates remain. |
 | C | Selected configuration candidates need deployment-context review. |
 | D | A selected high-severity, high-confidence infrastructure setting needs prompt review. |
-| E | A critical infrastructure issue has explicit validated/confirmed evidence; a public literal alone is not enough. |
+| F | A critical infrastructure issue has explicit validated/confirmed evidence; a public literal alone is not enough. |
 
 Review rules that feed this metric:
 
@@ -914,7 +914,7 @@ Review rules that feed this metric:
 |---|---|---|---|
 | `SEC-KUBERNETES-PRIVILEGED-001` | Kubernetes privileged-container candidate | medium | medium |
 
-A match on a medium-severity rule gives C (candidates need contextual review). A syntax match cannot reach D or E on its own: those need concrete high-confidence or validated evidence from a reviewer.
+A match on a medium-severity rule gives C (candidates need contextual review). A syntax match cannot reach D or F on its own: those need concrete high-confidence or validated evidence from a reviewer.
 
 ### Terraform / HCL (`terraform`)
 
@@ -936,7 +936,7 @@ Complicated functions, Long functions and Deeply nested logic are not graded for
 | B | Only low-severity infrastructure candidates remain. |
 | C | Selected configuration candidates need deployment-context review. |
 | D | A selected high-severity, high-confidence infrastructure setting needs prompt review. |
-| E | A critical infrastructure issue has explicit validated/confirmed evidence; a public literal alone is not enough. |
+| F | A critical infrastructure issue has explicit validated/confirmed evidence; a public literal alone is not enough. |
 
 Review rules that feed this metric:
 
@@ -944,7 +944,7 @@ Review rules that feed this metric:
 |---|---|---|---|
 | `SEC-TERRAFORM-PUBLIC-CIDR-001` | Terraform broad CIDR review candidate | medium | medium |
 
-A match on a medium-severity rule gives C (candidates need contextual review). A syntax match cannot reach D or E on its own: those need concrete high-confidence or validated evidence from a reviewer.
+A match on a medium-severity rule gives C (candidates need contextual review). A syntax match cannot reach D or F on its own: those need concrete high-confidence or validated evidence from a reviewer.
 
 ## Derived signals in the executive brief
 
@@ -1041,7 +1041,7 @@ These signals come from Git history, hosted pull-request and issue data, Azure D
 
 ## How grades roll up
 
-Each signal has a level from 1 (E) to 5 (A). An area takes the level of its worst signal. If the area has at least 3 graded signals and at least 60% of them are level 4 or 5, it earns one level above its worst signal, up to A. An area with no graded signal shows `?` and is left out, never assumed healthy.
+Each signal has a level from 1 (F) to 5 (A). An area takes the level of its worst signal. If the area has at least 3 graded signals and at least 60% of them are level 4 or 5, it earns one level above its worst signal, up to A. An area with no graded signal shows `?` and is left out, never assumed healthy.
 
 The overall grade is the average level of the graded areas, rounded to the nearest level and held to at most 2 levels above the weakest graded area.
 

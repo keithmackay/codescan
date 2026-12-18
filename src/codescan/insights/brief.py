@@ -16,14 +16,27 @@ from typing import Any
 from codescan.insights.thresholds import Thresholds, default_thresholds
 
 CONTRACT_VERSION = "1.0"
-GRADES = {1: "E", 2: "D", 3: "C", 4: "B", 5: "A"}
+GRADES = {1: "F", 2: "D", 3: "C", 4: "B", 5: "A"}
+GRADE_ORDER = tuple(GRADES[level] for level in sorted(GRADES, reverse=True))
+# Results written before the owner's 2026-12-18 decision (A, B, C, D, F) used "E" for level 1.
+# Readers accept it as an alias for the lowest grade; nothing ever emits it.
+LEGACY_GRADE_ALIASES = {"E": GRADES[1]}
+GRADE_SCALE_NOTE = f"Grades run {GRADES[5]} (healthy) to {GRADES[1]} (critical)."
+GRADE_LEVEL_MAP = ", ".join(f"{level}={GRADES[level]}" for level in sorted(GRADES))
 GRADE_LABELS = {
     "A": "Healthy",
     "B": "Good, with minor gaps",
     "C": "Workable; needs targeted fixes",
     "D": "Significant risks to address",
-    "E": "Critical issues come first",
+    "F": "Critical issues come first",
 }
+
+
+def canonical_grade(grade: object) -> object:
+    """Map a stored grade letter to the current scale (legacy "E" becomes the lowest grade)."""
+    return LEGACY_GRADE_ALIASES.get(grade, grade) if isinstance(grade, str) else grade
+
+
 AREAS: tuple[tuple[str, str], ...] = (
     ("security", "Security"),
     ("testing", "Testing"),

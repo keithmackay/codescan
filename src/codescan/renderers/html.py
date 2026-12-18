@@ -21,6 +21,7 @@ from codescan.analyzers.dependencies import Dependency
 from codescan.analyzers.inventory import FileInventory
 from codescan.analyzers.osv_scanner import PackageLicense, Vulnerability
 from codescan.analyzers.package_licenses import DeclaredPackageLicense
+from codescan.insights.brief import GRADE_LEVEL_MAP
 from codescan.languages.profiles import summary_value
 from codescan.languages.runner import LIMITATIONS, SourceAnalysis, summaries
 from codescan.models import AnalyzerStatus, Finding, MetricAssessment, MetricCoverage, ScanScope
@@ -68,6 +69,7 @@ from codescan.renderers.system_sections import (
     render_system_overview,
 )
 from codescan.report_context import build_report_context
+from codescan.report_links import SiblingReportLink
 from codescan.run_contact import RunContact, RunContactError, parse_run_contact
 from codescan.subprojects import SubprojectDiscovery
 
@@ -433,6 +435,7 @@ def render_html_report(
     separate_evidence_page: bool = False,
     run_contact: RunContact | None = None,
     insights: Mapping[str, Any] | None = None,
+    sibling_links: Sequence[SiblingReportLink] = (),
 ) -> str:
     """Render summary, descriptive inventory, grouped evidence, and limitations."""
     brief_markup = render_brief(insights) if insights else ""
@@ -688,7 +691,14 @@ def render_html_report(
         "</head>",
         "<body>",
         '<a class="skip-link" href="#main">Skip to report content</a>',
-        render_report_header(root_label, report_date, "CodeScan assessment", run_contact, "report"),
+        render_report_header(
+            root_label,
+            report_date,
+            "CodeScan assessment",
+            run_contact,
+            "report",
+            sibling_links,
+        ),
         '<main id="main">',
         brief_markup + (FULL_DETAIL_OPEN if brief_markup else ""),
         render_report_navigation(
@@ -1338,7 +1348,7 @@ def render_html_report(
             (
                 '<p class="muted">More information needed and context are kept separate from the scale. A best-practice rating applies only to that measured check. Improvement targets are conditional on meeting the stated criterion; no overall score or cost estimate is calculated.</p>'
                 if not brief_markup
-                else '<p class="muted">More information needed and context are kept separate from the scale. A best-practice rating applies only to that measured check. The overall grade and area grades in the opening brief are a heuristic roll-up of these metric ratings: each area takes its worst graded signal, and the overall grade averages the graded areas, held within a configured number of steps of the weakest area (two by default; see the thresholds listed at the end of this report). Five-point levels map to letters: 1=E, 2=D, 3=C, 4=B, 5=A. Unmeasured areas are excluded rather than assumed healthy. Improvement targets are conditional on meeting the stated criterion; no cost estimate is calculated.</p>'
+                else f'<p class="muted">More information needed and context are kept separate from the scale. A best-practice rating applies only to that measured check. The overall grade and area grades in the opening brief are a heuristic roll-up of these metric ratings: each area takes its worst graded signal, and the overall grade averages the graded areas, held within a configured number of steps of the weakest area (two by default; see the thresholds listed at the end of this report). Five-point levels map to letters: {GRADE_LEVEL_MAP}. There is no E. Unmeasured areas are excluded rather than assumed healthy. Improvement targets are conditional on meeting the stated criterion; no cost estimate is calculated.</p>'
             ),
             "</section>",
             '<footer>CodeScan is a decision-support tool. Review evidence, scope, and limitations before drawing conclusions. <a href="#top">Return to top</a></footer>',

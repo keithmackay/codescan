@@ -21,7 +21,7 @@ def test_rating_guide_describes_heuristic_roll_up_when_brief_is_present(tmp_path
 
     assert 'id="brief"' in report
     assert "heuristic roll-up of these metric ratings" in report
-    assert "1=E, 2=D, 3=C, 4=B, 5=A" in report
+    assert "1=F, 2=D, 3=C, 4=B, 5=A" in report
     assert "Unmeasured areas are excluded rather than assumed healthy" in report
     assert "no cost estimate is calculated" in report
     assert "no overall score" not in report

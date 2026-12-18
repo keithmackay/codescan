@@ -1,4 +1,4 @@
-"""Generate `docs/GRADING_CRITERIA.md`: what an A to E grade means for every metric.
+"""Generate `docs/GRADING_CRITERIA.md`: what a grade from A to F means for every metric.
 
 Metric criteria are read from `codescan.priorities.RUBRICS`, language facts from the
 bundle manifests and security rule sets, and derived-signal numbers from the
@@ -144,8 +144,8 @@ def _security_outcome(language_rules: Sequence[Any]) -> str:
         )
     return (
         "A match on a medium-severity rule gives C (candidates need contextual review). "
-        "A syntax match cannot reach D or E on its own: those need concrete high-confidence "
-        "or validated evidence from a reviewer."
+        f"A syntax match cannot reach {GRADES[2]} or {GRADES[1]} on its own: those need concrete "
+        "high-confidence or validated evidence from a reviewer."
     )
 
 
@@ -923,7 +923,7 @@ def _rollup_section(t: Thresholds) -> list[str]:
         "## How grades roll up",
         "",
         (
-            "Each signal has a level from 1 (E) to 5 (A). An area takes the level of its worst "
+            f"Each signal has a level from 1 ({GRADES[1]}) to 5 ({GRADES[5]}). An area takes the level of its worst "
             "signal. If the area has at least "
             f"{t.integer('grade.credit_min_signals')} graded signals and at least "
             f"{_share(t.number('grade.credit_healthy_share'))} of them are level 4 or 5, it earns "
@@ -962,7 +962,7 @@ def _intro(t: Thresholds) -> list[str]:
         "",
         (
             "Every metric is graded on a five-point level, 1 (worst) to 5 (best), shown as a "
-            f"letter ({mapping})."
+            f"letter ({mapping}). The scale skips E: there is no E grade."
         ),
         "",
         *labels,

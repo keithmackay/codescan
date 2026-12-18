@@ -215,6 +215,8 @@ Assessment and Complete evidence, with a clickable email address. The header
 links use `report.html` and `evidence.html`, so keep both pages in the same folder.
 The date remains the source scan date when saved results are re-rendered.
 
+The Complete evidence page starts with every known dependency advisory, grouped into collapsed Critical, High, Medium, Low and Unclassified sections (click a severity to expand it). Nothing is truncated, and a skipped or failed advisory lookup is reported as such rather than as a clean result.
+
 The first interactive entry is saved on this computer. Later guided repository
 and website runs show the saved name, email and phone and ask whether to use
 them. Choose No to enter and save a replacement; leaving the replacement phone
@@ -306,3 +308,5 @@ creates a local HTML/JSON field-by-field preview. It uploads nothing. Library/ve
 ## Optional public website checks
 
 Use the same launcher with `web` to assess a public website independently of the code scan. Install Node.js 22.19 or newer, run `bash codescan.sh web tools prepare` once, then `bash codescan.sh web --interactive --open`. Windows uses `CodeScan.cmd web` with the same arguments. The guided website run asks for the report contact and URL, offers hosted PageSpeed separately, and writes its own HTML/JSON. [Website assessment instructions](WEBSITE_ASSESSMENT.md) cover selected checks, data handling, browser setup and licenses.
+
+When one guided run produces both a repository assessment and website assessments, the repository `report.html` and `evidence.html` link to every website report (labelled "Website report: <host> (<device>)"), and each website report links to the repository assessment and evidence page. The links sit in the header page list and are relative, so they keep working when the assessment folder is moved, zipped or opened from disk. Folder layout: repository pages in `code/`, website pages in `websites/<site-id>/<device>/`, and the combined index in `generations/<id>/` (opened through `assessment.json`'s pointer). A link appears only for a report that was produced: a repository-only or website-only run, or a skipped stage, adds none. A website that failed keeps a short "no results were produced" page so the repository link still opens, a partial repository result is labelled "(partial)", and the combined index links to the child reports but they do not link back to it. Reports from a plain `codescan scan` or `codescan-web` run never carry these links.

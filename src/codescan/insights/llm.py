@@ -677,7 +677,8 @@ def _narrative(session: _Session, facts: Mapping[str, Any]) -> dict[str, Any] | 
         "narrative",
         "Below are the measured facts and draft findings for a codebase assessment. Write the "
         "opening of the report for a non-specialist decision maker. Stay within the facts; if "
-        "something was not measured, do not guess.\n"
+        "something was not measured, do not guess. If you mention a grade, the scale is A (healthy) "
+        "to F (critical) and there is no E.\n"
         'Reply as {"headline":"<max 14 words>","summary":"<2 short sentences, max 50 words in total>","watch":["<up to 3 '
         'things a buyer or new owner should ask about, each max 25 words>"],"plan":[{"horizon":'
         '"First 30 days|Days 30-90|Beyond 90 days","focus":"<max 30 words>"}]}\n\n'

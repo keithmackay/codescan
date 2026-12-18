@@ -12,7 +12,7 @@ The grades are a heuristic orientation aid. They are not a benchmark, audit resu
 
 `report.html` opens with the brief. The previous report is kept, unchanged in content, under **Show the full assessment**. The brief contains, in order:
 
-1. Overall grade A (healthy) to E (critical) with a one-line verdict.
+1. Overall grade A (healthy) to F (critical) with a one-line verdict. The letters are A, B, C, D, F (owner decision, 2026-12-18); level 1 is F and there is no E. A stored `E` is read as F and never written.
 2. Scorecard of eight areas: security, testing, code health, architecture, delivery process, team and knowledge, dependencies, documentation. An area with no evidence shows `?`, is excluded from the overall grade and is never assumed healthy. Each area below A opens to show **To reach A**.
 3. What is good and biggest risks.
 4. Fix list ordered by severity, then area; each item gives why it matters, how to fix, where to start and a link to evidence. Signals sharing a `remedy` key (`merge-gate`: pull-request review share, default-branch merge gates, checks at merge, no visible review flow) merge into one action and one risk line: worst level, each finding's detail in "why", a provider-specific "how" naming only the missing parts (`gaps`), the larger effort, and `heuristic` basis if any member is. Area grading, strengths, tiles, `results.json` signal data and "To reach A" stay per signal.
