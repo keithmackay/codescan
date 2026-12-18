@@ -15,17 +15,18 @@ from codespyglass.run_contact import RunContact, RunContactError, mailto_href, p
 REPORT_HEADER_STYLE = """
 .report-header{margin:0;padding:1.4rem max(1rem,calc((100vw - 1160px)/2));background:#10283f;color:#fff;overflow-wrap:anywhere}
 .report-header-inner{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,auto);gap:.8rem 2rem;align-items:start}
+.report-header .report-header-side{min-width:0;max-width:34rem;text-align:right}
 .report-header .report-header-title{margin:0 0 .3rem;color:#afc9d7;text-transform:uppercase;letter-spacing:.1em;font-size:.78rem;font-weight:700}
 .report-header h1{margin:.15rem 0;font-size:clamp(1.8rem,4vw,3rem);line-height:1.15;color:#fff}
 .report-header .report-header-date{margin:.35rem 0 0;color:#dce8f0;font-size:.95rem}
 .report-header .report-header-tagline{margin:.2rem 0 0;color:#afc9d7;font-size:.8rem;font-style:italic}
-.report-header .report-header-contact{margin:0;padding:.2rem 0;max-width:34rem;min-width:0;color:#dce8f0;font-size:.9rem;line-height:1.55;font-style:normal}
+.report-header .report-header-contact{margin:.9rem 0 0;padding:.2rem 0;max-width:34rem;min-width:0;color:#dce8f0;font-size:.9rem;line-height:1.55;font-style:normal}
 .report-header-contact>*{display:block}.report-header-contact .report-header-contact-label{font-size:.75rem;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:#afc9d7}
-.report-header-contact a{display:inline-flex;align-items:center;min-height:32px;max-width:100%}
+.report-header-contact a{display:inline-flex;justify-content:flex-end;align-items:center;min-height:32px;max-width:100%}
 .report-header a{color:#e0f2fe;text-underline-offset:.18em}.report-header a:hover{text-decoration-thickness:2px}.report-header a:focus-visible{outline:3px solid #facc15;outline-offset:4px;border-radius:3px}
 .report-header .report-header-pages{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:.5rem 1.2rem;margin:.25rem 0 0;font-size:.9rem;min-width:0}
 .report-header-pages a{display:inline-flex;align-items:center;min-height:32px;padding:.2rem 0}.report-header-pages a[aria-current="page"]{font-weight:750;text-decoration-thickness:2px}
-@media(max-width:600px){.report-header{padding:1.1rem 1rem}.report-header-inner{grid-template-columns:minmax(0,1fr);gap:.7rem}.report-header .report-header-contact{max-width:none}}
+@media(max-width:600px){.report-header{padding:1.1rem 1rem}.report-header-inner{grid-template-columns:minmax(0,1fr);gap:.7rem}.report-header .report-header-side{max-width:none;text-align:left}.report-header .report-header-contact{max-width:none}.report-header-contact a{justify-content:flex-start}}
 """
 
 
@@ -102,17 +103,14 @@ def render_report_header(
     )
     return (
         '<header id="top" class="report-header"><div class="report-header-inner">'
-        '<div class="report-header-heading"><p class="report-header-title">'
+        '<div class="report-header-heading"><h1>' + _display_text(root_label) + "</h1>"
+        '<p class="report-header-date">' + _display_text(date_label) + "</p></div>"
+        '<div class="report-header-side"><p class="report-header-title">'
         + _display_text(title)
-        + "</p><h1>"
-        + _display_text(root_label)
-        + "</h1>"
-        '<p class="report-header-date">'
-        + _display_text(date_label)
         + "</p>"
         + TAGLINE_MARKUP
-        + "</div>"
         + contact_markup
+        + "</div>"
         + '<nav class="report-header-pages" aria-label="Report pages">'
         + links
         + render_sibling_links(sibling_links)

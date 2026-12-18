@@ -240,14 +240,14 @@ def _header(
             + "</address>"
         )
     return (
-        '<header class="report-header"><div class="report-header-inner"><div><p class="report-header-title">CodeSpyglass website assessment</p><h1>'
+        '<header class="report-header"><div class="report-header-inner"><div><h1>'
         + _e(target)
         + '</h1><p class="report-header-date">'
         + _e(source_scan_date_label(payload.get("finished_at"), payload.get("started_at")))
-        + "</p>"
+        + '</p></div><div class="report-header-side"><p class="report-header-title">CodeSpyglass website assessment</p>'
         + TAGLINE_MARKUP
-        + "</div>"
         + address
+        + "</div>"
         + '<nav class="report-header-pages" aria-label="Website report"><a href="#main">Assessment</a><a href="#complete-data">Inspect complete data</a><a href="results.json" download>Download JSON</a>'
         + render_sibling_links(sibling_links)
         + "</nav></div></header>"
