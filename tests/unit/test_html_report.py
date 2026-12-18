@@ -34,10 +34,10 @@ def test_assessment_header_keeps_project_source_date_and_sibling_pages():
     header = re.search(r"<header\b[^>]*>(.*?)</header>", report, flags=re.DOTALL).group(1)
     text = re.sub(r"<[^>]+>", " ", header)
     assert text.split() == [
-        "CodeSpyglass",
-        "assessment",
         "sample-project",
         "2026-01-02",
+        "CodeSpyglass",
+        "assessment",
         "Brings",
         "coding",
         "details",

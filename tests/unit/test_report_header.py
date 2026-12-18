@@ -168,3 +168,13 @@ def test_header_normalizes_unencodable_project_text_and_clips_display_without_da
 )
 def test_shared_date_is_utc_source_time_with_honest_legacy_fallback(finished, started, expected):
     assert source_scan_date_label(finished, started) == expected
+
+
+def test_title_tagline_and_contact_sit_together_at_the_right_end():
+    contact = RunContact("Runner", "runner@example.test")
+    header = render_report_header("proj", "2026-01-02", "CodeSpyglass assessment", contact=contact)
+    heading, side = header.split('<div class="report-header-side">')
+    assert "<h1>proj</h1>" in heading and "report-header-date" in heading
+    assert "report-header-title" not in heading and "report-header-contact" not in heading
+    order = [side.index(m) for m in ("report-header-title", "report-header-tagline", "Run contact")]
+    assert order == sorted(order)
