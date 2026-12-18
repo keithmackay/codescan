@@ -99,6 +99,10 @@ def render_results(
         "findings": [asdict(item) for item in findings],
         "dependencies": [item.to_dict() for item in dependencies],
         "vulnerabilities": [item.to_dict() for item in vulnerabilities],
+        "vulnerability_origin_counts": {
+            "first_party": sum(not item.vendored for item in vulnerabilities),
+            "vendored": sum(item.vendored for item in vulnerabilities),
+        },
         "package_licenses": [item.to_dict() for item in package_licenses],
         "declared_package_licenses": [item.to_dict() for item in declared_package_licenses],
         "application_layers": application_layer_records(list(application_layers)),

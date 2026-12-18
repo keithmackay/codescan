@@ -184,6 +184,17 @@ def build_parser() -> argparse.ArgumentParser:
         help="relative glob pattern to exclude; ** spans directories and backslashes are normalized (repeatable)",
     )
     scan.add_argument(
+        "--vendored",
+        action="append",
+        default=[],
+        metavar="GLOB",
+        help="relative glob for a vendored copy of an upstream project (same syntax as "
+        "--exclude; repeatable). Matching files count as third-party, not as the team's code, "
+        "in quality, security-pattern, contributor and Git-insight results; their dependency "
+        "manifests are still inventoried and checked for known advisories, which are reported "
+        "separately as in vendored code",
+    )
+    scan.add_argument(
         "--include-hidden", action="store_true", help="include files in hidden folders"
     )
     scan.add_argument(
@@ -1247,6 +1258,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     thresholds=thresholds,
                     work_mix_exclude=tuple(args.work_mix_exclude),
                 ),
+                vendored=tuple(args.vendored),
             )
         except FileExistsError as exc:
             print(f"codespyglass: {exc}", file=sys.stderr)

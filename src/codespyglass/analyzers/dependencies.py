@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from codespyglass.analyzers.pnpm import parse_pnpm_lock
+from codespyglass.languages.source_origin import is_declared_vendored
 from codespyglass.scope import scoped_files
 
 MAX_MANIFEST_BYTES = 20 * 1024 * 1024
@@ -30,6 +31,8 @@ class Dependency:
     source_path: str
     version_kind: str = "resolved"
     source_paths: tuple[str, ...] = ()
+    # "vendored" when every source manifest is under a folder declared with --vendored.
+    origin: str = "first_party"
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -413,6 +416,13 @@ PARSERS: dict[str, tuple[str, Callable[[Path, str], list[Dependency]]]] = {
 }
 
 
+def origin_for_paths(paths: tuple[str, ...] | list[str]) -> str:
+    """First-party when any source manifest is outside the declared vendored folders."""
+    if paths and all(is_declared_vendored(path) for path in paths):
+        return "vendored"
+    return "first_party"
+
+
 def is_supported_manifest(path: Path) -> bool:
     return path.name.lower() in PARSERS or path.suffix.lower() == ".csproj"
 
@@ -494,6 +504,7 @@ def discover_dependencies(
                 source_path=sources[0],
                 version_kind=version_kind,
                 source_paths=sources,
+                origin=origin_for_paths(sources),
             )
         )
     result.sort(

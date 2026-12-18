@@ -126,6 +126,9 @@ class ScanScope:
     report_layout: str = "overall"
     activity_view: str = "separate"
     subproject_boundaries: tuple[str, ...] = ()
+    # Relative globs declared with --vendored: third-party for code metrics, still
+    # in dependency and advisory scope.
+    vendored_patterns: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

@@ -659,6 +659,12 @@ def render_report(
                 if scan_scope.exclude_patterns
                 else "none"
             ),
+            "- Declared vendored folders (third-party for code metrics, still checked for advisories): "
+            + (
+                ", ".join(_inline_code(pattern) for pattern in scan_scope.vendored_patterns)
+                if scan_scope.vendored_patterns
+                else "none"
+            ),
             "- CodeSpyglass output excluded from scan inputs: "
             + (
                 ", ".join(_inline_code(path) for path in scan_scope.excluded_output_paths)
@@ -795,6 +801,19 @@ def render_report(
     else:
         lines.append("No dependencies were extracted from supported manifests.")
     lines.extend(["", "## Known vulnerability results", ""])
+    vendored_count = sum(item.vendored for item in vulnerabilities)
+    if vendored_count:
+        lines.extend(
+            [
+                (
+                    f"{len(vulnerabilities) - vendored_count:,} first-party match(es) and "
+                    f"{vendored_count:,} match(es) in vendored code (lockfiles in folders declared "
+                    "with `--vendored`). Vendored matches are listed last and marked "
+                    '"in vendored code".'
+                ),
+                "",
+            ]
+        )
     if vulnerabilities:
         lines.extend(
             [
@@ -802,7 +821,9 @@ def render_report(
                 "|---|---|---|---|---|---|---|---|---|---|",
             ]
         )
-        for item in sorted(vulnerabilities, key=vulnerability_sort_key):
+        for item in sorted(
+            vulnerabilities, key=lambda value: (value.vendored, vulnerability_sort_key(value))
+        ):
             advisory = (
                 f"[{_table_cell(item.advisory_id)}]({item.advisory_url})"
                 if item.advisory_url
@@ -814,7 +835,10 @@ def render_report(
             )
             fixed = _table_cell(", ".join(item.fixed_versions) or "Not provided")
             affected = _table_cell("; ".join(item.affected_ranges) or "Not provided")
-            source = _table_cell(item.source_path or "Not provided")
+            source = _table_cell(
+                (item.source_path or "Not provided")
+                + (" (in vendored code)" if item.vendored else "")
+            )
             lines.append(
                 f"| {advisory} | {cves} | {_table_cell(item.ecosystem + ':' + item.package)} | "
                 f"{_table_cell(item.version)} | {_table_cell(item.summary or 'No description supplied; open the advisory overview.')} | "

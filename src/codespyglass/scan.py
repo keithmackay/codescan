@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import json
 import os
 import platform
@@ -9,9 +10,10 @@ import uuid
 from collections.abc import Callable, Sequence
 from dataclasses import asdict, replace
 from datetime import UTC, datetime
+from functools import wraps
 from pathlib import Path
 from time import perf_counter
-from typing import Any, TypeVar, cast
+from typing import Any, ParamSpec, TypeVar, cast
 
 from codespyglass.analyzers.application_layers import (
     LayerClassification,
@@ -50,6 +52,7 @@ from codespyglass.languages.runner import (
     analyze_language_bundle,
     analyzer_statuses,
 )
+from codespyglass.languages.source_origin import declared_vendored_paths
 from codespyglass.models import (
     AnalyzerState,
     AnalyzerStatus,
@@ -88,6 +91,25 @@ OUTPUT_FILES = (
     "developer-identities.enc.json",
 )
 T = TypeVar("T")
+P = ParamSpec("P")
+
+
+def _with_declared_vendored(scan: Callable[P, None]) -> Callable[P, None]:
+    """Run one scan with its ``vendored`` globs as the scan-scoped vendored declaration.
+
+    Every classifier call during the scan (inventory categories, source origin,
+    dependency scope, insights) reads the declaration, so analyzers need no extra
+    parameter; nested child scans declare their own re-rooted patterns.
+    """
+    signature = inspect.signature(scan)
+
+    @wraps(scan)
+    def run(*args: P.args, **kwargs: P.kwargs) -> None:
+        patterns = signature.bind(*args, **kwargs).arguments.get("vendored", ())
+        with declared_vendored_paths(tuple(patterns)):
+            scan(*args, **kwargs)
+
+    return run
 
 
 def _run_isolated(
@@ -225,6 +247,7 @@ def collect_inventory(
     return inventory, unreadable
 
 
+@_with_declared_vendored
 def write_scan(
     root: Path,
     output: Path,
@@ -260,6 +283,7 @@ def write_scan(
     report_sections: tuple[str, ...] | None = None,
     insight_options: InsightOptions | None = None,
     sibling_links: Sequence[SiblingReportLink] = (),
+    vendored: tuple[str, ...] = (),
 ) -> None:
     from codespyglass.sections import normalize_sections
 
@@ -407,6 +431,7 @@ def write_scan(
             sibling_links=sibling_links,
             scan_kwargs={
                 "excludes": excludes,
+                "vendored": vendored,
                 "include_hidden": include_hidden,
                 "force": force,
                 "identity_seed": identity_seed,
@@ -1050,6 +1075,7 @@ def write_scan(
         analysis_profile=analysis_profile,
         include_hidden=include_hidden,
         exclude_patterns=excludes,
+        vendored_patterns=tuple(vendored),
         default_ignored_directories=tuple(sorted(IGNORED_DIRECTORIES)),
         follow_symlinks=False,
         history_since=git_since,

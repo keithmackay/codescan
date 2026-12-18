@@ -368,19 +368,31 @@ def _dependencies(
     vulnerabilities: Sequence[Vulnerability],
     analyzers: Sequence[AnalyzerStatus],
 ) -> PriorityAssessment:
-    groups = _advisory_groups(vulnerabilities)
+    all_groups = _advisory_groups(vulnerabilities)
+    # A group is first-party when any of its matches comes from a first-party lockfile;
+    # groups found only in folders declared with --vendored are reported apart.
+    first_party = [group for group in all_groups if not all(item.vendored for item in group)]
+    vendored = [group for group in all_groups if all(item.vendored for item in group)]
+    groups = first_party + vendored
     status = _status(analyzers, "vulnerability_lookup")
     complete = status == "completed" and _status(analyzers, "dependency_inventory") == "completed"
-    severities = Counter(
-        min((_severity(item.severity) for item in group), key=lambda value: _SEVERITY[value])
-        for group in groups
-    )
+
+    def severity_counts(selected: list[list[Vulnerability]]) -> Counter[str]:
+        return Counter(
+            min((_severity(item.severity) for item in group), key=lambda value: _SEVERITY[value])
+            for group in selected
+        )
+
+    severities = severity_counts(groups)
     refs = sorted({f"advisory:{item.advisory_id}" for group in groups for item in group})
     if status is not None:
         refs.append("analyzer:vulnerability_lookup")
     examples = []
     for group in groups[:10]:
-        item = min(group, key=lambda value: _SEVERITY[_severity(value.severity)])
+        item = min(
+            group,
+            key=lambda value: (value.vendored, _SEVERITY[_severity(value.severity)]),
+        )
         fixes = sorted({version for match in group for version in match.fixed_versions})
         fix_text = (
             "Published fixed version(s): " + ", ".join(fixes[:3])
@@ -396,11 +408,12 @@ def _dependencies(
             if identifiers
             else "No CVE ID was supplied; review the advisory. "
         )
+        where = " In vendored code (--vendored)." if item.vendored else ""
         examples.append(
             PriorityExample(
                 _path(item.source_path),
                 None,
-                f"{item.package} {item.version}: {_severity(item.severity)} advisory match. "
+                f"{item.package} {item.version}: {_severity(item.severity)} advisory match.{where} "
                 f"{identifier_text}{fix_text}",
                 f"advisory:{item.advisory_id}",
             )
@@ -418,6 +431,17 @@ def _dependencies(
             f"{severities['medium'] + severities['unknown']} medium or unclassified, {severities['low']} low."
         )
         action = "Update the affected packages to suitable supported fixed releases. Start with critical/high matches; check reachability, and remove or isolate a dependency when a fix is unavailable."
+        if vendored:
+
+            def split(selected: list[list[Vulnerability]]) -> str:
+                counts = severity_counts(selected)
+                return f"{len(selected)} ({counts['critical']} critical, {counts['high']} high)"
+
+            summary += (
+                f" By origin: {split(first_party)} in first-party dependencies and "
+                f"{split(vendored)} only in vendored code (folders declared with --vendored)."
+            )
+            action += " For matches in vendored code, update the vendored copy from a fixed upstream release."
     elif complete:
         level, summary = (
             5,

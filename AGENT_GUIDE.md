@@ -161,6 +161,7 @@ Tool ids: `scc`, `gitleaks`, `ruff`, `bandit`, `hadolint`, `osv`. Add `--extra-t
 
 - **Date range**: `--since YYYY-MM-DD`, `--until YYYY-MM-DD` limit Git activity.
 - **Exclusions**: `--exclude 'GLOB'`, repeatable, `**` spans folders. OSV-Scanner applies its own ignore rules and does not use these.
+- **Vendored copies**: ask *"Are any folders vendored copies of upstream projects (for example a checked-in copy of another open-source project)?"* Pass each as `--vendored 'GLOB'` (repeatable, same syntax as `--exclude`). They stop counting as the team's code but their dependencies are still checked for advisories, reported separately.
 - **Hidden folders**: `--include-hidden`.
 - **Thresholds**: *"Do you have a thresholds file that changes how grades are decided?"* `--thresholds FILE`, a JSON object of threshold id to value. An unknown id stops the run before any analysis. See [Thresholds](docs/EXECUTIVE_BRIEF.md#thresholds).
 - **SQL**: `--sql-dialect NAME`. The tool never guesses a dialect from `.sql`; leave it out and the report shows the gap.

@@ -13,7 +13,7 @@ import re
 import time
 from collections import Counter, defaultdict
 from collections.abc import Collection, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import Any, Protocol
@@ -22,6 +22,7 @@ from codespyglass.analyzers.inventory import FileInventory
 from codespyglass.file_classification import classify_file
 from codespyglass.insights.delivery import _CONVENTIONAL, _KEYWORD_TYPES, _TEST_PATH, _TYPE_ALIASES
 from codespyglass.insights.dependency_usage import is_tooling_config
+from codespyglass.languages.source_origin import DECLARED_VENDORED_REASON, is_declared_vendored
 
 CONTRACT_VERSION = "1.0"
 RULES_VERSION = "1.0"
@@ -282,14 +283,20 @@ class _Row:
     cells: dict[tuple[str, str], list[int]] = field(default_factory=dict)
 
 
-def _file_info(path: str, cache: dict[str, tuple[str, str]]) -> tuple[str, str]:
+def _file_info(
+    path: str, cache: dict[str, tuple[str, str]], repository: str = "."
+) -> tuple[str, str]:
     """(file class, file type) for a changed path; class is test, docs, dependency, build,
-    generated or product."""
-    known = cache.get(path)
+    generated or product. ``repository`` is the repository's folder relative to the scan
+    root, so folders declared with ``--vendored`` match nested repositories too."""
+    norm = path.replace("\\", "/")
+    scan_path = norm if repository in {"", "."} else f"{repository.rstrip('/')}/{norm}"
+    known = cache.get(scan_path)
     if known is not None:
         return known
-    norm = path.replace("\\", "/")
     found = classify_file(FileInventory(norm, "", 0, 0, 0, 0, False))
+    if found.category != "third_party" and is_declared_vendored(scan_path):
+        found = replace(found, category="third_party", basis=DECLARED_VENDORED_REASON)
     name = PurePosixPath(norm).name.casefold()
     lockfile = name in _LOCKFILES or bool(re.fullmatch(r"pnpm-lock\.[^/]*\.yaml", name))
     file_type = LOCKFILE_TYPE if lockfile or name.endswith(".lock") else found.file_format
@@ -309,7 +316,7 @@ def _file_info(path: str, cache: dict[str, tuple[str, str]]) -> tuple[str, str]:
         kind = "product"
     if kind == "generated":
         file_type = VENDORED_TYPE
-    cache[path] = (kind, file_type)
+    cache[scan_path] = (kind, file_type)
     return kind, file_type
 
 
@@ -404,6 +411,7 @@ def classify_rows(
     commits: Iterable[CommitLike],
     reviewed: Mapping[str, str],
     cache: dict[str, tuple[str, str]],
+    repository: str = ".",
 ) -> tuple[list[_Row], set[str], set[str]]:
     """Classified non-merge commits with file changes, plus the merge and empty commit ids."""
     rows: list[_Row] = []
@@ -420,7 +428,7 @@ def classify_rows(
         if not changes:
             empty.add(commit.sha)
             continue
-        infos = [_file_info(change.path, cache) for change in changes]
+        infos = [_file_info(change.path, cache, repository) for change in changes]
         kind, basis = classify_commit(commit.subject, changes, [info[0] for info in infos])
         label = _REVIEWED.get(reviewed.get(commit.sha, ""))
         row = _Row(commit.sha, commit.committed, kind, basis, "unclassified", label is not None)
@@ -631,7 +639,7 @@ def build_work_estimate(repos: Sequence[RepoLike], exclude: Sequence[str] = ()) 
     empty: set[str] = set()
     repositories = []
     for repo in repos:
-        rows, repo_merges, repo_empty = classify_rows(repo.commits, repo.reviewed, cache)
+        rows, repo_merges, repo_empty = classify_rows(repo.commits, repo.reviewed, cache, repo.path)
         for row in rows:
             every.setdefault(row.sha, row)
         merges |= repo_merges
