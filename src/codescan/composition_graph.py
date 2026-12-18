@@ -138,8 +138,14 @@ def module_purpose(path: str) -> dict[str, str]:
     return {"summary": summary, "basis": "path_heuristic", "confidence": "low"}
 
 
-def _read_source(root: Path, relative: str) -> bytes:
-    """Open every path component without following links, including parent races."""
+def _read_source(root: Path, relative: str, max_bytes: int | None = None) -> bytes:
+    """Open every path component without following links, including parent races.
+
+    At most ``max_bytes + 1`` bytes (default: the source-file limit) are read so callers
+    can detect oversized files.
+    """
+    if max_bytes is None:
+        max_bytes = MAX_SOURCE_BYTES
     path = PurePosixPath(relative)
     if path.is_absolute() or ".." in path.parts or not path.parts or "\\" in relative:
         raise OSError("invalid source path")
@@ -156,13 +162,13 @@ def _read_source(root: Path, relative: str) -> bytes:
             with os.fdopen(descriptor, "rb") as stream:
                 if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
                     raise OSError("source is not regular")
-                return stream.read(MAX_SOURCE_BYTES + 1)
+                return stream.read(max_bytes + 1)
         finally:
             os.close(directory)
     if os.name == "nt":
         from codescan.windows_files import read_windows_regular_file
 
-        return read_windows_regular_file(root, relative, MAX_SOURCE_BYTES)
+        return read_windows_regular_file(root, relative, max_bytes)
     # On platforms without verified source opens, decline graph collection.
     raise OSError("safe graph source reads are unsupported on this platform")
 

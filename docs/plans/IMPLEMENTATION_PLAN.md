@@ -204,6 +204,10 @@ Define and document a schema-versioned result containing: scan ID; CodeScan vers
 - [x] “No known findings in queried source” is distinct from “not checked.”
 - [~] Latest-release comparison is explicitly deferred from this phase; dependency inventory documents that it does not query package registries or compare release versions.
 
+Delivered note (2026-12-18): a reviewed, render-time "Tools that go further" section in `remediation.html` lists, for the scanned languages only, open-source reachability tools, open-source advisory-list tools, tools with sourced caveats (experimental, research, unmaintained) and a labelled commercial/hosted group, with structured dated caveat flags; omitted entirely when none applies; CodeScan does not run or evaluate them. See `docs/DEPENDENCIES.md`.
+
+Delivered note (2026-12-18, owner request, additive; sequencing unchanged): advisory matches are joined to the project files that import the vulnerable package (one shared, bounded source read with the module map) and, from lockfile edges, classified as direct, transitive or unknown with the introducing direct dependency, its kind and a shortest path; a per-project "direct dependencies responsible" summary is shown in `evidence.html`, summarized in `report.html`/`report.md`, and carried into `remediation.html` critical items. Stored as `results.json` `dependency_usage` 1.0; support matrix and limits in `docs/DEPENDENCIES.md`. Open items: no reachability analysis of the vulnerable function; formats without edge data (go.mod, plain requirements.txt, pom.xml, .csproj, package-lock v1) yield unknown or path-less results; the curated Python import-name table is partial; C#/Java/PHP matching is a labelled heuristic; Ruby imports are not mapped.
+
 Phase 5 can close for the initial release with these scoped limitations recorded. Revisit registry freshness and latest-release comparison as separately scoped capabilities before claiming them.
 
 ## 10. Phase 6 — Repository-management and issue-tracker adapters
@@ -328,6 +332,8 @@ The user explicitly requests getting the checks working against ainstein.com. Ex
 - [x] **P31e. Commit and push.** Published intended P25–P31 changes to main at 7a2a256c9381417af0c8bdcac14c144505c62789 via the authorized personal-account GraphQL workflow. Remote/local tree85153180a59ddc042240556febaba1a31cd9bf07 matched exactly; unrelated .DS_Store, browser artifacts and competitor reports were preserved. The publication ledger is recorded in a follow-up documentation commit; new cross-platform CI is separate from the completed local gates.
 
 The user moved Phase10 forward. P31 is a one-URL HTML/JSON baseline; multi-page inputs, CSV/Markdown exports, direct CrUX/History, repeated snapshot comparisons and platform release acceptance remain open. Fresh browser sandbox and a bounded forwarding proxy are layered controls, not an operating-system egress sandbox.
+
+Flaky-test fix (not an acceptance change): `PublicWebProxy` classified a deadline-bound `select` timeout as `stream_timeout`, so on a coarse clock (Windows `time.monotonic` ~15.6 ms) the client could see EOF with `deadline_reached` false and the wrong reason code; `reason_codes` could also under-report the deadline in a real assessment. The wait is now classified by what bounded it, and `deny`/`admit` set the deadline flag under the lock before any socket is closed, so a closed connection implies a recorded reason. Reasoned and reproduced by fault injection on macOS (regression test `test_proxy_deadline_is_recorded_before_the_client_sees_eof`); a green Windows CI run is still needed to confirm.
 
 ### Phase 10 acceptance
 

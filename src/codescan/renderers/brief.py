@@ -345,6 +345,12 @@ def _action(action: Mapping[str, Any]) -> str:
         f"<p><strong>How:</strong> {_e(action.get('how'))}</p>"
         + (f"<p><strong>Start here:</strong></p><ul>{examples}</ul>" if examples else "")
         + (f'<p><a href="#{_e(anchor)}">See the evidence</a></p>' if anchor else "")
+        + (
+            f'<p><a href="{_e(action["evidence_url"])}">See which direct dependencies '
+            "bring these advisories in, and the files that import them</a></p>"
+            if str(action.get("evidence_url") or "").startswith("evidence.html#")
+            else ""
+        )
         + "</div></details></li>"
     )
 

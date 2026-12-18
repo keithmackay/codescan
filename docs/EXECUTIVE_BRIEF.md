@@ -24,6 +24,12 @@ there, collapsed under **Show the full assessment**.
    and an approving review before merge" item that lists each finding's numbers, takes the worst
    level and asks only for the parts that are missing. Grades, risks' underlying signals and
    **To reach A** steps keep each finding separate; **Biggest risks** shows the combined line once.
+   When lockfile edges allow it, the known-vulnerable-dependencies item (and its risk line) adds
+   "N advisory matches trace to M direct dependencies; K are imported by production code", its
+   **Start here** examples become the direct dependencies responsible for the most critical and
+   high matches (with counts and importing-file numbers), and it links to the responsible-dependency
+   table in `evidence.html`. This does not change the grade; see
+   [DEPENDENCIES.md](DEPENDENCIES.md#which-files-use-each-vulnerable-package-used-by).
 5. **How the team works**: tiles inferred from Git history and, when selected, pull requests and
    issues.
 6. **How the modules connect**: a module dependency map.

@@ -203,6 +203,109 @@ def _review_project_actions(value: object, ids: set[str]) -> list[dict[str, Any]
     ]
 
 
+MAX_RETEST_FILES = 10
+
+
+def _usage_entries(payload: Mapping[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+    usage = payload.get("dependency_usage")
+    if not isinstance(usage, Mapping) or usage.get("status") != "completed":
+        return {}, {}
+    entries = {
+        str(entry.get("key")): entry
+        for entry in usage.get("packages") or []
+        if isinstance(entry, Mapping)
+    }
+    imports = usage.get("imports")
+    return entries, dict(imports) if isinstance(imports, Mapping) else {}
+
+
+def _retest_files(imports: Mapping[str, Any], key: str, limit: int) -> list[dict[str, Any]]:
+    row = imports.get(key)
+    files = row.get("files") if isinstance(row, Mapping) else None
+    return [
+        {
+            name: item.get(name)
+            for name in ("path", "line", "test", "confidence")
+            if item.get(name) is not None
+        }
+        for item in (files or [])[:limit]
+        if isinstance(item, Mapping) and isinstance(item.get("path"), str)
+    ]
+
+
+def _usage_guidance(
+    row: Mapping[str, Any], entries: Mapping[str, Any], imports: Mapping[str, Any]
+) -> dict[str, Any] | None:
+    """Direct dependency to upgrade and files to retest for one advisory row."""
+    from codescan.insights.dependency_usage import package_key, usage_key
+
+    entry = entries.get(
+        usage_key(str(row.get("ecosystem")), str(row.get("package")), str(row.get("version")))
+    )
+    if not isinstance(entry, Mapping):
+        return None
+    ecosystem = str(entry.get("ecosystem"))
+    routes: dict[tuple[str, ...], Mapping[str, Any]] = {}
+    for item in entry.get("introducers") or []:
+        if isinstance(item, Mapping):
+            key = (str(item.get("name")), *(str(step) for step in item.get("path") or []))
+            routes.setdefault(key, item)  # copies of one lockfile give the same route
+    introducers = list(routes.values())
+    own_imports = entry.get("imports") or {}
+    return {
+        "relation": entry.get("relation"),
+        "kinds": list(entry.get("kinds") or []),
+        "development_only": bool(entry.get("development_only")),
+        "upgrade": [
+            {key: item.get(key) for key in ("name", "version", "kinds", "lockfile", "path")}
+            for item in introducers
+        ],
+        "upgrade_total": entry.get("introducers_total", len(introducers)),
+        "importing_files": {
+            "total": int(own_imports.get("total") or 0),
+            "production": int(own_imports.get("production") or 0),
+            "test": int(own_imports.get("test") or 0),
+            "files": _retest_files(
+                imports, package_key(ecosystem, str(entry.get("name"))), MAX_RETEST_FILES
+            ),
+        },
+        "introducer_files": {
+            str(item.get("name")): _retest_files(
+                imports, package_key(ecosystem, str(item.get("name"))), 5
+            )
+            for item in introducers
+            if len(item.get("path") or []) > 1
+        },
+    }
+
+
+def _usage_actions(guidance: Mapping[str, Any], package: str) -> list[str]:
+    upgrade = guidance["upgrade"]
+    actions = []
+    if guidance["relation"] == "direct":
+        actions.append(
+            f"{package} is a direct dependency; update it in its manifest and regenerate the lockfile."
+        )
+    elif upgrade:
+        names = ", ".join(dict.fromkeys(str(item["name"]) for item in upgrade))
+        actions.append(
+            f"{package} arrives transitively through {names}; upgrade that direct dependency to a "
+            f"release that no longer pins the affected version, or add an override, then regenerate the lockfile."
+        )
+    if guidance["development_only"]:
+        actions.append(
+            "Every recorded route is a development dependency, so production exposure is less "
+            "likely; confirm it is not bundled or shipped."
+        )
+    files = guidance["importing_files"]
+    if files["total"]:
+        actions.append(
+            f"Retest the {files['total']} file(s) that import {package} "
+            f"({files['production']} production, {files['test']} test)."
+        )
+    return actions
+
+
 def build_remediation_plan(payload: Mapping[str, Any]) -> dict[str, Any] | None:
     """Create a conservative default plan only when critical advisory matches exist."""
     critical = [
@@ -213,6 +316,7 @@ def build_remediation_plan(payload: Mapping[str, Any]) -> dict[str, Any] | None:
     if not critical:
         return None
     projects = (payload.get("project_structure") or {}).get("projects", [])
+    usage_entries, usage_imports = _usage_entries(payload)
     findings: list[dict[str, Any]] = []
     for row in critical:
         evidence = {
@@ -256,6 +360,23 @@ def build_remediation_plan(payload: Mapping[str, Any]) -> dict[str, Any] | None:
                 ],
             }
         )
+        guidance = _usage_guidance(row, usage_entries, usage_imports)
+        if guidance is not None:
+            finding = findings[-1]
+            finding["dependency_usage"] = guidance
+            finding["actions"] = [
+                *_usage_actions(guidance, str(row.get("package"))),
+                *finding["actions"],
+            ]
+            finding["source_evidence"].extend(
+                {
+                    "path": item["path"],
+                    "line": item.get("line"),
+                    "description": "Imports this package (use, not proof the vulnerable code is "
+                    "called); retest after the upgrade.",
+                }
+                for item in guidance["importing_files"]["files"]
+            )
     candidates: dict[str, dict[str, Any]] = {}
     candidate_count = 0
     for run in payload.get("external_tool_runs", []):
@@ -320,6 +441,17 @@ def build_remediation_plan(payload: Mapping[str, Any]) -> dict[str, Any] | None:
             "Development-only and repeated matches are not automatically false positives.",
             "Reported patch versions can cover multiple packages or branches; verify the publisher's guidance before upgrading.",
             "Credential validity and deployed configuration are not tested by CodeScan.",
+            *(
+                [
+                    (
+                        "Importing files show that code uses a package, not that it calls the "
+                        "vulnerable function; a package with no importing file found may still "
+                        "be loaded dynamically."
+                    )
+                ]
+                if any("dependency_usage" in item for item in findings)
+                else []
+            ),
         ],
     }
 

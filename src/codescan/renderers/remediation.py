@@ -4,16 +4,22 @@ from __future__ import annotations
 
 import html
 import json
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any
 
+from codescan.reachability_tools import RelevantTool
 from codescan.remediation import DISPOSITIONS, PRIORITIES, _safe_url
 from codescan.renderers.line_units import format_line_prose
 from codescan.renderers.nearby_details import NEARBY_STYLE, render_nearby_details_script
+from codescan.renderers.reachability_tools import REACHABILITY_STYLE, render_reachability_section
 
 STYLE = """
 body{font:16px/1.55 system-ui,sans-serif;color:#172b3a;background:#f3f6f8;margin:0}main,header{max-width:1160px;margin:auto;padding:24px}header{background:#fff}h1{margin:.2em 0}h1,h2,h3,h4,summary,nav a{overflow-wrap:anywhere}h2{margin-top:1.6em}a{color:#075985}nav{display:flex;gap:20px;flex-wrap:wrap}.intro,.note{color:#43596a}.cards{display:flex;gap:16px;flex-wrap:wrap}.card,article,.app{background:#fff;border:1px solid #cbd5df;border-radius:10px;padding:20px;margin:16px 0;min-width:0}.card strong{display:block;font-size:1.8rem}.tag{display:inline-block;padding:3px 9px;border:1px solid #64748b;border-radius:16px;font-size:.85rem;margin-right:8px}.now{background:#fee2e2;color:#991b1b;border-color:#b91c1c}.next{background:#ffedd5;color:#9a3412;border-color:#c2410c}.scheduled{background:#fef9c3;color:#713f12}.none{background:#dcfce7;color:#14532d}li,p,td,th,dd{overflow-wrap:anywhere}dt{font-weight:700}dd{margin:0 0 12px}summary h3{display:inline;font-size:1.05rem}summary{cursor:pointer;font-weight:650;padding:8px 0}a:focus-visible,summary:focus-visible{outline:3px solid #d97706;outline-offset:3px}.evidence{font-size:.9rem}.app nav{margin:8px 0}table{border-collapse:collapse;width:100%}td,th{padding:12px;border-bottom:1px solid #d6e0e7;text-align:left;vertical-align:top}.table{overflow:auto}caption{text-align:left;font-weight:700;padding:8px}footer{margin-top:24px}@media(max-width:600px){main,header{padding:16px}.card,article,.app{padding:14px}.cards{display:block}.table{font-size:.9rem}}
 """
+
+
+def _m(value: object) -> Mapping[str, Any]:
+    return value if isinstance(value, Mapping) else {}
 
 
 def _e(value: object) -> str:
@@ -30,7 +36,93 @@ def _list(values: object) -> str:
     )
 
 
-def render_remediation_report(plan: Mapping[str, Any]) -> str:
+_RELATIONS = {
+    "direct": "Direct dependency",
+    "transitive": "Transitive dependency",
+    "unknown": "Direct or transitive: unknown",
+}
+
+
+def _usage(row: Mapping[str, Any]) -> str:
+    """Which direct dependency to upgrade and which files to retest (advisory items only)."""
+    usage = row.get("dependency_usage")
+    if not isinstance(usage, Mapping):
+        return ""
+    kinds = ", ".join(str(kind) for kind in usage.get("kinds") or []) or "kind not recorded"
+    out = [
+        f"<p><strong>{_e(_RELATIONS.get(str(usage.get('relation')), 'Direct or transitive: unknown'))}"
+        f"</strong> ({_e(kinds)})"
+        + (
+            " · reachable only through development dependencies"
+            if usage.get("development_only")
+            else ""
+        )
+        + "</p>"
+    ]
+    routes = [item for item in usage.get("upgrade") or [] if isinstance(item, Mapping)]
+    if routes:
+        out.append(
+            "<p><strong>Direct dependency to upgrade:</strong></p><ul>"
+            + "".join(
+                f"<li><code>{_e(item.get('name'))}</code> {_e(item.get('version'))}"
+                + (
+                    " — path: " + _e(" → ".join(str(step) for step in item.get("path") or []))
+                    if len(item.get("path") or []) > 1
+                    else ""
+                )
+                + f" ({_e(item.get('lockfile'))})</li>"
+                for item in routes
+            )
+            + "</ul>"
+        )
+        total = usage.get("upgrade_total")
+        if isinstance(total, int) and total > len(routes):
+            out.append(f"<p>{_e(total - len(routes))} more direct dependencies also lead here.</p>")
+    files = _m(usage.get("importing_files"))
+    listed = [item for item in files.get("files") or [] if isinstance(item, Mapping)]
+    if listed:
+        out.append(
+            f"<p><strong>Files to retest</strong> ({_e(files.get('production'))} production, "
+            f"{_e(files.get('test'))} test; an import shows use, not that the vulnerable code runs):</p><ul>"
+            + "".join(
+                f"<li><code>{_e(item.get('path'))}"
+                + (f":{_e(item.get('line'))}" if item.get("line") else "")
+                + "</code>"
+                + (" (test)" if item.get("test") else "")
+                + (
+                    " (likely, namespace prefix)"
+                    if item.get("confidence") == "namespace-prefix"
+                    else ""
+                )
+                + "</li>"
+                for item in listed
+            )
+            + "</ul>"
+        )
+        if int(files.get("total") or 0) > len(listed):
+            out.append(
+                f"<p>{_e(int(files.get('total') or 0) - len(listed))} more importing file(s) are in the evidence page.</p>"
+            )
+    else:
+        out.append(
+            "<p>No importing file was found. That is not proof the package is unused: dynamic "
+            "imports, dependency injection, reflection, configuration-driven loading and "
+            "build-only tools are not visible to static import reading.</p>"
+        )
+    for name, introducer_files in (usage.get("introducer_files") or {}).items():
+        entries = [item for item in introducer_files or [] if isinstance(item, Mapping)]
+        if entries:
+            out.append(
+                f"<p><strong>Files importing <code>{_e(name)}</code></strong> (the direct dependency): "
+                + ", ".join(f"<code>{_e(item.get('path'))}</code>" for item in entries)
+                + "</p>"
+            )
+    return "".join(out)
+
+
+def render_remediation_report(
+    plan: Mapping[str, Any], reachability_tools: Sequence[RelevantTool] = ()
+) -> str:
     """Render reviewed conclusions separately from unchanged scanner severity."""
     summary = plan["summary"]
     findings = list(plan["findings"])
@@ -41,7 +133,7 @@ def render_remediation_report(plan: Mapping[str, Any]) -> str:
         '<!doctype html><html lang="en"><head><meta charset="utf-8">',
         '<meta name="viewport" content="width=device-width, initial-scale=1">',
         '<link rel="icon" href="data:,">',
-        f"<title>Action plan — {_e(plan['root_label'])}</title><style>{STYLE}{NEARBY_STYLE}</style></head><body>",
+        f"<title>Action plan — {_e(plan['root_label'])}</title><style>{STYLE}{NEARBY_STYLE}{REACHABILITY_STYLE}</style></head><body>",
         "<header><p>CodeScan assessment</p>",
         f"<h1>{_e(plan['root_label'])} — action plan</h1>",
         f"<p>{_e(str(plan.get('reviewed_at') or plan.get('created_at'))[:10])}</p>",
@@ -119,6 +211,7 @@ def render_remediation_report(plan: Mapping[str, Any]) -> str:
                 + _e(", ".join(row["cve_ids"]) or row["evidence"].get("rule_id"))
                 + f" · {_e(row['match_count'])} match(es)"
                 + "</p>",
+                _usage(row),
                 "<h4>Action</h4>" + _list(row["actions"]),
                 "<h4>Verify the fix</h4>" + _list(row["validation"]),
                 '<details><summary>Evidence, versions and source links</summary><div class="evidence">',
@@ -182,6 +275,7 @@ def render_remediation_report(plan: Mapping[str, Any]) -> str:
                 )
         out.append("</div></details></details></article>")
     out.append("<h2>What this review cannot establish</h2>" + _list(plan["limitations"]))
+    out.append(render_reachability_section(reachability_tools))
     data = (
         json.dumps(plan, ensure_ascii=False)
         .replace("<", "\\u003c")

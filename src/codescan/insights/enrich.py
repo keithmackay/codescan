@@ -15,9 +15,20 @@ from codescan.insights.delivery import (
     FileStat,
     collect_delivery_insights,
 )
+from codescan.insights.dependency_usage import (
+    build_dependency_usage,
+    responsible_examples,
+    usage_facts,
+    usage_statement,
+)
 from codescan.insights.github_signals import ALL_GROUPS as HOSTED_SIGNAL_GROUPS
 from codescan.insights.hosted import DEFAULT_REVIEW_THREAD_LIMIT, collect_hosted_activity
-from codescan.insights.module_graph import assign_modules, build_module_graph
+from codescan.insights.module_graph import (
+    ImportScan,
+    assign_modules,
+    build_module_graph,
+    collect_imports,
+)
 from codescan.insights.thresholds import Thresholds, default_thresholds
 from codescan.priorities import CI_PATH_MARKERS
 
@@ -134,6 +145,36 @@ def _local_repository_facts(
     return facts
 
 
+def _dependency_usage(root: Path, payload: Mapping[str, Any], scan: ImportScan) -> dict[str, Any]:
+    """Usage evidence never fails the insights block; a failure is recorded instead."""
+    try:
+        return build_dependency_usage(root, payload, scan)
+    except Exception as exc:  # noqa: BLE001 - isolate optional enrichment
+        return {
+            "version": "1.0",
+            "status": "failed",
+            "reason": f"Dependency usage could not be derived ({type(exc).__name__}).",
+        }
+
+
+def _annotate_advisory_action(brief: dict[str, Any], usage: Mapping[str, Any]) -> None:
+    """Point the known-advisory action at the direct dependencies responsible for it."""
+    from codescan.renderers.priority_dashboard import priority_anchor
+
+    statement = usage_statement(usage)
+    if statement is None:
+        return
+    anchor = priority_anchor("dependencies.known_advisories")
+    for row in [*(brief.get("actions") or []), *(brief.get("risks") or [])]:
+        if row.get("anchor") != anchor:
+            continue
+        key = "why" if "why" in row else "detail"
+        row[key] = f"{row[key]} {statement}".strip()
+        if key == "why":
+            row["evidence_url"] = "evidence.html#dependency-responsible"
+            row["examples"] = responsible_examples(usage) or row.get("examples") or []
+
+
 def build_insights(
     root: Path,
     payload: Mapping[str, Any],
@@ -176,6 +217,8 @@ def build_insights(
         if row.get("path") in local:
             row["local"] = local[row["path"]]
     metrics = _function_metrics(language_files)
+    # One bounded read of the source files feeds both the module map and dependency usage.
+    import_scan = collect_imports(root, files, structure)
     graph = build_module_graph(
         root,
         files,
@@ -183,7 +226,10 @@ def build_insights(
         call_links=(payload.get("composition_graph") or {}).get("links") or (),
         function_metrics=metrics,
         file_stats=collection.file_stats if options.delivery and repository_paths else None,
+        imports=import_scan,
     )
+    usage = _dependency_usage(root, payload, import_scan)
+    del import_scan
     assignments = {
         path: module
         for path, (module, _, _) in assign_modules(
@@ -203,6 +249,7 @@ def build_insights(
         hidden_coupling=hidden,
         thresholds=thresholds,
     )
+    _annotate_advisory_action(brief, usage)
     model = llm.not_requested()
     provider = llm_provider or (
         llm.create_provider(options.llm_provider, options.llm_model)
@@ -231,6 +278,7 @@ def build_insights(
                 "module_summaries": partial.get("modules"),
                 "hotspot_reviews": partial.get("hotspots"),
                 "security_triage": partial.get("security_triage"),
+                "dependency_advisory_usage": usage_facts(usage),
             }
 
         model = llm.run_llm_analysis(
@@ -256,6 +304,7 @@ def build_insights(
         "delivery": collection.report,
         "hosted": hosted,
         "module_graph": graph,
+        "dependency_usage": usage,
         "hotspots": hotspots,
         "knowledge": knowledge,
         "hidden_coupling": hidden,

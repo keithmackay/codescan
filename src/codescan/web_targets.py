@@ -479,11 +479,15 @@ class _ProxyBudget:
     def deny(self, code: str) -> None:
         with self.lock:
             self.reasons[code] += 1
+            if code == "deadline_reached":
+                # Recorded before any socket is closed, so a closed connection implies the flag.
+                self.expired = True
 
     def admit(self, connection: socket.socket) -> bool:
         with self.lock:
             if self.stopped or time.monotonic() >= self.deadline:
                 self.reasons["deadline_reached"] += 1
+                self.expired = True
                 return False
             if (
                 self.connections >= self.limits.max_connections
@@ -631,10 +635,15 @@ class _ProxyHandler(socketserver.BaseRequestHandler):
                 established = True
             inputs = [client, remote] if method == "CONNECT" else [remote]
             while inputs:
-                timeout = min(10.0, _remaining(budget.deadline))
+                remaining = _remaining(budget.deadline)
+                timeout = min(10.0, remaining)
                 readable, _, _ = select.select(inputs, [], [], timeout)
                 if not readable:
-                    raise PublicURLRejected("stream_timeout")
+                    # A wait bounded by the deadline may end before time.monotonic() reaches it
+                    # (coarse clocks), so classify by what bounded the wait, not by the clock.
+                    raise PublicURLRejected(
+                        "deadline_reached" if remaining <= 10.0 else "stream_timeout"
+                    )
                 for source in readable:
                     source.settimeout(min(10.0, _remaining(budget.deadline)))
                     block = source.recv(65_536)

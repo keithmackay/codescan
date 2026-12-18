@@ -472,3 +472,37 @@ def test_proxy_tunnel_pins_public_authority_and_bounds_bytes_and_deadline(monkey
         client.close()
     for peer in peers:
         peer.close()
+
+
+def test_proxy_deadline_is_recorded_before_the_client_sees_eof(monkeypatch):
+    """A deadline-bound select timeout can fire before time.monotonic() reaches the deadline
+    (coarse Windows clock); the deadline must still be recorded before the client is closed."""
+    monkeypatch.setattr(web, "_dns_answers", lambda *a: ["8.8.8.8"])
+    peers = []
+
+    def connect(*args, **kwargs):
+        local, remote = socket.socketpair()
+        peers.append(remote)
+        return local
+
+    real_select = web.select.select
+
+    def early_timeout(inputs, outputs, errors, timeout=None):
+        if timeout is not None and timeout < 5:
+            return [], [], []
+        return real_select(inputs, outputs, errors, timeout)
+
+    monkeypatch.setattr(web, "_connect_pinned", connect)
+    monkeypatch.setattr(web.select, "select", early_timeout)
+    with web.PublicWebProxy(web.ProxyLimits(total_seconds=3)) as proxy:
+        parsed = urlsplit(proxy.url)
+        client = socket.create_connection((parsed.hostname, parsed.port), timeout=5)
+        client.sendall(b"CONNECT example.com:443 HTTP/1.1\r\n\r\n")
+        assert b"200" in client.recv(4096)
+        assert client.recv(4096) == b""
+        stats = proxy.stats()
+        client.close()
+    for peer in peers:
+        peer.close()
+    assert stats["deadline_reached"]
+    assert stats["reason_codes"] == {"deadline_reached": 1}

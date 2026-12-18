@@ -11,6 +11,16 @@ code. Until explicit conclusions are attached, it says **Review needed**.
 A reviewed page distinguishes conditional exposure, likely false matches and
 repeated copies, with source locations, primary references, actions and checks.
 
+When the scan's `dependency_usage` block is available, each critical advisory item
+also says whether the package is a direct or transitive dependency (and whether it
+is reachable only through development dependencies), names the direct dependency to
+upgrade with one shortest path, and lists the files that import the package (and
+the introducing direct dependency) to retest. These are stored in the item's
+optional `dependency_usage` field and as extra `source_evidence` entries; the
+contract stays 1.0 because the additions are optional and review overlays are
+unchanged. An import shows use, not that the vulnerable code is called; see
+[DEPENDENCIES.md](DEPENDENCIES.md#which-files-use-each-vulnerable-package-used-by).
+
 ## JSON contract 1.0
 
 Critical scans add `remediation_plan_contract_version: "1.0"` and

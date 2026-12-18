@@ -57,6 +57,8 @@ from codescan.models import (
     ScanScope,
 )
 from codescan.priorities import build_priority_assessments
+from codescan.reachability_tools import relevant_reachability_tools
+from codescan.remediation import build_remediation_plan
 from codescan.renderers.csv import render_inventory_csv
 from codescan.renderers.evidence_explorer import render_evidence_report
 from codescan.renderers.html import render_html_report
@@ -1286,9 +1288,17 @@ def write_scan(
         git_since,
         git_until,
     )
+    dependency_usage: dict[str, Any] | None = None
     if insights is not None:
         enriched = json.loads(serialized_results)
+        dependency_usage = insights.pop("dependency_usage", None)
         enriched["insights"] = insights
+        if dependency_usage is not None:
+            enriched["dependency_usage_contract_version"] = dependency_usage.get("version")
+            enriched["dependency_usage"] = dependency_usage
+            if enriched.get("remediation_plan") is not None:
+                # Rebuilt so each critical item names its direct dependency and importing files.
+                enriched["remediation_plan"] = build_remediation_plan(enriched)
         serialized_results = (
             json.dumps(enriched, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
         )
@@ -1320,6 +1330,7 @@ def write_scan(
                 run_contact=run_contact,
                 insights=insights,
                 sibling_links=sibling_links,
+                dependency_usage=dependency_usage,
             ),
             False,
         ),
@@ -1347,16 +1358,21 @@ def write_scan(
                 developer_activity=developer_data,
                 external_tool_runs=external_runs,
                 run_contact=run_contact,
+                dependency_usage=dependency_usage,
             ),
             False,
         ),
         output / "files.csv": (render_inventory_csv(items), False),
         output / "results.json": (serialized_results, False),
     }
-    remediation = json.loads(serialized_results).get("remediation_plan")
+    decoded_results = json.loads(serialized_results)
+    remediation = decoded_results.get("remediation_plan")
     remediation_path = output / "remediation.html"
     if remediation is not None:
-        artifacts[remediation_path] = (render_remediation_report(remediation), False)
+        artifacts[remediation_path] = (
+            render_remediation_report(remediation, relevant_reachability_tools(decoded_results)),
+            False,
+        )
     identity_path = output / "developer-identities.enc.json"
     if identity_seed is not None and identity_map:
         artifacts[identity_path] = (

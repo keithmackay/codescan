@@ -22,6 +22,7 @@ from codescan.analyzers.inventory import FileInventory
 from codescan.analyzers.osv_scanner import PackageLicense, Vulnerability
 from codescan.analyzers.package_licenses import DeclaredPackageLicense
 from codescan.insights.brief import GRADE_LEVEL_MAP
+from codescan.insights.dependency_usage import EVIDENCE_ANCHOR, usage_statement
 from codescan.languages.profiles import summary_value
 from codescan.languages.runner import LIMITATIONS, SourceAnalysis, summaries
 from codescan.models import AnalyzerStatus, Finding, MetricAssessment, MetricCoverage, ScanScope
@@ -74,6 +75,7 @@ from codescan.run_contact import RunContact, RunContactError, parse_run_contact
 from codescan.subprojects import SubprojectDiscovery
 
 MAX_HTML_EVIDENCE_PER_FINDING = 100
+USAGE_EVIDENCE_URL = "evidence.html#" + EVIDENCE_ANCHOR
 MAX_HTML_TEXT_CHARS = 2_000
 
 
@@ -436,6 +438,7 @@ def render_html_report(
     run_contact: RunContact | None = None,
     insights: Mapping[str, Any] | None = None,
     sibling_links: Sequence[SiblingReportLink] = (),
+    dependency_usage: Mapping[str, Any] | None = None,
 ) -> str:
     """Render summary, descriptive inventory, grouped evidence, and limitations."""
     brief_markup = render_brief(insights) if insights else ""
@@ -1166,6 +1169,13 @@ def render_html_report(
                     f"<p>{_e(group_method)}</p>",
                     "</details>",
                 ]
+            )
+        usage_note = usage_statement(dependency_usage)
+        if usage_note and group.id in {"security-privacy", "dependency-sustainability"}:
+            out.append(
+                f"<p><strong>Where to act:</strong> {_e(usage_note)} "
+                f'<a href="{_e(USAGE_EVIDENCE_URL)}">See the responsible direct dependencies and '
+                "the files that import each vulnerable package</a>.</p>"
             )
         if group.id == "security-privacy" and vulnerabilities:
             out.append(render_advisory_preview(vulnerabilities, escape=_e))

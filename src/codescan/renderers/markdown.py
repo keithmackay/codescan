@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from hashlib import sha256
 from html import escape
 from typing import Any
@@ -18,6 +18,7 @@ from codescan.analyzers.dependencies import Dependency
 from codescan.analyzers.inventory import FileInventory
 from codescan.analyzers.osv_scanner import PackageLicense, Vulnerability
 from codescan.analyzers.package_licenses import DeclaredPackageLicense
+from codescan.insights.dependency_usage import EVIDENCE_ANCHOR, usage_statement
 from codescan.languages.profiles import summary_value
 from codescan.languages.runner import LIMITATIONS, SourceAnalysis, summaries
 from codescan.models import AnalyzerStatus, Finding, ScanScope
@@ -435,6 +436,46 @@ def _activity_sections(activity: dict[str, Any] | None) -> list[str]:
     return lines + [""]
 
 
+def _responsible_lines(usage: Mapping[str, Any] | None) -> list[str]:
+    """The direct dependencies behind the advisory matches, when lockfile edges allow it."""
+    statement = usage_statement(usage)
+    rows = [row for row in (usage or {}).get("responsible") or [] if isinstance(row, Mapping)]
+    if statement is None or not rows:
+        return []
+    lines = [
+        "### Direct dependencies responsible for these advisories",
+        "",
+        _prose(statement)
+        + " Importing files and introduction paths are in [the evidence page](evidence.html#"
+        + EVIDENCE_ANCHOR
+        + "). An import shows use, not that the vulnerable code is called.",
+        "",
+        "| Direct dependency | Project | Kind | Critical | High | Medium | Low | Unclassified | Matches | Imported by (production / test) |",
+        "|---|---|---|---:|---:|---:|---:|---:|---:|---|",
+    ]
+    for row in rows[:MAX_MARKDOWN_RESPONSIBLE]:
+        matches, imports = row.get("matches") or {}, row.get("imports") or {}
+        lines.append(
+            f"| {_table_cell(str(row.get('ecosystem')) + ':' + str(row.get('name')))} | "
+            f"{_table_cell(str(row.get('project')))} | {_table_cell(', '.join(row.get('kinds') or []) or 'not recorded')} | "
+            + " | ".join(
+                str(int(matches.get(name) or 0))
+                for name in ("critical", "high", "medium", "low", "unknown")
+            )
+            + f" | {int(matches.get('total') or 0)} | {int(imports.get('production') or 0)} / {int(imports.get('test') or 0)} |"
+        )
+    hidden = int((usage or {}).get("responsible_total") or len(rows)) - min(
+        len(rows), MAX_MARKDOWN_RESPONSIBLE
+    )
+    if hidden > 0:
+        lines.append(f"\n{hidden} more direct dependencies are listed in results.json.")
+    basis = (usage or {}).get("totals_basis")
+    return [*lines, "", *([_prose(str(basis)), ""] if basis else [])]
+
+
+MAX_MARKDOWN_RESPONSIBLE = 20
+
+
 def render_report(
     root_label: str,
     items: Sequence[FileInventory],
@@ -455,6 +496,7 @@ def render_report(
     developer_activity: dict[str, Any] | None = None,
     external_tool_runs: Sequence[dict[str, Any]] = (),
     run_contact: RunContact | None = None,
+    dependency_usage: Mapping[str, Any] | None = None,
 ) -> str:
     if project_structure is None:
         project_structure = build_project_composition(
@@ -777,6 +819,7 @@ def render_report(
                 f"{fixed} | {_table_cell(item.modified or 'Not provided')} | {source} |"
             )
         lines.append("")
+        lines.extend(_responsible_lines(dependency_usage))
     else:
         lines.append(
             "No vulnerability results are available; see analyzer status for whether scanning was disabled or incomplete."
