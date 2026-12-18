@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 
 from codespyglass.advisories import cve_ids
+from codespyglass.advisory_severity import display_bucket
 from codespyglass.analyzers.dependencies import Dependency
 from codespyglass.analyzers.inventory import FileInventory
 from codespyglass.analyzers.osv_scanner import PackageLicense, Vulnerability
@@ -290,14 +291,7 @@ def _assessment(
 
 
 def _severity(value: str | None) -> str:
-    normalized = (value or "unknown").strip().casefold()
-    return (
-        "medium"
-        if normalized == "moderate"
-        else normalized
-        if normalized in _SEVERITY
-        else "unknown"
-    )
+    return display_bucket(value)
 
 
 def _package_key(ecosystem: str, name: str, version: str) -> tuple[str, str, str]:

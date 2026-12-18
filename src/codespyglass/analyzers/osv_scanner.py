@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from codespyglass.advisories import AdvisoryOverview, advisory_url, cve_ids, cve_overviews
+from codespyglass.advisory_severity import advisory_severity
 from codespyglass.analyzers.dependencies import Dependency
 
 Mode = Literal["offline", "online"]
@@ -32,6 +33,9 @@ class Vulnerability:
     severity: str | None
     modified: str | None = None
     source: str = "OSV.dev via OSV-Scanner"
+    cvss_score: float | None = None
+    cvss_vector: str | None = None
+    severity_source: str | None = None
 
     @property
     def cve_ids(self) -> list[str]:
@@ -414,20 +418,7 @@ def normalize_osv_results(payload: dict[str, Any], root: Path) -> list[Vulnerabi
                 aliases = sorted(
                     alias for alias in vulnerability.get("aliases", []) if isinstance(alias, str)
                 )
-                specific = vulnerability.get("database_specific") or {}
-                severity_value = specific.get("severity") if isinstance(specific, dict) else None
-                if not isinstance(severity_value, str):
-                    severity_entries = vulnerability.get("severity", [])
-                    if isinstance(severity_entries, list):
-                        for entry in severity_entries:
-                            if isinstance(entry, dict) and isinstance(entry.get("score"), str):
-                                severity_type = entry.get("type")
-                                severity_value = (
-                                    f"{severity_type}: {entry['score']}"
-                                    if isinstance(severity_type, str)
-                                    else entry["score"]
-                                )
-                                break
+                resolved = advisory_severity(vulnerability, package_group.get("groups"))
                 record = Vulnerability(
                     advisory_id=advisory_id,
                     aliases=aliases,
@@ -440,12 +431,15 @@ def normalize_osv_results(payload: dict[str, Any], root: Path) -> list[Vulnerabi
                     summary=vulnerability.get("summary")
                     if isinstance(vulnerability.get("summary"), str)
                     else None,
-                    severity=severity_value if isinstance(severity_value, str) else None,
+                    severity=resolved.level,
                     modified=(
                         vulnerability.get("modified")
                         if isinstance(vulnerability.get("modified"), str)
                         else None
                     ),
+                    cvss_score=resolved.cvss_score,
+                    cvss_vector=resolved.cvss_vector,
+                    severity_source=resolved.source,
                 )
                 normalized[(ecosystem, name, version, advisory_id)] = record
     return sorted(
