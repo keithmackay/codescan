@@ -260,10 +260,12 @@ def test_large_finding_sets_keep_every_record_with_more_findings_collapsed():
     rendered, _ = _audit(payload)
     assert "More reported findings (4)" in rendered
     assert all(f"Unique finding {i}" in rendered for i in range(7))
+    # The opening brief repeats finding titles; the collapsed set lives in the full detail.
+    detail = rendered[rendered.index('id="full-detail"') :]
     assert (
-        rendered.index("Unique finding 2")
-        < rendered.index("More reported findings (4)")
-        < rendered.index("Unique finding 3")
+        detail.index("Unique finding 2")
+        < detail.index("More reported findings (4)")
+        < detail.index("Unique finding 3")
     )
 
 

@@ -432,6 +432,11 @@ def write_scan_collection(
                 developer_handle_mapping_path=None,
                 resolve_github_handles=False,
             )
+            # Model interpretation runs once, on the overall report, to bound data transfer.
+            if kwargs.get("insight_options") is not None:
+                kwargs["insight_options"] = replace(
+                    kwargs["insight_options"], llm_provider=None, llm_model=None
+                )
             extra_paths = [*excluded_paths]
             for other in projects:
                 boundary = root / other.path

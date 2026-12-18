@@ -97,7 +97,7 @@ Primary touchpoints: `optional_tools.py`, `optional_tool_adapters.py`, `web_runt
 - [ ] Detect browser system-library/support requirements before a long run; provide a supported administrator action or omission, never silent OS package installation/elevation.
 - [ ] Apply a coherent verified OS-trust/proxy policy across downloader, uv, Python, Node/npm and browser. Do not assume Python's native TLS fix automatically configures the other runtimes.
 - [ ] Preflight confirmed website targets and selected hosted services after user consent. Distinguish invalid certificate/hostname/private target, transient connection failure, zero/daily quota and invalid/restricted credentials.
-- [ ] Support private entry of an existing authorized hosted-service key and an optional OS credential reference. Do not silently create projects/keys, enable services or change billing.
+- [ ] Support private entry of an existing authorized hosted-service key and an optional OS credential reference. Do not silently create projects/keys, enable services or change billing. Partial (P37, 2026-12-16): hidden, skippable guided entry, validation and owner-only `.env` storage exist for the Azure DevOps token and Anthropic API key (`src/codescan/credential_prompts.py`, `src/codescan/env_file.py`); website-service keys (PageSpeed) and an OS credential reference are not done.
 - [ ] Finish selected downloads/preparation before local performance measurements. Reuse verified caches; never infer permission to download a newly discovered tool from an old profile.
 
 **Acceptance:** a supported clean machine with no host Node/npm/browser/Git setup can prepare the advertised selected components. Core/static work survives optional browser/system-library/hosted-service failures. PageSpeed zero quota produces one diagnosis and setup action, not repeated unchanged calls. A missing/unadvertised Git distribution yields a precise history gap.
@@ -130,6 +130,8 @@ Primary touchpoints: `scan.py`, `scan_collection.py`, `optional_tools.py`, `web_
 - [ ] Resume unchanged successful units only after version/input/artifact verification. Initially rerun an interrupted core scan as one unit rather than adding fragile analyzer-level caching.
 - [ ] Implement rerun failed checks, change-and-replan, rerender report and safe discard. Profile changes require a new frozen plan and invalidate dependent work.
 - [ ] Stop owned descendants on cancellation/timeout and clean disposable snapshots/profiles. Retain useful completed results and private unfinished-state metadata.
+
+- [x] Defect fixed 2026-12-17 (P35c10): the guided repository-plus-website run was rejected with `invalid_input` because the wizard sent plan-owned keys as repository options; the runner's per-key allowlist is unchanged in intent and now also validates value types. Option journaling is unaffected: options are never journaled and a retry with options is refused.
 
 **Acceptance:** fault injection at every state boundary proves truthful outcomes, bounded retry counts and preservation of completed work. A failed optional website does not erase repository results. Interrupted `running` state never becomes completed. Resume detects dirty/untracked/nested/exclusion changes and cannot silently mix observations from unlike website configurations.
 

@@ -15,11 +15,11 @@ Some providers return reviewer or author names. By default, those names appear i
 | GitHub | GitHub repositories and pull requests | GitHub Issues | PRs, review events/reviewer logins, issues | Implemented; explicit `owner/repository`, `GITHUB_TOKEN`, read-only API calls |
 | GitLab | GitLab projects and merge requests | GitLab Issues | MRs, approvals/reviews, issues | Implemented; explicit project path, `GITLAB_TOKEN` with `read_api` scope, configurable HTTPS origin |
 | Bitbucket Cloud | Bitbucket repositories and pull requests | Native issue tracker removed | PRs, reviewer states | Implemented for PRs; explicit workspace/repository and `BITBUCKET_TOKEN` |
-| Azure DevOps Git | Azure Repos Git repositories and pull requests | Azure Boards work items | PRs/reviews | Implemented; explicit organization/project/repository, `AZDO_TOKEN` with Code (read) scope |
+| Azure DevOps Git | Azure Repos Git repositories and pull requests | Azure Boards work items | PRs/reviews | Implemented; explicit organization/project/repository, `ADO_TOKEN` with Code (read) scope |
 | Azure DevOps TFVC / legacy TFS | TFVC source control and collection/project services | Azure Boards or legacy work items | Changeset IDs and timestamps | Implemented for Azure DevOps Services and Server API 7.1 (Server 2022.1+); older TFS REST API versions are not supported |
 | Jira Cloud | Not a source-control host | Jira projects/issues | Issue type, state, created/updated timestamps | Implemented; explicit site/project key, `JIRA_EMAIL` and `JIRA_API_TOKEN` |
 | GitHub Issues | GitHub project issue service | Issues | Issues, labels, state/activity | Covered by GitHub adapter |
-| Azure Boards | Azure DevOps Boards | Work items | Work-item type, state, created/changed dates | Implemented as a distinct adapter using `AZDO_TOKEN` with Work Items (read) scope |
+| Azure Boards | Azure DevOps Boards | Work items | Work-item type, state, created/changed dates | Implemented as a distinct adapter using `ADO_TOKEN` with Work Items (read) scope |
 | YouTrack | Not a source-control host | YouTrack projects/issues | Issue key, state, created/updated timestamps | Implemented; explicit site/project, `YOUTRACK_TOKEN` |
 | Jira Data Center / Server | Not a source-control host | Jira projects/issues | Issues and activity | Not implemented; API/auth differs from Cloud |
 | Jira Service Management | Not a source-control host | Service projects/requests | Request lifecycle when specifically selected | Deferred; separate from Jira Software issue capability |
@@ -55,18 +55,20 @@ Consult GitLab's [REST API pagination documentation](https://docs.gitlab.com/api
 ## Azure DevOps Git initial adapter
 
 ```shell
-export AZDO_TOKEN=... # use a PAT scoped to Code (read) for the selected repository
+export ADO_TOKEN=... # use a PAT scoped to Code (read) for the selected repository
 codescan integrate azure-devops-git ORGANIZATION PROJECT REPOSITORY --since 2026-01-01 --until 2026-12-31 --output hosted/azure-devops-git.json
 ```
 
 The adapter reads pull requests and reviewer votes from Azure Repos Git using REST API 7.1. It requires the organization, project, and repository separately and does not enumerate repositories. The PAT is sent only in an HTTP Authorization header; never pass it as a CLI argument. Microsoft's current guidance prefers Microsoft Entra tokens for supported tools; this initial adapter accepts an organization-scoped PAT as a one-time local integration credential, with the minimum Code (read) scope and shortest practical lifetime. Microsoft states global PATs stop working on December 1, 2026, so use organization-scoped tokens. Only read endpoints are called. Collection uses bounded `$skip`/`$top` pages, a 15-second request timeout, a 5 MiB response cap, and a 20-page maximum. Azure DevOps Git has no issue collection capability in this adapter; Azure Boards remains a separate provider. TFVC and legacy TFS are also separate and are not covered by Azure DevOps Git support.
+
+The token is read from `ADO_TOKEN`. Setup steps for a PAT or the Azure CLI are in the [Azure DevOps setup guide](EXECUTIVE_BRIEF.md#azure-devops-setup-guide).
 
 Use a least-privilege token with Code (read) permission for the selected repository. See Microsoft's [Get Pull Requests API](https://learn.microsoft.com/en-us/rest/api/azure/devops/git/pull-requests/get-pull-requests?view=azure-devops-rest-7.1), [Pull Request Reviewers API](https://learn.microsoft.com/en-us/rest/api/azure/devops/git/pull-request-reviewers/list?view=azure-devops-rest-7.1), and [PAT authentication guidance](https://learn.microsoft.com/en-us/azure/devops/organizations/accounts/use-personal-access-tokens-to-authenticate?view=vsts).
 
 ## Azure DevOps TFVC initial adapter
 
 ```shell
-export AZDO_TOKEN=... # use a token with Code (read) permission
+export ADO_TOKEN=... # use a token with Code (read) permission
 codescan integrate azure-devops-tfvc ORGANIZATION PROJECT --since 2026-01-01 --until 2026-12-31 --output hosted/tfvc.json
 # For Azure DevOps Server, pass its collection URL; use '-' for ORGANIZATION.
 codescan integrate azure-devops-tfvc - PROJECT --host https://tfs.example.com/tfs/DefaultCollection --output hosted/tfvc.json
@@ -74,12 +76,12 @@ codescan integrate azure-devops-tfvc - PROJECT --host https://tfs.example.com/tf
 
 The adapter queries only TFVC changesets in the explicit project and retains their changeset IDs and timestamps. The API response can contain author identities and check-in comments; CodeScan discards these fields and does not serialize them. It does not request changeset file lists or source file contents. UTC date bounds are sent to the API and applied again locally. Pagination is bounded to 20 pages of 100 records, with the same 15-second timeout and 5 MiB response cap used by the other adapters. No source files are downloaded.
 
-This adapter uses REST API 7.1. It supports Azure DevOps Services and Azure DevOps Server 2022.1 or later; older Azure DevOps Server/TFS releases require earlier REST API versions and are not covered. For Server, `--host` is the HTTPS collection URL (for example, `/tfs/DefaultCollection`). Use a Code (read) credential, keep it in `AZDO_TOKEN`, and do not grant write scopes. See Microsoft's [TFVC Changesets API](https://learn.microsoft.com/en-us/rest/api/azure/devops/tfvc/changesets/get-changesets?view=azure-devops-rest-7.1), [TFVC API permission scope](https://learn.microsoft.com/en-us/rest/api/azure/devops/tfvc/items/list?view=azure-devops-rest-7.1), and [REST API/server version mapping](https://learn.microsoft.com/en-us/rest/api/azure/devops/?view=azure-devops-rest-7.2).
+This adapter uses REST API 7.1. It supports Azure DevOps Services and Azure DevOps Server 2022.1 or later; older Azure DevOps Server/TFS releases require earlier REST API versions and are not covered. For Server, `--host` is the HTTPS collection URL (for example, `/tfs/DefaultCollection`). Use a Code (read) credential, keep it in `ADO_TOKEN`, and do not grant write scopes. See Microsoft's [TFVC Changesets API](https://learn.microsoft.com/en-us/rest/api/azure/devops/tfvc/changesets/get-changesets?view=azure-devops-rest-7.1), [TFVC API permission scope](https://learn.microsoft.com/en-us/rest/api/azure/devops/tfvc/items/list?view=azure-devops-rest-7.1), and [REST API/server version mapping](https://learn.microsoft.com/en-us/rest/api/azure/devops/?view=azure-devops-rest-7.2).
 
 ## Azure Boards initial adapter
 
 ```shell
-export AZDO_TOKEN=... # use an organization-scoped token with Work Items (read) permission
+export ADO_TOKEN=... # use an organization-scoped token with Work Items (read) permission
 codescan integrate azure-boards ORGANIZATION PROJECT --since 2026-01-01 --until 2026-12-31 --output hosted/azure-boards.json
 ```
 

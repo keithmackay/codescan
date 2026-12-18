@@ -1,0 +1,1757 @@
+"""Opt-in GitHub delivery evidence that Git history and the pull-request list cannot show.
+
+Ten signal groups, each run once per GitHub repository and only with `--hosted github`.
+Group names match the Azure DevOps groups where the concept matches
+(`codescan.insights.ado_pipelines`), and the per-repository facts use the same shape
+(`merge_gates`, `pipelines`, `advanced_security`), so the brief reads both providers alike.
+
+- branch-policies (Metadata; Administration adds classic-protection details): rulesets and
+  branch protection on the default branch.
+- pipelines (Actions): which workflows run, and default-branch health.
+- pr-checks (Pull requests, Checks, Commit statuses): whether checks passed before each merge.
+- reviews (Pull requests): changes requested and unresolved threads at merge.
+- tests (Checks, Actions): test-like checks and report artifacts; GitHub has no test-result API.
+- approvals (Actions): environment protection rules and runs waiting for approval.
+- deploys (Deployments, Contents): deployments and releases as a cadence estimate.
+- advanced-security (Dependabot alerts, Code scanning alerts, Secret scanning alerts):
+  whether each feature is enabled, then open alert counts by severity and age.
+- projects (Issues; read:project for project boards): projects, milestones and their use.
+- governance (Metadata): merge settings, CODEOWNERS and the community profile.
+
+Responses are reduced in memory to counts, shares, durations, dates, enabled flags and
+GitHub's own enumerations. Logins, titles, bodies, branch names other than the default,
+workflow, job, check, environment, project, milestone and label names, file paths and alert
+details are never stored. Endpoints, field names and quirks follow a read-only probe of a
+public repository on 2026-12-17 (see docs/EXECUTIVE_BRIEF.md).
+"""
+
+from __future__ import annotations
+
+import re
+import time
+import urllib.parse
+from collections import Counter
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import UTC, date, datetime, timedelta
+from typing import Any
+
+from codescan.insights.ado_pipelines import GROUPS as AZURE_GROUPS
+from codescan.insights.ado_pipelines import (
+    _days_between,
+    _share,
+    _stats,
+    summarize_default_branch,
+    summarize_liveness,
+)
+from codescan.insights.hosted import (
+    GITHUB_API,
+    GITHUB_NEXT,
+    GITHUB_REMAINING,
+    GRAPHQL_URL,
+    AzureTransport,
+    HostedError,
+    HostedHttpError,
+    HostedRateLimited,
+    _time,
+)
+from codescan.insights.thresholds import Thresholds, default_thresholds
+
+CONTRACT_VERSION = "1.0"
+WINDOW_DAYS = 365
+MAX_PAGES = 5
+MAX_RUN_PAGES = 10
+MAX_WORKFLOW_LOOKUPS = 20
+MAX_PULL_PAGES = 4
+MAX_COMMIT_PAGES = 3
+MAX_RUN_SECONDS = 35 * 86400  # GitHub's workflow run time limit
+PULL_PAGE = 50
+RATE_FLOOR = 100  # stop when GitHub reports fewer requests or points left than this
+
+GROUPS = (
+    "branch-policies",
+    "pipelines",
+    "pr-checks",
+    "reviews",
+    "tests",
+    "approvals",
+    "deploys",
+    "advanced-security",
+    "projects",
+    "governance",
+)
+# Every group name `--hosted-signals` accepts; each provider runs the ones it has.
+ALL_GROUPS = (*AZURE_GROUPS, *(group for group in GROUPS if group not in AZURE_GROUPS))
+
+METADATA = "Metadata (Read)"
+CONTENTS = "Contents (Read)"
+ADMINISTRATION = "Administration (Read)"
+ACTIONS = "Actions (Read)"
+PULLS = "Pull requests (Read)"
+CHECKS = "Checks (Read) and Commit statuses (Read)"
+ISSUES = "Issues (Read)"
+DEPLOYMENTS = "Deployments (Read)"
+DEPENDABOT = "Dependabot alerts (Read)"
+CODE_SCANNING = "Code scanning alerts (Read)"
+SECRET_SCANNING = "Secret scanning alerts (Read)"
+PROJECTS = "read:project scope (classic token) or Projects (Read)"
+
+
+@dataclass(frozen=True)
+class GroupSpec:
+    title: str
+    permissions: tuple[str, ...]  # the first is needed; later ones add data
+
+
+GROUP_SPECS: dict[str, GroupSpec] = {
+    "branch-policies": GroupSpec("Default-branch merge gates", (METADATA, ADMINISTRATION)),
+    "pipelines": GroupSpec("Workflow liveness and default-branch health", (ACTIONS,)),
+    "pr-checks": GroupSpec("Checks on merged pull requests", (PULLS, CHECKS)),
+    "reviews": GroupSpec("Review concerns at merge", (PULLS,)),
+    "tests": GroupSpec("Test evidence in checks", (CHECKS, ACTIONS)),
+    "approvals": GroupSpec("Environment protection and pending approvals", (ACTIONS,)),
+    "deploys": GroupSpec("Deployment and release cadence", (DEPLOYMENTS, CONTENTS)),
+    "advanced-security": GroupSpec(
+        "Security features and alerts", (DEPENDABOT, CODE_SCANNING, SECRET_SCANNING, ADMINISTRATION)
+    ),
+    "projects": GroupSpec("Projects and milestones", (ISSUES, PROJECTS)),
+    "governance": GroupSpec("Repository governance", (METADATA,)),
+}
+
+_CONCLUSIONS = {"success": "succeeded", "failure": "failed", "timed_out": "failed",
+                "startup_failure": "failed", "cancelled": "canceled"}  # fmt: skip
+_CHECK_FAIL = {"FAILURE", "TIMED_OUT", "STARTUP_FAILURE", "ACTION_REQUIRED", "CANCELLED", "ERROR"}
+_TEST_NAME = re.compile(
+    r"test|spec\b|pytest|jest|vitest|mocha|junit|nextest|e2e|integration|coverage", re.IGNORECASE
+)
+_REPORT_ARTIFACT = re.compile(r"test|junit|coverage|lcov|cobertura|jacoco|report", re.IGNORECASE)
+_PRODUCTION = re.compile(r"prod|live", re.IGNORECASE)
+# First-party and Marketplace check apps whose slug is a product name, kept as-is.
+KNOWN_APPS = frozenset({
+    "github-actions", "dependabot", "github-code-scanning", "codecov", "coveralls",
+    "sonarqubecloud", "sonarcloud", "codeclimate", "snyk-io", "renovate", "netlify", "vercel",
+    "azure-pipelines", "circleci-checks", "travis-ci", "buildkite", "copilot-pull-request-reviewer",
+})  # fmt: skip
+_COVERAGE_APPS = frozenset({"codecov", "coveralls", "sonarqubecloud", "sonarcloud", "codeclimate"})
+_STATUS_KINDS = (
+    (
+        "done",
+        re.compile(r"\b(done|complete[d]?|closed|shipped|released|resolved)\b", re.IGNORECASE),
+    ),
+    (
+        "in_progress",
+        re.compile(
+            r"\b(in progress|progress|doing|in review|review|active|started|testing)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "to_do",
+        re.compile(
+            r"\b(to ?do|backlog|ready|new|to triage|triage|planned|icebox)\b", re.IGNORECASE
+        ),
+    ),
+)
+_SEVERITIES = ("critical", "high", "medium", "low")
+
+_STOPPED = (
+    "Stopped: GitHub's rate limit was reached or nearly reached, so this group was not completed."
+)
+
+
+class _Stop(Exception):
+    """Collection stops (rate limit); earlier groups keep their data."""
+
+
+class _MissingScope(HostedError):
+    """GraphQL answered INSUFFICIENT_SCOPES; `scope` names what GitHub asked for."""
+
+    def __init__(self, scope: str):
+        super().__init__(f"GitHub requires the {scope} scope for this data.")
+        self.scope = scope
+
+
+GitHubTransport = AzureTransport  # (method, url, JSON body or None, token) -> JSON object
+
+
+@dataclass
+class _Session:
+    token: str
+    transport: GitHubTransport
+    counts: Counter[str] = field(default_factory=Counter)
+    hosts: set[str] = field(default_factory=set)
+    throttled: bool = False
+    lowest_remaining: int | None = None
+
+    @property
+    def total(self) -> int:
+        return sum(self.counts.values())
+
+    def _call(self, group: str, method: str, url: str, body: Mapping[str, Any] | None) -> Any:
+        if self.throttled:
+            raise _Stop
+        self.hosts.add(urllib.parse.urlsplit(url).hostname or "")
+        self.counts[group] += 1
+        try:
+            payload = self.transport(method, url, body, self.token)
+        except HostedRateLimited:
+            self.throttled = True
+            raise _Stop from None
+        self._budget(payload.get(GITHUB_REMAINING))
+        return payload
+
+    def _budget(self, remaining: object) -> None:
+        if isinstance(remaining, int):
+            low = self.lowest_remaining
+            self.lowest_remaining = remaining if low is None else min(low, remaining)
+            if remaining < RATE_FLOOR:
+                self.throttled = True  # use this response, then stop
+
+    def get(self, group: str, path: str) -> Mapping[str, Any]:
+        url = path if path.startswith(GITHUB_API + "/") else GITHUB_API + path
+        payload: Mapping[str, Any] = self._call(group, "GET", url, None)
+        return payload
+
+    def graphql(self, group: str, query: str, variables: Mapping[str, Any]) -> Mapping[str, Any]:
+        payload = self._call(group, "POST", GRAPHQL_URL, {"query": query, "variables": variables})
+        errors = payload.get("errors")
+        for error in errors if isinstance(errors, list) else []:
+            if isinstance(error, dict) and error.get("type") == "INSUFFICIENT_SCOPES":
+                found = re.search(r"\['([a-z:_]{1,40})'", str(error.get("message") or ""))
+                raise _MissingScope(found.group(1) if found else "a further")
+            if isinstance(error, dict) and error.get("type") == "RATE_LIMITED":
+                self.throttled = True
+                raise _Stop
+        data = payload.get("data")
+        if not isinstance(data, dict):
+            raise HostedError("GitHub returned an unexpected GraphQL response.")
+        limit = data.get("rateLimit")
+        if isinstance(limit, dict):
+            self._budget(limit.get("remaining"))
+        return data
+
+    def pages(
+        self, group: str, path: str, key: str | None = None, limit: int = MAX_PAGES
+    ) -> tuple[list[Mapping[str, Any]], bool]:
+        """REST pages linked by the Link header's rel="next"."""
+        rows: list[Mapping[str, Any]] = []
+        url: str | None = path
+        for _ in range(limit):
+            assert url is not None
+            payload = self.get(group, url)
+            block = payload.get(key) if key else payload.get("value")
+            if not isinstance(block, list):
+                raise HostedError("GitHub returned an unexpected list response.")
+            rows.extend(row for row in block if isinstance(row, dict))
+            url = payload.get(GITHUB_NEXT) if isinstance(payload.get(GITHUB_NEXT), str) else None
+            if url is None:
+                return rows, True
+            if self.throttled:
+                return rows, False
+        return rows, False
+
+
+@dataclass
+class _Repository:
+    """One repository's shared state for this run."""
+
+    owner: str
+    name: str
+    label: str
+    session: _Session
+    now: datetime
+    thresholds: Thresholds
+    info: Mapping[str, Any] = field(default_factory=dict)
+    _pulls: list[Mapping[str, Any]] | None = None
+    pulls_complete: bool = True
+    pulls_group: str = ""
+
+    @property
+    def base(self) -> str:
+        return f"/repos/{_q(self.owner)}/{_q(self.name)}"
+
+    @property
+    def default_branch(self) -> str:
+        return str(self.info.get("default_branch") or "")
+
+    @property
+    def private(self) -> bool:
+        return self.info.get("private") is True
+
+    def merged_pulls(self, group: str) -> list[Mapping[str, Any]]:
+        """Merged pull requests in the window, newest created first; fetched once."""
+        if self._pulls is None:
+            self._pulls, self.pulls_complete = _fetch_merged_pulls(self, group)
+            self.pulls_group = group
+        return self._pulls
+
+
+def _q(value: str) -> str:
+    return urllib.parse.quote(value, safe="")
+
+
+def _iso(day: date) -> str:
+    return day.isoformat()
+
+
+def _github_time(value: object) -> datetime | None:
+    return _time(value.replace("Z", "+00:00")) if isinstance(value, str) else None
+
+
+# --- branch-policies -----------------------------------------------------------------------
+
+
+def summarize_rules(rules: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
+    """Active ruleset rules on a branch, reduced to what they enforce."""
+    out: dict[str, Any] = {"rules": 0, "build": False, "reviewers": False,
+                           "minimum_approvers": None, "code_owner_review": False,
+                           "conversation_resolution": False, "signed_commits": False,
+                           "linear_history": False, "force_push_blocked": False}  # fmt: skip
+    for rule in rules:
+        kind = rule.get("type")
+        raw = rule.get("parameters")
+        parameters: Mapping[str, Any] = raw if isinstance(raw, dict) else {}
+        out["rules"] += 1
+        if kind == "required_status_checks":
+            checks = parameters.get("required_status_checks")
+            out["build"] = out["build"] or (isinstance(checks, list) and len(checks) > 0)
+        elif kind == "pull_request":
+            count = parameters.get("required_approving_review_count")
+            if isinstance(count, int) and count > 0:
+                out["reviewers"] = True
+                out["minimum_approvers"] = max(count, out["minimum_approvers"] or 0)
+            out["code_owner_review"] |= parameters.get("require_code_owner_review") is True
+            out["conversation_resolution"] |= (
+                parameters.get("required_review_thread_resolution") is True
+            )
+        elif kind == "required_signatures":
+            out["signed_commits"] = True
+        elif kind == "required_linear_history":
+            out["linear_history"] = True
+        elif kind == "non_fast_forward":
+            out["force_push_blocked"] = True
+    return out
+
+
+def summarize_protection(protection: Mapping[str, Any]) -> dict[str, Any]:
+    """Classic branch protection (admin read), reduced like `summarize_rules`."""
+
+    def enabled(key: str) -> bool:
+        block = protection.get(key)
+        return isinstance(block, dict) and block.get("enabled") is True
+
+    checks = protection.get("required_status_checks")
+    contexts = checks.get("contexts") if isinstance(checks, dict) else None
+    listed = checks.get("checks") if isinstance(checks, dict) else None
+    reviews = protection.get("required_pull_request_reviews")
+    count = reviews.get("required_approving_review_count") if isinstance(reviews, dict) else None
+    approvers = count if isinstance(count, int) and count > 0 else None
+    return {
+        "build": bool(contexts) or bool(listed),
+        "reviewers": approvers is not None,
+        "minimum_approvers": approvers,
+        "code_owner_review": isinstance(reviews, dict)
+        and reviews.get("require_code_owner_reviews") is True,
+        "conversation_resolution": enabled("required_conversation_resolution"),
+        "signed_commits": enabled("required_signatures"),
+        "linear_history": enabled("required_linear_history"),
+        "force_push_blocked": not enabled("allow_force_pushes"),
+        "admins_enforced": enabled("enforce_admins"),
+    }
+
+
+def _merge(rules: Mapping[str, Any], classic: Mapping[str, Any] | None) -> dict[str, Any]:
+    gates = {key: rules[key] for key in rules if key != "rules"}
+    if classic:
+        for key in ("build", "reviewers", "code_owner_review", "conversation_resolution",
+                    "signed_commits", "linear_history", "force_push_blocked"):  # fmt: skip
+            gates[key] = bool(gates.get(key)) or bool(classic.get(key))
+        counts = [
+            c for c in (rules.get("minimum_approvers"), classic.get("minimum_approvers")) if c
+        ]
+        gates["minimum_approvers"] = max(counts) if counts else None
+    return gates
+
+
+def _branch_policies(state: _Repository) -> tuple[dict[str, Any], str | None]:
+    branch = _q(state.default_branch)
+    info = state.session.get("branch-policies", f"{state.base}/branches/{branch}")
+    protected = info.get("protected") is True
+    rule_rows, complete = state.session.pages(
+        "branch-policies", f"{state.base}/rules/branches/{branch}?per_page=100"
+    )
+    rules = summarize_rules(rule_rows)
+    classic: dict[str, Any] | None = None
+    classic_state = "not_protected"
+    note = None if complete else "Only the first pages of ruleset rules were read."
+    if protected:
+        try:
+            raw = state.session.get("branch-policies", f"{state.base}/branches/{branch}/protection")
+            classic, classic_state = summarize_protection(raw), "protected"
+        except HostedHttpError as error:
+            if error.type_key == "not_protected":
+                classic_state = "not_protected"
+            elif error.status in {403, 404}:
+                classic_state = "not_permitted"
+                note = (
+                    "Classic branch-protection details need Administration (Read) (repository "
+                    "admin); only rulesets and the required status checks are counted."
+                )
+            else:
+                raise
+        if classic is None and classic_state == "not_permitted":
+            # The branch object still says which status checks classic protection requires.
+            summary = info.get("protection")
+            checks = summary.get("required_status_checks") if isinstance(summary, dict) else None
+            if isinstance(checks, dict) and (checks.get("contexts") or checks.get("checks")):
+                rules["build"] = True
+    gates = _merge(rules, classic)
+    gates.setdefault("admins_enforced", None)
+    if classic is not None:
+        gates["admins_enforced"] = classic["admins_enforced"]
+    data = {
+        "protected": protected,
+        "ruleset_rules": rules["rules"],
+        "classic_protection": classic_state,
+        "merge_gates": gates,
+        "basis": "Configuration, not behaviour: active ruleset rules for the default branch "
+        "(GET /rules/branches, which omits rules in evaluate or disabled rulesets) and classic "
+        "branch protection. A required build is at least one required status check; a "
+        "required reviewer is a required approving review count of at least one. Ruleset "
+        "bypass lists are not read.",
+    }
+    return data, note
+
+
+# --- pipelines -----------------------------------------------------------------------------
+
+
+def _outcome(run: Mapping[str, Any]) -> str:
+    return _CONCLUSIONS.get(str(run.get("conclusion") or ""), "other")
+
+
+def _is_default_run(
+    run: Mapping[str, Any], default: str, full_name: str, workflows: Collection[int]
+) -> bool:
+    """A run of a workflow file on this repository's default branch, not for a pull request."""
+    if run.get("workflow_id") not in workflows:
+        return False  # GitHub-managed dynamic workflows are not the repository's CI
+    head = run.get("head_repository")
+    same_repository = not isinstance(head, dict) or head.get("full_name") in {None, full_name}
+    return (
+        run.get("head_branch") == default
+        and not str(run.get("event") or "").startswith("pull_request")
+        and same_repository
+    )
+
+
+def _run_rows(runs: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """Completed runs dated by creation: GitHub later bumps `updated_at` on old runs."""
+    rows = []
+    for run in runs:
+        finished = _github_time(run.get("created_at"))
+        workflow = run.get("workflow_id")
+        if run.get("status") != "completed" or finished is None or not isinstance(workflow, int):
+            continue
+        if not isinstance(run.get("id"), int):
+            continue
+        rows.append(
+            {
+                "pipeline": workflow,
+                "run": run["id"],
+                "outcome": _outcome(run),
+                "day": finished.date(),
+                "completed": finished,
+                "branch": "default",
+            }
+        )
+    return rows
+
+
+def _pipelines(state: _Repository) -> tuple[dict[str, Any], str | None]:
+    t = state.thresholds
+    silent_days = t.integer("ci_runs.silent_days")
+    today = state.now.date()
+    since = today - timedelta(days=WINDOW_DAYS)
+    workflows, workflows_complete = state.session.pages(
+        "pipelines", f"{state.base}/actions/workflows?per_page=100", "workflows"
+    )
+    files = {
+        row["id"]: str(row.get("state") or "") == "active"
+        for row in workflows
+        if isinstance(row.get("id"), int) and str(row.get("path") or "").startswith(".github/")
+    }
+    managed = [
+        row for row in workflows if isinstance(row.get("id"), int) and row["id"] not in files
+    ]
+    runs, runs_complete = state.session.pages(
+        "pipelines",
+        f"{state.base}/actions/runs?per_page=100&created=%3E%3D{_iso(since)}",
+        "workflow_runs",
+        MAX_RUN_PAGES,
+    )
+    full_name = f"{state.owner}/{state.name}"
+    default = state.default_branch
+    if runs_complete:
+        default_runs = [run for run in runs if _is_default_run(run, default, full_name, files)]
+    else:
+        # The window holds more runs than CodeScan reads: ask for default-branch runs directly.
+        fetched, _ = state.session.pages(
+            "pipelines",
+            f"{state.base}/actions/runs?per_page=100&branch={_q(default)}"
+            f"&created=%3E%3D{_iso(since)}",
+            "workflow_runs",
+        )
+        default_runs = [run for run in fetched if _is_default_run(run, default, full_name, files)]
+    last: dict[int, date] = {}
+    for run in runs:
+        stamp = _github_time(run.get("created_at"))
+        workflow = run.get("workflow_id")
+        if stamp is not None and isinstance(workflow, int):
+            last[workflow] = max(last.get(workflow, stamp.date()), stamp.date())
+    notes = []
+    missing = [w for w, active in files.items() if active and w not in last]
+    for workflow in missing[:MAX_WORKFLOW_LOOKUPS]:
+        payload = state.session.get(
+            "pipelines", f"{state.base}/actions/workflows/{workflow}/runs?per_page=1"
+        )
+        newest = payload.get("workflow_runs")
+        stamp = (
+            _github_time(newest[0].get("created_at"))
+            if isinstance(newest, list) and newest and isinstance(newest[0], dict)
+            else None
+        )
+        if stamp is not None:
+            last[workflow] = stamp.date()
+    if len(missing) > MAX_WORKFLOW_LOOKUPS:
+        notes.append(f"The last run was looked up for {MAX_WORKFLOW_LOOKUPS} quiet workflows only.")
+    retention = _retention(state)
+    events = Counter(str(run.get("event") or "unknown") for run in runs)
+    queue = [
+        seconds
+        for run in runs
+        if (seconds := _seconds(run.get("created_at"), run.get("run_started_at"))) is not None
+    ]
+    # updated_at is the run's last change, which GitHub moves months later on old runs (seen
+    # live), so durations beyond the 35-day run limit are not durations and are dropped.
+    duration = [
+        seconds
+        for run in runs
+        if run.get("status") == "completed"
+        and (seconds := _seconds(run.get("run_started_at"), run.get("updated_at"))) is not None
+        and seconds <= MAX_RUN_SECONDS
+    ]
+    health = summarize_default_branch(
+        _run_rows(default_runs), {row["pipeline"]: "default" for row in _run_rows(default_runs)}
+    )
+    oldest = min((d for run in runs if (d := _github_time(run.get("created_at")))), default=None)
+    liveness = summarize_liveness(files, last, today, silent_days)
+    data: dict[str, Any] = {
+        "source": "actions",
+        "window": {
+            "from": oldest.date().isoformat() if oldest else None,
+            "to": today.isoformat(),
+            "requested_days": WINDOW_DAYS,
+            "long_window": True,
+        },
+        "liveness": liveness,
+        "process_types": None,
+        "github_managed_workflows": len(managed),
+        "repositories_with_pipelines": 1 if files else 0,
+        "runs": len(runs),
+        "events": dict(sorted(events.items())),
+        "pull_request_runs": sum(n for e, n in events.items() if e.startswith("pull_request")),
+        "reruns": sum(isinstance(r.get("run_attempt"), int) and r["run_attempt"] > 1 for r in runs),
+        "runs_over_24_hours": sum(seconds > 86400 for seconds in duration),
+        "queue_seconds": _percentiles(queue),
+        "run_seconds": _percentiles(duration),
+        "log_retention_days": retention,
+        "default_branch": health,
+        "per_repository": {
+            "definitions": len(files),
+            "enabled": sum(files.values()),
+            "ran_recently": sum(
+                1
+                for w, on in files.items()
+                if on and w in last and (today - last[w]).days <= silent_days
+            ),
+            "never_ran": sum(1 for w, on in files.items() if on and w not in last),
+        },
+        "basis": f"GitHub Actions workflow runs created in the last {WINDOW_DAYS} days. A "
+        "workflow is a file under .github/workflows; GitHub-managed dynamic workflows (for "
+        "example Copilot code review or Dependabot updates) are counted separately and not "
+        "judged for liveness. A workflow's last run is its newest run in the window, else its "
+        "newest run ever. Default-branch runs are completed non-pull-request runs on the "
+        "default branch of this repository, dated by creation. Queue time is run start minus "
+        "creation; run duration is approximate (last update minus start, which includes "
+        "environment approval waits; values over GitHub's 35-day run limit are dropped "
+        "because GitHub updates old runs later). Log retention limits logs and artifacts, not "
+        "the run records counted here.",
+    }
+    if not workflows_complete:
+        notes.append("Only the first pages of workflows were read.")
+    if not runs_complete:
+        notes.append(f"Only the newest {MAX_RUN_PAGES * 100} runs in the window were read.")
+    return data, " ".join(notes) or None
+
+
+def _percentiles(values: Sequence[float]) -> dict[str, float | int | None]:
+    ordered = sorted(values)
+
+    def pick(quantile: float) -> int:
+        return round(ordered[min(len(ordered) - 1, round(quantile * (len(ordered) - 1)))])
+
+    return {
+        "count": len(ordered),
+        "median": pick(0.5) if ordered else None,
+        "p90": pick(0.9) if ordered else None,
+    }
+
+
+def _seconds(start: object, end: object) -> float | None:
+    days = _days_between(_github_time(start), _github_time(end))
+    return days * 86400 if days is not None else None
+
+
+def _retention(state: _Repository) -> int | None:
+    try:
+        payload = state.session.get(
+            "pipelines", f"{state.base}/actions/permissions/artifact-and-log-retention"
+        )
+    except HostedHttpError as error:
+        if error.status in {403, 404}:
+            return None  # needs Administration (Read); optional context only
+        raise
+    days = payload.get("days")
+    return days if isinstance(days, int) else None
+
+
+# --- merged pull requests: pr-checks and reviews ----------------------------------------------
+
+_PULLS_QUERY = """
+query($owner:String!,$name:String!,$cursor:String){ rateLimit{cost remaining}
+repository(owner:$owner,name:$name){ pullRequests(first:__PAGE__,after:$cursor,states:[MERGED],
+orderBy:{field:CREATED_AT,direction:DESC}){ pageInfo{hasNextPage endCursor}
+nodes{ createdAt mergedAt isCrossRepository baseRefName authorAssociation
+author{__typename login}
+commits(last:1){nodes{commit{statusCheckRollup{contexts(first:50){nodes{__typename
+... on CheckRun{name status conclusion completedAt checkSuite{app{slug} workflowRun{event}}}
+... on StatusContext{context state createdAt}}}}}}}
+reviews(first:50){nodes{state submittedAt author{login}}}
+reviewThreads(first:50){totalCount nodes{isResolved}} }}}}
+""".replace("__PAGE__", str(PULL_PAGE))
+
+
+def _fetch_merged_pulls(state: _Repository, group: str) -> tuple[list[Mapping[str, Any]], bool]:
+    start = state.now - timedelta(days=state.thresholds.integer("pr_checks.window_days"))
+    nodes: list[Mapping[str, Any]] = []
+    cursor: str | None = None
+    for _ in range(MAX_PULL_PAGES):
+        data = state.session.graphql(
+            group, _PULLS_QUERY, {"owner": state.owner, "name": state.name, "cursor": cursor}
+        )
+        repository = data.get("repository")
+        block = repository.get("pullRequests") if isinstance(repository, dict) else None
+        if not isinstance(block, dict) or not isinstance(block.get("nodes"), list):
+            raise HostedError("GitHub returned an unexpected pull-request response.")
+        page = [node for node in block["nodes"] if isinstance(node, dict)]
+        nodes.extend(page)
+        info = block.get("pageInfo")
+        created = [stamp for node in page if (stamp := _github_time(node.get("createdAt")))]
+        if not isinstance(info, dict) or not info.get("hasNextPage"):
+            return _in_window(nodes, start), True
+        if created and max(created) < start:
+            return _in_window(nodes, start), True  # every later page was created earlier
+        cursor = info.get("endCursor") if isinstance(info.get("endCursor"), str) else None
+        if cursor is None or state.session.throttled:
+            return _in_window(nodes, start), cursor is None
+    return _in_window(nodes, start), False
+
+
+def _in_window(nodes: Sequence[Mapping[str, Any]], start: datetime) -> list[Mapping[str, Any]]:
+    return [
+        node for node in nodes if (merged := _github_time(node.get("mergedAt"))) and merged >= start
+    ]
+
+
+def _contexts(node: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    commits = node.get("commits")
+    rows = commits.get("nodes") if isinstance(commits, dict) else None
+    commit = (
+        rows[0].get("commit")
+        if isinstance(rows, list) and rows and isinstance(rows[0], dict)
+        else None
+    )
+    rollup = commit.get("statusCheckRollup") if isinstance(commit, dict) else None
+    contexts = rollup.get("contexts") if isinstance(rollup, dict) else None
+    found = contexts.get("nodes") if isinstance(contexts, dict) else None
+    return [row for row in found if isinstance(row, dict)] if isinstance(found, list) else []
+
+
+def _context_state(context: Mapping[str, Any]) -> tuple[str | None, datetime | None]:
+    if context.get("__typename") == "StatusContext":
+        return str(context.get("state") or ""), _github_time(context.get("createdAt"))
+    if context.get("status") != "COMPLETED":
+        return None, None
+    return str(context.get("conclusion") or ""), _github_time(context.get("completedAt"))
+
+
+def classify_pull_checks(node: Mapping[str, Any]) -> str:
+    """passed, failing, no_checks or not_completed_at_merge, judged at the merge time.
+
+    The head commit is the pull request's last commit, also for squash and rebase merges
+    (the merge commit on the default branch is a different commit and is not judged here).
+    A status context counts at its creation time; a pending one never passes.
+    """
+    contexts = _contexts(node)
+    if not contexts:
+        return "no_checks"
+    merged = _github_time(node.get("mergedAt"))
+    before: list[str] = []
+    for context in contexts:
+        conclusion, stamp = _context_state(context)
+        if conclusion and stamp is not None and merged is not None and stamp <= merged:
+            before.append(conclusion)
+    if any(conclusion in _CHECK_FAIL for conclusion in before):
+        return "failing"
+    if not before or "PENDING" in before:
+        return "not_completed_at_merge"
+    # Only skipped or neutral checks: nothing actually ran against the change.
+    return "passed" if "SUCCESS" in before else "no_checks"
+
+
+def _is_bot(node: Mapping[str, Any]) -> bool:
+    author = node.get("author")
+    return isinstance(author, dict) and author.get("__typename") == "Bot"
+
+
+def _app(context: Mapping[str, Any]) -> str | None:
+    suite = context.get("checkSuite")
+    app = suite.get("app") if isinstance(suite, dict) else None
+    slug = app.get("slug") if isinstance(app, dict) else None
+    return str(slug) if isinstance(slug, str) else None
+
+
+def summarize_pull_checks(
+    nodes: Sequence[Mapping[str, Any]], default_branch: str
+) -> dict[str, Any]:
+    """Checks on merged pull requests into the default branch; names are classified, not kept."""
+    into = [node for node in nodes if node.get("baseRefName") == default_branch]
+    outcomes: Counter[str] = Counter()
+    apps: Counter[str] = Counter()
+    events: Counter[str] = Counter()
+    forks = fork_unchecked = with_test = 0
+    for node in into:
+        outcome = classify_pull_checks(node)
+        outcomes[outcome] += 1
+        if node.get("isCrossRepository") is True:
+            forks += 1
+            fork_unchecked += outcome != "passed"
+        seen: set[str] = set()
+        tested = False
+        for context in _contexts(node):
+            slug = _app(context)
+            if slug:
+                seen.add(slug if slug in KNOWN_APPS else "other")
+            suite = context.get("checkSuite")
+            run = suite.get("workflowRun") if isinstance(suite, dict) else None
+            if isinstance(run, dict) and isinstance(run.get("event"), str):
+                events[run["event"]] += 1
+            name = context.get("name") or context.get("context")
+            state, stamp = _context_state(context)
+            merged = _github_time(node.get("mergedAt"))
+            in_time = stamp is not None and merged is not None and stamp <= merged
+            tested |= bool(
+                isinstance(name, str) and _TEST_NAME.search(name) and state == "SUCCESS" and in_time
+            )
+        apps.update(seen)
+        with_test += tested
+    total = len(into)
+    unchecked = total - outcomes["passed"]
+    return {
+        "merged": len(nodes),
+        "into_default": total,
+        "passed": outcomes["passed"],
+        "failing": outcomes["failing"],
+        "no_checks": outcomes["no_checks"],
+        "not_completed_at_merge": outcomes["not_completed_at_merge"],
+        "unchecked_share": _share(unchecked, total),
+        "fork_merged": forks,
+        "fork_without_passing_checks": fork_unchecked,
+        "with_passing_test_check": with_test,
+        "check_apps": dict(sorted(apps.items())),
+        "check_run_events": dict(sorted(events.items())),
+    }
+
+
+def _pr_checks(state: _Repository) -> tuple[dict[str, Any], str | None]:
+    nodes = state.merged_pulls("pr-checks")
+    data = summarize_pull_checks(nodes, state.default_branch)
+    days = state.thresholds.integer("pr_checks.window_days")
+    data.update(
+        window_days=days,
+        basis=f"Pull requests merged into the default branch in the last {days} days. Each is "
+        "judged on its last commit's check runs and commit statuses that finished at or before "
+        "the merge: passed (at least one success and none failed or pending), failing, no "
+        "checks, or checks not completed at merge. A failed check that was re-run and passed "
+        "counts as its latest attempt. Check and job names are matched for test wording in "
+        "memory and never stored.",
+    )
+    return data, None if state.pulls_complete else "Only the newest merged pull requests were read."
+
+
+def summarize_review_concerns(nodes: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """Changes requested, unresolved threads and approval waits at merge; logins stay in memory."""
+    human = [node for node in nodes if not _is_bot(node)]
+    reviewed = changes = standing = open_concern = unresolved = first_time = 0
+    approval_wait: list[float] = []
+    threads: list[float] = []
+    for node in human:
+        merged = _github_time(node.get("mergedAt"))
+        author = node.get("author")
+        login = author.get("login") if isinstance(author, dict) else None
+        reviews = node.get("reviews")
+        rows = reviews.get("nodes") if isinstance(reviews, dict) else None
+        latest: dict[str, tuple[datetime, str]] = {}  # reviewer -> last decisive review
+        approvals: list[datetime] = []
+        kinds: set[str] = set()
+        for review in rows if isinstance(rows, list) else []:
+            if not isinstance(review, dict):
+                continue
+            reviewer = review.get("author")
+            name = reviewer.get("login") if isinstance(reviewer, dict) else None
+            stamp = _github_time(review.get("submittedAt"))
+            kind = str(review.get("state") or "")
+            if name is None or name == login or stamp is None or (merged and stamp > merged):
+                continue
+            kinds.add(kind)
+            if kind in {"APPROVED", "CHANGES_REQUESTED", "DISMISSED"} and (
+                name not in latest or latest[name][0] <= stamp
+            ):
+                latest[name] = (stamp, kind)
+            if kind == "APPROVED":
+                approvals.append(stamp)
+        reviewed += bool(kinds)
+        changes += "CHANGES_REQUESTED" in kinds
+        requested = any(kind == "CHANGES_REQUESTED" for _, kind in latest.values())
+        standing += requested
+        block = node.get("reviewThreads")
+        thread_rows = block.get("nodes") if isinstance(block, dict) else None
+        total_threads = block.get("totalCount") if isinstance(block, dict) else None
+        if isinstance(total_threads, int):
+            threads.append(float(total_threads))
+        open_threads = any(
+            isinstance(r, dict) and r.get("isResolved") is False
+            for r in (thread_rows if isinstance(thread_rows, list) else [])
+        )
+        unresolved += open_threads
+        open_concern += open_threads or requested
+        if approvals and merged:
+            wait = _days_between(max(approvals), merged)
+            if wait is not None:
+                approval_wait.append(wait * 24)
+        first_time += node.get("authorAssociation") in {"FIRST_TIME_CONTRIBUTOR", "FIRST_TIMER"}
+    total = len(human)
+    return {
+        "merged": total,
+        "bot_authored": len(nodes) - total,
+        "reviewed_share": _share(reviewed, total),
+        "changes_requested_share": _share(changes, total),
+        "merged_with_changes_requested": standing,
+        "unresolved_threads_share": _share(unresolved, total),
+        "open_concern_share": _share(open_concern, total),
+        "open_concern": open_concern,
+        "review_threads_per_pull_request": _stats(threads, 1),
+        "approval_to_merge_hours": _stats(approval_wait, 1),
+        "first_time_contributor_share": _share(first_time, total),
+    }
+
+
+def _reviews(state: _Repository) -> tuple[dict[str, Any], str | None]:
+    nodes = [
+        node
+        for node in state.merged_pulls("reviews")
+        if node.get("baseRefName") == state.default_branch
+    ]
+    data = summarize_review_concerns(nodes)
+    days = state.thresholds.integer("pr_checks.window_days")
+    data.update(
+        window_days=days,
+        basis=f"Pull requests merged into the default branch in the last {days} days, bots "
+        "excluded. Reviews by the author or after the merge are ignored. Changes requested at "
+        "merge means a reviewer's last approving, dismissing or change-requesting review "
+        "before the merge requested changes. Unresolved threads are read from the first 50 "
+        "threads. Accounts are compared in memory only.",
+    )
+    return data, None if state.pulls_complete else "Only the newest merged pull requests were read."
+
+
+# --- tests ---------------------------------------------------------------------------------
+
+_DEFAULT_COMMITS_QUERY = """
+query($owner:String!,$name:String!,$ref:String!,$since:GitTimestamp,$cursor:String){
+rateLimit{cost remaining}
+repository(owner:$owner,name:$name){ ref(qualifiedName:$ref){ target{ ... on Commit{
+history(first:100,since:$since,after:$cursor){ totalCount pageInfo{hasNextPage endCursor}
+nodes{ statusCheckRollup{ contexts(first:50){
+nodes{ __typename ... on CheckRun{name status conclusion checkSuite{app{slug} workflowRun{event}}}
+... on StatusContext{context state} }}}}}}}}}}
+"""
+
+
+def summarize_test_checks(commits: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
+    """Test-like checks from default-branch runs; names are matched, never kept.
+
+    The history includes commits that arrived through merged branches, whose checks ran for
+    pull requests; only checks from non-pull-request runs (and commit statuses) count.
+    """
+    read = with_checks = with_tests = tests = failed = 0
+    apps: set[str] = set()
+    for commit in commits:
+        read += 1
+        rollup = commit.get("statusCheckRollup")
+        contexts = rollup.get("contexts") if isinstance(rollup, dict) else None
+        rows = contexts.get("nodes") if isinstance(contexts, dict) else None
+        rows = [
+            row
+            for row in (rows if isinstance(rows, list) else [])
+            if isinstance(row, dict) and not _pull_request_run(row)
+        ]
+        with_checks += bool(rows)
+        found = False
+        for row in rows:
+            slug = _app(row)
+            if slug in _COVERAGE_APPS:
+                apps.add(slug)
+            name = row.get("name") or row.get("context")
+            conclusion, _ = (
+                _context_state(row)
+                if row.get("__typename") == "CheckRun"
+                else (str(row.get("state") or ""), None)
+            )
+            if not isinstance(name, str) or not _TEST_NAME.search(name) or not conclusion:
+                continue
+            found = True
+            tests += 1
+            failed += conclusion in _CHECK_FAIL
+        with_tests += found
+    return {
+        "default_branch_commits": read,
+        "commits_with_checks": with_checks,
+        "commits_with_test_check": with_tests,
+        "test_checks": tests,
+        "test_checks_failed": failed,
+        "test_check_failed_share": _share(failed, tests),
+        "coverage_apps": sorted(apps),
+    }
+
+
+def _pull_request_run(context: Mapping[str, Any]) -> bool:
+    suite = context.get("checkSuite")
+    run = suite.get("workflowRun") if isinstance(suite, dict) else None
+    event = run.get("event") if isinstance(run, dict) else None
+    return isinstance(event, str) and event.startswith("pull_request")
+
+
+def _default_commits(state: _Repository, since: str) -> tuple[list[Mapping[str, Any]], bool]:
+    commits: list[Mapping[str, Any]] = []
+    cursor: str | None = None
+    for _ in range(MAX_COMMIT_PAGES):
+        data = state.session.graphql(
+            "tests",
+            _DEFAULT_COMMITS_QUERY,
+            {"owner": state.owner, "name": state.name, "cursor": cursor,
+             "ref": f"refs/heads/{state.default_branch}", "since": since},
+        )  # fmt: skip
+        repository = data.get("repository")
+        ref = repository.get("ref") if isinstance(repository, dict) else None
+        target = ref.get("target") if isinstance(ref, dict) else None
+        history = target.get("history") if isinstance(target, dict) else None
+        if not isinstance(history, dict):
+            raise HostedError("GitHub returned an unexpected commit-history response.")
+        nodes = history.get("nodes")
+        if isinstance(nodes, list):
+            commits.extend(n for n in nodes if isinstance(n, dict))
+        info = history.get("pageInfo")
+        cursor = (
+            info.get("endCursor") if isinstance(info, dict) and info.get("hasNextPage") else None
+        )
+        if not isinstance(cursor, str):
+            return commits, True
+        if state.session.throttled:
+            return commits, False
+    return commits, False
+
+
+def _tests(state: _Repository) -> tuple[dict[str, Any], str | None]:
+    days = state.thresholds.integer("pr_checks.window_days")
+    since = (state.now - timedelta(days=days)).isoformat()
+    commits, complete = _default_commits(state, since)
+    summary = summarize_test_checks(commits)
+    pulls = summarize_pull_checks(state.merged_pulls("tests"), state.default_branch)
+    artifacts = state.session.get("tests", f"{state.base}/actions/artifacts?per_page=100")
+    rows = artifacts.get("artifacts")
+    names = (
+        [row.get("name") for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
+    )
+    summary.update(
+        source="check-names",
+        window_days=days,
+        merged_pull_requests=pulls["into_default"],
+        merged_with_passing_test_check=pulls["with_passing_test_check"],
+        coverage_apps=sorted(
+            set(summary["coverage_apps"]) | (set(pulls["check_apps"]) & _COVERAGE_APPS)
+        ),
+        artifacts_read=len(names),
+        report_artifacts=sum(
+            isinstance(n, str) and bool(_REPORT_ARTIFACT.search(n)) for n in names
+        ),
+        results=None,
+        pass_share=None,
+        pipelines_publishing=None,
+        green_run_pipelines=None,
+        basis="GitHub has no test-result API, so no pass count or pass rate is given. Evidence "
+        "is indirect: check runs whose names contain test wording (test, spec, pytest, jest, "
+        f"e2e, coverage and similar) from non-pull-request runs on default-branch commits of "
+        f"the last {days} days and, before the merge, on merged pull requests; coverage check "
+        "apps; and the newest 100 artifacts whose names suggest test or coverage reports. "
+        "Names are matched in memory and never stored.",
+    )
+    partial = f"Only the newest {MAX_COMMIT_PAGES * 100} default-branch commits were read."
+    return summary, None if complete else partial
+
+
+# --- approvals -------------------------------------------------------------------------------
+
+
+def _approvals(state: _Repository) -> tuple[dict[str, Any], str | None]:
+    payload = state.session.get("approvals", f"{state.base}/environments?per_page=100")
+    rows = payload.get("environments")
+    environments = [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
+    rules: Counter[str] = Counter()
+    production = 0
+    for row in environments:
+        kinds = {
+            str(rule.get("type"))
+            for rule in row.get("protection_rules") or []
+            if isinstance(rule, dict)
+        }
+        rules.update(kinds)
+        production += bool(_PRODUCTION.search(str(row.get("name") or "")))
+    waiting, complete = state.session.pages(
+        "approvals", f"{state.base}/actions/runs?status=waiting&per_page=100", "workflow_runs", 2
+    )
+    ages = [
+        age
+        for run in waiting
+        if (age := _days_between(_github_time(run.get("created_at")), state.now)) is not None
+    ]
+    data = {
+        "applicable": bool(environments),
+        "environments": len(environments),
+        "production_like_environments": production,
+        "environments_with_required_reviewers": rules["required_reviewers"],
+        "environments_with_wait_timer": rules["wait_timer"],
+        "environments_with_branch_policy": rules["branch_policy"],
+        "pending": len(waiting),
+        "pending_age_days": _stats(ages),
+        "sampled_runs": None,
+        "runs_with_approval": None,
+        "gate_wait_hours": {"count": 0, "median": None, "max": None},
+        "basis": "Environments and their protection rule types (required reviewers, wait timer, "
+        "branch policy), and workflow runs waiting now, which is how GitHub shows a pending "
+        "deployment approval. Environment and reviewer names are not stored. Past approval "
+        "waits are not read.",
+    }
+    return data, None if complete else "Only the first pages of waiting runs were read."
+
+
+# --- deploys ---------------------------------------------------------------------------------
+
+
+def _windows(days: Sequence[date], today: date) -> dict[str, dict[str, int]]:
+    return {
+        f"last_{span}_days": {
+            "runs": sum((today - day).days <= span for day in days),
+            "days": len({day for day in days if (today - day).days <= span}),
+        }
+        for span in (30, 90, 365)
+    }
+
+
+def _deploys(state: _Repository) -> tuple[dict[str, Any], str | None]:
+    today = state.now.date()
+    rows, complete = state.session.pages(
+        "deploys", f"{state.base}/deployments?per_page=100", limit=3
+    )
+    days = [stamp.date() for row in rows if (stamp := _github_time(row.get("created_at")))]
+    names = {str(row.get("environment") or "") for row in rows}
+    production = sum(bool(_PRODUCTION.search(str(row.get("environment") or ""))) for row in rows)
+    releases, releases_complete = state.session.pages(
+        "deploys", f"{state.base}/releases?per_page=100", limit=2
+    )
+    published = sorted(
+        stamp.date()
+        for row in releases
+        if row.get("draft") is not True and (stamp := _github_time(row.get("published_at")))
+    )
+    windows = _windows(days, today)
+    release_windows = {key: value["runs"] for key, value in _windows(published, today).items()}
+    data = {
+        "applicable": bool(rows),
+        "deployments": len(rows),
+        "windows": windows,
+        "deploy_days_per_week_90_days": round(windows["last_90_days"]["days"] / (90 / 7), 1),
+        "environments": len(names - {""}),
+        "production_like_share": _share(production, len(rows)),
+        "releases": {
+            **release_windows,
+            "total": len(published),
+            "latest": published[-1].isoformat() if published else None,
+            "prereleases": sum(row.get("prerelease") is True for row in releases),
+        },
+        "tasks": None,
+        "basis": "Estimate: GitHub deployment records (created by Actions environments or a "
+        "deployment tool) and published releases. A deployment record says a deployment was "
+        "requested, not that it succeeded; production means an environment name containing "
+        "prod or live, matched in memory. Deploys that create no deployment record are "
+        "invisible.",
+    }
+    notes = []
+    if not complete:
+        notes.append("Only the newest 300 deployments were read.")
+    if not releases_complete:
+        notes.append("Only the newest 200 releases were read.")
+    return data, " ".join(notes) or None
+
+
+# --- advanced-security -----------------------------------------------------------------------
+
+
+def _alert_severity(tool: str, row: Mapping[str, Any]) -> str:
+    if tool == "dependabot":
+        advisory = row.get("security_advisory")
+        vulnerability = row.get("security_vulnerability")
+        value = (advisory.get("severity") if isinstance(advisory, dict) else None) or (
+            vulnerability.get("severity") if isinstance(vulnerability, dict) else None
+        )
+    else:
+        rule = row.get("rule")
+        value = rule.get("security_severity_level") if isinstance(rule, dict) else None
+    text = str(value or "").casefold()
+    return "medium" if text == "moderate" else text if text in _SEVERITIES else "unknown"
+
+
+def _alert_tool(
+    state: _Repository, tool: str, path: str, permission: str
+) -> tuple[dict[str, Any], str | None]:
+    """One scanner: its state and, when readable, open alert counts by severity and age."""
+    try:
+        rows, complete = state.session.pages(
+            "advanced-security", f"{state.base}/{path}?state=open&per_page=100"
+        )
+    except HostedHttpError as error:
+        if error.type_key in {"disabled", "advanced_security_required"}:
+            return {"status": "not_enabled"}, None
+        if error.type_key == "no_analysis":
+            return {"status": "not_configured"}, None
+        if error.status in {403, 404}:
+            return {"status": "not_permitted"}, permission
+        raise
+    severity: Counter[str] = Counter()
+    ages: list[float] = []
+    for row in rows:
+        label = "secret" if tool == "secret_scanning" else _alert_severity(tool, row)
+        severity[label] += 1
+        age = _days_between(_github_time(row.get("created_at")), state.now)
+        if age is not None and label in {"critical", "high", "secret"}:
+            ages.append(age)
+    return {
+        "status": "enabled",
+        "complete": complete,
+        "open": len(rows),
+        "open_by_severity": dict(sorted(severity.items())),
+        "oldest_open_high_days": round(max(ages), 1) if ages else None,
+    }, None
+
+
+def _feature(settings: Mapping[str, Any] | None, key: str) -> str:
+    block = settings.get(key) if settings else None
+    status = block.get("status") if isinstance(block, dict) else None
+    return (
+        "enabled" if status == "enabled" else "not_enabled" if status == "disabled" else "unknown"
+    )
+
+
+def _advanced_security(state: _Repository) -> tuple[dict[str, Any], str | None]:
+    raw = state.info.get("security_and_analysis")
+    settings: Mapping[str, Any] | None = raw if isinstance(raw, dict) else None
+    tools: dict[str, dict[str, Any]] = {}
+    missing: list[str] = []
+    for tool, path, permission in (
+        ("dependabot", "dependabot/alerts", DEPENDABOT),
+        ("code_scanning", "code-scanning/alerts", CODE_SCANNING),
+        ("secret_scanning", "secret-scanning/alerts", SECRET_SCANNING),
+    ):
+        tools[tool], lacking = _alert_tool(state, tool, path, permission)
+        if lacking:
+            missing.append(lacking)
+    statuses = {entry["status"] for entry in tools.values()}
+    severity: Counter[str] = Counter()
+    oldest = [
+        entry["oldest_open_high_days"]
+        for entry in tools.values()
+        if entry.get("oldest_open_high_days") is not None
+    ]
+    for tool, entry in tools.items():
+        if tool != "secret_scanning":
+            severity.update(entry.get("open_by_severity") or {})
+    enabled = "enabled" in statuses
+    facts = {
+        "state": "enabled"
+        if enabled
+        else "not_enabled"
+        if statuses <= {"not_enabled", "not_configured"}
+        else "unknown",
+        "visibility": "private" if state.private else "public",
+        "features": {
+            "dependabot_alerts": tools["dependabot"]["status"],
+            "code_scanning": tools["code_scanning"]["status"],
+            "secret_scanning": tools["secret_scanning"]["status"],
+            "push_protection": _feature(settings, "secret_scanning_push_protection"),
+            "dependabot_security_updates": _feature(settings, "dependabot_security_updates"),
+        },
+        "alerts": {
+            "status": "completed"
+            if all(entry.get("complete", True) for entry in tools.values())
+            else "partial",
+            "open_by_severity": dict(sorted(severity.items())),
+            "open_secrets": tools["secret_scanning"].get("open"),
+            "open_by_tool": {tool: entry.get("open") for tool, entry in tools.items()},
+            "oldest_open_high_days": max(oldest) if oldest else None,
+        }
+        if enabled
+        else None,
+    }
+    data = {
+        **facts,
+        "settings_visible": settings is not None,
+        "basis": "Each scanner's state comes from its own alert list: GitHub answers 'disabled' "
+        "(Dependabot, secret scanning), 'no analysis found' (code scanning not configured) or "
+        "refuses the request (not permitted). Not enabled and not permitted are their own "
+        "states, never zero alerts. Open alerts are counted by severity and age; secret-scanning alerts "
+        "have no severity and are counted on their own. Push protection and Dependabot security "
+        "updates come from the repository's security settings, which only admins can see. "
+        "Advisory, rule, secret and file details are not stored.",
+    }
+    note = "Not readable with this token: " + ", ".join(missing) + "." if missing else None
+    if missing:
+        data["missing_scope"] = ", ".join(missing)
+    return data, note
+
+
+# --- projects --------------------------------------------------------------------------------
+
+_PLANNING_QUERY = """
+query($owner:String!,$name:String!){ rateLimit{cost remaining}
+repository(owner:$owner,name:$name){ hasProjectsEnabled
+milestones(first:100,states:[OPEN,CLOSED]){totalCount nodes{state dueOn closedAt}}
+issues(first:100,orderBy:{field:CREATED_AT,direction:DESC}){totalCount
+nodes{ projectItems{totalCount} milestone{state} }}
+openIssues:issues(first:100,states:OPEN,orderBy:{field:CREATED_AT,direction:DESC}){totalCount
+nodes{ projectItems{totalCount} }}}}
+"""
+_ITEM_FIELDS = """isArchived type createdAt updatedAt
+fieldValueByName(name:"Status"){ __typename ... on ProjectV2ItemFieldSingleSelectValue{name} }
+content{ __typename ... on Issue{state closedAt} ... on PullRequest{state closedAt} }"""
+_BOARDS_QUERY = (
+    """
+query($owner:String!,$name:String!){ rateLimit{cost remaining}
+repository(owner:$owner,name:$name){ projectsV2(first:10){ totalCount nodes{ id closed
+items(first:100){ totalCount pageInfo{hasNextPage endCursor} nodes{ """
+    + _ITEM_FIELDS
+    + """ }}}}}}
+"""
+)
+_ITEMS_PAGE_QUERY = (
+    """
+query($board:ID!,$after:String){ rateLimit{cost remaining}
+node(id:$board){ ... on ProjectV2{ items(first:100,after:$after){
+pageInfo{hasNextPage endCursor} nodes{ """
+    + _ITEM_FIELDS
+    + """ }}}}}
+"""
+)
+_BOARD_ITEM_PAGES = 5
+_ITEM_TYPES = {"ISSUE": "issue", "PULL_REQUEST": "pull_request", "DRAFT_ISSUE": "draft"}
+
+
+def _status_kind(value: object) -> str:
+    name = value.get("name") if isinstance(value, dict) else None
+    if not isinstance(name, str) or not name.strip():
+        return "no_status"
+    return next((kind for kind, pattern in _STATUS_KINDS if pattern.search(name)), "other")
+
+
+def summarize_milestones(rows: Iterable[Mapping[str, Any]], now: datetime) -> dict[str, Any]:
+    total = opened = due_closed = on_time = overdue = 0
+    for row in rows:
+        total += 1
+        due = _github_time(row.get("dueOn"))
+        if row.get("state") == "OPEN":
+            opened += 1
+            overdue += due is not None and due < now
+        elif due is not None:
+            due_closed += 1
+            closed = _github_time(row.get("closedAt"))
+            on_time += closed is not None and closed <= due + timedelta(days=1)
+    return {
+        "total": total,
+        "open": opened,
+        "closed": total - opened,
+        "closed_with_due_date": due_closed,
+        "closed_on_time_share": _share(on_time, due_closed),
+        "open_overdue": overdue,
+    }
+
+
+def summarize_boards(
+    projects: Iterable[Mapping[str, Any]], now: datetime, stale_days: int
+) -> dict[str, Any]:
+    linked = opened = items = stale = archived = total = closed_not_done = done_90 = 0
+    kinds: Counter[str] = Counter()
+    types: Counter[str] = Counter()
+    oldest_open: float | None = None
+    for project in projects:
+        linked += 1
+        opened += project.get("closed") is not True
+        block = project.get("items")
+        count = block.get("totalCount") if isinstance(block, dict) else None
+        total += count if isinstance(count, int) else 0
+        rows = block.get("nodes") if isinstance(block, dict) else None
+        for item in rows if isinstance(rows, list) else []:
+            if not isinstance(item, dict):
+                continue
+            if item.get("isArchived") is True:
+                archived += 1
+                continue
+            items += 1
+            kind = _status_kind(item.get("fieldValueByName"))
+            kinds[kind] += 1
+            types[_ITEM_TYPES.get(str(item.get("type")), "other")] += 1
+            content = item.get("content")
+            content = content if isinstance(content, dict) else {}
+            finished = _github_time(content.get("closedAt"))
+            if kind == "done":
+                done_90 += finished is not None and (now - finished).days <= 90
+                continue
+            closed_not_done += content.get("state") in ("CLOSED", "MERGED")
+            created = _github_time(item.get("createdAt"))
+            if created is not None:
+                age = (now - created).total_seconds() / 86400
+                oldest_open = age if oldest_open is None else max(oldest_open, age)
+            updated = _github_time(item.get("updatedAt"))
+            if updated is not None and (now - updated).days > stale_days:
+                stale += 1
+    return {
+        "status": "completed",
+        "linked": linked,
+        "open": opened,
+        "items_total": total,
+        "items_read": items,
+        "items_archived": archived,
+        "by_status": dict(sorted(kinds.items())),
+        "by_type": dict(sorted(types.items())),
+        "no_status_share": _share(kinds["no_status"], items),
+        "not_done_items": items - kinds["done"],
+        "closed_but_not_done": closed_not_done,
+        "stale_open_items": stale,
+        "oldest_not_done_days": None if oldest_open is None else round(oldest_open, 1),
+        "done_last_90_days": done_90,
+        "done_per_month_90d": round(done_90 / 3, 1),
+    }
+
+
+def _more_items(
+    state: _Repository, variables: Mapping[str, Any], projects: list[dict[str, Any]]
+) -> None:
+    """Page each board's items beyond the first 100, up to a few pages, merging in place."""
+    for project in projects:
+        block = project.get("items")
+        info = block.get("pageInfo") if isinstance(block, dict) else None
+        pages = 1
+        while (
+            isinstance(block, dict)
+            and isinstance(info, dict)
+            and info.get("hasNextPage") is True
+            and isinstance(info.get("endCursor"), str)
+            and isinstance(project.get("id"), str)
+            and pages < _BOARD_ITEM_PAGES
+            and not state.session.throttled
+        ):
+            raw = state.session.graphql(
+                "projects",
+                _ITEMS_PAGE_QUERY,
+                {"board": project["id"], "after": info["endCursor"]},
+            )
+            node = raw.get("node")
+            more = node.get("items") if isinstance(node, dict) else None
+            rows = more.get("nodes") if isinstance(more, dict) else None
+            if not isinstance(rows, list):
+                break
+            block["nodes"] = [*(block.get("nodes") or []), *rows]
+            info = more.get("pageInfo") if isinstance(more, dict) else None
+            block["pageInfo"] = info
+            pages += 1
+
+
+def _projects(state: _Repository) -> tuple[dict[str, Any], str | None]:
+    variables = {"owner": state.owner, "name": state.name}
+    data = state.session.graphql("projects", _PLANNING_QUERY, variables)
+    repository = data.get("repository")
+    if not isinstance(repository, dict):
+        raise HostedError("GitHub returned an unexpected planning response.")
+    milestones = repository.get("milestones")
+    issues = repository.get("issues")
+    issue_rows = issues.get("nodes") if isinstance(issues, dict) else None
+    sampled = (
+        [row for row in issue_rows if isinstance(row, dict)] if isinstance(issue_rows, list) else []
+    )
+
+    def on_board(rows: list[dict[str, Any]]) -> int:
+        return sum(
+            isinstance(row.get("projectItems"), dict)
+            and (row["projectItems"].get("totalCount") or 0) > 0
+            for row in rows
+        )
+
+    in_project = on_board(sampled)
+    open_block = repository.get("openIssues")
+    open_rows = open_block.get("nodes") if isinstance(open_block, dict) else None
+    open_sampled = (
+        [row for row in open_rows if isinstance(row, dict)] if isinstance(open_rows, list) else []
+    )
+    stale_days = state.thresholds.integer("issues.stale_days")
+    note = None
+    boards: dict[str, Any]
+    if repository.get("hasProjectsEnabled") is False:
+        boards = {"status": "not_enabled"}
+    else:
+        try:
+            raw = state.session.graphql("projects", _BOARDS_QUERY, variables)
+            block = (raw.get("repository") or {}).get("projectsV2")
+            nodes = block.get("nodes") if isinstance(block, dict) else None
+            projects = [n for n in nodes if isinstance(n, dict)] if isinstance(nodes, list) else []
+            _more_items(state, variables, projects)
+            boards = summarize_boards(projects, state.now, stale_days)
+            if isinstance(block, dict) and isinstance(block.get("totalCount"), int):
+                boards["linked_total"] = block["totalCount"]
+        except _MissingScope as missing:
+            boards = {"status": "unavailable", "missing_scope": PROJECTS}
+            note = (
+                f"Project boards were not read: GitHub requires the {missing.scope} scope. Issue "
+                "membership in projects and milestones were still read."
+            )
+    result = {
+        "issues_sampled": len(sampled),
+        "issues_total": issues.get("totalCount") if isinstance(issues, dict) else None,
+        "issues_in_project_share": _share(in_project, len(sampled)),
+        "open_issues_total": open_block.get("totalCount") if isinstance(open_block, dict) else None,
+        "open_issues_in_project_share": _share(on_board(open_sampled), len(open_sampled)),
+        "issues_with_milestone_share": _share(
+            sum(isinstance(row.get("milestone"), dict) for row in sampled), len(sampled)
+        ),
+        "milestones": summarize_milestones(
+            [m for m in (milestones or {}).get("nodes") or [] if isinstance(m, dict)], state.now
+        ),
+        "project_boards": boards,
+        "basis": "The newest 100 issues: whether each is in any project and has a milestone; "
+        "milestone states and due-date adherence (closed within a day of the due date); and, "
+        "with read:project, the repository's linked projects (up to 10; user-owned projects not "
+        "linked to the repository are not read) with up to "
+        f"{_BOARD_ITEM_PAGES * 100} items each: Status values grouped as to do, in progress, "
+        "done, other or none, item types, the oldest item not done, done items closed in the "
+        f"last 90 days, and not-done items untouched for {stale_days} days. Project, milestone "
+        "and status names are not stored.",
+    }
+    if boards.get("missing_scope"):
+        result["missing_scope"] = PROJECTS
+    return result, note
+
+
+# --- governance ------------------------------------------------------------------------------
+
+_SECURITY_POLICY_QUERY = """
+query($owner:String!,$name:String!){ rateLimit{cost remaining}
+repository(owner:$owner,name:$name){ isSecurityPolicyEnabled }}
+"""
+
+
+def _governance(state: _Repository) -> tuple[dict[str, Any], str | None]:
+    info = state.info
+    profile = state.session.get("governance", f"{state.base}/community/profile")
+    files = profile.get("files")
+    present = {
+        key: isinstance(files, dict) and files.get(key) is not None
+        for key in ("readme", "license", "contributing", "code_of_conduct", "issue_template",
+                    "pull_request_template")
+    }  # fmt: skip
+    try:
+        owners = state.session.get("governance", f"{state.base}/codeowners/errors")
+        errors = owners.get("errors")
+        codeowners = "present_with_errors" if isinstance(errors, list) and errors else "present"
+    except HostedHttpError as error:
+        if error.status != 404:
+            raise
+        codeowners = "absent"
+    policy = state.session.graphql(
+        "governance", _SECURITY_POLICY_QUERY, {"owner": state.owner, "name": state.name}
+    )
+    repository = policy.get("repository")
+    health = profile.get("health_percentage")
+    data = {
+        "visibility": "private" if state.private else "public",
+        "fork": info.get("fork") is True,
+        "archived": info.get("archived") is True,
+        "default_branch": state.default_branch,
+        "merge_methods": {
+            "merge_commit": info.get("allow_merge_commit") is True,
+            "squash": info.get("allow_squash_merge") is True,
+            "rebase": info.get("allow_rebase_merge") is True,
+        },
+        "auto_merge": info.get("allow_auto_merge") is True,
+        "delete_branch_on_merge": info.get("delete_branch_on_merge") is True,
+        "discussions": info.get("has_discussions") is True,
+        "community_health_percentage": health if isinstance(health, int) else None,
+        "community_files": present,
+        "codeowners": codeowners,
+        "security_policy": repository.get("isSecurityPolicyEnabled") is True
+        if isinstance(repository, dict)
+        else None,
+        "basis": "Repository settings, GitHub's community profile and the CODEOWNERS error "
+        "check. The community profile counts Markdown issue templates only: YAML issue forms "
+        "(seen live) are reported as no issue template, so the local scan's files are the "
+        "better evidence for templates.",
+    }
+    return data, None
+
+
+# --- orchestration -------------------------------------------------------------------------
+
+_Collector = Callable[[_Repository], tuple[dict[str, Any], str | None]]
+_COLLECTORS: dict[str, _Collector] = {
+    "branch-policies": _branch_policies,
+    "pipelines": _pipelines,
+    "pr-checks": _pr_checks,
+    "reviews": _reviews,
+    "tests": _tests,
+    "approvals": _approvals,
+    "deploys": _deploys,
+    "advanced-security": _advanced_security,
+    "projects": _projects,
+    "governance": _governance,
+}
+
+
+def _run_group(state: _Repository, group: str) -> dict[str, Any]:
+    spec = GROUP_SPECS[group]
+    entry: dict[str, Any] = {"title": spec.title, "permissions": list(spec.permissions)}
+    try:
+        data, note = _COLLECTORS[group](state)
+    except _Stop:
+        return {**entry, "status": "unavailable", "reason": _STOPPED}
+    except _MissingScope as missing:
+        return {**entry, "status": "unavailable", "missing_scope": missing.scope,
+                "reason": f"Not collected: GitHub requires the {missing.scope} scope."}  # fmt: skip
+    except HostedHttpError as error:
+        if error.status in {401, 403, 404}:
+            permission = spec.permissions[0]
+            return {
+                **entry,
+                "status": "unavailable",
+                "missing_scope": permission,
+                "reason": f"Not collected: GitHub answered HTTP {error.status} after the "
+                "repository itself was read with the same token, so the token lacks "
+                f"{permission} (or the feature is not available for this repository).",
+            }
+        return {**entry, "status": "unavailable", "reason": str(error)}
+    except HostedError as error:
+        return {**entry, "status": "unavailable", "reason": str(error)}
+    status = "partial" if note or state.session.throttled else "completed"
+    if state.session.throttled and not note:
+        note = "GitHub's remaining rate limit fell below the floor; later requests were not made."
+    return {**entry, "status": status, "reason": note, **data}
+
+
+_FACT_KEYS = {"pr_checks": ("into_default", "passed", "failing", "no_checks",
+                            "not_completed_at_merge", "unchecked_share", "window_days"),
+              "reviews": ("merged", "open_concern", "open_concern_share",
+                          "merged_with_changes_requested", "unresolved_threads_share",
+                          "window_days")}  # fmt: skip
+
+
+def _repository_facts(
+    label: str, info: Mapping[str, Any], results: Mapping[str, Mapping[str, Any]]
+) -> dict[str, Any]:
+    """The scanned repository's own GitHub settings and runs, in the Azure DevOps fact shape."""
+
+    def usable(group: str) -> Mapping[str, Any] | None:
+        result = results.get(group)
+        ok = isinstance(result, dict) and result.get("status") in {"completed", "partial"}
+        return result if ok else None
+
+    size = info.get("size")
+    facts: dict[str, Any] = {
+        "project": label,
+        "status": "completed",
+        "has_content": isinstance(size, int) and size > 0,
+        "default_branch_set": bool(info.get("default_branch")),
+    }
+    gates = usable("branch-policies")
+    facts["merge_gates"] = gates.get("merge_gates") if gates else None
+    pipelines = usable("pipelines")
+    facts["pipelines"] = pipelines.get("per_repository") if pipelines else None
+    security = usable("advanced-security")
+    facts["advanced_security"] = (
+        {key: security.get(key) for key in ("state", "visibility", "features", "alerts")}
+        if security
+        else None
+    )
+    for group, key in (("pr-checks", "pr_checks"), ("reviews", "reviews")):
+        result = usable(group)
+        facts[key] = {name: result.get(name) for name in _FACT_KEYS[key]} if result else None
+    return facts
+
+
+def _repository_info(state: _Repository) -> None:
+    info = state.session.get("repository", f"{state.base}")
+    if not isinstance(info.get("default_branch"), str):
+        raise HostedError("GitHub returned an unexpected repository response.")
+    state.info = info
+
+
+def collect_github_signals(
+    targets: Mapping[str, tuple[str, str]],
+    token: str,
+    transport: GitHubTransport,
+    *,
+    groups: Collection[str] = GROUPS,
+    now: datetime | None = None,
+    thresholds: Thresholds | None = None,
+) -> tuple[dict[str, Any], dict[str, dict[str, Any]]]:
+    """Run the selected groups once per GitHub repository (scanned path -> owner, name).
+
+    Returns the report section and per scanned path facts. Repositories are labelled
+    "repository 1", "repository 2" in scan order and never pooled.
+    """
+    selected = [group for group in GROUPS if group in set(groups)]
+    session = _Session(token, transport)
+    moment = now or datetime.now(UTC)
+    t = thresholds or default_thresholds()
+    started = time.monotonic()
+    section: dict[str, Any] = {
+        "version": CONTRACT_VERSION,
+        "groups_requested": selected,
+        "repositories": [],
+    }
+    per_path: dict[str, dict[str, Any]] = {}
+    seen: dict[tuple[str, str], dict[str, Any]] = {}
+    for path, (owner, name) in targets.items() if selected else ():
+        key = (owner.casefold(), name.casefold())
+        if key in seen:
+            per_path[path] = seen[key]  # one repository scanned at two paths is read once
+            continue
+        state = _Repository(owner, name, f"repository {len(seen) + 1}", session, moment, t)
+        entry: dict[str, Any] = {"label": state.label}
+        try:
+            _repository_info(state)
+        except (_Stop, HostedError) as error:
+            reason = _STOPPED if isinstance(error, _Stop) else str(error)
+            entry.update(status="unavailable", reason=reason, groups={
+                group: {"title": GROUP_SPECS[group].title,
+                        "permissions": list(GROUP_SPECS[group].permissions),
+                        "status": "unavailable", "reason": reason}
+                for group in selected
+            })  # fmt: skip
+            section["repositories"].append(entry)
+            seen[key] = per_path[path] = {"project": state.label, "status": "unavailable",
+                                          "reason": reason}  # fmt: skip
+            continue
+        results = {group: _run_group(state, group) for group in selected}
+        seen[key] = per_path[path] = _repository_facts(state.label, state.info, results)
+        for result in results.values():
+            result.pop("per_repository", None)
+        statuses = {result["status"] for result in results.values()}
+        entry["status"] = (
+            "completed"
+            if statuses <= {"completed"}
+            else "unavailable"
+            if statuses == {"unavailable"}
+            else "partial"
+        )
+        entry["groups"] = results
+        section["repositories"].append(entry)
+    section["requests"] = {**dict(sorted(session.counts.items())), "total": session.total}
+    section["hosts"] = sorted(host for host in session.hosts if host)
+    section["lowest_rate_limit_remaining"] = session.lowest_remaining
+    section["elapsed_seconds"] = round(time.monotonic() - started, 1)
+    states = {repository["status"] for repository in section["repositories"]}
+    section["status"] = (
+        "not_requested"
+        if not selected
+        else "completed"
+        if states == {"completed"}
+        else "unavailable"
+        if states <= {"unavailable"}
+        else "partial"
+    )
+    return section, per_path
+
+
+def data_transfer(hosts: Iterable[str]) -> str:
+    """What the GitHub delivery-evidence groups sent; the token goes with each request."""
+    if "api.github.com" not in set(hosts):
+        return ""
+    return (
+        "For GitHub delivery evidence it also sent, with the same token, the owner/repository "
+        "name, the default branch name, workflow ids and fixed REST and GraphQL read queries "
+        "to api.github.com. Responses were reduced in memory to counts, shares, durations, "
+        "dates and enabled flags."
+    )
+
+
+def limitations() -> list[str]:
+    return [
+        (
+            "GitHub delivery evidence is per repository; merge gates are ruleset and "
+            "branch-protection configuration, not proof that every merge was checked. Ruleset "
+            "bypass lists are not read, and classic-protection details need repository admin."
+        ),
+        (
+            "Checks on merged pull requests are judged on each pull request's last commit at "
+            "the merge time; the merge commit's own runs are not counted, and a re-run counts "
+            "as its latest attempt."
+        ),
+        (
+            "GitHub has no test-result API: test evidence is limited to check names with test "
+            "wording, coverage apps and report artifact names, and no pass rate is given."
+        ),
+        (
+            "Deploy cadence counts GitHub deployment records and releases; a deployment record "
+            "is a request, not a confirmed success."
+        ),
+        (
+            "Security scanners that are not enabled or not readable with the token are "
+            "reported as such, never as zero alerts. Secret, advisory and file details are "
+            "not stored."
+        ),
+        (
+            "Project boards were read live only for a public user-owned repository with one "
+            "linked board; organization-owned boards, private repositories, fine-grained tokens "
+            "and GitHub Enterprise Server were not verified live."
+        ),
+        (
+            f"GitHub collection stops when fewer than {RATE_FLOOR} requests or GraphQL points "
+            "remain in the hour, and reports the affected groups as partial."
+        ),
+    ]

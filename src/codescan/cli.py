@@ -22,11 +22,21 @@ from codescan.contact_prompt import (
     require_saved_run_contact,
 )
 from codescan.container_runtime import check_container_runtimes, render_preflight_text
+from codescan.credential_prompts import add_credentials_command
+from codescan.env_file import EnvFileError, env_file_path, load_saved_credentials
 from codescan.identity_crypto import decrypt_identity_map, encrypt_identity_map
 from codescan.identity_mapping import load_identity_mapping
+from codescan.insights.enrich import InsightOptions
+from codescan.insights.github_signals import ALL_GROUPS as HOSTED_SIGNAL_GROUPS
+from codescan.insights.hosted import DEFAULT_REVIEW_THREAD_LIMIT
+from codescan.insights.hosted import PROVIDERS as HOSTED_PROVIDERS
+from codescan.insights.llm import PROVIDERS as LLM_PROVIDERS
+from codescan.insights.llm import missing_credentials_message as llm_credentials_problem
+from codescan.insights.thresholds import ThresholdsError, load_thresholds
 from codescan.integrations.azure_boards import collect_azure_boards
 from codescan.integrations.azure_devops_git import collect_azure_devops_git
 from codescan.integrations.azure_devops_tfvc import collect_azure_devops_tfvc
+from codescan.integrations.azure_token import azure_devops_token
 from codescan.integrations.base import IntegrationResult
 from codescan.integrations.bitbucket import collect_bitbucket_cloud
 from codescan.integrations.github import collect_github
@@ -46,7 +56,7 @@ from codescan.project_preferences import (
 )
 from codescan.run_contact import RunContact
 from codescan.scan import _atomic_write_artifacts, write_scan
-from codescan.sections import SECTION_IDS
+from codescan.sections import ONLINE_FEATURE_SECTIONS, SECTION_IDS
 from codescan.subprojects import SubprojectDiscovery, discover_subprojects
 from codescan.tool_catalog import ToolCatalogError, create_tool_list, render_tool_list_text
 from codescan.tool_recommendations import RecommendationError, create_recommendation_plan
@@ -60,6 +70,38 @@ def _iso_date(value: str) -> str:
     if parsed.isoformat() != value:
         raise argparse.ArgumentTypeError("date must use YYYY-MM-DD")
     return value
+
+
+def _hosted_providers(value: str) -> list[str]:
+    names = [name.strip().casefold() for name in value.split(",") if name.strip()]
+    unknown = [name for name in names if name not in HOSTED_PROVIDERS]
+    if not names or unknown:
+        raise argparse.ArgumentTypeError(
+            f"choose from {', '.join(HOSTED_PROVIDERS)} (repeat the flag or use a comma list)"
+        )
+    return names
+
+
+def _hosted_signals(value: str) -> tuple[str, ...]:
+    names = [name.strip().casefold() for name in value.split(",") if name.strip()]
+    if names in (["all"], ["none"]):
+        return HOSTED_SIGNAL_GROUPS if names == ["all"] else ()
+    unknown = [name for name in names if name not in HOSTED_SIGNAL_GROUPS]
+    if not names or unknown:
+        raise argparse.ArgumentTypeError(
+            f"choose all, none, or a comma list of {', '.join(HOSTED_SIGNAL_GROUPS)}"
+        )
+    return tuple(name for name in HOSTED_SIGNAL_GROUPS if name in names)
+
+
+def _non_negative_int(value: str) -> int:
+    try:
+        parsed = int(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("must be a whole number") from exc
+    if parsed < 0:
+        raise argparse.ArgumentTypeError("must be zero or more")
+    return parsed
 
 
 def _iso_datetime(value: str) -> datetime:
@@ -80,6 +122,7 @@ def build_parser() -> argparse.ArgumentParser:
     from codescan.support_cli import add_support_commands
 
     add_support_commands(commands)
+    add_credentials_command(commands)
     start = commands.add_parser("start", help="choose a working folder and run the guided setup")
     start.add_argument("path", metavar="PATH", type=Path, nargs="?", help="optional working folder")
     scan = commands.add_parser("scan", help="scan a local project folder")
@@ -87,7 +130,11 @@ def build_parser() -> argparse.ArgumentParser:
     scan.add_argument(
         "--section",
         action="append",
-        choices=tuple(section for section in SECTION_IDS if section != "website"),
+        choices=tuple(
+            section
+            for section in SECTION_IDS
+            if section != "website" and section not in ONLINE_FEATURE_SECTIONS
+        ),
         help="include only this report section; repeat for a composed repository report (default: all legacy sections)",
     )
     contact = scan.add_argument_group(
@@ -135,6 +182,71 @@ def build_parser() -> argparse.ArgumentParser:
         "--include-hidden", action="store_true", help="include files in hidden folders"
     )
     scan.add_argument("--force", action="store_true", help="overwrite existing CodeScan artifacts")
+    scan.add_argument(
+        "--hosted",
+        action="append",
+        type=_hosted_providers,
+        metavar="PROVIDER",
+        help="opt in to pull-request and issue flow metrics from github and/or azure-devops "
+        "(repeat the flag or use a comma list); only selected providers are contacted. github "
+        "sends the repository name and a read token (GITHUB_TOKEN or the gh CLI login) to "
+        "api.github.com, and for delivery evidence (see --hosted-signals) the default branch "
+        "name, workflow ids and fixed read queries; azure-devops sends the organization, project and repository names, "
+        "pull-request ids, a work-item query and a credential (ADO_TOKEN or the az CLI login) "
+        "to dev.azure.com, and for pipeline and policy evidence (see --hosted-signals) "
+        "repository, pipeline and run ids and fixed queries to dev.azure.com, "
+        "analytics.dev.azure.com and advsec.dev.azure.com",
+    )
+    scan.add_argument(
+        "--hosted-review-threads",
+        type=_non_negative_int,
+        default=DEFAULT_REVIEW_THREAD_LIMIT,
+        metavar="N",
+        help="with --hosted azure-devops, read comment threads of at most N newest merged pull "
+        "requests to estimate time to first review (one request each; 0 skips it; default "
+        f"{DEFAULT_REVIEW_THREAD_LIMIT})",
+    )
+    scan.add_argument(
+        "--hosted-signals",
+        type=_hosted_signals,
+        default=HOSTED_SIGNAL_GROUPS,
+        metavar="GROUPS",
+        help="with --hosted, which delivery-evidence groups to collect (once per Azure DevOps "
+        "project or GitHub repository): all (default), none, or a comma list of "
+        f"{', '.join(HOSTED_SIGNAL_GROUPS)}. pr-checks, reviews, projects and governance are "
+        "GitHub only. Each needs its own read permission; one the token lacks is reported as "
+        "not collected",
+    )
+    scan.add_argument(
+        "--llm",
+        choices=list(LLM_PROVIDERS),
+        help="opt in to AI interpretation of modules, hotspots and findings; sends file paths, "
+        "measured values and commit subjects to the selected provider (no source text unless "
+        "--llm-excerpts is also given)",
+    )
+    scan.add_argument(
+        "--llm-excerpts",
+        action="store_true",
+        help="with --llm, also send bounded, credential-masked source excerpts to the provider; "
+        "without it no source text is sent and security triage is skipped",
+    )
+    scan.add_argument(
+        "--llm-model",
+        help="model passed to the --llm provider; claude-cli accepts names or aliases (default: "
+        "sonnet), anthropic-api needs a full model id (default: claude-sonnet-5-5)",
+    )
+    scan.add_argument(
+        "--no-insights",
+        action="store_true",
+        help="omit Git working-practice insights from the executive brief",
+    )
+    scan.add_argument(
+        "--thresholds",
+        type=Path,
+        metavar="FILE",
+        help="JSON object of {threshold id: value} overriding the executive-brief thresholds; "
+        "the report lists every threshold and flags changed ones",
+    )
     scan.add_argument(
         "--minimal",
         action="store_true",
@@ -189,8 +301,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     scan.add_argument(
         "--osv-scanner",
-        default="osv-scanner",
-        help="OSV-Scanner executable name or path (default: osv-scanner on PATH)",
+        default=None,
+        help="OSV-Scanner executable name or path (default: osv-scanner on PATH, otherwise the binary from `codescan tools prepare osv`)",
     )
     scan.add_argument(
         "--license-scan",
@@ -716,6 +828,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         from codescan.delivery_cli import run_delivery_command
 
         return run_delivery_command(args)
+    if args.command == "credentials":
+        from codescan.credential_prompts import run_credentials_command
+
+        return run_credentials_command(args)
+    if args.command != "start":
+        # The guided flow loads these after the project folder is chosen.
+        scan_root = getattr(args, "path", None)
+        for warning in load_saved_credentials(scan_root if isinstance(scan_root, Path) else None):
+            print(f"codescan: {warning}", file=sys.stderr)
     if args.command == "start" or (args.command is None and sys.stdin.isatty()):
         if not sys.stdin.isatty():
             print(
@@ -921,6 +1042,30 @@ def main(argv: Sequence[str] | None = None) -> int:
                 file=sys.stderr,
             )
             return 2
+        if args.llm_excerpts and not args.llm:
+            print("codescan: --llm-excerpts requires --llm", file=sys.stderr)
+            return 2
+        credentials_problem = llm_credentials_problem(args.llm)
+        if credentials_problem:
+            try:
+                saved_in = (
+                    f" or save it in {env_file_path()} (codescan credentials set ANTHROPIC_API_KEY)"
+                )
+            except EnvFileError:
+                saved_in = ""
+            print(f"codescan: {credentials_problem}{saved_in}", file=sys.stderr)
+            return 2
+        hosted_requested = {name for group in args.hosted or () for name in group}
+        if "azure-devops" in hosted_requested and azure_devops_token() is None:
+            try:
+                saved_file = f" or {env_file_path()}"
+            except EnvFileError:
+                saved_file = ""
+            print(
+                f"codescan: ADO_TOKEN was not found in the environment{saved_file}; "
+                "the Azure CLI sign-in will be tried instead",
+                file=sys.stderr,
+            )
         if (
             args.resolve_github_handles or args.developer_handle_mapping
         ) and not args.developer_decoder:
@@ -942,6 +1087,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 2
         if not args.path.is_dir():
             print(f"codescan: path is not a directory: {args.path}", file=sys.stderr)
+            return 2
+        try:
+            thresholds = load_thresholds(args.thresholds) if args.thresholds else None
+        except ThresholdsError as exc:
+            print(f"codescan: --thresholds: {exc}; no analysis was started", file=sys.stderr)
             return 2
         output = args.output or (args.path / "codescan-output")
         vulnerability_mode: Literal["disabled", "offline", "online"] = (
@@ -1058,6 +1208,18 @@ def main(argv: Sequence[str] | None = None) -> int:
                 external_tools=tuple(dict.fromkeys(args.extra_tool)),
                 run_contact=contact,
                 report_sections=tuple(args.section) if args.section else None,
+                insight_options=InsightOptions(
+                    delivery=not (args.minimal or args.no_insights),
+                    hosted=tuple(
+                        dict.fromkeys(name for group in args.hosted or () for name in group)
+                    ),
+                    hosted_review_threads=args.hosted_review_threads,
+                    hosted_signals=args.hosted_signals,
+                    llm_provider=args.llm,
+                    llm_model=args.llm_model,
+                    llm_excerpts=args.llm_excerpts,
+                    thresholds=thresholds,
+                ),
             )
         except FileExistsError as exc:
             print(f"codescan: {exc}", file=sys.stderr)

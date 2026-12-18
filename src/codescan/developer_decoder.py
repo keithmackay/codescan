@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any, Protocol
 from urllib.parse import urlsplit
 
+from codescan.env_file import credential
 from codescan.repository_activity import _git, _repository_path
 
 MAX_GITHUB_LOOKUPS = 100
@@ -176,8 +177,8 @@ class GitHubCommitResolver:
             or not 0 < total_seconds <= MAX_GITHUB_SECONDS
         ):
             raise ValueError("GitHub lookup time budget must be at most 60 seconds")
-        github_token = token if token is not None else os.environ.get("GITHUB_TOKEN")
-        github_token = github_token or os.environ.get("GH_TOKEN")
+        github_token = token if token is not None else credential("GITHUB_TOKEN")
+        github_token = github_token or credential("GH_TOKEN")
         self._token = (
             github_token
             if github_token

@@ -495,3 +495,217 @@ def test_http_license_normalization_does_not_merge_other_packages_or_versions(
     assert licenses == []
     assert status == "partial"
     assert "1 exact version response(s) were missing" in message
+
+
+def _fake_osv(monkeypatch, calls, *, first, second=None):
+    outcomes = [first] + ([second] if second else [])
+
+    def fake_run(command, **kwargs):
+        calls.append(command)
+        if "--version" in command:
+            return subprocess.CompletedProcess(command, 0, "osv-scanner 2.7.1", "")
+        return outcomes[min(len(calls) - 2, len(outcomes) - 1)]
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+
+
+def _no_sources():
+    return subprocess.CompletedProcess(
+        [], 128, "", "Scanning dir /x\nNo package sources found, --help for usage information.\n"
+    )
+
+
+def test_exit_128_without_lockfiles_is_skipped_not_unusable_or_clean(tmp_path, monkeypatch):
+    calls = []
+    _fake_osv(monkeypatch, calls, first=_no_sources())
+    result = run_osv_scanner(tmp_path, executable="osv-scanner", mode="online")
+    assert result.status == "skipped"
+    assert result.vulnerabilities == []
+    assert "no supported lockfiles" in (result.message or "")
+    assert "unusable" not in (result.message or "")
+    assert len(calls) == 2  # version + one scan; no retry when CodeScan found no manifests
+
+
+def test_exit_128_with_known_manifests_retries_without_gitignore(tmp_path, monkeypatch):
+    from codescan.analyzers.dependencies import Dependency
+
+    calls = []
+    ok = subprocess.CompletedProcess([], 1, '{"results": []}', "")
+    _fake_osv(monkeypatch, calls, first=_no_sources(), second=ok)
+    dependency = Dependency("npm", "a", "1.0.0", "pnpm-lock.yaml")
+    result = run_osv_scanner(
+        tmp_path, executable="osv-scanner", mode="online", dependencies=[dependency]
+    )
+    assert "--no-ignore" not in calls[1]
+    assert "--no-ignore" in calls[2]
+    assert result.status == "completed"
+    assert ".gitignore" in (result.message or "")
+
+
+def test_exit_128_still_empty_after_retry_with_manifests_is_partial(tmp_path, monkeypatch):
+    from codescan.analyzers.dependencies import Dependency
+
+    calls = []
+    _fake_osv(monkeypatch, calls, first=_no_sources())
+    result = run_osv_scanner(
+        tmp_path,
+        executable="osv-scanner",
+        mode="online",
+        dependencies=[Dependency("npm", "a", "1.0.0", "package-lock.json")],
+    )
+    assert result.status == "partial"
+    assert "detected" in (result.message or "")
+    assert len(calls) == 3
+
+
+def test_exit_128_with_other_stderr_stays_a_sanitized_failure(tmp_path, monkeypatch):
+    calls = []
+    secret = "/Users/someone/private/path token=abc"
+    failure = subprocess.CompletedProcess([], 128, "", f"fatal: {secret}")
+    _fake_osv(monkeypatch, calls, first=failure)
+    result = run_osv_scanner(tmp_path, executable="osv-scanner", mode="online")
+    assert result.status == "partial"
+    assert "exit 128" in (result.message or "")
+    assert secret not in (result.message or "")
+
+
+def test_missing_scanner_message_names_the_fixing_command(tmp_path, monkeypatch):
+    def missing(*_args, **_kwargs):
+        raise FileNotFoundError
+
+    monkeypatch.setattr(subprocess, "run", missing)
+    result = run_osv_scanner(tmp_path, executable="missing-osv-scanner", mode="online")
+    assert "codescan tools prepare osv" in (result.message or "")
+    assert result.executable_source == "explicit"
+
+
+def test_resolution_order_and_explicit_always_wins(tmp_path, monkeypatch):
+    from codescan import optional_tools as tools
+
+    prepared = tmp_path / "bin" / "osv-scanner"
+    prepared.parent.mkdir()
+    prepared.write_text("")
+    monkeypatch.setattr(tools, "prepared_osv_executable", lambda cache_dir=None: prepared)
+
+    monkeypatch.setattr(tools.shutil, "which", lambda name: "/usr/bin/osv-scanner")
+    assert tools.resolve_osv_executable(None) == ("osv-scanner", "path")
+    assert tools.resolve_osv_executable("custom-osv") == ("custom-osv", "explicit")
+    assert tools.resolve_osv_executable("osv-scanner") == ("osv-scanner", "explicit")
+    assert tools.resolve_osv_executable(str(prepared)) == (str(prepared), "prepared")
+
+    monkeypatch.setattr(tools.shutil, "which", lambda name: None)
+    assert tools.resolve_osv_executable(None) == (str(prepared), "prepared")
+    assert tools.resolve_osv_executable("custom-osv") == ("custom-osv", "explicit")
+
+    monkeypatch.setattr(tools, "prepared_osv_executable", lambda cache_dir=None: None)
+    assert tools.resolve_osv_executable(None) == ("osv-scanner", "path")
+
+
+def test_run_uses_prepared_binary_by_default_and_reports_path_free_source(tmp_path, monkeypatch):
+    from codescan import optional_tools as tools
+
+    prepared = tmp_path / "prepared-osv"
+    monkeypatch.setattr(tools, "prepared_osv_executable", lambda cache_dir=None: prepared)
+    monkeypatch.setattr(tools.shutil, "which", lambda name: None)
+    calls = []
+    ok = subprocess.CompletedProcess([], 0, '{"results": []}', "")
+    _fake_osv(monkeypatch, calls, first=ok)
+    result = run_osv_scanner(tmp_path, mode="online")
+    assert calls[0][0] == str(prepared)
+    assert result.executable_source == "prepared"
+    assert str(prepared) not in repr(result)
+
+
+def _finding(root, relative, package, advisory):
+    return {
+        "source": {"path": str(root / relative), "type": "lockfile"},
+        "packages": [
+            {
+                "package": {"name": package, "version": "1.0.0", "ecosystem": "npm"},
+                "vulnerabilities": [{"id": advisory}],
+                "licenses": ["MIT"],
+            }
+        ],
+    }
+
+
+def test_findings_outside_scan_scope_are_dropped_and_counted(tmp_path, monkeypatch):
+    payload = {
+        "results": [
+            _finding(tmp_path, "app/package-lock.json", "kept", "GHSA-kept"),
+            _finding(tmp_path, "!archive/old/package-lock.json", "excluded", "GHSA-excl"),
+            _finding(tmp_path, "svc/bin/Release/net8.0/app.deps.json", "built", "GHSA-build"),
+            _finding(tmp_path, ".worktrees/x/package-lock.json", "hidden", "GHSA-hidden"),
+            # Same finding in an in-scope and an out-of-scope lockfile must stay in scope.
+            _finding(tmp_path, "app/package-lock.json", "shared", "GHSA-shared"),
+            _finding(tmp_path, "!archive/old/package-lock.json", "shared", "GHSA-shared"),
+        ]
+    }
+    ok = subprocess.CompletedProcess([], 1, json.dumps(payload), "")
+    _fake_osv(monkeypatch, [], first=ok)
+    result = run_osv_scanner(
+        tmp_path,
+        executable="osv-scanner",
+        mode="online",
+        include_licenses=True,
+        scope_paths=frozenset({"app/package-lock.json"}),
+    )
+    assert {item.advisory_id for item in result.vulnerabilities} == {"GHSA-kept", "GHSA-shared"}
+    assert {item.source_path for item in result.vulnerabilities} == {"app/package-lock.json"}
+    assert {item.package for item in result.licenses} == {"kept", "shared"}
+    assert result.out_of_scope_vulnerabilities == 3
+    assert result.out_of_scope_licenses == 3
+    assert "Dropped 3 advisory finding(s) and 3 license record(s)" in (result.message or "")
+    assert "archive" not in (result.message or "")
+
+
+def test_no_scope_filter_keeps_everything(tmp_path, monkeypatch):
+    payload = {"results": [_finding(tmp_path, "a/package-lock.json", "p", "GHSA-1")]}
+    _fake_osv(monkeypatch, [], first=subprocess.CompletedProcess([], 1, json.dumps(payload), ""))
+    result = run_osv_scanner(tmp_path, executable="osv-scanner", mode="online")
+    assert len(result.vulnerabilities) == 1 and result.out_of_scope_vulnerabilities == 0
+
+
+def test_scope_filter_also_applies_after_no_ignore_retry(tmp_path, monkeypatch):
+    from codescan.analyzers.dependencies import Dependency
+
+    payload = {
+        "results": [
+            _finding(tmp_path, "keep/package-lock.json", "k", "GHSA-k"),
+            _finding(tmp_path, "skip/package-lock.json", "s", "GHSA-s"),
+        ]
+    }
+    calls = []
+    ok = subprocess.CompletedProcess([], 1, json.dumps(payload), "")
+    _fake_osv(monkeypatch, calls, first=_no_sources(), second=ok)
+    result = run_osv_scanner(
+        tmp_path,
+        executable="osv-scanner",
+        mode="online",
+        dependencies=[Dependency("npm", "k", "1.0.0", "keep/package-lock.json")],
+        scope_paths=frozenset({"keep/package-lock.json"}),
+    )
+    assert "--no-ignore" in calls[2]
+    assert [item.advisory_id for item in result.vulnerabilities] == ["GHSA-k"]
+    assert result.out_of_scope_vulnerabilities == 1
+
+
+def test_osv_scope_paths_honours_excludes_hidden_and_build_output(tmp_path):
+    from codescan.scan import osv_scope_paths
+
+    for relative in (
+        "app/package-lock.json",
+        "!archive/old/package-lock.json",
+        "svc/bin/Release/net8.0/app.deps.json",
+        ".worktrees/x/package-lock.json",
+        "node_modules/x/package-lock.json",
+        "out/package-lock.json",
+    ):
+        path = tmp_path / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("{}", encoding="utf-8")
+    scope = osv_scope_paths(tmp_path, excludes=("!archive/**",), exclude_paths=(tmp_path / "out",))
+    assert scope == {"app/package-lock.json"}
+    assert "app/package-lock.json" in osv_scope_paths(tmp_path, include_hidden=True) - {
+        ".worktrees/x/package-lock.json"
+    }

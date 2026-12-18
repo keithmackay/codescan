@@ -29,6 +29,366 @@ open acceptance gates are documented in [Development releases](docs/DEVELOPMENT_
 
 A later phase is specified in the [delivery evidence and quarterly work classification specification](docs/specs/DELIVERY_WORK_CLASSIFICATION_SPEC.md) and [plan](docs/plans/DELIVERY_WORK_CLASSIFICATION_PLAN.md). The local quarterly work-mix report and classification overlay are implemented. The versioned tracker evidence contract and offline contributor validator are also available; authenticated provider history, estimate/actual comparisons, and guided-report attachment remain in progress.
 
+## Executive brief (example branch)
+
+`report.html` opens with a one-screen brief: an overall grade, a scorecard by area, what is good,
+the biggest risks and a numbered fix list. The full assessment stays one click away. The brief
+adds local Git working-practice insights (branch lifetime, review flow, knowledge concentration,
+change hotspots) and a module dependency map. Two opt-in flags add more: `--hosted github` pulls
+pull-request and issue flow, and `--llm claude-cli` or `--llm anthropic-api` adds an AI review that sends file paths, measured
+values and commit subjects to the model provider (add `--llm-excerpts` to also send bounded source excerpts). See [executive brief, insights and AI review](docs/EXECUTIVE_BRIEF.md)
+for what each option reads, sends and stores.
+
+## GitHub repositories
+
+`--hosted github` adds pull-request and issue flow, plus delivery evidence that Git history cannot
+show, for a repository whose `origin` remote is on github.com. It is opt-in and only reads. The
+token comes from `GITHUB_TOKEN` or `GH_TOKEN` (the environment or CodeScan's saved credentials
+file), else from the signed-in GitHub CLI (`gh auth login`).
+
+```shell
+codescan scan PATH --output OUT --hosted github
+```
+
+Once per repository, ten groups read: merge gates (active rulesets and branch protection on the
+default branch), which workflows run and how often the default branch fails and recovers, whether
+each merged pull request had passing checks before the merge, change requests and unresolved
+threads at merge, test-like checks and report artifacts (GitHub has no test-result API, so no pass
+rate is given), environment approvals, deployment records and releases, whether Dependabot alerts,
+secret scanning and code scanning are on with open alert counts by severity and age, projects and
+milestones, and governance settings (merge methods, CODEOWNERS, community profile). "Not enabled",
+"not permitted with this token" and "none found" are separate states; none is graded as zero.
+Logins, titles, branch names other than the default branch, workflow, job, environment, project
+and label names, and alert details are never stored. `--hosted-signals` limits the groups (for
+example `--hosted-signals pr-checks,pipelines`, or `none`).
+
+The GitHub CLI's default token covers everything except project boards. To add those, run
+`gh auth refresh -s read:project` (optional; verified live: with it CodeScan reads the repository's
+linked Projects boards, counting items by status group; without it the report says project boards
+were not read and still counts issues in projects and milestones). A fine-grained token needs the read
+permissions below on the repository.
+
+<!-- github-permissions:start (generated from GITHUB_PERMISSIONS in src/codescan/integrations/github_token.py) -->
+| Permission (fine-grained token) | Classic token scope | Tier | What CodeScan learns | Needs | Used by CodeScan today |
+|---|---|---|---|---|---|
+| **Metadata (Read)** | `repo` for private repositories | Required | repository settings and default branch, active ruleset rules on the default branch, the community profile and whether a CODEOWNERS file exists | none noted | yes |
+| **Pull requests (Read)** | `repo` for private repositories | Required | pull-request flow, and for merged pull requests their reviews and review threads (accounts compared in memory only) | none noted | yes |
+| **Issues (Read)** | `repo` for private repositories | Required | issue flow, reopen and first-response times, project membership and milestones | none noted | yes |
+| **Actions (Read)** | `repo` for private repositories | Recommended optional | which workflows ran in 30, 90 and 365 days, default-branch failed share and recovery, queue and run times, environments and runs waiting for approval, artifact names matched for test reports | none noted | yes |
+| **Checks (Read) and Commit statuses (Read)** | `repo` for private repositories | Recommended optional | whether each merged pull request had passing checks before the merge, and test-like checks on default-branch commits (names matched in memory, never stored) | none noted | yes |
+| **Contents (Read)** | `repo` for private repositories | Recommended optional | published releases and default-branch commit history for the checks above | none noted | yes |
+| **Dependabot alerts (Read)** | `repo` or `security_events` (`public_repo` for public repositories) | Recommended optional | whether Dependabot alerts are on, and open alert counts by severity and age | none noted | yes |
+| **Code scanning alerts (Read)** | `repo` or `security_events` (`public_repo` for public repositories) | Optional | whether code scanning is set up, and open alert counts by severity and age | free on public repositories; private ones need GitHub Code Security | yes |
+| **Secret scanning alerts (Read)** | `repo` or `security_events` | Optional | whether secret scanning is on, and the open alert count (never the secret) | repository admin or security manager; private repositories need GitHub Secret Protection | yes |
+| **Deployments (Read)** | `repo` or `repo_deployment` | Optional | deployment records per day and environment count, as a cadence estimate | none noted | yes |
+| **Administration (Read)** | `repo` plus the repository admin role | Optional | classic branch-protection details (admin bypass, required reviews), log retention, push protection and Dependabot security updates settings | repository admin; without it CodeScan still reads rulesets and required checks | yes |
+| **Projects (Read)** | `read:project` (add with `gh auth refresh -s read:project`) | Optional | linked project boards: item counts by status group and type, items without a status, oldest not-done item, done items in 90 days, stale not-done items, open issues on a board | not in the GitHub CLI's default scopes (verified live 2026-12-17 on a classic token with `read:project`, user-owned project); fine-grained tokens list Projects for organizations only, so user-owned projects need a classic token | yes |
+<!-- github-permissions:end -->
+
+Never needed: any write permission, `workflow`, `admin:org`, `delete_repo` or `write:discussion`. CodeScan sends GET requests and read-only GraphQL queries only. On 2026-12-17 this was checked against one public, user-owned repository with
+an owner's classic token: about 23 requests and 14 seconds for the groups, plus 4 GraphQL pages for
+flow. Organization-owned and private repositories, non-admin tokens, fine-grained tokens and
+GitHub Enterprise Server were not exercised. Details:
+[GitHub delivery evidence](docs/EXECUTIVE_BRIEF.md#github-delivery-evidence).
+
+## Azure DevOps (ADO) repositories
+
+`--hosted azure-devops` adds pull-request and work-item flow for a repository whose Git remote
+points at Azure DevOps Services (`dev.azure.com` or `*.visualstudio.com`). It is opt-in and only
+reads. It needs one credential, either a personal access token (PAT) or a signed-in Azure CLI.
+
+```shell
+codescan scan PATH --output OUT --hosted azure-devops
+```
+
+CodeScan reads the repository's `origin` remote to learn the organization, project and
+repository. It uses `ADO_TOKEN` (from the environment or CodeScan's saved credentials file, below)
+and otherwise asks the Azure CLI for a token.
+
+In the guided flow (`codescan start` or the launchers), select the **hosted-flow** section. CodeScan
+offers it only for a GitHub or Azure DevOps remote it finds. If no `ADO_TOKEN` is available and the
+Azure CLI is not signed in, it shows the steps below, asks for the token with hidden input and checks
+it with one read of the detected repository. Press Enter to skip; the report then shows Azure DevOps
+flow as unavailable. An accepted token is saved so later runs do not ask again. If a saved token is
+rejected (for example after it expires), the guided flow says so and asks for a new one; a network
+error, rate limit or server error does not count as a rejection, and nothing is ever deleted.
+
+### Option 1: personal access token
+
+1. Sign in to `https://dev.azure.com/{your-organization}`.
+2. Open user settings (the gear icon near your profile picture) and choose **Personal access tokens**.
+3. Choose **New Token**.
+4. Enter a name such as `codescan-read`, select **one** organization (not all accessible
+   organizations) and set the shortest expiry that covers your scan.
+5. Choose **Custom defined** and select the required scopes, read-only:
+   - **Code (Read)** (`vso.code`) for pull requests and their comment threads.
+   - **Work Items (Read)** (`vso.work`) for the work-item query and batch read.
+
+   Optional read-only scopes are listed under [Optional token scopes](#optional-token-scopes).
+   Build, Analytics and Test Management (recommended) and Advanced Security add pipeline,
+   test, approval and security evidence; leave any of them out and the report says so.
+6. Choose **Create**, then copy the token. Azure DevOps does not show it again.
+
+Set it for the current shell session only, then run the scan:
+
+```shell
+# macOS / Linux
+export ADO_TOKEN='paste-token-here'
+codescan scan PATH --output OUT --hosted azure-devops
+```
+
+```powershell
+# Windows PowerShell
+$env:ADO_TOKEN = "paste-token-here"
+codescan scan PATH --output OUT --hosted azure-devops
+```
+
+### Optional token scopes
+
+The two required scopes give pull-request and work-item flow, plus whether each default branch
+requires a build or a reviewer (branch policies need only Code (Read)). Four optional, read-only
+scopes add evidence that Git history cannot show, collected once per project with
+`--hosted azure-devops`:
+
+- **Build (Read):** which pipelines exist and which have run in the last 30, 90 or 365 days or
+  never; pending approvals and how long approval gates held a sample of runs.
+- **Analytics (Read):** default-branch failed share and time from a failure to the next success
+  over the last year, kept after the Build API deletes runs (10 to 30 days); a deploy-cadence
+  estimate from Microsoft deploy task names.
+- **Test Management (Read):** pipeline-published test totals per pipeline, and pipelines that
+  report success while many of their tests fail. Test names are never read.
+- **Advanced Security (Read):** whether Advanced Security is enabled, and open alert counts where
+  it is. "Not enabled" is shown as such, never as zero alerts.
+
+Only counts, shares, durations, dates and Microsoft task names are stored; pipeline, branch, test
+and people names are not. A scope the token lacks is reported as not collected (with the scope
+to grant) and nothing is graded from it. `--hosted-signals` limits which groups run, for example
+`--hosted-signals branch-policies,pipelines`, or `none`. The other optional scopes below change
+nothing in today's reports. Least privilege remains the recommendation: tick only what you want
+collected. Details: [Pipeline and policy evidence](docs/EXECUTIVE_BRIEF.md#pipeline-and-policy-evidence-optional-scopes).
+
+<!-- ado-pat-scopes:start (generated from ADO_PAT_SCOPES in src/codescan/integrations/azure_token.py) -->
+| Scope | Identifier | Tier | What CodeScan learns, or could learn | Needs | Used by CodeScan today |
+|---|---|---|---|---|---|
+| **Code (Read)** | `vso.code` | Required | pull requests, their comment threads, repository metadata and branch policies (whether each default branch requires a build or a reviewer; also used to check the token) | read access to the repositories | yes |
+| **Work Items (Read)** | `vso.work` | Required | work-item types, dates and comment counts through a WIQL query and batch read | project member | yes |
+| **Build (Read)** | `vso.build` | Recommended optional | which pipelines exist and when each last ran, recent run outcomes when Analytics is not granted, pending approvals and approval-gate waits from a sample of run timelines (counts, dates and durations only) | build read permission | yes |
+| **Analytics (Read)** | `vso.analytics` | Recommended optional | default-branch run outcomes kept after Build retention deletes them (failed share, time from a failure to the next success), deploy-task runs as a cadence estimate, and test totals when Test Management is not granted | View Analytics permission and Basic access; the pipeline and test data sets are preview API versions | yes |
+| **Test Management (Read)** | `vso.test` | Recommended optional | pipeline-published test totals and pass share per pipeline, including pipelines whose successful runs carry failing tests (never test names) | Test Plans licence only to author plans and suites; pipeline-published results were readable without one (seen live on 2026-12-17) | yes |
+| **Advanced Security (Read)** | `vso.advsec` | Optional | whether Advanced Security is enabled, and open alert counts by severity, state and type where it is (not enabled is reported as such, never as zero alerts) | GitHub Advanced Security for Azure DevOps (paid) and permission to view alerts; Microsoft flags this scope as high privilege | yes |
+| **Release (Read)** | `vso.release` | Optional | deployment frequency and success rate, only where classic release pipelines are used | classic release pipelines in use | no; CodeScan does not use it yet |
+| **Project and Team (Read)** | `vso.project` | Optional | team count and project visibility | project member | no; CodeScan does not use it yet |
+| **Packaging (Read)** | `vso.packaging` | Optional | internal package feeds and their upstream sources | feed reader role | no; CodeScan does not use it yet |
+| **Wiki (Read)** | `vso.wiki` | Optional | whether a project or code wiki exists | read access to the wiki | no; CodeScan does not use it yet |
+| **Agent Pools (Read)** | `vso.agentpools` | Optional | whether builds use Microsoft-hosted or self-hosted agents | agent pool read access | no; CodeScan does not use it yet |
+<!-- ado-pat-scopes:end -->
+
+Microsoft's REST and OAuth pages name the identifiers (`vso.*`) above. They do not spell out the
+PAT picker's labels, so every label above, the new optional rows included, follows the OAuth
+scope table's wording and may differ slightly in your portal; the identifiers are the reliable key.
+Where a licence or role is noted, Microsoft's pages leave some details unverified (for example
+whether pipeline-published test results need a Test Plans licence).
+
+Not needed, do not tick: Pull Request Threads (vso.threads_full): Code (Read) already reads threads and that scope adds write access. Do not tick Audit Log (vso.auditlog): admin-only and identity-heavy, and CodeScan does not use it. CodeScan never needs a Read & write, Manage or Full access option.
+
+### Saving the token or key in the `.env` file
+
+Instead of exporting it in every shell, you can keep `ADO_TOKEN` (and `ANTHROPIC_API_KEY`,
+`GITHUB_TOKEN` or `GH_TOKEN`) in CodeScan's saved credentials file. The guided flow writes it there
+when you enter a token, or you can run `codescan credentials set ADO_TOKEN` (hidden entry, never on
+the command line). The file is a plain `KEY=value` list:
+
+| System | Saved credentials file |
+|---|---|
+| macOS | `~/Library/Application Support/CodeScan/.env` |
+| Windows | `%APPDATA%\CodeScan\.env` |
+| Linux | `$XDG_CONFIG_HOME/codescan/.env`, else `~/.config/codescan/.env` |
+
+If `CODESCAN_CONFIG_DIR` is set, the file is `$CODESCAN_CONFIG_DIR/.env`. CodeScan writes it
+atomically with owner-only permissions (`0600`) on macOS and Linux; on Windows it relies on your
+user profile folder's access control, as for CodeScan's other private settings. It keeps any other
+lines you add. The value is stored as plain text, so protect your user account and do not sync or
+share that folder. `codescan credentials status` lists which names are set and where (never the
+values); `codescan credentials remove ADO_TOKEN` removes the line. You can also edit or delete the
+file yourself.
+
+CodeScan also reads (but never writes) a `.env` in the folder you start it from, so a `.env` next to
+the launcher works. It never reads or writes a `.env` inside the project being scanned, even when
+you start CodeScan from that folder. Only the four names above are read; other lines are ignored.
+Precedence: a variable set in your environment wins, then the saved credentials file, then the
+launch-folder `.env`. Saved values stay inside CodeScan and are not passed to Git, OSV-Scanner,
+optional tools or the `claude` command. They never appear in reports, `results.json`, run journals
+or support packages.
+
+Never commit the token or put it on a command line. To revoke it, return to **Personal access
+tokens**, select the token and choose **Revoke**. Organization policies can block PAT creation or
+set a maximum lifetime; if you cannot create one, ask an organization owner or use Option 2.
+### Option 2: Azure CLI, no PAT
+
+Install the Azure CLI, then sign in:
+
+```shell
+brew update && brew install azure-cli          # macOS (Homebrew)
+winget install --exact --id Microsoft.AzureCLI  # Windows (or use the MSI from Microsoft)
+az login                                        # opens a browser
+az login --use-device-code                      # if no browser can open
+az login --tenant TENANT_ID_OR_DOMAIN           # to choose a Microsoft Entra tenant
+```
+
+On Linux use your distribution's package manager as described in Microsoft's
+[install guide](https://learn.microsoft.com/en-us/cli/azure/install-azure-cli-linux). Open a new
+terminal after installing. The `azure-devops` CLI extension is not needed.
+
+CodeScan runs this command to get a short-lived Microsoft Entra token and sends it as a bearer
+token. Run it yourself first to check that sign-in works (it prints a token, so do not share the
+output):
+
+```shell
+az account get-access-token --resource 499b84ac-1321-427f-aa17-267ca6975798 --query accessToken -o tsv
+```
+
+This needs an Azure DevOps organization connected to the Microsoft Entra tenant you signed in
+to. If `ADO_TOKEN` is set it is used and the Azure CLI is not asked.
+
+### What to expect
+
+Pull-request size is not available from Azure DevOps and its tile reads "N/A - ADO does not report lines changed per PR.". Time to
+first review (the first vote or comment by someone other than the author) and the self-merge share
+come from the threads of the newest merged pull requests (`--hosted-review-threads N`, default 50
+per repository, one request each; 0 skips both), because the pull-request list does not say who
+completed a pull request. Work items stand in for issues; a Resolved item that is not yet Closed
+counts as open. A multi-repository scan pools all repositories for the brief. No source code is
+sent. On 2026-12-17 this path was checked against one live Azure DevOps organization (ten
+repositories, about 180 read-only requests); group reviewers, text review comments, more than 100
+pull requests per repository and throttling were not exercised. The pipeline and policy groups
+added about 40 requests and 10 seconds on the same project, and also contact
+`analytics.dev.azure.com` and `advsec.dev.azure.com` when those scopes are granted.
+
+[Executive brief, insights and AI review](docs/EXECUTIVE_BRIEF.md#azure-devops-setup-guide) has
+the endpoints, accepted remote URLs, troubleshooting and the older `codescan integrate` commands.
+
+## Running With LLM Enhancements
+
+`--llm claude-cli` or `--llm anthropic-api` adds model-written interpretation to the report: a purpose for each module,
+explanations of the riskiest functions, triage of security candidates, a work-type mix of recent
+commits, and a written summary with a 30/90-day plan. It supplements the measured values and never
+replaces them. It is off by default.
+
+Two providers are available. `claude-cli` uses the Claude Code CLI you are signed in to;
+`anthropic-api` calls the Anthropic Messages API (`api.anthropic.com`) with an API key, so it works
+without Claude Code. Everything below applies to both unless stated.
+
+**Prerequisites for `claude-cli`.** Install the Claude Code CLI and sign in once; see the
+[Claude Code setup guide](https://code.claude.com/docs/en/setup). For example:
+
+```shell
+curl -fsSL https://claude.ai/install.sh | bash   # macOS, Linux, WSL
+claude --version                                  # check the install
+claude                                            # first run: follow the browser sign-in
+```
+
+On Windows PowerShell use `irm https://claude.ai/install.ps1 | iex`. Homebrew
+(`brew install --cask claude-code`) and WinGet (`winget install Anthropic.ClaudeCode`) also work.
+The account needs a plan that includes Claude Code. CodeScan runs `claude` with all tools
+disabled, no user or project settings and no saved session, from an empty temporary directory.
+
+**Prerequisites for `anthropic-api`.** You need an Anthropic API key in the `ANTHROPIC_API_KEY`
+environment variable or in CodeScan's saved credentials file (see
+[Saving the token or key in the `.env` file](#saving-the-token-or-key-in-the-env-file)); it is never
+read from the scanned project. CodeScan never logs or reports it, and stores it only in that file
+when you ask it to.
+To create a key, sign in to the [Claude Console](https://platform.claude.com/), open
+[API keys](https://platform.claude.com/keys/api-keys), choose **Create key**, name it and copy it
+when it is shown (the Console shows the full key only once). See Anthropic's
+[Get your Claude API key](https://platform.claude.com/docs/en/get-api-key). Set it for the current
+shell session only:
+
+```shell
+export ANTHROPIC_API_KEY="sk-ant-..."     # macOS, Linux, WSL (bash, zsh)
+```
+
+```powershell
+$env:ANTHROPIC_API_KEY = "sk-ant-..."     # Windows PowerShell
+```
+
+Or save it for later runs without exporting it: `codescan credentials set ANTHROPIC_API_KEY`.
+
+**In the guided flow** select the **ai-review** section, then choose `claude-cli` or
+`anthropic-api` and whether short source excerpts may be sent (default no); the choices are
+remembered for the project. For `anthropic-api` without a usable key, the steps above are shown and
+the key is asked for with hidden input; press Enter to skip the AI review. An entered key is checked
+by listing one model (no model request is made) and saved to the `.env` file. A key rejected by that
+check or during the scan is reported as invalid or expired and you are offered to enter a new one.
+For `claude-cli`, the flow checks that `claude` is installed and points to the setup guide if not.
+
+API usage is billed by Anthropic to the account that owns the key (spend limits are set in the
+Console); it is separate from any Claude Code login. A scan makes a handful of requests; the
+default model is `claude-sonnet-5-5`. Without a key, `--llm anthropic-api` stops before the scan
+starts and names the variable and the saved credentials file; the advanced CLI never prompts. A rejected or expired key is reported as such in the AI review's failure list, and the rest
+of the report is still produced. The provider uses only the Python standard library for HTTPS and
+the operating system's trusted certificates. It sends one request per task with no tools and no
+streaming, and retries a rate-limit or server error once after a short wait.
+
+**Level 1: names and measurements, no source text.**
+
+```shell
+codescan scan PATH --output OUT --llm claude-cli
+codescan scan PATH --output OUT --llm claude-cli --llm-model opus   # optional model name or alias
+codescan scan PATH --output OUT --llm anthropic-api                  # needs ANTHROPIC_API_KEY
+codescan scan PATH --output OUT --llm anthropic-api --llm-model claude-haiku-5-5   # full model id
+```
+
+This sends relative file paths, module names, sizes, dependency edges, measured values and up to
+200 recent commit subjects. Commit subjects are not source code but can contain names or ticket
+text. Security triage is skipped in this mode.
+
+**Level 2: add bounded source excerpts.**
+
+```shell
+codescan scan PATH --output OUT --llm claude-cli --llm-excerpts
+codescan scan PATH --output OUT --llm anthropic-api --llm-excerpts
+```
+
+This also sends short excerpts: the first lines of up to two files per module, the first 110 lines of
+each of the 6 most complex functions, and the lines around up to 15 security candidates. Values that look like
+credentials and long opaque strings are masked first, but masking is pattern-based and cannot
+guarantee that nothing sensitive is sent. Security triage runs only in this mode.
+
+`--llm-model` overrides the model. With `claude-cli` it accepts any name or alias the `claude` CLI
+accepts (default `sonnet`). With `anthropic-api` it needs a full model id such as
+`claude-sonnet-5-5` (default) or `claude-haiku-5-5`, not an alias; check Anthropic's
+[models overview](https://platform.claude.com/docs/en/about-claude/models/overview) for current ids.
+`--llm-excerpts` without `--llm` is rejected.
+
+**Where it is recorded.** The AI review section of `report.html` states the provider, model, mode
+and a data-transfer sentence with the characters and requests sent. `results.json` holds the same
+in the `llm` block: `excerpts_sent`, `files_excerpted`, `calls`, `cache_hits` and a `task_status`
+for each task.
+
+**Labels in the report.** Model text carries an **AI-written** tag. Without excerpts, module
+purposes are marked as inferred from names and structure, with lower confidence, and a note says
+**Security triage skipped** so that a skipped step is not read as "no issues found".
+
+**Requests, time and cost.** A scan makes at most 8 requests: up to 4 for modules (6 modules per
+request, the largest 24 non-test modules), and one each for hotspots (6 functions), security
+triage (up to 15 candidates), work mix and the summary. An unparseable reply is retried once, so
+the worst case is 16. Each request is capped at 60,000 characters and 240 seconds. CodeScan does
+not know your plan's pricing or usage limits, so no cost figure is given; the report states the
+number of characters actually sent.
+
+**Caching.** Replies are cached by prompt hash in `~/.cache/codescan/llm` (or
+`$XDG_CACHE_HOME/codescan/llm`). An unchanged scan makes no new request. To clear the cache, delete
+that folder.
+
+**Failure.** If `claude` is missing, signed out, times out or returns unusable output, the affected
+task is recorded as failed, the AI review is marked partial or unavailable, and the scan still
+completes. In a nested scan the model runs once, on the overall report.
+
+**When not to use it.** Do not use `--llm-excerpts` on code you may not share with the model
+provider, and check that sending file paths and commit subjects is allowed before using
+`--llm` alone. See [executive brief, insights and AI review](docs/EXECUTIVE_BRIEF.md#where-an-llm-adds-to-the-deterministic-result)
+for the full table of what the model adds, step by step.
+
 ## Assess a public website
 
 For direct website-only CLI runs (outside the guided combined flow), no source
@@ -77,7 +437,7 @@ codescan scan PATH --report-layout overall --activity-view aggregate --save-proj
 codescan integrate github OWNER/REPOSITORY --output hosted/github.json
 ```
 
-Advanced `codescan scan` defaults enable online OSV vulnerability lookup, package-license metadata lookup, and pseudonymous developer activity by default. It prompts for an encryption seed; names and emails are written only to the separately encrypted identity map. Use `--minimal` to omit all three, or individual `--vulnerability-scan disabled`, `--no-license-scan`, and `--no-developer-tracking` flags to tailor a scan. Reports label the profile (`full`, `custom`, or `minimal`) and expose analyzer status so omitted or unavailable evidence is not mistaken for a clean result. Online lookups send dependency metadata to OSV.dev and deps.dev; see [privacy guidance](docs/PRIVACY.md) and [OSV-Scanner integration](docs/OSV_SCANNER.md).
+Without `--osv-scanner`, a scan uses `osv-scanner` from `PATH`, otherwise the binary from `codescan tools prepare osv`. Advanced `codescan scan` defaults enable online OSV vulnerability lookup, package-license metadata lookup, and pseudonymous developer activity by default. It prompts for an encryption seed; names and emails are written only to the separately encrypted identity map. Use `--minimal` to omit all three, or individual `--vulnerability-scan disabled`, `--no-license-scan`, and `--no-developer-tracking` flags to tailor a scan. Reports label the profile (`full`, `custom`, or `minimal`) and expose analyzer status so omitted or unavailable evidence is not mistaken for a clean result. Online lookups send dependency metadata to OSV.dev and deps.dev; see [privacy guidance](docs/PRIVACY.md) and [OSV-Scanner integration](docs/OSV_SCANNER.md).
 
 Guided setup offers reviewed optional checks matched to the folder: Gitleaks and scc for general code, Ruff/Bandit for Python, Hadolint for Dockerfiles and managed OSV dependency checks. Tools are explicitly prepared with pinned hashes. Static extras run on bounded owned copies, while OSV uses the existing advisory adapter; project packages, builds, tests and plugins are not executed. Upstream findings remain attributed separately from CodeScan ratings. See [native tool profiles](docs/NATIVE_TOOLS.md).
 

@@ -657,3 +657,112 @@ def test_pagespeed_is_added_only_after_explicit_per_run_consent():
     yes = wizard._with_pagespeed((site,), lambda prompt: "y", lambda line: None)
     assert no[0].tools == ("lighthouse", "axe")
     assert yes[0].tools == ("lighthouse", "axe", "pagespeed")
+
+
+def _composed_backend(monkeypatch):
+    """Stub only the heavy engines; the real option validation and publication run."""
+    from codescan import assessment_runner as runner
+
+    scans = []
+
+    def scan(root, output, **kwargs):
+        scans.append(kwargs)
+        output.mkdir(parents=True, exist_ok=True)
+        (output / "results.json").write_text(
+            json.dumps(
+                {
+                    "schema_version": "1.0",
+                    "root_label": root.name,
+                    "started_at": "2025-01-02T03:00:00+00:00",
+                    "finished_at": "2025-01-02T03:01:00+00:00",
+                    "files": [{"path": "main.py", "language": "Python", "loc": 1}],
+                    "analyzers": [{"name": "inventory", "status": "completed"}],
+                    "priority_assessments": [],
+                }
+            )
+        )
+        (output / "report.html").write_text("<!doctype html><title>Repository</title>")
+
+    monkeypatch.setattr(runner, "write_scan", scan)
+    monkeypatch.setattr(runner, "runtime_status", lambda: {"prepared": False})
+    return scans
+
+
+def test_guided_repository_plus_website_run_completes_and_forwards_choices(session, monkeypatch):
+    root, _ = session
+    scans = _composed_backend(monkeypatch)
+    executable = root.parent / "managed-tools" / "osv-scanner"
+    monkeypatch.setattr(
+        wizard,
+        "_prepare",
+        lambda ids, root: [{"id": "osv", "status": "ready", "executable": str(executable)}],
+    )
+    answers = ["https://example.com/", "n", *CONTACT, "n", ""]
+    status, _, output, opened = _run(
+        answers, initial=root, sections="composition,dependencies,licenses,website"
+    )
+    assert status == 0, output[-3:]
+    assert len(opened) == 1 and len(scans) == 1
+    options = scans[0]
+    assert options["report_sections"] == ("composition", "dependencies", "licenses")
+    assert options["vulnerability_mode"] == "online"
+    assert options["osv_scanner"] == str(executable)
+    assert options["include_package_licenses"] is True
+    assert options["analysis_profile"] == "custom"
+    assert options["developer_pseudonyms"] is True
+    assert options["report_layout"] == "overall"
+    assert options["run_contact"].name == "Report Contact"
+
+
+@pytest.mark.parametrize("sections", ["composition,dependencies,licenses", "composition,licenses"])
+@pytest.mark.parametrize("osv_ready", [True, False])
+def test_guided_choices_reach_write_scan_identically_with_and_without_website(
+    session, monkeypatch, sections, osv_ready
+):
+    from codescan import assessment_runner as runner
+
+    root, calls = session
+    executable = root.parent / "managed-tools" / "osv-scanner"
+    monkeypatch.setattr(
+        wizard,
+        "_prepare",
+        lambda ids, root: (
+            [{"id": "osv", "status": "ready", "executable": str(executable)}] if osv_ready else []
+        ),
+    )
+    status, _, output, _ = _run([*CONTACT, ""], initial=root, sections=sections)
+    assert status == 0, output[-3:]
+    direct = calls[0]
+    scans = _composed_backend(monkeypatch)
+    forwarded = []
+    original = runner.run_composed_assessment
+
+    def spy(plan, **kwargs):
+        forwarded.append(set(kwargs["repository_options"]))
+        return original(plan, **kwargs)
+
+    monkeypatch.setattr(runner, "run_composed_assessment", spy)
+    status, _, output, _ = _run(
+        ["https://example.com/", "n", *CONTACT, "n", ""],
+        initial=root,
+        sections=f"{sections},website",
+    )
+    assert status == 0, output[-3:]
+    # The guard: every key the wizard sends is one the runner accepts.
+    assert forwarded and forwarded[0] <= runner._OPTIONS
+    combined = scans[0]
+    for key in (
+        # Preparation records are dropped without "extras"; write_scan ignores them then anyway.
+        *runner._OPTIONS - {"insight_options", "external_tool_preparations"},
+        "report_sections",
+        "report_layout",
+        "activity_view",
+        "vulnerability_mode",
+        "include_package_licenses",
+        "sql_dialect",
+        "external_tools",
+        "run_contact",
+    ):
+        assert combined.get(key) == direct.get(key), key
+    assert combined["vulnerability_mode"] == ("online" if osv_ready else None)
+    assert combined["include_package_licenses"] is (osv_ready and "licenses" in sections)

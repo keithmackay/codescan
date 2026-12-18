@@ -6,7 +6,7 @@ import hashlib
 import json
 import re
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from html import escape
@@ -26,6 +26,14 @@ from codescan.languages.runner import LIMITATIONS, SourceAnalysis, summaries
 from codescan.models import AnalyzerStatus, Finding, MetricAssessment, MetricCoverage, ScanScope
 from codescan.priorities import PriorityAssessment, build_priority_assessments
 from codescan.renderers.advisory_details import advisory_anchor, render_advisory_preview
+from codescan.renderers.brief import (
+    BRIEF_SCRIPT,
+    BRIEF_STYLE,
+    FULL_DETAIL_CLOSE,
+    FULL_DETAIL_OPEN,
+    render_brief,
+    render_thresholds,
+)
 from codescan.renderers.composition_graph import GRAPH_STYLE
 from codescan.renderers.developer_activity import DEVELOPER_STYLE, render_developer_activity
 from codescan.renderers.evidence_explorer import (
@@ -424,8 +432,10 @@ def render_html_report(
     external_tool_runs: Sequence[dict[str, Any]] | None = None,
     separate_evidence_page: bool = False,
     run_contact: RunContact | None = None,
+    insights: Mapping[str, Any] | None = None,
 ) -> str:
     """Render summary, descriptive inventory, grouped evidence, and limitations."""
+    brief_markup = render_brief(insights) if insights else ""
     saved_results_supplied = results_json is not None
     priorities = (
         list(priority_assessments)
@@ -674,12 +684,13 @@ def render_html_report(
         '<meta name="viewport" content="width=device-width, initial-scale=1">',
         '<link rel="icon" href="data:,">',
         f"<title>CodeScan report — {_e(root_label)}</title>",
-        f"<style>{_STYLE}{REPORT_HEADER_STYLE}{PRIORITY_STYLE}{NAVIGATION_STYLE}{NEARBY_STYLE if separate_evidence_page else EXPLORER_STYLE}{SYSTEM_STYLE}{GRAPH_STYLE}{SORTABLE_TABLE_STYLE}{DEVELOPER_STYLE}{EXTERNAL_TOOLS_STYLE}</style>",
+        f"<style>{_STYLE}{REPORT_HEADER_STYLE}{PRIORITY_STYLE}{NAVIGATION_STYLE}{NEARBY_STYLE if separate_evidence_page else EXPLORER_STYLE}{SYSTEM_STYLE}{GRAPH_STYLE}{SORTABLE_TABLE_STYLE}{DEVELOPER_STYLE}{EXTERNAL_TOOLS_STYLE}{BRIEF_STYLE if brief_markup else ''}</style>",
         "</head>",
         "<body>",
         '<a class="skip-link" href="#main">Skip to report content</a>',
         render_report_header(root_label, report_date, "CodeScan assessment", run_contact, "report"),
         '<main id="main">',
+        brief_markup + (FULL_DETAIL_OPEN if brief_markup else ""),
         render_report_navigation(
             priorities,
             has_action_plan=bool(json.loads(results_json).get("remediation_plan")),
@@ -1324,11 +1335,16 @@ def render_html_report(
             '<h2 id="scoring-heading">Rating guide</h2>',
             "<p>Each rated metric uses a five-point action scale. Open a metric to see its exact criteria and the evidence behind its rating.</p>",
             priority_legend(),
-            '<p class="muted">More information needed and context are kept separate from the scale. A best-practice rating applies only to that measured check. Improvement targets are conditional on meeting the stated criterion; no overall score or cost estimate is calculated.</p>',
+            (
+                '<p class="muted">More information needed and context are kept separate from the scale. A best-practice rating applies only to that measured check. Improvement targets are conditional on meeting the stated criterion; no overall score or cost estimate is calculated.</p>'
+                if not brief_markup
+                else '<p class="muted">More information needed and context are kept separate from the scale. A best-practice rating applies only to that measured check. The overall grade and area grades in the opening brief are a heuristic roll-up of these metric ratings: each area takes its worst graded signal, and the overall grade averages the graded areas, held within a configured number of steps of the weakest area (two by default; see the thresholds listed at the end of this report). Five-point levels map to letters: 1=E, 2=D, 3=C, 4=B, 5=A. Unmeasured areas are excluded rather than assumed healthy. Improvement targets are conditional on meeting the stated criterion; no cost estimate is calculated.</p>'
+            ),
             "</section>",
             '<footer>CodeScan is a decision-support tool. Review evidence, scope, and limitations before drawing conclusions. <a href="#top">Return to top</a></footer>',
-            "</main>",
-            render_sortable_tables_script(),
+            (FULL_DETAIL_CLOSE + render_thresholds(insights or {}) if brief_markup else "")
+            + "</main>",
+            render_sortable_tables_script() + (BRIEF_SCRIPT if brief_markup else ""),
             "</body>",
             "</html>",
             "",

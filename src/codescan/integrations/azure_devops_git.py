@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import base64
 import json
-import os
 import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import UTC, datetime
 
+from codescan.integrations.azure_token import azure_devops_token
 from codescan.integrations.base import (
     HostedEvidence,
     IntegrationCapabilities,
@@ -32,7 +32,7 @@ class AzureDevOpsGitAdapter:
         reviews=True,
         issues=False,
         ci_metadata=False,
-        credential_env="AZDO_TOKEN",
+        credential_env="ADO_TOKEN",
     )
 
     def collect(
@@ -74,7 +74,7 @@ class AzureDevOpsGitAdapter:
                 target,
                 "skipped",
                 self.capabilities,
-                message="Set AZDO_TOKEN with Code (read) permission to enable Azure DevOps Git collection.",
+                message="Set ADO_TOKEN with Code (read) permission to enable Azure DevOps Git collection.",
             )
 
         organization_path = urllib.parse.quote(organization, safe="")
@@ -237,11 +237,11 @@ def collect_azure_devops_git(
     until: datetime | None = None,
     token: str | None = None,
 ) -> IntegrationResult:
-    """Run explicit Azure DevOps Git collection using `AZDO_TOKEN` by default."""
+    """Run explicit Azure DevOps Git collection using `ADO_TOKEN` by default."""
     return AzureDevOpsGitAdapter().collect(
         organization,
         project,
         repository,
         IntegrationConfig(target=repository, since=since, until=until),
-        token or os.environ.get("AZDO_TOKEN"),
+        token or azure_devops_token(),
     )

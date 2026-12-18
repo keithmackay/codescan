@@ -75,7 +75,25 @@ SECTIONS = (
         "Additional static checks",
         "Matching reviewed tools, selected separately after discovery.",
     ),
+    ReportSection(
+        "hosted-flow",
+        "Hosted pull-request flow",
+        "Opt-in: sends repository names and a read credential to GitHub or Azure DevOps for "
+        "pull-request and issue timing; no source code.",
+        True,
+        False,
+    ),
+    ReportSection(
+        "ai-review",
+        "AI review",
+        "Opt-in: sends file paths, measurements and commit subjects (source excerpts only if you "
+        "allow them) to Claude for written interpretation.",
+        True,
+        False,
+    ),
 )
+# Opt-in online features configured by the guided flow, not report sections of a scan.
+ONLINE_FEATURE_SECTIONS = ("hosted-flow", "ai-review")
 SECTION_IDS = tuple(section.id for section in SECTIONS)
 PROJECT_SECTIONS = tuple(section.id for section in SECTIONS if section.repository)
 REPOSITORY_SECTIONS = tuple(
@@ -122,7 +140,10 @@ def choose_sections(
     """The first scan question, shared by the installer and agent workflow."""
     default = normalize_sections(saved) if saved is not None else DEFAULT_SECTIONS
     tell("Which pieces should this assessment run and include in the report?")
-    tell("  all sections: All sections — select every report element and optional check.")
+    tell(
+        "  all sections: All sections — select every report element and optional check; "
+        "the online hosted-flow and ai-review features must be named."
+    )
     for section in SECTIONS:
         tell(f"  {section.id}: {section.label} — {section.description}")
     tell(
@@ -136,7 +157,8 @@ def choose_sections(
         if not answer:
             return default
         if answer in {"all", "all sections", "both"}:
-            return SECTION_IDS
+            # Sending data to a hosted service or model provider needs its own explicit choice.
+            return tuple(item for item in SECTION_IDS if item not in ONLINE_FEATURE_SECTIONS)
         if answer in {"recommended", "code", "repo"}:
             return DEFAULT_SECTIONS
         if answer == "website":

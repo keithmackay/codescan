@@ -178,10 +178,17 @@ class ProjectAssessmentProfile:
     report_layout: str = "overall"
     activity_view: str = "aggregate"
     schema_version: str = VERSION
+    # Remembered AI-review choices; never a credential.
+    ai_provider: str | None = None
+    ai_excerpts: bool = False
 
     def __post_init__(self) -> None:
         if self.schema_version != VERSION or type(self.online_metadata) is not bool:
             raise ValueError("Unsupported assessment profile version or permission.")
+        if self.ai_provider not in {None, "claude-cli", "anthropic-api"} or (
+            type(self.ai_excerpts) is not bool
+        ):
+            raise ValueError("Invalid remembered AI review choice.")
         if not isinstance(self.sections, tuple):
             raise TypeError("Assessment sections require an explicit immutable selection.")
         object.__setattr__(self, "sections", normalize_sections(self.sections))
@@ -218,6 +225,11 @@ class ProjectAssessmentProfile:
             "online_metadata": self.online_metadata,
             "report_layout": self.report_layout,
             "activity_view": self.activity_view,
+            **(
+                {"ai_provider": self.ai_provider, "ai_excerpts": self.ai_excerpts}
+                if self.ai_provider is not None
+                else {}
+            ),
         }
 
     @classmethod
@@ -234,6 +246,7 @@ class ProjectAssessmentProfile:
                 "report_layout",
                 "activity_view",
             },
+            {"ai_provider", "ai_excerpts"},
         )
         if not isinstance(row["websites"], list):
             raise TypeError("Invalid assessment website list.")
@@ -246,6 +259,8 @@ class ProjectAssessmentProfile:
             row["report_layout"],
             row["activity_view"],
             row["schema_version"],
+            row.get("ai_provider"),
+            row.get("ai_excerpts", False),
         )
 
 

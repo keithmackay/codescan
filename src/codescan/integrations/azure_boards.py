@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import base64
 import json
-import os
 import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import UTC, datetime
 
+from codescan.integrations.azure_token import azure_devops_token
 from codescan.integrations.base import (
     HostedEvidence,
     IntegrationCapabilities,
@@ -32,7 +32,7 @@ class AzureBoardsAdapter:
         reviews=False,
         issues=True,
         ci_metadata=False,
-        credential_env="AZDO_TOKEN",
+        credential_env="ADO_TOKEN",
     )
 
     def collect(
@@ -65,7 +65,7 @@ class AzureBoardsAdapter:
                 target,
                 "skipped",
                 self.capabilities,
-                message="Set AZDO_TOKEN with Work Items (read) permission to enable Azure Boards collection.",
+                message="Set ADO_TOKEN with Work Items (read) permission to enable Azure Boards collection.",
             )
 
         organization_path = urllib.parse.quote(organization, safe="")
@@ -222,10 +222,10 @@ def collect_azure_boards(
     until: datetime | None = None,
     token: str | None = None,
 ) -> IntegrationResult:
-    """Run explicit Azure Boards collection using the existing `AZDO_TOKEN`."""
+    """Run explicit Azure Boards collection using the existing `ADO_TOKEN`."""
     return AzureBoardsAdapter().collect(
         organization,
         project,
         IntegrationConfig(target=project, since=since, until=until),
-        token or os.environ.get("AZDO_TOKEN"),
+        token or azure_devops_token(),
     )
