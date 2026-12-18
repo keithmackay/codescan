@@ -16,6 +16,7 @@ from codespyglass.integrations.base import (
     IntegrationConfig,
     IntegrationResult,
 )
+from codespyglass.network_tls import client_tls_context, tls_failure_message
 
 API_VERSION = "7.1"
 MAX_WORK_ITEMS = 1000
@@ -185,7 +186,9 @@ class AzureBoardsAdapter:
             },
         )
         try:
-            with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:
+            with urllib.request.urlopen(
+                request, timeout=TIMEOUT_SECONDS, context=client_tls_context()
+            ) as response:
                 raw = response.read(MAX_RESPONSE_BYTES + 1)
             if len(raw) > MAX_RESPONSE_BYTES:
                 return {}, "partial", "Azure Boards response exceeded the configured size limit."
@@ -209,8 +212,15 @@ class AzureBoardsAdapter:
                     "Azure Boards project or work item was not found or is inaccessible.",
                 )
             return {}, "partial", f"Azure Boards API request failed with HTTP {exc.code}."
-        except (OSError, TimeoutError):
-            return {}, "partial", "Azure Boards API request failed or timed out."
+        except (OSError, TimeoutError) as exc:
+            return (
+                {},
+                "partial",
+                (
+                    tls_failure_message("Azure Boards API", exc)
+                    or "Azure Boards API request failed or timed out."
+                ),
+            )
         except (json.JSONDecodeError, UnicodeDecodeError):
             return {}, "partial", "Azure Boards returned invalid JSON."
 

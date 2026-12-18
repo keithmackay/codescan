@@ -16,6 +16,7 @@ from codespyglass.integrations.base import (
     IntegrationConfig,
     IntegrationResult,
 )
+from codespyglass.network_tls import client_tls_context, tls_failure_message
 
 MAX_PAGES = 20
 PAGE_SIZE = 100
@@ -215,7 +216,9 @@ class GitLabAdapter:
             },
         )
         try:
-            with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:
+            with urllib.request.urlopen(
+                request, timeout=TIMEOUT_SECONDS, context=client_tls_context()
+            ) as response:
                 raw = response.read(MAX_RESPONSE_BYTES + 1)
                 link = getattr(response, "headers", {}).get("Link", "")
             if len(raw) > MAX_RESPONSE_BYTES:
@@ -233,8 +236,10 @@ class GitLabAdapter:
                     "GitLab project or resource was not found or is not accessible."
                 ) from None
             raise _ApiFailure(f"GitLab API request failed with HTTP {exc.code}.") from None
-        except (OSError, TimeoutError):
-            raise _ApiFailure("GitLab API request failed or timed out.") from None
+        except (OSError, TimeoutError) as exc:
+            raise _ApiFailure(
+                tls_failure_message("GitLab API", exc) or "GitLab API request failed or timed out."
+            ) from None
         except (json.JSONDecodeError, UnicodeDecodeError):
             raise _ApiFailure("GitLab returned invalid JSON.") from None
 

@@ -141,7 +141,7 @@ def test_jira_credentials_are_only_in_authorization_header(monkeypatch):
         def read(self, _limit):
             return b'{"issues": []}'
 
-    def urlopen(request, timeout):
+    def urlopen(request, timeout, context):
         captured["authorization"] = request.get_header("Authorization")
         captured["url"] = request.full_url
         captured["timeout"] = timeout

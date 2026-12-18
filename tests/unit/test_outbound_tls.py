@@ -1,0 +1,187 @@
+"""Every outbound HTTPS request verifies against the operating system's trust roots.
+
+OpenSSL's default CA bundle does not hold roots that an enterprise installs into
+the system trust store (for example a TLS-inspection proxy), so a request made
+without ``client_tls_context()`` fails there with CERTIFICATE_VERIFY_FAILED.
+"""
+
+from __future__ import annotations
+
+import ast
+import ssl
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+import pytest
+
+from codespyglass import developer_decoder, optional_tools
+from codespyglass.insights import hosted
+from codespyglass.insights.hosted import (
+    HostedError,
+    HostedHttpError,
+    _azure_request,
+    _github_request,
+    _post,
+)
+from codespyglass.network_tls import https_handler, tls_failure_message
+
+SOURCE = Path(__file__).resolve().parents[2] / "src" / "codespyglass"
+TOKEN = "tok-secret-123"
+
+
+def _calls(tree: ast.AST, name: str) -> list[ast.Call]:
+    def called(node: ast.expr) -> str | None:
+        if isinstance(node, ast.Attribute):
+            return node.attr
+        if isinstance(node, ast.Name):
+            return node.id
+        return None
+
+    return [
+        node for node in ast.walk(tree) if isinstance(node, ast.Call) and called(node.func) == name
+    ]
+
+
+def _sources() -> list[tuple[Path, ast.AST]]:
+    return [(path, ast.parse(path.read_text(encoding="utf-8"))) for path in SOURCE.rglob("*.py")]
+
+
+def test_every_urlopen_call_passes_a_tls_context():
+    calls = [(path, call) for path, tree in _sources() for call in _calls(tree, "urlopen")]
+    assert calls, "the scan found no urlopen calls; the source path is wrong"
+    missing = [
+        f"{path.relative_to(SOURCE)}:{call.lineno}"
+        for path, call in calls
+        if not any(keyword.arg == "context" for keyword in call.keywords)
+    ]
+    assert not missing, f"urlopen without context=client_tls_context(): {missing}"
+
+
+def test_every_opener_and_raw_https_connection_uses_the_system_trust_store():
+    openers = [
+        f"{path.relative_to(SOURCE)}:{call.lineno}"
+        for path, tree in _sources()
+        for call in _calls(tree, "build_opener")
+        if not any(
+            isinstance(argument, ast.Call)
+            and isinstance(argument.func, ast.Name)
+            and argument.func.id == "https_handler"
+            for argument in call.args
+        )
+    ]
+    assert not openers, f"build_opener without https_handler(): {openers}"
+    connections = [
+        f"{path.relative_to(SOURCE)}:{call.lineno}"
+        for path, tree in _sources()
+        for call in _calls(tree, "HTTPSConnection")
+        if not any(keyword.arg == "context" for keyword in call.keywords)
+    ]
+    assert not connections, f"HTTPSConnection without a context: {connections}"
+
+
+def test_https_handler_verifies_peers():
+    context = https_handler()._context  # type: ignore[attr-defined]
+    assert context.verify_mode == ssl.CERT_REQUIRED
+    assert context.check_hostname is True
+
+
+def test_default_openers_install_the_system_trust_store_handler(monkeypatch):
+    built: list[tuple[object, ...]] = []
+    monkeypatch.setattr(
+        urllib.request, "build_opener", lambda *handlers: built.append(handlers) or object()
+    )
+    developer_decoder.GitHubCommitResolver(token="")
+    assert any(isinstance(h, urllib.request.HTTPSHandler) for h in built[-1])
+
+    def refuse(*_args, **_kwargs):
+        raise urllib.error.URLError("offline")
+
+    class _Opener:
+        open = staticmethod(refuse)
+
+    monkeypatch.setattr(
+        urllib.request, "build_opener", lambda *handlers: built.append(handlers) or _Opener()
+    )
+    with pytest.raises(urllib.error.URLError):
+        optional_tools._download_urllib(
+            "https://github.com/x/y/releases/download/v1/z.tar.gz", Path("unused")
+        )
+    assert any(isinstance(h, urllib.request.HTTPSHandler) for h in built[-1])
+
+
+def _cert_error() -> urllib.error.URLError:
+    return urllib.error.URLError(
+        ssl.SSLCertVerificationError(
+            1, "[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: secret.example.com"
+        )
+    )
+
+
+@pytest.mark.parametrize("error", [_cert_error(), _cert_error().reason])
+def test_certificate_failure_has_a_specific_sanitized_reason(error):
+    message = tls_failure_message("GitHub API", error)
+    assert message is not None
+    assert message.startswith("GitHub API request failed: ")
+    assert "trusted roots" in message and "TLS-inspection proxy" in message
+    assert "secret" not in message
+
+
+def test_other_tls_failures_and_non_tls_errors():
+    handshake = urllib.error.URLError(ssl.SSLError(1, "secret handshake failure"))
+    assert "TLS handshake" in (tls_failure_message("Jira API", handshake) or "")
+    assert tls_failure_message("Jira API", urllib.error.URLError(TimeoutError())) is None
+    assert tls_failure_message("Jira API", TimeoutError("timed out")) is None
+    assert tls_failure_message("Jira API", ConnectionRefusedError()) is None
+
+
+@pytest.fixture
+def cert_failure(monkeypatch):
+    seen: dict[str, object] = {}
+
+    def fail(request, timeout, context):
+        seen["context"] = context
+        raise _cert_error()
+
+    monkeypatch.setattr(hosted.urllib.request, "urlopen", fail)
+    return seen
+
+
+@pytest.mark.parametrize(
+    ("call", "error", "service"),
+    [
+        (lambda: _post("query{}", {}, TOKEN), HostedError, "GitHub API"),
+        (
+            lambda: _github_request("GET", "https://api.github.com/repos/o/r", None, TOKEN),
+            HostedHttpError,
+            "GitHub API",
+        ),
+        (
+            lambda: _azure_request(
+                "GET", "https://dev.azure.com/o/p/_apis/x", None, f"Basic {TOKEN}"
+            ),
+            HostedHttpError,
+            "Azure DevOps API",
+        ),
+    ],
+)
+def test_hosted_requests_verify_with_system_roots_and_report_tls_failures(
+    cert_failure, call, error, service
+):
+    with pytest.raises(error) as raised:
+        call()
+    message = str(raised.value)
+    assert isinstance(cert_failure["context"], ssl.SSLContext)
+    assert message.startswith(f"{service} request failed: the server's TLS certificate")
+    assert "timed out" not in message
+    assert "secret" not in message and TOKEN not in message
+
+
+@pytest.mark.parametrize("reason", [TimeoutError(), TimeoutError("timed out")])
+def test_hosted_timeouts_are_still_reported_as_timeouts(monkeypatch, reason):
+    def fail(request, timeout, context):
+        raise urllib.error.URLError(reason)
+
+    monkeypatch.setattr(hosted.urllib.request, "urlopen", fail)
+    with pytest.raises(HostedError, match="failed or timed out"):
+        _post("query{}", {}, TOKEN)
