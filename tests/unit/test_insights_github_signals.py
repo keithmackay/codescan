@@ -1531,3 +1531,66 @@ def test_triage_history_is_skipped_when_the_budget_runs_out(tmp_path):
     assert security["status"] == "partial"
     code = next(e for e in security["alerts"]["open_by_source"] if e["source"] == "code_scanning")
     assert all("low_confidence" not in rule for rule in code["by_rule"])
+
+
+# --- security-feature wording (issue #20) ----------------------------------------------------
+
+
+def _feature_detail(features, visibility):
+    signal = next(
+        s for s in pipeline_signals(_github(features=features, visibility=visibility))
+        if "security features" in s.title
+    )  # fmt: skip
+    return signal
+
+
+def test_private_repository_reports_adoption_apart_from_judging():
+    features = {"dependabot_alerts": "enabled", "secret_scanning": "enabled",
+                "code_scanning": "enabled"}  # fmt: skip
+    signal = _feature_detail(features, "private")
+    assert signal.title == "Free GitHub security features are on" and signal.level == 5
+    assert (
+        "where the setting is readable, Dependabot alerts are on in 1 of 1, secret scanning in "
+        "1 of 1 and code scanning in 1 of 1." in signal.detail
+    )
+    assert (
+        "Secret scanning is not graded here (private repositories need GitHub Secret "
+        "Protection); code scanning is not graded here" in signal.detail
+    )
+    assert " of 0" not in signal.detail
+
+
+def test_private_repository_with_paid_features_off_is_still_graded_on_dependabot_only():
+    features = {"dependabot_alerts": "enabled", "secret_scanning": "not_enabled",
+                "code_scanning": "not_enabled"}  # fmt: skip
+    signal = _feature_detail(features, "private")
+    assert signal.level == 5  # the grading rule is unchanged
+    assert "secret scanning in 0 of 1 and code scanning in 0 of 1." in signal.detail
+    assert " of 0" not in signal.detail
+
+
+def test_unreadable_features_never_print_a_ratio_over_zero():
+    features = {"dependabot_alerts": "enabled", "secret_scanning": "not_permitted",
+                "code_scanning": "enabled"}  # fmt: skip
+    signal = _feature_detail(features, "public")
+    assert "secret scanning is not readable with this token" in signal.detail
+    assert " of 0" not in signal.detail and "code scanning in 1 of 1." in signal.detail
+
+
+def test_mixed_visibility_says_where_paid_features_are_graded():
+    hosted = _github(features={"dependabot_alerts": "enabled", "secret_scanning": "enabled",
+                               "code_scanning": "not_configured"})  # fmt: skip
+    private = copy.deepcopy(hosted["repositories"][0])
+    private["path"] = "other"
+    private["pipeline_evidence"]["project"] = "repository 2"
+    security = private["pipeline_evidence"]["advanced_security"]
+    security["visibility"] = "private"
+    security["features"] = {"dependabot_alerts": "enabled", "secret_scanning": "enabled",
+                            "code_scanning": "enabled"}  # fmt: skip
+    hosted["repositories"].append(private)
+    signal = next(s for s in pipeline_signals(hosted) if "security features" in s.title)
+    assert signal.level == 3  # public code scanning not set up: unchanged rule
+    assert "secret scanning in 2 of 2 and code scanning in 1 of 2." in signal.detail
+    assert "secret scanning is graded in the 1 public repositories only, on in 1" in (
+        signal.detail.casefold()
+    )

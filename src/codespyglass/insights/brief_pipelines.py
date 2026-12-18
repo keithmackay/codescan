@@ -655,6 +655,49 @@ def _alert_signal(
     )
 
 
+_FEATURE_LABELS = {
+    "dependabot_alerts": "Dependabot alerts",
+    "secret_scanning": "secret scanning",
+    "code_scanning": "code scanning",
+}
+
+
+def _feature_adoption_text(
+    adoption: Mapping[str, Sequence[int]], judged: Mapping[str, Sequence[int]]
+) -> str:
+    """Where each feature is on (every readable repository), apart from where it is graded.
+
+    Never an "N of 0": a feature no repository is judged on is said to be not graded, and why;
+    one no repository could read is said to be not readable.
+    """
+    on_text = []
+    for index, (name, label) in enumerate(_FEATURE_LABELS.items()):
+        on, readable = adoption[name]
+        verb = "are" if name == "dependabot_alerts" else "is"
+        if not readable:
+            on_text.append(f"{label} {verb} not readable with this token")
+        else:
+            on_text.append(f"{label} {verb + ' on ' if index == 0 else ''}in {on} of {readable}")
+    notes = []
+    for name, label in _FEATURE_LABELS.items():
+        on, count = judged[name]
+        readable = adoption[name][1]
+        if not readable or count == readable:
+            continue
+        notes.append(
+            f"{label} is not graded here (private repositories need GitHub "
+            f"{'Secret Protection' if name == 'secret_scanning' else 'Code Security'})"
+            if count == 0
+            else f"{label} is graded in the {count} public repositories only, on in {on}"
+        )
+    text = "where the setting is readable, " + ", ".join(on_text[:-1]) + " and " + on_text[-1] + "."
+    return text + (" " + _sentence_case("; ".join(notes)) + "." if notes else "")
+
+
+def _sentence_case(text: str) -> str:
+    return text[:1].upper() + text[1:]
+
+
 def _github_feature_signal(hosted: Mapping[str, Any] | None) -> list[Signal]:
     """GitHub's free scanners: all three on public repositories, Dependabot alerts on private."""
     rows = [
@@ -663,7 +706,9 @@ def _github_feature_signal(hosted: Mapping[str, Any] | None) -> list[Signal]:
         if isinstance(evidence.get("features"), dict)
     ]
     judged = on = 0
-    counts = {"dependabot_alerts": [0, 0], "secret_scanning": [0, 0], "code_scanning": [0, 0]}
+    # Per feature: [on, readable] over every repository (adoption) and over the judged ones.
+    adoption = {name: [0, 0] for name in _FEATURE_LABELS}
+    counts = {name: [0, 0] for name in _FEATURE_LABELS}
     examples = []
     for row, evidence in rows:
         features = evidence["features"]
@@ -673,10 +718,14 @@ def _github_feature_signal(hosted: Mapping[str, Any] | None) -> list[Signal]:
             else ("dependabot_alerts", "secret_scanning", "code_scanning")
         )
         off_here = []
-        for name in names:
+        for name in _FEATURE_LABELS:
             status = features.get(name)
             if status not in {"enabled", "not_enabled", "not_configured"}:
-                continue  # not permitted or unknown: never judged
+                continue  # not permitted or unknown: never judged, adoption not known
+            adoption[name][1] += 1
+            adoption[name][0] += status == "enabled"
+            if name not in names:
+                continue  # private repositories are not judged on the paid features
             judged += 1
             counts[name][1] += 1
             if status == "enabled":
@@ -689,11 +738,9 @@ def _github_feature_signal(hosted: Mapping[str, Any] | None) -> list[Signal]:
     if not judged:
         return []
     detail = (
-        f"Across {len(rows)} scanned GitHub repositories with code, Dependabot alerts are on in "
-        f"{counts['dependabot_alerts'][0]} of {counts['dependabot_alerts'][1]}, secret scanning "
-        f"in {counts['secret_scanning'][0]} of {counts['secret_scanning'][1]} and code scanning "
-        f"in {counts['code_scanning'][0]} of {counts['code_scanning'][1]} judged repositories. "
-        "All three are free for public repositories; private repositories are judged on "
+        f"Across {len(rows)} scanned GitHub repositories with code, "
+        + _feature_adoption_text(adoption, counts)
+        + " All three are free for public repositories; private repositories are judged on "
         "Dependabot alerts only, because the other two need GitHub Secret Protection or Code "
         "Security. Off means GitHub reports the feature disabled or not set up, which is not "
         "the same as zero alerts."
