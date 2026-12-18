@@ -108,7 +108,7 @@ Suggested interfaces: `estimate_as_of(item, field, cutoff, history)` returning t
 - [ ] Keep tests/docs/infra, automation, revert and AI traces orthogonal. Do not make `feat`, `fix`, `refactor`, a dependency path or test-only change a universal purpose rule.
 - [ ] Expose every matched rule, winning evidence/conflict, temporal basis and confidence; tentative suggestions remain Unknown. No unapproved agent/LLM fallback or category-mix target.
 
-Note (2026-12-18, P37w): the scan report now carries a separately labelled, rule-based *estimated* work mix that does use prefixes, paths and line counts. It is outside D5: it never fills this plan's supported or reviewed decisions, and reviewed overlay labels take precedence over it for their commits. Open: owner confirmation of that product decision, and whether a `--overlay` path should be honoured by scans.
+Note (2026-12-18, P37w): the scan report now carries a separately labelled, rule-based *estimated* work mix that does use prefixes, paths and line counts. It is outside D5: it never fills this plan's supported or reviewed decisions, and reviewed overlay labels take precedence over it for their commits. The owner confirmed that product decision on 2026-12-18. Open: whether a `--overlay` path should be honoured by scans.
 
 **Acceptance:** deterministic fixtures yield identical decisions independent of input order; key collisions, cross-project references, multiple PRs, squashes, parents, conflicting links and withdrawn overrides retain exact lineage and never double count a commit.
 
