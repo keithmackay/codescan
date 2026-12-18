@@ -258,7 +258,7 @@ def _matches(tool: str, relative: str) -> bool:
     if tool in {"ruff", "bandit"}:
         return suffix in {".py", ".pyi"}
     if tool == "hadolint":
-        return is_dockerfile_name(name) or name.endswith(".containerfile")
+        return is_dockerfile_name(name)
     if tool == "osv":
         return (
             name

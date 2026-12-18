@@ -185,16 +185,51 @@ def test_dockerfile_empty_arg_rewrite_keeps_byte_offsets_and_values():
     ("name", "expected"),
     [
         ("Dockerfile", True),
+        ("dockerfile", True),
+        ("Dockerfile.dev", True),
         ("Dockerfile.prod", True),
+        ("api.Dockerfile", True),
         ("api.dockerfile", True),
+        ("Containerfile", True),
+        ("Containerfile.ci", True),
+        ("worker.Containerfile", True),
         ("Dockerfile.dockerignore", False),
         ("dockerfile.dockerignore", False),
         (".dockerignore", False),
+        ("Containerfile.containerignore", False),
+        ("dockerfile-inputs.mjs", False),
+        ("dockerfile-inputs.d.mts", False),
+        ("dockerfile-shipped-manifests.mjs", False),
+        ("dockerfile-upgrade-contract-selected.test.ts", False),
+        ("dockerfile_helpers.py", False),
+        ("Dockerfile-dev", False),
+        ("Dockerfile.mjs", False),
+        ("Dockerfile.js", False),
+        ("Dockerfile.ts", False),
+        ("Dockerfile.d.mts", False),
+        ("Dockerfile.json", False),
+        ("Dockerfile.md", False),
+        ("Containerfile.yaml", False),
+        (".Dockerfile", False),
     ],
 )
-def test_dockerignore_files_are_not_dockerfiles(name, expected):
+def test_only_container_build_file_names_are_dockerfiles(name, expected):
     assert is_dockerfile_name(name) is expected
-    assert (detect_pack(f"build/{name}", b"node_modules\n") == "dockerfile") is expected
+    assert (detect_pack(f"scripts/lib/{name}", b"node_modules\n") == "dockerfile") is expected
+
+
+@pytest.mark.parametrize(
+    ("name", "language"),
+    [
+        ("dockerfile-inputs.mjs", "javascript"),
+        ("dockerfile-upgrade-contract-selected.test.ts", "typescript"),
+        ("Dockerfile.ts", "typescript"),
+    ],
+)
+def test_source_files_named_after_dockerfiles_go_to_their_language(tmp_path, name, language):
+    (tmp_path / name).write_bytes(b"export const value = 1;\n")
+    results = analyze_languages(tmp_path, [FileInventory(name, "Other", 1, 0, 1, 24, False)])
+    assert [(item.language, item.status) for item in results] == [(language, "completed")]
 
 
 def test_dockerignore_named_after_a_dockerfile_is_not_analyzed(tmp_path):

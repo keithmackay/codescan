@@ -16,13 +16,89 @@ from typing import Any
 from codespyglass.analyzers.inventory import FileInventory
 from codespyglass.languages.source_origin import classify_source_origin
 
+_CONTAINER_BUILD_NAMES = ("dockerfile", "containerfile")
+# A `Dockerfile.<variant>` whose variant (or its last dotted part) is one of these
+# is a source, configuration or companion file, not a container build file.
+_NOT_CONTAINER_BUILD_VARIANTS = frozenset(
+    {
+        "dockerignore",
+        "containerignore",
+        "js",
+        "mjs",
+        "cjs",
+        "jsx",
+        "ts",
+        "mts",
+        "cts",
+        "tsx",
+        "json",
+        "jsonc",
+        "json5",
+        "yaml",
+        "yml",
+        "toml",
+        "ini",
+        "cfg",
+        "conf",
+        "xml",
+        "md",
+        "markdown",
+        "rst",
+        "txt",
+        "html",
+        "css",
+        "py",
+        "pyi",
+        "sh",
+        "bash",
+        "ps1",
+        "go",
+        "rs",
+        "java",
+        "kt",
+        "kts",
+        "rb",
+        "php",
+        "cs",
+        "c",
+        "h",
+        "cpp",
+        "sql",
+        "tf",
+        "tpl",
+        "lock",
+        "log",
+        "bak",
+        "orig",
+        "swp",
+        "tmp",
+        "snap",
+        "map",
+        "patch",
+        "diff",
+    }
+)
+
 
 def is_dockerfile_name(filename: str) -> bool:
-    """Dockerfile naming conventions, excluding ignore files such as ``Dockerfile.dockerignore``."""
+    """Container build file names, matched case-insensitively.
+
+    Matches ``Dockerfile``/``Containerfile``, ``Dockerfile.<variant>`` (``Dockerfile.dev``)
+    unless the variant is a known source/config extension or an ignore file, and
+    ``<name>.Dockerfile``/``<name>.Containerfile``. ``dockerfile-inputs.mjs`` and
+    ``Dockerfile.d.mts`` are not Dockerfiles.
+    """
     name = filename.lower()
-    if name.endswith(".dockerignore"):
-        return False
-    return name.startswith("dockerfile") or name.endswith(".dockerfile")
+    for base in _CONTAINER_BUILD_NAMES:
+        if name == base or (name.endswith("." + base) and len(name) > len(base) + 1):
+            return True
+        if name.startswith(base + "."):
+            variant = name[len(base) + 1 :]
+            return bool(variant) and not (
+                variant in _NOT_CONTAINER_BUILD_VARIANTS
+                or variant.rsplit(".", 1)[-1] in _NOT_CONTAINER_BUILD_VARIANTS
+            )
+    return False
 
 
 CLASSIFIER_ID = "codespyglass.file-classification"
@@ -405,7 +481,7 @@ def _format_name(filename: str, language: str, binary: bool) -> str:
         return _NAMED_FORMATS[filename]
     if filename.endswith(".dockerignore"):
         return "Docker ignore file"
-    if filename.startswith(("dockerfile.", "containerfile.")):
+    if filename.startswith(("dockerfile.", "containerfile.")) and is_dockerfile_name(filename):
         return "Dockerfile" if filename.startswith("dockerfile.") else "Containerfile"
     if filename == ".env" or filename.startswith(".env."):
         return "Environment configuration"
@@ -518,7 +594,9 @@ def classify_file(item: FileInventory) -> FileClassification:
         suffix in _CONFIG_FORMATS
         or filename.endswith(_USER_SETTINGS_SUFFIXES)
         or filename in _CONFIG_NAMES
-        or filename.startswith((".env.", "dockerfile.", "containerfile."))
+        or filename.startswith(".env.")
+        or filename.startswith(("dockerfile.", "containerfile."))
+        and is_dockerfile_name(filename)
     ):
         return result(
             "configuration_data",
