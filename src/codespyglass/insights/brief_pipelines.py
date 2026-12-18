@@ -17,6 +17,13 @@ from datetime import date
 from typing import Any
 
 from codespyglass.insights.brief import Signal, _days, _num, _pct, _share
+from codespyglass.insights.security_alerts import (
+    action_title,
+    alert_how,
+    describe_sources,
+    merge_sources,
+    severity_text,
+)
 from codespyglass.insights.thresholds import Thresholds, default_thresholds
 
 ANCHOR = "shop-profile"
@@ -588,14 +595,22 @@ def _alert_signal(
     critical, high = severity.get("critical", 0), severity.get("high", 0)
     age_warn = t.number("security_alerts.open_age_days_warn")
     oldest = max(ages) if ages else None
+    sources = merge_sources(
+        evidence["alerts"].get("open_by_source") or [] for _, evidence in enabled
+    )
     if provider == "github":
+        counts = (
+            f"open alerts by source: {describe_sources(sources)}"
+            if sources
+            else f"{critical} open critical and {high} open high-severity Dependabot and "
+            f"code-scanning alerts combined ({sum(severity.values())} open in all) and "
+            f"{secrets} open secret-scanning alerts"
+        )
         detail = (
             f"Dependabot, code scanning or secret scanning is enabled on {len(enabled)} scanned "
-            f"GitHub repositories with code; they have {critical} open critical and {high} open "
-            f"high-severity alerts ({sum(severity.values())} open in all) and {secrets} open "
-            "secret-scanning alerts"
+            f"GitHub repositories with code; {counts}"
             + (
-                f"; the oldest open high-severity or secret-scanning alert is {_days(oldest)} old."
+                f". The oldest open high-severity or secret-scanning alert is {_days(oldest)} old."
                 if oldest is not None
                 else "."
             )
@@ -618,8 +633,8 @@ def _alert_signal(
         2 if critical or secrets or stale else 3,
         "Open critical or high-severity security alerts",
         detail,
-        action="Resolve open security alerts",
-        how=_ALERT_HOW[provider],
+        action=action_title(sources) if sources else "Resolve open security alerts",
+        how=alert_how(sources) if sources else _ALERT_HOW[provider],
         effort="M",
         anchor=ANCHOR,
         target=target,
@@ -1302,22 +1317,28 @@ def _github_security_tile(found: Found, many: bool) -> dict[str, Any]:
         f"{name.replace('_', ' ')} {_FEATURE_WORDS.get(str(state), str(state))}"
         for name, state in features.items()
     )
-    severity = alerts.get("open_by_severity") or {}
     return _tile(
         "gh-security",
         "GitHub security features",
         f"{len(on)} of {len(features)} on" if features else "Unknown",
         _prefix(found.label, many)
         + f"{text}."
-        + (
-            f" Open alerts: {severity.get('critical', 0)} critical, {severity.get('high', 0)} "
-            f"high, {sum(severity.values())} in all, and {alerts.get('open_secrets') or 0} "
-            "secret-scanning alerts."
-            if alerts
-            else " Off is not the same as zero alerts."
-        ),
+        + (_open_alerts_text(alerts) if alerts else " Off is not the same as zero alerts."),
         "neutral",
         "measured",
+    )
+
+
+def _open_alerts_text(alerts: Mapping[str, Any]) -> str:
+    """Open alerts per source; a combined count is only ever given as a labelled total."""
+    sources = alerts.get("open_by_source")
+    if isinstance(sources, list) and sources:
+        return f" Open alerts by source: {describe_sources(sources)}."
+    severity = alerts.get("open_by_severity") or {}
+    return (
+        f" Open Dependabot and code-scanning alerts combined: {severity_text(severity)} "
+        f"({sum(severity.values())} in all); {alerts.get('open_secrets') or 0} open "
+        "secret-scanning alerts."
     )
 
 
