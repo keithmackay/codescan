@@ -1,0 +1,228 @@
+"""Donut chart and key for the AI review's classification of recent commit subjects."""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Mapping
+from html import escape
+from typing import Any
+
+from codescan.insights.llm import WORK_TYPES
+
+# Okabe-Ito colours in a fixed order, one per WORK_TYPES entry, so a category keeps its colour
+# in every report. Order checked with the dataviz validator against the AI box surface (#f7f4fd):
+# lightness band, chroma floor, adjacent-pair colour-blind separation (worst deutan dE 9.6) and
+# normal-vision separation (worst 20.0) all pass; "other" is a deliberate neutral gray. Three
+# slots sit below 3:1 against the surface, so the key always prints counts and percentages as text.
+WORK_COLORS: Mapping[str, str] = {
+    "feature": "#0072B2",
+    "fix": "#D55E00",
+    "refactor": "#009E73",
+    "test": "#E69F00",
+    "docs": "#56B4E9",
+    "chore": "#CC79A7",
+    "other": "#8A8A8A",
+}
+SURFACE = "#f7f4fd"
+MIN_SLICE = 0.012  # smallest share of the ring a non-zero slice is drawn with (about 4 degrees)
+_SIZE = 180
+_CENTER = _SIZE / 2
+_OUTER = 86.0
+_INNER = 54.0
+
+
+def _e(value: object) -> str:
+    return escape("" if value is None else str(value), quote=True)
+
+
+def _count(value: object) -> int | None:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        return None
+    return value
+
+
+def clean_counts(raw: object) -> dict[str, int]:
+    """Counts for known categories only; unknown names and non-integer or negative values are
+    dropped, as llm.py does when it sanitises the model's reply."""
+    if not isinstance(raw, Mapping):
+        return {}
+    out: dict[str, int] = {}
+    for kind in WORK_TYPES:
+        count = _count(raw.get(kind))
+        if count is not None:
+            out[kind] = count
+    return out
+
+
+def tenths(counts: Mapping[str, int]) -> dict[str, int]:
+    """Percentages in tenths of a percent by largest-remainder rounding, so they sum to 1000."""
+    total = sum(counts.values())
+    if total <= 0:
+        return {kind: 0 for kind in counts}
+    exact = {kind: count * 1000 / total for kind, count in counts.items()}
+    shares = {kind: math.floor(value) for kind, value in exact.items()}
+    spare = 1000 - sum(shares.values())
+    order = sorted(exact, key=lambda kind: (shares[kind] - exact[kind], kind))
+    for kind in order[:spare]:
+        shares[kind] += 1
+    return shares
+
+
+def _fractions(counts: Mapping[str, int]) -> dict[str, float]:
+    """Slice sizes for drawing: tiny non-zero slices are widened to MIN_SLICE and the others
+    shrink to make room. Only the drawing changes; the key shows the real values."""
+    total = sum(counts.values())
+    raw = {kind: count / total for kind, count in counts.items() if count > 0}
+    small = {kind for kind, share in raw.items() if share < MIN_SLICE}
+    room = 1 - MIN_SLICE * len(small)
+    big_total = sum(share for kind, share in raw.items() if kind not in small)
+    return {
+        kind: MIN_SLICE if kind in small else share * room / big_total
+        for kind, share in raw.items()
+    }
+
+
+def _point(radius: float, turn: float) -> str:
+    angle = 2 * math.pi * turn
+    return f"{_CENTER + radius * math.sin(angle):.2f},{_CENTER - radius * math.cos(angle):.2f}"
+
+
+def _segment(kind: str, start: float, end: float) -> str:
+    large = 1 if end - start > 0.5 else 0
+    path = (
+        f"M{_point(_OUTER, start)}A{_OUTER:g},{_OUTER:g} 0 {large} 1 {_point(_OUTER, end)}"
+        f"L{_point(_INNER, end)}A{_INNER:g},{_INNER:g} 0 {large} 0 {_point(_INNER, start)}Z"
+    )
+    return (
+        f'<path class="wm-seg" data-kind="{kind}" d="{path}" fill="{WORK_COLORS[kind]}" '
+        f'stroke="{SURFACE}" stroke-width="2" stroke-linejoin="round"/>'
+    )
+
+
+def _ring(kind: str) -> str:
+    # One category at 100%: a single arc cannot close a ring, so draw a stroked circle.
+    mid = (_OUTER + _INNER) / 2
+    return (
+        f'<circle class="wm-seg wm-full" data-kind="{kind}" cx="{_CENTER:g}" cy="{_CENTER:g}" '
+        f'r="{mid:g}" fill="none" stroke="{WORK_COLORS[kind]}" stroke-width="{_OUTER - _INNER:g}"/>'
+    )
+
+
+def donut_svg(counts: Mapping[str, int], title: str, description: str) -> str:
+    """Static donut for non-negative counts with a positive total; segments run clockwise from
+    the top in WORK_TYPES order."""
+    fractions = _fractions(counts)
+    total = sum(counts.values())
+    if len(fractions) == 1:
+        body = _ring(next(iter(fractions)))
+    else:
+        parts: list[str] = []
+        turn = 0.0
+        for kind in WORK_TYPES:
+            if kind in fractions:
+                parts.append(_segment(kind, turn, turn + fractions[kind]))
+                turn += fractions[kind]
+        body = "".join(parts)
+    return (
+        f'<svg class="wm-donut" role="img" viewBox="0 0 {_SIZE} {_SIZE}" width="{_SIZE}" '
+        f'height="{_SIZE}" aria-label="{_e(title)}"><title>{_e(title)}</title>'
+        f"<desc>{_e(description)}</desc>{body}"
+        f'<text x="{_CENTER:g}" y="{_CENTER - 2:g}" text-anchor="middle" font-size="26" '
+        f'font-weight="700" fill="#1f2430">{total:,}</text>'
+        f'<text x="{_CENTER:g}" y="{_CENTER + 16:g}" text-anchor="middle" font-size="12" '
+        f'fill="#4a5060">commits</text></svg>'
+    )
+
+
+def _pct(value: int) -> str:
+    return f"{value // 10}.{value % 10}%"
+
+
+def _key(counts: Mapping[str, int], shares: Mapping[str, int]) -> str:
+    rows = []
+    for kind in WORK_TYPES:
+        count = counts.get(kind)
+        if count is None:
+            continue
+        if count:
+            swatch = f'<i class="wm-sw" style="background:{WORK_COLORS[kind]}"></i>'
+            cls = ""
+        else:
+            swatch = f'<i class="wm-sw wm-sw0" style="border-color:{WORK_COLORS[kind]}"></i>'
+            cls = ' class="wm-zero"'
+        rows.append(
+            f"<tr{cls}><td>{swatch}</td><th scope=row>{_e(kind)}</th>"
+            f'<td class="num">{count:,}</td><td class="num">{_pct(shares[kind])}</td></tr>'
+        )
+    return (
+        '<table class="wm-key"><thead><tr><th></th><th>Type</th><th class="num">Commits</th>'
+        '<th class="num">Share</th></tr></thead><tbody>' + "".join(rows) + "</tbody></table>"
+    )
+
+
+def _words(counts: Mapping[str, int], shares: Mapping[str, int]) -> str:
+    return "; ".join(
+        f"{kind} {counts[kind]} ({_pct(shares[kind])})" for kind in WORK_TYPES if counts.get(kind)
+    )
+
+
+def render_work_mix(mix: Mapping[str, Any]) -> str:
+    """The collapsible 'Recent work, classified' part of the AI box, or '' when there is none."""
+    if not isinstance(mix, Mapping) or not mix:
+        return ""
+    sent = _count(mix.get("commits_classified"))
+    counts = clean_counts(mix.get("counts"))
+    classified = sum(counts.values())
+    label = sent if sent else classified
+    heading = (
+        f"Recent work, classified (most recent {label:,} commits)"
+        if label
+        else "Recent work, classified"
+    )
+    out = [f"<details class=brief-more><summary>{_e(heading)}</summary>"]
+    out.append(
+        '<p class="brief-note">The model\'s own sort of recent commit subjects. It differs from '
+        "the keyword-based “Fixes versus new work” tile.</p>"
+    )
+    if classified <= 0:
+        out.append("<p>The model returned no usable classification, so there is no chart.</p>")
+    else:
+        shares = tenths(counts)
+        if sent is not None and sent != classified:
+            relation = "more than the" if classified > sent else "fewer than the"
+            out.append(
+                f'<p class="brief-note"><strong>{sent:,} subjects sent; {classified:,} '
+                f"classified.</strong> The model's counts add up to {relation} number sent, so "
+                "the chart and percentages use the classified total.</p>"
+            )
+        description = f"Recent commits by type, {classified:,} classified: " + _words(
+            counts, shares
+        )
+        out.append(
+            '<div class="wm-wrap">'
+            + donut_svg(counts, "Recent work by commit type", description + ".")
+            + _key(counts, shares)
+            + "</div>"
+        )
+    raw_themes = mix.get("themes")
+    themes = raw_themes if isinstance(raw_themes, list) else []
+    shown = [str(theme) for theme in themes if isinstance(theme, str) and theme.strip()]
+    if shown:
+        out.append(
+            "<strong>Recent themes</strong><ul>"
+            + "".join(f"<li>{_e(theme)}</li>" for theme in shown)
+            + "</ul>"
+        )
+    out.append("</details>")
+    return "".join(out)
+
+
+WORK_MIX_STYLE = """
+.wm-wrap{display:flex;flex-wrap:wrap;gap:1rem 1.6rem;align-items:center;margin:.4rem 0 .6rem}
+.wm-donut{flex:0 0 auto;max-width:100%;height:auto}
+.wm-key{flex:1 1 15rem;min-width:0;width:auto;max-width:26rem}
+.wm-key th[scope=row]{font-weight:600}.wm-key td:first-child{width:1.4rem;padding-right:0}
+.wm-sw{display:inline-block;width:.95rem;height:.95rem;border-radius:3px;vertical-align:-2px;print-color-adjust:exact;-webkit-print-color-adjust:exact}
+.wm-sw0{background:transparent;border:2px solid;box-sizing:border-box}
+.wm-zero{color:var(--muted)}
+"""

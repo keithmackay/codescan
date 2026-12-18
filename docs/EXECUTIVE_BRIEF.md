@@ -38,6 +38,12 @@ biggest risks, and findings in fix order. It still shows no combined score.
 Every statement is labelled by basis. Unlabelled statements are measured counts. **Inferred**
 marks a heuristic. **AI-written** marks model output.
 
+When the AI review ran, its box includes **Recent work, classified (most recent N commits)**: a donut
+chart and key of the model's own sort of recent commit subjects into feature, fix, refactor, test, docs,
+chore and other, followed by **Recent themes**. It is the model's reading of subjects, so it can differ
+from the keyword-based **Fixes versus new work** tile. If the model's counts do not add up to the number
+sent, the section says so and the chart uses the classified total.
+
 ## Commands
 
 ```shell

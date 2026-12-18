@@ -10,6 +10,7 @@ from html import escape
 from typing import Any
 
 from codescan.insights.brief import GRADE_ORDER, GRADE_SCALE_NOTE, canonical_grade
+from codescan.renderers.work_mix import WORK_MIX_STYLE, render_work_mix
 
 AREA_TITLES = {
     "security": "Security",
@@ -52,7 +53,8 @@ MAX_MAP_NODES = 44
 ROW_WIDTH = 7
 VISIBLE_ACTIONS = 5
 
-BRIEF_STYLE = """
+BRIEF_STYLE = (
+    """
 .brief{margin:0 0 1.6rem}.brief h2{margin:.1rem 0 .3rem;font-size:1.55rem;line-height:1.2}
 .brief h3{margin:1.7rem 0 .6rem;font-size:1.12rem}
 .brief-hero{display:flex;gap:1.2rem;align-items:center;padding:1.2rem 1.3rem;background:var(--paper);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow)}
@@ -124,6 +126,8 @@ BRIEF_STYLE = """
 .full-detail>summary{cursor:pointer;font-size:1.15rem;font-weight:700;padding:.7rem 0}
 .full-detail>summary span{display:block;font-size:.85rem;font-weight:400;color:var(--muted)}
 """
+    + WORK_MIX_STYLE
+)
 
 BRIEF_SCRIPT = """<script id="codescan-brief-controller">
 (function(){
@@ -758,20 +762,7 @@ def _model(model: Mapping[str, Any]) -> str:
             f"<th>Rule</th><th>Verdict</th><th>Reason</th></tr></thead><tbody>{rows}</tbody>"
             "</table></details>"
         )
-    mix = model.get("work_mix") or {}
-    if mix.get("counts"):
-        out.append(
-            f"<details class=brief-more><summary>Recent work, classified "
-            f"({_e(mix.get('commits_classified'))} commits)</summary><p>"
-            + ", ".join(f"{_e(kind)}: {_e(count)}" for kind, count in mix["counts"].items())
-            + "</p>"
-            + (
-                "<p>Themes: " + "; ".join(_e(theme) for theme in mix.get("themes") or []) + "</p>"
-                if mix.get("themes")
-                else ""
-            )
-            + "</details>"
-        )
+    out.append(render_work_mix(model.get("work_mix") or {}))
     if model.get("failures"):
         out.append(
             "<p class=brief-note>Some AI steps did not complete: "
