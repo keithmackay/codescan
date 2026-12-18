@@ -275,3 +275,43 @@ def test_runner_records_omissions_and_secret_scan_limitation(tmp_path, monkeypat
     assert run["reason"].startswith("Snapshot limits omitted 3 of 5 eligible files")
     assert run["coverage_limitation"].startswith("Secret scanning covered 2 of 5 files")
     assert run["limitations"][0] == run["coverage_limitation"]
+
+
+def test_external_analyzer_status_carries_the_specific_reason(tmp_path, monkeypatch):
+    import json
+
+    project = tmp_path / "repo"
+    project.mkdir()
+    (project / "app.py").write_text("x = 1\n")
+    reason = (
+        "Snapshot limits omitted 3 of 5 eligible files: 3 over the 2-file snapshot limit "
+        "(--tool-max-files). 2 of the omitted files are first-party; first-party coverage 50.0%. "
+        "1 files could not be read safely and were omitted."
+    )
+
+    def fake_runner(root, tool_ids, **kwargs):
+        return [
+            {"tool_id": "gitleaks", "status": "partial", "reason": reason, "findings": []},
+            {"tool_id": "scc", "status": "completed", "reason": None, "findings": []},
+        ]
+
+    monkeypatch.setattr(tools, "run_optional_tools", fake_runner)
+    output = tmp_path / "out"
+    write_scan(
+        project,
+        output,
+        vulnerability_mode=None,
+        include_package_licenses=False,
+        analysis_profile="minimal",
+        external_tools=("gitleaks", "scc"),
+    )
+    analyzers = {
+        row["name"]: row for row in json.loads((output / "results.json").read_text())["analyzers"]
+    }
+    gitleaks = analyzers["external.gitleaks"]
+    assert gitleaks["status"] == "partial"
+    assert gitleaks["message"].startswith(reason)
+    assert gitleaks["message"].endswith("separately from CodeSpyglass metric ratings.")
+    assert analyzers["external.scc"]["message"] == (
+        "Optional upstream evidence is attributed separately from CodeSpyglass metric ratings."
+    )

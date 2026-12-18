@@ -7,7 +7,7 @@ import json
 import os
 import platform
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, replace
 from datetime import UTC, datetime
 from functools import wraps
@@ -115,6 +115,19 @@ def _with_declared_vendored(scan: Callable[P, None]) -> Callable[P, None]:
             scan(*args, **kwargs)
 
     return run
+
+
+_EXTERNAL_ATTRIBUTION = (
+    "Optional upstream evidence is attributed separately from CodeSpyglass metric ratings."
+)
+
+
+def _external_status_message(run: Mapping[str, Any]) -> str:
+    """The run's specific reason (limits and counts, coverage, omissions), then attribution."""
+    reason = run.get("reason")
+    if isinstance(reason, str) and reason.strip():
+        return f"{reason.strip()} {_EXTERNAL_ATTRIBUTION}"
+    return _EXTERNAL_ATTRIBUTION
 
 
 def _run_isolated(
@@ -1324,7 +1337,7 @@ def write_scan(
                     AnalyzerState,
                     state if state in {"completed", "partial", "skipped", "failed"} else "partial",
                 ),
-                "Optional upstream evidence is attributed separately from CodeSpyglass metric ratings.",
+                _external_status_message(run),
             )
         )
     finished_at = datetime.now(UTC)
