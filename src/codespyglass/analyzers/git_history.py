@@ -2,18 +2,27 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 from collections import Counter
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 
+from codespyglass.git_partial_clone import (
+    PARTIAL_CLONE_REASON,
+    is_partial_clone,
+    parse_raw_line,
+    raw_fallback_args,
+)
 from codespyglass.models import Evidence, Finding
 
 HISTORY_COMMIT_LIMIT = 10_000
 
 
 def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    # Local-only: never let a partial clone fetch missing objects or prompt for credentials.
+    environment = os.environ | {"GIT_NO_LAZY_FETCH": "1", "GIT_TERMINAL_PROMPT": "0"}
     return subprocess.run(
         ["git", "-C", str(root), *args],
         check=False,
@@ -22,6 +31,7 @@ def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
         encoding="utf-8",
         errors="replace",
         timeout=20,
+        env=environment,
     )
 
 
@@ -36,14 +46,19 @@ def analyze_git_history(
         if until:
             # Date-only CLI bounds include the whole final UTC day.
             window_args.append(f"--until={until}T23:59:59Z")
-        history = _git(
-            root,
+        log_args = (
             "log",
             *window_args,
             f"--max-count={HISTORY_COMMIT_LIMIT}",
             "--format=%an%x1f%ae%x1f%cI",
             "--numstat",
         )
+        history = _git(root, *log_args)
+        partial_clone = bool(history.returncode) and is_partial_clone(
+            lambda *args: _git(root, *args)
+        )
+        if partial_clone:
+            history = _git(root, *raw_fallback_args(log_args))
         shallow = _git(root, "rev-parse", "--is-shallow-repository")
     except (OSError, subprocess.TimeoutExpired):
         return [], "partial"
@@ -75,6 +90,9 @@ def analyze_git_history(
             if current_year is not None:
                 commits_by_year[current_year] += 1
                 authors_by_year.setdefault(current_year, Counter())[author_key] += 1
+        elif current_year is not None and partial_clone and line.startswith(":"):
+            if parse_raw_line(line) is not None:
+                files_by_year[current_year] += 1
         elif current_year is not None and "\t" in line:
             fields = line.split("\t", 2)
             if len(fields) == 3 and fields[2]:
@@ -89,7 +107,7 @@ def analyze_git_history(
     history_limited = sum(commits_by_author.values()) >= HISTORY_COMMIT_LIMIT
     shallow_history = shallow.returncode == 0 and shallow.stdout.strip() == "true"
     status: Literal["completed", "partial"] = (
-        "partial" if shallow_history or history_limited else "completed"
+        "partial" if shallow_history or history_limited or partial_clone else "completed"
     )
     period_evidence = []
     for year in sorted(commits_by_year):
@@ -100,7 +118,8 @@ def analyze_git_history(
             Evidence(
                 kind="git_activity_by_year",
                 detail=(
-                    f"{year}: {year_commits} commit(s), {files_by_year[year]} numstat file-change "
+                    f"{year}: {year_commits} commit(s), {files_by_year[year]} "
+                    f"{'raw' if partial_clone else 'numstat'} file-change "
                     f"entry/entries, {len(year_authors)} author account(s), "
                     f"top account share {top_share_by_year:.0%}"
                 ),
@@ -137,7 +156,8 @@ def analyze_git_history(
                 ]
                 if history_limited
                 else []
-            ),
+            )
+            + ([PARTIAL_CLONE_REASON] if partial_clone else []),
         )
     ]
     if history_limited:

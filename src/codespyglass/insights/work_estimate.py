@@ -20,6 +20,7 @@ from typing import Any, Protocol
 
 from codespyglass.analyzers.inventory import FileInventory
 from codespyglass.file_classification import classify_file
+from codespyglass.git_partial_clone import PARTIAL_CLONE_REASON
 from codespyglass.insights.delivery import _CONVENTIONAL, _KEYWORD_TYPES, _TEST_PATH, _TYPE_ALIASES
 from codespyglass.insights.dependency_usage import is_tooling_config
 
@@ -280,6 +281,8 @@ class _Row:
     purpose: str
     reviewed: bool
     cells: dict[tuple[str, str], list[int]] = field(default_factory=dict)
+    # False for partial-clone commits whose changed lines could not be read.
+    lines_measured: bool = True
 
 
 def _file_info(path: str, cache: dict[str, tuple[str, str]]) -> tuple[str, str]:
@@ -424,6 +427,7 @@ def classify_rows(
         kind, basis = classify_commit(commit.subject, changes, [info[0] for info in infos])
         label = _REVIEWED.get(reviewed.get(commit.sha, ""))
         row = _Row(commit.sha, commit.committed, kind, basis, "unclassified", label is not None)
+        row.lines_measured = bool(getattr(commit, "lines_measured", True))
         product: dict[str, list[int]] = defaultdict(lambda: [0, 0])
         every: dict[str, list[int]] = defaultdict(lambda: [0, 0])
         for change, (file_class, file_type) in zip(changes, infos, strict=True):
@@ -621,6 +625,32 @@ def default_included(entry: Mapping[str, Any]) -> set[int]:
     }
 
 
+def _measured_entry(
+    rows: Sequence[_Row], merges: int, empty: int, exclude: Collection[str]
+) -> dict[str, Any]:
+    """Build the line-weighted entry from commits whose line counts were measured.
+
+    Partial-clone commits have changed paths but no line counts; they are excluded
+    and counted rather than weighted as zero lines."""
+    measured = [row for row in rows if row.lines_measured]
+    unmeasured = len(rows) - len(measured)
+    if not unmeasured:
+        return build_entry(rows, merges, empty, exclude)
+    if not measured:
+        return {
+            "status": "unavailable",
+            "reason": PARTIAL_CLONE_REASON,
+            "merge_commits_excluded": merges,
+            "empty_commits_excluded": empty,
+            "commits_without_line_counts": unmeasured,
+        }
+    return {
+        **build_entry(measured, merges, empty, exclude),
+        "line_counts": "partial",
+        "commits_without_line_counts": unmeasured,
+    }
+
+
 def build_work_estimate(repos: Sequence[RepoLike], exclude: Sequence[str] = ()) -> dict[str, Any]:
     """The versioned `work_mix_estimate` block: aggregate plus one entry per repository."""
     wanted = _requested(exclude)
@@ -640,10 +670,10 @@ def build_work_estimate(repos: Sequence[RepoLike], exclude: Sequence[str] = ()) 
             {
                 "path": repo.path,
                 "reviewed_labels": repo.reviewed_status,
-                **build_entry(rows, len(repo_merges), len(repo_empty), wanted),
+                **_measured_entry(rows, len(repo_merges), len(repo_empty), wanted),
             }
         )
-    aggregate = build_entry(list(every.values()), len(merges), len(empty), wanted)
+    aggregate = _measured_entry(list(every.values()), len(merges), len(empty), wanted)
     statuses = {repo.reviewed_status for repo in repos}
     return {
         "version": CONTRACT_VERSION,

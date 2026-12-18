@@ -769,6 +769,23 @@ def test_selecting_unavailable_repository_does_not_turn_missing_history_into_zer
     assert unavailable["repositories"][0]["total"] is None
 
 
+def test_partial_clone_line_counts_stay_unavailable_in_filtered_totals():
+    report = sample()
+    for record in report["repository_developers"]:
+        if record["repository"] == "web":
+            record.update(additions=None, deletions=None, line_unmeasured_file_entries=7)
+    overall = view(report)
+    assert overall["totals"]["commits"] == 10
+    assert overall["totals"]["file_change_entries"] == 18
+    assert overall["totals"]["additions"] is None
+    assert overall["totals"]["deletions"] is None
+    measured = view(report, product="api")
+    assert (measured["totals"]["additions"], measured["totals"]["deletions"]) == (40, 10)
+    unmeasured = view(report, product="web")
+    assert unmeasured["totals"]["file_change_entries"] == 10
+    assert unmeasured["totals"]["additions"] is None
+
+
 def test_optional_collection_time_and_cross_report_alias_scope_are_explicit():
     report = sample()
     report["collected_at"] = "2026-12-01T09:10:11Z"
