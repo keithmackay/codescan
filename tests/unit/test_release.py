@@ -35,7 +35,7 @@ def component():
         "sha256": hashlib.sha256(b"authored inert fixture").hexdigest(),
         "size_bytes": 22,
         "entrypoint": "codespyglass.sh",
-        "license": "LicenseRef-CodeSpyglass-Proprietary",
+        "license": "MIT",
         "dependencies": [],
         "network_mode": "prepare_only",
         "readiness_probe": "codespyglass_version",

@@ -4,12 +4,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "codespyglass"
-version = "0.1.0"
+version = "1.0.0"
 description = "CodeSpyglass brings coding details into focus: portable, evidence-based software project assessment"
 readme = "README.md"
 requires-python = ">=3.11"
-license = { text = "Proprietary" }
-authors = [{ name = "CodeSpyglass contributors" }]
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Keith MacKay" }]
 dependencies = [
     "cryptography>=42",
     "tree-sitter==0.25.2",

@@ -29,7 +29,7 @@ The tool lives in this folder (the "tool folder"). The folder being assessed (th
 
 ```shell
 cd /path/to/tool-folder
-uv run codespyglass --version        # first run creates the environment; expect "codespyglass 0.1.0"
+uv run codespyglass --version        # first run creates the environment; expect "codespyglass 1.0.0"
 ```
 
 **Option B: no Python or `uv`.** Use the launcher. It installs a pinned runtime and locked dependencies into the user's cache folder, with no admin rights:
