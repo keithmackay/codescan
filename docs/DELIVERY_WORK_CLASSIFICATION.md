@@ -3,8 +3,13 @@
 CodeScan can create a local, read-only quarterly mix of commits classified as
 **Innovation**, **KTLO**, **Maintenance**, or **Unknown**. A commit is Unknown
 until a reviewer assigns a category in the private classification overlay.
-CodeScan does not infer purpose from `feat:`/`fix:` prefixes, file paths, commit
-titles, line counts, or author activity.
+This reviewed mix never infers purpose from `feat:`/`fix:` prefixes, file
+paths, commit titles, line counts, or author activity.
+
+Separately, every `codescan scan` report with Git history now includes an
+**estimated** work mix in the executive brief (tagged **Inferred**), which does
+use those signals; see [Relation to the estimated work mix](#relation-to-the-estimated-work-mix-in-reporthtml).
+The two do not feed each other's numbers except as described there.
 
 ## Run a report
 
@@ -83,6 +88,31 @@ conflicting repository-level reviews count once as Unknown in the aggregate.
 Shallow history, collection caps, malformed data, and interrupted collection
 remain visible as partial coverage. The local commit census is evidence of
 recorded activity, not a complete account of work.
+
+## Relation to the estimated work mix in report.html
+
+The scan report's **Work mix** section
+([EXECUTIVE_BRIEF.md](EXECUTIVE_BRIEF.md#work-mix-estimated-from-git-history))
+is a rule-based estimate, not reviewed evidence:
+
+- It shares this taxonomy's names where they mean the same thing: **Innovation**
+  (new product capability), **KTLO** (fixes and reverts that keep current
+  behaviour working) and **Maintenance** (refactoring, replacement or removal of
+  existing code). It adds **Tests**, **Docs** and **Chores & tooling**
+  (dependencies, CI/build configuration, vendored or generated files), which this
+  reviewed mix treats as orthogonal traces rather than purposes, and
+  **Unclassified**, the estimate's counterpart of Unknown. What is often called
+  "maintenance" is KTLO plus Maintenance.
+- It infers from commit-message conventions, subject words, the kinds of files
+  changed, created files and the balance of added and deleted lines, and it is
+  measured mainly in changed lines. None of that counts as evidence here: it
+  never changes this command's Unknown policy, its quarterly chart or the
+  overlay.
+- When the default private overlay holds a reviewed label (Innovation, KTLO or
+  Maintenance) for a commit, the estimate uses that label for the commit and its
+  product files and says how many commits used one. It reads only the category
+  per commit id; reviewer names and rationales are never read into the report,
+  and an overlay given with `--overlay` elsewhere is not looked up.
 
 ## Scope still open
 

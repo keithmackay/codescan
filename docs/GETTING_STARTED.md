@@ -94,7 +94,7 @@ finds. It sends repository names and a read credential to that service, never so
 
 - *Azure DevOps:* if no `ADO_TOKEN` is set or saved and the Azure CLI is not signed in, the wizard
   shows how to create a read-only personal access token (one organization, shortest expiry,
-  the required **Code (Read)** and **Work Items (Read)** (optional scopes are listed but not used yet), with Microsoft's guide link and the `az login`
+  the required **Code (Read)** and **Work Items (Read)** (optional scopes are listed with what each adds; Build, Analytics, Test Management and Advanced Security are used when granted), with Microsoft's guide link and the `az login`
   alternative), then shows `Paste the Azure DevOps token (input hidden), or press Enter to skip:`.
   The token is checked with one read of the detected repository and saved for later runs. If you
   skip, the scan continues and the report shows Azure DevOps flow as unavailable.

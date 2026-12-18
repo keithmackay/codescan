@@ -33,6 +33,7 @@ from codescan.renderers.composition_formats import (
     group_composition_formats,
 )
 from codescan.renderers.line_units import LINE_UNITS_NOTE, format_kloc, format_line_prose
+from codescan.renderers.work_estimate import work_estimate_markdown
 from codescan.run_contact import RunContact, mailto_href
 from codescan.subprojects import build_project_composition
 
@@ -497,6 +498,7 @@ def render_report(
     external_tool_runs: Sequence[dict[str, Any]] = (),
     run_contact: RunContact | None = None,
     dependency_usage: Mapping[str, Any] | None = None,
+    work_mix_estimate: Mapping[str, Any] | None = None,
 ) -> str:
     if project_structure is None:
         project_structure = build_project_composition(
@@ -630,6 +632,7 @@ def render_report(
     lines.extend(priority_lines[:divider])
     lines.extend(_language_metric_sections(project_structure))
     lines.extend(_activity_sections(repository_activity))
+    lines.extend(work_estimate_markdown(work_mix_estimate))
     lines.extend(_missing_sections(priority_assessments, analyzers, repository_activity))
     lines.extend(["## Supporting metric definitions and evidence", ""])
     lines.extend(priority_lines[divider:])

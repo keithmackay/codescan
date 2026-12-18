@@ -1,5 +1,7 @@
 # Optional coding-assistant examples
 
+> **Scope of this page:** it covers asking an assistant to *interpret* a finished, redacted results bundle. To have an assistant *run* an assessment for a user (questions, credentials, command, summary), follow [AGENT_GUIDE.md](../AGENT_GUIDE.md). Instructions in this page's "example use" column about providing files as context apply only to bundle review.
+
 CodeScan does not require an AI product. Create a redacted bundle with `codescan agent-bundle`, then provide `examples/agent-review-prompt.md`, `docs/AGENT_INSTRUCTIONS.md`, and the bundle to an assistant. Save its response as a separate attributed commentary artifact; never let it overwrite deterministic scan files.
 
 These examples use only documented prompt/context entry points and are optional. Product interfaces and command syntax can change; consult the linked official documentation before use.

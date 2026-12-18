@@ -47,6 +47,8 @@ class InsightOptions:
     llm_model: str | None = None
     llm_excerpts: bool = False
     thresholds: Thresholds | None = None
+    # File types left out of the work-mix estimate's default view (report filters still list them).
+    work_mix_exclude: tuple[str, ...] = ()
 
 
 def _function_metrics(language_files: Sequence[Mapping[str, Any]]) -> dict[str, int]:
@@ -198,7 +200,13 @@ def build_insights(
 
     collection = (
         collect_delivery_insights(
-            root, repository_paths, source_paths, since=since, until=until, thresholds=thresholds
+            root,
+            repository_paths,
+            source_paths,
+            since=since,
+            until=until,
+            thresholds=thresholds,
+            work_mix_exclude=options.work_mix_exclude,
         )
         if options.delivery and repository_paths
         else DeliveryCollection({"status": "not_requested", "aggregate": None, "repositories": []})

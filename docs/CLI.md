@@ -27,6 +27,7 @@ codescan tools recommend PATH --format json [--exclude PATTERN] [--include-hidde
 codescan scan PATH --developer-mapping MAP.json
 codescan decrypt-identities ENCRYPTED_FILE
 codescan integrate github OWNER/REPOSITORY --output hosted/github.json [--encrypt-developer-identities]
+codescan agent-guide [--output GUIDE.md] [--force]
 codescan agent-bundle RESULTS_JSON --output agent-bundle.json [--finding-id FINDING_ID]
 codescan agent-commentary BUNDLE.json RESPONSE.md --output commentary.json --assistant NAME --prompt-version VERSION
 ```
@@ -53,7 +54,7 @@ Git analysis reads at most 10,000 commits per repository and has a 20-second com
 
 Standard local scans include pseudonymous developer activity and prompt twice for a seed using a non-echoing terminal prompt. Names/emails are written only to an encrypted identity map. `--no-developer-tracking` or `--minimal` omits these metrics. On `integrate`, identity pseudonymization remains opt-in with `--encrypt-developer-identities`; it writes an adjacent encrypted identity map. `decrypt-identities` prompts for the seed and emits a CSV mapping to standard output. See [Developer identity workflow](DEVELOPER_IDENTITIES.md) and [hosted integration documentation](INTEGRATIONS.md) for handling details.
 
-`agent-bundle` builds a separate bundle from `results.json` without making network requests. Findings are the default section; repeat `--finding-id` to narrow them and use `--section analyzers` to include analyzer statuses. Absolute paths, emails, and developer IDs are redacted by default. Review the result before sharing; see [Agent bundle format and privacy](AGENT_BUNDLE.md).
+`agent-guide` prints (or writes with `--output`) the guide an AI agent follows to run an assessment for a user; it is the packaged copy of the top-level `AGENT_GUIDE.md` and needs no network. `agent-bundle` builds a separate bundle from `results.json` without making network requests. Findings are the default section; repeat `--finding-id` to narrow them and use `--section analyzers` to include analyzer statuses. Absolute paths, emails, and developer IDs are redacted by default. Review the result before sharing; see [Agent bundle format and privacy](AGENT_BUNDLE.md).
 
 `agent-commentary` saves an assistant response separately from scan outputs. It records assistant/model, prompt version, UTC timestamp, human-review status, and bracketed finding references validated against the bundle. It redacts absolute paths, emails, and `DEV-...` IDs from the response, but does not guarantee removal of every secret or sensitive detail. Review the response before sharing; see [Attributed agent commentary](AGENT_COMMENTARY.md).
 

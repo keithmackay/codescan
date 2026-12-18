@@ -22,6 +22,29 @@ from codescan.release import ReleaseError, ReleaseManifest, canonical_manifest_b
 
 MAX_PAYLOAD_BYTES = 64 * 1024 * 1024
 MAX_PAYLOAD_FILES = 4096
+# The agent guide and every document it links to, so an agent working from an unzipped release
+# has no dead links for anything it needs. tests/unit/test_agent_guide.py keeps this in step
+# with the guide's relative links.
+RELEASE_GUIDE_FILES = (
+    "AGENT_GUIDE.md",
+    "AGENTS.md",
+    "CLAUDE.md",
+    "docs/AGENT_ASSISTANTS.md",
+    "docs/AGENT_INSTRUCTIONS.md",
+    "docs/CLI.md",
+    "docs/DEPENDENCIES.md",
+    "docs/DEVELOPER_ACTIVITY.md",
+    "docs/DEVELOPER_IDENTITIES.md",
+    "docs/EXECUTIVE_BRIEF.md",
+    "docs/GETTING_STARTED.md",
+    "docs/GRADING_CRITERIA.md",
+    "docs/NATIVE_TOOLS.md",
+    "docs/NESTED_PROJECTS.md",
+    "docs/OSV_SCANNER.md",
+    "docs/OUTPUT_SCHEMA.md",
+    "docs/PRIVACY.md",
+    "docs/WEBSITE_ASSESSMENT.md",
+)
 _ROOT_FILES = (
     "pyproject.toml",
     "uv.lock",
@@ -29,6 +52,7 @@ _ROOT_FILES = (
     "CodeScan.cmd",
     "CodeScan.command",
     "codescan.sh",
+    *RELEASE_GUIDE_FILES,
 )
 _REQUIRED = (
     *_ROOT_FILES,

@@ -10,7 +10,12 @@ from html import escape
 from typing import Any
 
 from codescan.insights.brief import GRADE_ORDER, GRADE_SCALE_NOTE, canonical_grade
-from codescan.renderers.work_mix import WORK_MIX_STYLE, render_work_mix
+from codescan.renderers.work_estimate import (
+    ESTIMATE_SCRIPT,
+    WORK_ESTIMATE_STYLE,
+    render_work_estimate,
+)
+from codescan.renderers.work_mix import WORK_MIX_STYLE, clean_counts, render_work_mix
 
 AREA_TITLES = {
     "security": "Security",
@@ -129,9 +134,11 @@ BRIEF_STYLE = (
 .full-detail>summary span{display:block;font-size:.85rem;font-weight:400;color:var(--muted)}
 """
     + WORK_MIX_STYLE
+    + WORK_ESTIMATE_STYLE
 )
 
-BRIEF_SCRIPT = """<script id="codescan-brief-controller">
+BRIEF_SCRIPT = (
+    """<script id="codescan-brief-controller">
 (function(){
   function reveal(id){
     var target=id&&document.getElementById(id); if(!target) return;
@@ -191,6 +198,8 @@ BRIEF_SCRIPT = """<script id="codescan-brief-controller">
   });
 })();
 </script>"""
+    + ESTIMATE_SCRIPT
+)
 
 
 def _e(value: object) -> str:
@@ -386,14 +395,16 @@ def _actions(brief: Mapping[str, Any]) -> str:
     return f'<ol class="actions">{first}</ol>{more}'
 
 
-def _shop(brief: Mapping[str, Any]) -> str:
+def _shop(brief: Mapping[str, Any], work_mix_section: bool = False) -> str:
     tiles = brief.get("shop_profile") or []
     if not tiles:
         return ""
+    more = ' <a href="#work-mix">Estimated work mix</a>' if work_mix_section else ""
     cards = "".join(
         f'<details class="t-{_e(tile.get("tone"))}"><summary><span>{_e(tile.get("title"))}</span>'
         f"<strong>{_e(tile.get('value'))}</strong></summary>"
-        f"<p>{_e(tile.get('detail'))}{_basis_tag(tile.get('basis'))}</p></details>"
+        f"<p>{_e(tile.get('detail'))}{_basis_tag(tile.get('basis'))}"
+        f"{more if tile.get('id') == 'work-mix' else ''}</p></details>"
         for tile in tiles
     )
     return (
@@ -834,6 +845,11 @@ def render_brief(insights: Mapping[str, Any]) -> str:
             "AI review was not requested (use --llm claude-cli or --llm anthropic-api)."
         )
     missing = "".join(f"<li>{_e(item)}</li>" for item in [*unmeasured, *hosted_notes])
+    # The AI's commit-type donut replaces the rule-based one; the purpose estimate stays.
+    ai_types = sum(clean_counts((model.get("work_mix") or {}).get("counts")).values()) > 0
+    work_mix = render_work_estimate(
+        (insights.get("delivery") or {}).get("work_mix_estimate"), ai_types=ai_types
+    )
     return (
         '<section class="brief" id="brief" aria-labelledby="brief-heading">'
         + _hero(brief, model.get("narrative"))
@@ -856,7 +872,8 @@ def render_brief(insights: Mapping[str, Any]) -> str:
         + _actions(brief)
         + "</section>"
         + _model(model)
-        + _shop(brief)
+        + _shop(brief, bool(work_mix))
+        + work_mix
         + _module_map(insights.get("module_graph") or {})
         + _hotspots(insights)
         + (

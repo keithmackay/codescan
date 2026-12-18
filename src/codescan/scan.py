@@ -1412,6 +1412,7 @@ def write_scan(
                 external_tool_runs=external_runs,
                 run_contact=run_contact,
                 dependency_usage=dependency_usage,
+                work_mix_estimate=((insights or {}).get("delivery") or {}).get("work_mix_estimate"),
             ),
             False,
         ),

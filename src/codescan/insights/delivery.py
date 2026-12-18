@@ -107,6 +107,10 @@ class _Commit:
     subject: str
     ai_coauthored: bool
     files: list[tuple[str, int]] = field(default_factory=list)
+    # Added and deleted lines per file (None for binary) and the paths this commit created,
+    # for the work-mix estimate.
+    numstat: list[tuple[str, int | None, int | None]] = field(default_factory=list)
+    created: set[str] = field(default_factory=set)
 
 
 @dataclass
@@ -141,6 +145,8 @@ class _Repo:
     unmerged_branch_ages: list[float] = field(default_factory=list)
     branches_total: int | None = None
     tag_times: list[int] = field(default_factory=list)
+    reviewed: dict[str, str] = field(default_factory=dict)
+    reviewed_status: str = "not_checked"
 
 
 def _percentile(values: Sequence[float], fraction: float) -> float | None:
@@ -194,6 +200,9 @@ def _parse_log(text: str) -> list[_Commit]:
             sha, tuple(parents.split()), authored, committed, author.casefold(), subject, ai
         )
         for line in body.splitlines():
+            if line.startswith(" create mode "):
+                commit.created.add(line[1:].split(" ", 3)[-1])
+                continue
             parts = line.split("\t")
             if len(parts) != 3:
                 continue
@@ -202,6 +211,13 @@ def _parse_log(text: str) -> list[_Commit]:
                 int(removed) if removed.isdigit() else 0
             )
             commit.files.append((path, changed))
+            commit.numstat.append(
+                (
+                    path,
+                    int(added) if added.isdigit() else None,
+                    int(removed) if removed.isdigit() else None,
+                )
+            )
         commits.append(commit)
     return commits
 
@@ -247,6 +263,7 @@ def _collect_repo(root: Path, path: str, since: str | None, until: str | None, n
         "log",
         "--no-renames",
         "--numstat",
+        "--summary",
         f"--format={_LOG_FORMAT}",
         "-n",
         str(COMMIT_LIMIT + 1),
@@ -588,12 +605,19 @@ def collect_delivery_insights(
     until: str | None = None,
     now: datetime | None = None,
     thresholds: Thresholds | None = None,
+    work_mix_exclude: Sequence[str] = (),
 ) -> DeliveryCollection:
     """Collect aggregate working-practice signals for each repository and overall."""
+    from codescan.insights.work_estimate import build_work_estimate, reviewed_labels
+
     limits = thresholds or default_thresholds()
     stamp = int((now or datetime.now(UTC)).timestamp())
     repos = [_collect_repo(root, path, since, until, stamp) for path in repository_paths]
     usable = [repo for repo in repos if repo.commits]
+    for repo in usable:
+        repo.reviewed, repo.reviewed_status = reviewed_labels(
+            root if repo.path == "." else root / repo.path
+        )
     stats, couplings = _file_stats(usable, frozenset(source_paths), limits)
     report: dict[str, Any] = {
         "version": CONTRACT_VERSION,
@@ -613,6 +637,7 @@ def collect_delivery_insights(
             for repo in repos
         ],
         "co_change": couplings[:200],
+        "work_mix_estimate": build_work_estimate(usable, work_mix_exclude),
         "limitations": [
             (
                 "Read-only local history reachable from HEAD; work that never reached this clone, "

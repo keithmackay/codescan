@@ -10,6 +10,7 @@ import json
 import sys
 from collections.abc import Sequence
 from datetime import UTC, date, datetime, time
+from importlib import resources
 from pathlib import Path
 from typing import Literal, cast
 
@@ -241,6 +242,15 @@ def build_parser() -> argparse.ArgumentParser:
         help="omit Git working-practice insights from the executive brief",
     )
     scan.add_argument(
+        "--work-mix-exclude",
+        action="append",
+        default=[],
+        metavar="TYPES",
+        help="file types to leave out of the estimated work mix's default view, as named in the "
+        "report (for example HTML,CSS; repeat or use a comma list; tool-generated selects the "
+        "report's markup-and-data preset). The report's checkboxes can still include them",
+    )
+    scan.add_argument(
         "--thresholds",
         type=Path,
         metavar="FILE",
@@ -424,6 +434,12 @@ def build_parser() -> argparse.ArgumentParser:
         "decrypt-identities", help="decrypt an encrypted developer identity map to CSV on stdout"
     )
     decrypt.add_argument("file", type=Path, help="developer-identities.enc.json file")
+    guide = commands.add_parser(
+        "agent-guide",
+        help="print the guide an AI agent follows to run an assessment for a user",
+    )
+    guide.add_argument("--output", type=Path, help="write the guide to this file, not stdout")
+    guide.add_argument("--force", action="store_true", help="replace an existing output file")
     bundle = commands.add_parser(
         "agent-bundle", help="create a selective, redacted bundle from results.json"
     )
@@ -1219,6 +1235,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     llm_model=args.llm_model,
                     llm_excerpts=args.llm_excerpts,
                     thresholds=thresholds,
+                    work_mix_exclude=tuple(args.work_mix_exclude),
                 ),
             )
         except FileExistsError as exc:
@@ -1276,6 +1293,24 @@ def main(argv: Sequence[str] | None = None) -> int:
                 ]
             )
         sys.stdout.write(buffer.getvalue())
+        return 0
+    if args.command == "agent-guide":
+        guide_text = (
+            resources.files("codescan").joinpath("data/AGENT_GUIDE.md").read_text(encoding="utf-8")
+        )
+        if args.output is None:
+            sys.stdout.write(guide_text)
+            return 0
+        if args.output.exists() and not args.force:
+            print("codescan: guide output already exists; use --force", file=sys.stderr)
+            return 2
+        try:
+            args.output.parent.mkdir(parents=True, exist_ok=True)
+            args.output.write_text(guide_text, encoding="utf-8", newline="\n")
+        except OSError as exc:
+            print(f"codescan: unable to write guide: {type(exc).__name__}", file=sys.stderr)
+            return 1
+        print(f"Agent guide written to {args.output}")
         return 0
     if args.command == "agent-bundle":
         if args.results.resolve() == args.output.resolve():

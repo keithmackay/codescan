@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from html import escape
 from typing import Any
 
@@ -75,7 +75,12 @@ def _fractions(counts: Mapping[str, int]) -> dict[str, float]:
     raw = {kind: count / total for kind, count in counts.items() if count > 0}
     small = {kind for kind, share in raw.items() if share < MIN_SLICE}
     room = 1 - MIN_SLICE * len(small)
-    big_total = sum(share for kind, share in raw.items() if kind not in small)
+    # A plain loop, not sum(): the report script repeats this arithmetic step for step, and
+    # sum() of floats is compensated on newer Pythons.
+    big_total = 0.0
+    for kind, share in raw.items():
+        if kind not in small:
+            big_total += share
     return {
         kind: MIN_SLICE if kind in small else share * room / big_total
         for kind, share in raw.items()
@@ -87,40 +92,51 @@ def _point(radius: float, turn: float) -> str:
     return f"{_CENTER + radius * math.sin(angle):.2f},{_CENTER - radius * math.cos(angle):.2f}"
 
 
-def _segment(kind: str, start: float, end: float) -> str:
+def _segment(kind: str, start: float, end: float, color: str, surface: str = SURFACE) -> str:
     large = 1 if end - start > 0.5 else 0
     path = (
         f"M{_point(_OUTER, start)}A{_OUTER:g},{_OUTER:g} 0 {large} 1 {_point(_OUTER, end)}"
         f"L{_point(_INNER, end)}A{_INNER:g},{_INNER:g} 0 {large} 0 {_point(_INNER, start)}Z"
     )
     return (
-        f'<path class="wm-seg" data-kind="{kind}" d="{path}" fill="{WORK_COLORS[kind]}" '
-        f'stroke="{SURFACE}" stroke-width="2" stroke-linejoin="round"/>'
+        f'<path class="wm-seg" data-kind="{kind}" d="{path}" fill="{color}" '
+        f'stroke="{surface}" stroke-width="2" stroke-linejoin="round"/>'
     )
 
 
-def _ring(kind: str) -> str:
+def _ring(kind: str, color: str) -> str:
     # One category at 100%: a single arc cannot close a ring, so draw a stroked circle.
     mid = (_OUTER + _INNER) / 2
     return (
         f'<circle class="wm-seg wm-full" data-kind="{kind}" cx="{_CENTER:g}" cy="{_CENTER:g}" '
-        f'r="{mid:g}" fill="none" stroke="{WORK_COLORS[kind]}" stroke-width="{_OUTER - _INNER:g}"/>'
+        f'r="{mid:g}" fill="none" stroke="{color}" stroke-width="{_OUTER - _INNER:g}"/>'
     )
 
 
-def donut_svg(counts: Mapping[str, int], title: str, description: str) -> str:
+def donut_svg(
+    counts: Mapping[str, int],
+    title: str,
+    description: str,
+    *,
+    order: Sequence[str] = WORK_TYPES,
+    colors: Mapping[str, str] = WORK_COLORS,
+    center: str | None = None,
+    unit: str = "commits",
+    surface: str = SURFACE,
+) -> str:
     """Static donut for non-negative counts with a positive total; segments run clockwise from
-    the top in WORK_TYPES order."""
+    the top in `order`. The work-mix estimate script draws the same markup in the browser."""
     fractions = _fractions(counts)
     total = sum(counts.values())
     if len(fractions) == 1:
-        body = _ring(next(iter(fractions)))
+        only = next(iter(fractions))
+        body = _ring(only, colors[only])
     else:
         parts: list[str] = []
         turn = 0.0
-        for kind in WORK_TYPES:
+        for kind in order:
             if kind in fractions:
-                parts.append(_segment(kind, turn, turn + fractions[kind]))
+                parts.append(_segment(kind, turn, turn + fractions[kind], colors[kind], surface))
                 turn += fractions[kind]
         body = "".join(parts)
     return (
@@ -128,10 +144,19 @@ def donut_svg(counts: Mapping[str, int], title: str, description: str) -> str:
         f'height="{_SIZE}" aria-label="{_e(title)}"><title>{_e(title)}</title>'
         f"<desc>{_e(description)}</desc>{body}"
         f'<text x="{_CENTER:g}" y="{_CENTER - 2:g}" text-anchor="middle" font-size="26" '
-        f'font-weight="700" fill="#1f2430">{total:,}</text>'
+        f'font-weight="700" fill="#1f2430">{_e(center or f"{total:,}")}</text>'
         f'<text x="{_CENTER:g}" y="{_CENTER + 16:g}" text-anchor="middle" font-size="12" '
-        f'fill="#4a5060">commits</text></svg>'
+        f'fill="#4a5060">{_e(unit)}</text></svg>'
     )
+
+
+GEOMETRY = {
+    "size": _SIZE,
+    "center": _CENTER,
+    "outer": _OUTER,
+    "inner": _INNER,
+    "min_slice": MIN_SLICE,
+}
 
 
 def _pct(value: int) -> str:

@@ -31,7 +31,8 @@ there, collapsed under **Show the full assessment**.
    table in `evidence.html`. This does not change the grade; see
    [DEPENDENCIES.md](DEPENDENCIES.md#which-files-use-each-vulnerable-package-used-by).
 5. **How the team works**: tiles inferred from Git history and, when selected, pull requests and
-   issues.
+   issues. Then **Work mix**, an estimate of what kind of work the history holds (see
+   [Work mix](#work-mix-estimated-from-git-history)): one headline line, the rest collapsed.
 6. **How the modules connect**: a module dependency map.
 7. **Where change and risk meet**: complex files that change often, single-author modules, and
    files that change together without an import link.
@@ -48,7 +49,9 @@ When the AI review ran, its box includes **Recent work, classified (most recent 
 chart and key of the model's own sort of recent commit subjects into feature, fix, refactor, test, docs,
 chore and other, followed by **Recent themes**. It is the model's reading of subjects, so it can differ
 from the keyword-based **Fixes versus new work** tile. If the model's counts do not add up to the number
-sent, the section says so and the chart uses the classified total.
+sent, the section says so and the chart uses the classified total. When this AI chart exists, the
+rule-based commit-type chart in **Work mix** is not shown, so the report never shows two type
+charts; the rule-based purpose chart stays.
 
 ## Commands
 
@@ -87,6 +90,10 @@ codescan scan PATH --output OUT --llm anthropic-api [--llm-model claude-sonnet-5
 # Also let the model see bounded, credential-masked source excerpts (separate opt-in,
 # requires --llm; enables security triage and code-aware summaries)
 codescan scan PATH --output OUT --llm claude-cli --llm-excerpts   # or --llm anthropic-api
+
+# Leave file types out of the estimated work mix's default view (report checkboxes can add
+# them back); tool-generated selects the report's preset
+codescan scan /path/to/project --work-mix-exclude HTML,CSS --work-mix-exclude tool-generated
 
 # Leave out the Git working-practice insights
 codescan scan PATH --output OUT --no-insights
@@ -550,6 +557,90 @@ instead of waiting. Accepted remotes are `https://[user@]dev.azure.com/ORG/PROJE
 
 Squash-merged and rebased branches leave no lifetime in Git, so hosted pull-request data is the
 only source for that signal in those workflows.
+
+## Work mix (estimated from Git history)
+
+The **Work mix** section, tagged **Inferred**, estimates what kind of work the analysed history
+holds. It uses fixed rules, no model and no network. It is separate from the reviewed quarterly
+mix that `codescan delivery` produces (see
+[DELIVERY_WORK_CLASSIFICATION.md](DELIVERY_WORK_CLASSIFICATION.md)), which never infers anything.
+
+It reads the same single, bounded `git log` call as the other Git signals (newest 20,000 commits
+per repository, 96 MiB of output, 120 seconds), now with `--summary` so the call also reports
+which files a commit created. Merge commits and commits that change no file are left out and
+counted.
+
+**Commit type** (feature, fix, revert, refactor, test, docs, chore, unclassified), in order:
+
+1. A subject starting with "Revert" is a revert.
+2. A conventional prefix (`feat:`, `fix:`, `refactor:`, `test:`, `docs:`, `chore:`, `ci:`,
+   `build:`, `perf:`, `style:`) decides it. A stated prefix is never overridden by the files.
+3. The files changed decide it when they are all of one kind: only test files → test; only
+   documentation (including anything under `docs/` and documents under `specs/`) → docs; only
+   dependency manifests, lock files, CI/build/tool configuration or vendored/generated files →
+   chore.
+4. Subject words: a leading verb (fix, correct, restore → fix; remove, move, rename, split, clean
+   up, migrate, replace → refactor; add, implement, create, enable, allow, support → feature; bump,
+   upgrade, release → chore), after ticket references and a bare `scope:` are skipped; then fix,
+   dependency, test, docs, refactor, chore and feature keywords anywhere; then a leading verb that
+   changes existing behaviour (update, change, improve, adjust, tweak, make, use…) → feature.
+5. A commit that only created files, including product code → feature.
+6. Anything left is unclassified.
+
+The section says how many commits each basis decided (convention, files changed, subject
+keywords, unclassified) so the reader can judge how much rests on wording. The **Fixes versus new
+work** tile still uses subject wording only, and grading still uses its fix and revert shares.
+
+**Purpose** is decided per changed file and measured mainly in **changed lines** (added plus
+deleted, from `--numstat`); file changes and commits are given beside it. The categories reuse the
+reviewed taxonomy's names where the meaning is the same:
+
+| Purpose | Rule |
+|---|---|
+| Innovation | product files in feature commits, except replacement (below); files an unclassified commit created |
+| KTLO | product files in fix and revert commits |
+| Maintenance | product files in refactor commits; in a feature or unclassified commit, an existing file where deletions are at least half of the changed lines (replacement or removal) |
+| Tests | test files in any commit; product files in a `test:` commit |
+| Docs | documentation in any commit; product files in a `docs:` commit |
+| Chores & tooling | dependency manifests, lock files, CI/build/tool configuration, vendored or generated files in any commit; product files in chore commits |
+| Unclassified | product files in unclassified commits that neither created the file nor mostly deleted from it |
+
+KTLO and Maintenance together are what people often call maintenance. A commit's own purpose,
+used for commit counts, is the purpose with the most changed lines among its product files. When
+the private `codescan delivery` overlay holds a reviewed label (Innovation, KTLO or Maintenance)
+for a commit, that label replaces the inferred purpose of the commit and its product files, and
+the section counts how many commits used one. Only the category per commit id is read from the
+overlay; reviewer names and rationales are never read into the report. Issue kinds (bug versus
+feature request) are not used: hosted collection records how many pull requests link an issue,
+not which commits they merged or the issue kind.
+
+The key shows the whole history and the most recent 200 commits side by side, and collapsed tables
+show the last eight quarters and, for nested scans, each repository (overall figures count a commit
+id once when repositories share history). `results.json` holds everything under
+`insights.delivery.work_mix_estimate`: rules version, categories, a matrix of changed lines and file
+changes by purpose and file type for both windows, commit groups (type, purpose, basis and the file
+types a group of commits touched, with a count), the quarter series, reviewed-label and issue-link
+status, rules and limitations. No subject, path, branch or identity is stored.
+
+**File-type filters.** Under **Include file types** every file type the history changed has a
+checkbox (formats as CodeScan names them, lock files as "Dependency lock file", vendored or
+generated files of any format as "Vendored or generated files", the rarest folded into "Other
+types"), all checked by default. Unchecking recomputes both charts, the key, the totals and the
+headline in the browser from the embedded matrix. Lines and file changes are summed over the
+checked types; a commit counts when it changed at least one checked type, and its type and
+purpose still come from all of its files. **Select all**, **Clear** and **Hide vendored files and
+formats often generated by tools** (vendored/generated, lock files, HTML, CSS, SCSS, Sass, Less,
+XML, JSON variants, SVG and source maps) are shortcuts; nothing is hidden by default. A live
+status line reads out the totals; clearing every box shows an explicit empty state. Choices are
+not remembered between page loads. Without JavaScript, or when printed, the page shows the
+server-rendered view, which the script reproduces exactly (a test checks both against each
+other). `--work-mix-exclude TYPES` sets types to leave unchecked in that default view and in
+`report.md`; the choice is recorded in `results.json`.
+
+Limits: the estimate does not measure effort, value or quality. Changed lines favour large
+mechanical changes, so one vendored import or rewrite can dominate (the section says so when
+vendored or generated files are at least half of all lines). Renames count as a deletion plus a
+new file. Subject-word rules are English-only.
 
 ## Module map
 

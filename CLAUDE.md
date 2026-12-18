@@ -1,5 +1,7 @@
 # CodeScan contributor guidance
 
+To *run* an assessment for a user, follow [AGENT_GUIDE.md](AGENT_GUIDE.md) instead. This file is for changing the codebase.
+
 Follow [AGENTS.md](AGENTS.md) for repository-specific instructions and progress-tracking requirements. The files in `docs/plans/` define implementation scope and acceptance criteria.
 
 ## Working sequence

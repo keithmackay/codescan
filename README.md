@@ -18,7 +18,7 @@ code folder you analyze are separate.
 **[End-user installation and scanning guide](docs/GETTING_STARTED.md)** covers
 first use, section selection, folder selection, extra tools, offline operation and troubleshooting.
 
-For agent-assisted setup, use the [pull, install and assess prompt](docs/agents/INSTALL_AND_ASSESS_PROMPT.md).
+**Using an AI agent?** Point it at this folder and ask it to follow [AGENT_GUIDE.md](AGENT_GUIDE.md). It asks you the same questions as the guided flow (report sections, folder, contact, optional online checks, credentials you enter yourself) and then runs the assessment for you. From an installed package, `codescan agent-guide` prints the same guide (its linked documents are then in the source repository). The older [pull, install and assess prompt](docs/agents/INSTALL_AND_ASSESS_PROMPT.md) is a short starter that points to the same guide.
 
 The guided flow can combine selected repository and public website checks in one
 assessment index. Remaining work is tracked in the [guided assessment
@@ -34,7 +34,9 @@ A later phase is specified in the [delivery evidence and quarterly work classifi
 `report.html` opens with a one-screen brief: an overall grade (A to F), a scorecard by area, what is good,
 the biggest risks and a numbered fix list. The full assessment stays one click away. The brief
 adds local Git working-practice insights (branch lifetime, review flow, knowledge concentration,
-change hotspots) and a module dependency map. Two opt-in flags add more: `--hosted github` pulls
+change hotspots), an estimated work mix (Innovation, KTLO, Maintenance, tests, docs and chores by
+changed lines, plus commit types, with file-type checkboxes; inferred by fixed rules, no model; see
+[Work mix](docs/EXECUTIVE_BRIEF.md#work-mix-estimated-from-git-history)) and a module dependency map. Two opt-in flags add more: `--hosted github` pulls
 pull-request and issue flow, and `--llm claude-cli` or `--llm anthropic-api` adds an AI review that sends file paths, measured
 values and commit subjects to the model provider (add `--llm-excerpts` to also send bounded source excerpts). See [executive brief, insights and AI review](docs/EXECUTIVE_BRIEF.md)
 for what each option reads, sends and stores.

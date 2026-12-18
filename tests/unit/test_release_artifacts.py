@@ -11,7 +11,11 @@ from pathlib import Path
 import pytest
 
 from codescan.release import ReleaseError, load_release_manifest
-from codescan.release_artifacts import build_development_bundle, extract_verified_zip
+from codescan.release_artifacts import (
+    RELEASE_GUIDE_FILES,
+    build_development_bundle,
+    extract_verified_zip,
+)
 
 
 @pytest.fixture
@@ -20,6 +24,7 @@ def source(tmp_path):
     root.mkdir()
     (root / "src/codescan").mkdir(parents=True)
     (root / "install").mkdir()
+    (root / "docs").mkdir()
     for path in [
         "pyproject.toml",
         "uv.lock",
@@ -31,6 +36,7 @@ def source(tmp_path):
         "install/bootstrap.ps1",
         "install/uv-pins.tsv",
         "src/codescan/__init__.py",
+        *RELEASE_GUIDE_FILES,
     ]:
         (root / path).write_text("authored inert fixture\n")
     (root / ".env").write_text("PRIVATE_MARKER")

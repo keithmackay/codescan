@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from codescan.release_artifacts import build_development_bundle
+from codescan.release_artifacts import RELEASE_GUIDE_FILES, build_development_bundle
 from codescan.release_launchers import write_development_launchers
 from codescan.release_loader import install_pinned_archive
 
@@ -22,6 +22,7 @@ def generated(tmp_path):
     source = tmp_path / "source"
     (source / "src/codescan").mkdir(parents=True)
     (source / "install").mkdir()
+    (source / "docs").mkdir()
     for name in [
         "pyproject.toml",
         "uv.lock",
@@ -31,6 +32,7 @@ def generated(tmp_path):
         "codescan.sh",
         "install/bootstrap.ps1",
         "src/codescan/__init__.py",
+        *RELEASE_GUIDE_FILES,
     ]:
         (source / name).write_text("authored fixture\n")
     (source / "install/bootstrap.sh").write_text(

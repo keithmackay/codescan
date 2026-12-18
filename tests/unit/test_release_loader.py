@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from codescan import release_loader as loader
-from codescan.release_artifacts import build_development_bundle
+from codescan.release_artifacts import RELEASE_GUIDE_FILES, build_development_bundle
 
 
 @pytest.fixture
@@ -20,6 +20,7 @@ def payload(tmp_path):
     source.mkdir()
     (source / "src/codescan").mkdir(parents=True)
     (source / "install").mkdir()
+    (source / "docs").mkdir()
     for name in [
         "pyproject.toml",
         "uv.lock",
@@ -31,6 +32,7 @@ def payload(tmp_path):
         "install/bootstrap.ps1",
         "install/uv-pins.tsv",
         "src/codescan/__init__.py",
+        *RELEASE_GUIDE_FILES,
     ]:
         (source / name).write_text("authored inert fixture\n")
     return build_development_bundle(
