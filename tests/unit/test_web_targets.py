@@ -488,7 +488,9 @@ def test_proxy_deadline_is_recorded_before_the_client_sees_eof(monkeypatch):
     real_select = web.select.select
 
     def early_timeout(inputs, outputs, errors, timeout=None):
-        if timeout is not None and timeout < 5:
+        # Only the tunnel waits on two sockets with no writers. On Windows the proxy's
+        # accept loop also goes through select.select and must keep working.
+        if len(inputs) == 2 and not outputs and timeout is not None and timeout < 5:
             return [], [], []
         return real_select(inputs, outputs, errors, timeout)
 
