@@ -6,7 +6,7 @@ import json
 import os
 import platform
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -25,7 +25,7 @@ from codespyglass.analyzers.dependencies import (
     is_supported_manifest,
 )
 from codespyglass.analyzers.frontend_accessibility import analyze_frontend_accessibility
-from codespyglass.analyzers.git_history import analyze_git_history
+from codespyglass.analyzers.git_history import analyze_git_history, history_window_message
 from codespyglass.analyzers.inventory import FileInventory, inventory_file
 from codespyglass.analyzers.license_files import analyze_license_files
 from codespyglass.analyzers.observability import analyze_observability_standards
@@ -42,6 +42,7 @@ from codespyglass.assessments import build_metric_assessments
 from codespyglass.composition_graph import build_composition_graph, build_inventory_tree_files
 from codespyglass.developer_report import DeveloperCollection, collect_developer_report
 from codespyglass.discovery import IGNORED_DIRECTORIES, discover_files
+from codespyglass.git_history_bounds import analyzer_window
 from codespyglass.identity_crypto import encrypt_identity_map
 from codespyglass.identity_mapping import IdentityMapping
 from codespyglass.insights.enrich import InsightOptions, build_insights
@@ -70,6 +71,7 @@ from codespyglass.renderers.remediation import render_remediation_report
 from codespyglass.report_context import build_report_context
 from codespyglass.report_links import SiblingReportLink
 from codespyglass.repository_activity import (
+    HISTORY_COMMIT_LIMIT,
     ActivityMode,
     RepositoryActivityReport,
     collect_repository_activity,
@@ -174,6 +176,67 @@ def osv_scope_paths(
     """Compatibility name for the shared scope set (see codespyglass.scope.in_scope_paths)."""
     return in_scope_paths(
         root, excludes=excludes, include_hidden=include_hidden, exclude_paths=exclude_paths
+    )
+
+
+def _activity_window(report: RepositoryActivityReport) -> str:
+    """The history window repository activity covered, comparable with git_history's."""
+    measured = [record for record in report.repositories if record.commits is not None]
+    root = next((record for record in measured if record.path == "."), None)
+    if root is not None:
+        return " " + analyzer_window(
+            root.commits,
+            root.first_commit_at,
+            root.last_commit_at,
+            commit_limit=root.commit_limit,
+            limit_reached=root.commit_limit_reached,
+            complete=root.status == "completed",
+            subject="Root repository history read",
+        )
+    if not measured:
+        return ""
+    firsts = [record.first_commit_at for record in measured if record.first_commit_at]
+    lasts = [record.last_commit_at for record in measured if record.last_commit_at]
+    return " " + analyzer_window(
+        sum(record.commits or 0 for record in measured),
+        min(firsts) if firsts else None,
+        max(lasts) if lasts else None,
+        commit_limit=measured[0].commit_limit,
+        limit_reached=any(record.commit_limit_reached for record in measured),
+        complete=all(record.status == "completed" for record in measured),
+        subject=f"History read across {len(measured)} repositories (commit records summed)",
+    )
+
+
+def _developer_window(report: Mapping[str, Any]) -> str:
+    """The history window developer activity covered, comparable with git_history's."""
+    repositories = [
+        record
+        for record in report.get("repositories") or []
+        if isinstance(record, Mapping) and record.get("commits") is not None
+    ]
+    root = next((record for record in repositories if record.get("path") == "."), None)
+    if root is not None:
+        return " " + analyzer_window(
+            root.get("commits"),
+            root.get("first_commit_at"),
+            root.get("last_commit_at"),
+            commit_limit=HISTORY_COMMIT_LIMIT,
+            limit_reached=bool(root.get("commit_limit_reached")),
+            complete=root.get("status") == "completed",
+            subject="Root repository history read",
+        )
+    totals = report.get("totals") or {}
+    if not repositories or totals.get("commits") is None:
+        return ""
+    return " " + analyzer_window(
+        totals.get("commits"),
+        report.get("first_commit_at"),
+        report.get("last_commit_at"),
+        commit_limit=HISTORY_COMMIT_LIMIT,
+        limit_reached=any(record.get("commit_limit_reached") for record in repositories),
+        complete=report.get("status") == "completed",
+        subject=f"History read across {len(repositories)} repositories",
     )
 
 
@@ -923,7 +986,7 @@ def write_scan(
             message=(
                 "The scan root is a collection; child repository activity is reported in repository_activity."
                 if not discovered_projects.root_is_git and nested_activity.repositories
-                else None
+                else history_window_message(git_findings)
             ),
         ),
         process_error or AnalyzerStatus(name="process_artifacts", status="completed"),
@@ -933,6 +996,7 @@ def write_scan(
                 status=developer_status,
                 message=(
                     "Pseudonymous author evidence across selected local Git roots; decoder identities are separate."
+                    + _developer_window(developer_data)
                     if developer_data is not None
                     else "Developer tracking was omitted. Use --developer-pseudonyms for scan-local generic labels."
                 ),
@@ -1042,7 +1106,8 @@ def write_scan(
             AnalyzerStatus(
                 "repository_activity",
                 nested_activity.status,
-                f"{len(nested_activity.repositories)} repository record(s); presentation={activity_view}.",
+                f"{len(nested_activity.repositories)} repository record(s); presentation={activity_view}."
+                + _activity_window(nested_activity),
             ),
         ]
     )

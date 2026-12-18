@@ -6,7 +6,6 @@ across repositories; shared history in clones or worktrees is not deduplicated.
 
 from __future__ import annotations
 
-import codecs
 import hashlib
 import os
 import re
@@ -14,16 +13,16 @@ import subprocess
 import tempfile
 import time
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from pathlib import Path
-from typing import IO, Literal
+from typing import Literal
 
 from codespyglass.git_history_bounds import (
-    Truncation,
-    complete_commit_prefix,
-    truncated_window_reason,
+    commit_limit_reason,
+    deadline_label,
+    stopped_reason,
 )
 from codespyglass.git_partial_clone import (
     PARTIAL_CLONE_REASON,
@@ -33,13 +32,25 @@ from codespyglass.git_partial_clone import (
     parse_raw_line,
     unreadable_reason,
 )
+from codespyglass.git_stream import (
+    GitLogStream,
+    StreamOutcome,
+    git_command,
+    git_environment,
+    stream_notes,
+)
 
 ActivityState = Literal["completed", "partial", "skipped"]
 ActivityMode = Literal["separate", "aggregate"]
 HISTORY_COMMIT_LIMIT = 10_000
 MAX_REPOSITORIES = 100
+# Short Git queries (rev-parse, config, for-each-ref) capture at most this much output.
+# History reads stream instead, so this never limits how much history is measured.
 MAX_GIT_OUTPUT_BYTES = 16 * 1024 * 1024
+MAX_GIT_ERROR_BYTES = 64 * 1024
 GIT_TIMEOUT_SECONDS = 20.0
+# A streamed history read may run this long, within the total collection budget.
+HISTORY_TIMEOUT_SECONDS = 60.0
 TOTAL_TIMEOUT_SECONDS = 120.0
 
 
@@ -135,78 +146,21 @@ class _GitResult:
     reason: str | None = None
     # A fixed, sanitized description of why Git failed; never raw stderr text.
     category: str | None = None
-    # Set when Git was stopped at the output or time limit. ``stdout`` then holds the
-    # valid UTF-8 prefix written so far, which history readers trim to whole commits.
-    truncated: Truncation | None = None
-
-
-MAX_GIT_ERROR_BYTES = 64 * 1024
-
-
-_STOPPED_REASONS: dict[Truncation, str] = {
-    "output": "Git output exceeded the collection limit.",
-    "timeout": "Git history collection timed out.",
-}
-
-
-def _stopped(output: IO[bytes], max_output_bytes: int, kind: Truncation) -> _GitResult:
-    """A stopped command keeps its valid UTF-8 prefix so readers can use whole commits."""
-    output.seek(0)
-    try:
-        # A non-final decode drops only an incomplete trailing character.
-        prefix = codecs.getincrementaldecoder("utf-8")().decode(
-            output.read(max_output_bytes), final=False
-        )
-    except UnicodeDecodeError:
-        prefix = ""
-    return _GitResult(None, prefix, reason=_STOPPED_REASONS[kind], truncated=kind)
 
 
 def _git(root: Path, *args: str, timeout: float, max_output_bytes: int) -> _GitResult:
-    """Bound wall time and captured output without keeping an unbounded pipe in RAM."""
-    environment = os.environ.copy()
-    environment.update(
-        {
-            "GIT_OPTIONAL_LOCKS": "0",
-            "GIT_TERMINAL_PROMPT": "0",
-            "GIT_NO_LAZY_FETCH": "1",
-            "GIT_PAGER": "cat",
-            "LC_ALL": "C",
-        }
-    )
-    # Never inherit an unrelated Git repository selected in the caller's shell.
-    for name in (
-        "GIT_DIR",
-        "GIT_WORK_TREE",
-        "GIT_INDEX_FILE",
-        "GIT_COMMON_DIR",
-        "GIT_OBJECT_DIRECTORY",
-        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-        "GIT_REPLACE_REF_BASE",
-        "GIT_SHALLOW_FILE",
-    ):
-        environment.pop(name, None)
-    command = [
-        "git",
-        "--no-pager",
-        "-c",
-        "core.fsmonitor=false",
-        "-c",
-        "log.showSignature=false",
-        "-c",
-        "core.quotePath=true",
-        "-c",
-        "i18n.logOutputEncoding=UTF-8",
-        "-C",
-        str(root),
-        *args,
-    ]
+    """Run a short Git query, bounding wall time and captured output.
+
+    History reads do not use this: they stream through :class:`GitLogStream`, so their
+    output size never limits how much history is measured."""
     started = time.monotonic()
     try:
         with (
             tempfile.TemporaryFile() as output,
             tempfile.TemporaryFile() as errors,
-            subprocess.Popen(command, stdout=output, stderr=errors, env=environment) as process,
+            subprocess.Popen(
+                git_command(root, args), stdout=output, stderr=errors, env=git_environment()
+            ) as process,
         ):
             while process.poll() is None:
                 if (
@@ -215,14 +169,14 @@ def _git(root: Path, *args: str, timeout: float, max_output_bytes: int) -> _GitR
                 ):
                     process.kill()
                     process.wait()
-                    return _stopped(output, max_output_bytes, "output")
+                    return _GitResult(None, reason="Git output exceeded the collection limit.")
                 if time.monotonic() - started >= timeout:
                     process.kill()
                     process.wait()
-                    return _stopped(output, max_output_bytes, "timeout")
+                    return _GitResult(None, reason="Git history collection timed out.")
                 time.sleep(0.01)
             if os.fstat(output.fileno()).st_size > max_output_bytes:
-                return _stopped(output, max_output_bytes, "output")
+                return _GitResult(None, reason="Git output exceeded the collection limit.")
             errors.seek(0)
             category = failure_category(
                 errors.read(MAX_GIT_ERROR_BYTES).decode("utf-8", "replace"), process.returncode
@@ -268,8 +222,148 @@ def _repository_path(root: Path, value: str | Path, index: int) -> tuple[Path | 
     return resolved, relative.as_posix() or "."
 
 
-# Each record starts with a NUL at the beginning of a line (see the log format below).
-_HISTORY_HEADER = re.compile(r"^\x00", re.MULTILINE)
+def _history_header(_previous: str | None, line: str) -> bool:
+    # Each record starts with a NUL at the beginning of a line (see the log format below).
+    return line.startswith("\0")
+
+
+class _HistoryTally:
+    """Aggregate numstat, or blob-free raw, commit records as they stream."""
+
+    def __init__(self, *, line_counts: bool = True) -> None:
+        self.line_counts = line_counts
+        self.accounts: Counter[str] = Counter()
+        self.years: Counter[int] = Counter()
+        self.files_by_year: Counter[int] = Counter()
+        self.accounts_by_year: dict[int, Counter[str]] = {}
+        self.first: str | None = None
+        self.last: str | None = None
+        self.file_entries = 0
+        self.malformed = 0
+
+    @property
+    def commits(self) -> int:
+        return sum(self.accounts.values())
+
+    def add(self, lines: Iterable[str]) -> None:
+        current_year: int | None = None
+        current_commit = False
+        # Git quotes newlines/control bytes in paths. NUL marks our explicit commit
+        # headers; it cannot occur in Git author identities or file names.
+        for line in lines:
+            if line.startswith("\0"):
+                parts = line[1:].split("\x1f")
+                current_commit = len(parts) == 4 and bool(
+                    re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", parts[0])
+                )
+                current_year = None
+                if not current_commit:
+                    self.malformed += 1
+                    continue
+                account = hashlib.sha256(
+                    (parts[1].strip().casefold() + "\0" + parts[2].strip().casefold()).encode()
+                ).hexdigest()
+                self.accounts[account] += 1
+                try:
+                    timestamp = datetime.fromisoformat(parts[3])
+                    if timestamp.tzinfo is None or timestamp.utcoffset() is None:
+                        raise ValueError("missing timezone")
+                    timestamp = timestamp.astimezone(UTC)
+                except (ValueError, OverflowError):
+                    self.malformed += 1
+                    continue
+                current_year = timestamp.year
+                observed = timestamp.isoformat().replace("+00:00", "Z")
+                self.first = observed if self.first is None else min(self.first, observed)
+                self.last = observed if self.last is None else max(self.last, observed)
+                self.years[current_year] += 1
+                self.accounts_by_year.setdefault(current_year, Counter())[account] += 1
+            elif line.startswith(":") and not self.line_counts:
+                if current_commit and parse_raw_line(line) is not None:
+                    self.file_entries += 1
+                    if current_year is not None:
+                        self.files_by_year[current_year] += 1
+                else:
+                    self.malformed += 1
+            elif line:
+                parts = line.split("\t", 2)
+                if (
+                    self.line_counts
+                    and current_commit
+                    and len(parts) == 3
+                    and parts[2]
+                    and all(
+                        value == "-" or value.isascii() and value.isdigit() for value in parts[:2]
+                    )
+                ):
+                    self.file_entries += 1
+                    if current_year is not None:
+                        self.files_by_year[current_year] += 1
+                else:
+                    self.malformed += 1
+
+    def result(
+        self,
+        path: str,
+        name: str,
+        *,
+        shallow: bool | None,
+        commit_limit: int,
+        leading_reasons: Sequence[str] = (),
+        trailing_reasons: Sequence[str] = (),
+        since: str | None = None,
+        until: str | None = None,
+    ) -> RepositoryActivity:
+        commits = self.commits
+        limited = commits >= commit_limit
+        reasons = list(leading_reasons)
+        if not self.line_counts:
+            reasons.append(PARTIAL_CLONE_REASON)
+        if shallow:
+            reasons.append("The local clone is shallow; earlier history is unavailable.")
+        if shallow is None:
+            reasons.append("The repository's shallow-history state could not be established.")
+        if limited:
+            reasons.append(
+                commit_limit_reason(
+                    commits,
+                    self.first,
+                    self.last,
+                    commit_limit=commit_limit,
+                    since=since,
+                    until=until,
+                )
+            )
+        if self.malformed:
+            reasons.append(
+                "Some history metadata could not be interpreted; date/year coverage may be incomplete."
+            )
+        reasons.extend(trailing_reasons)
+        return RepositoryActivity(
+            path,
+            name,
+            "partial" if reasons else "completed",
+            commits,
+            self.file_entries,
+            len(self.accounts),
+            max(self.accounts.values()) / commits if commits else None,
+            self.first,
+            self.last,
+            shallow,
+            commit_limit,
+            limited,
+            [
+                RepositoryYearActivity(
+                    year,
+                    self.years[year],
+                    self.files_by_year[year],
+                    len(self.accounts_by_year[year]),
+                    max(self.accounts_by_year[year].values()) / self.years[year],
+                )
+                for year in sorted(self.years)
+            ],
+            " ".join(reasons) or None,
+        )
 
 
 def _parse_history(
@@ -280,120 +374,22 @@ def _parse_history(
     shallow: bool | None,
     commit_limit: int,
     line_counts: bool = True,
-    truncated: Truncation | None = None,
-    max_output_bytes: int = MAX_GIT_OUTPUT_BYTES,
 ) -> RepositoryActivity:
-    """Parse numstat records, or blob-free raw records when ``line_counts`` is False."""
-    accounts: Counter[str] = Counter()
-    years: Counter[int] = Counter()
-    files_by_year: Counter[int] = Counter()
-    accounts_by_year: dict[int, Counter[str]] = {}
-    observed_dates: list[str] = []
-    current_year: int | None = None
-    current_commit = False
-    file_entries = malformed = 0
-    # Git quotes newlines/control bytes in paths. NUL marks our explicit commit
-    # headers; it cannot occur in Git author identities or file names.
-    for line in output.split("\n"):
-        if line.startswith("\0"):
-            parts = line[1:].split("\x1f")
-            current_commit = len(parts) == 4 and bool(
-                re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", parts[0])
-            )
-            current_year = None
-            if not current_commit:
-                malformed += 1
-                continue
-            account = hashlib.sha256(
-                (parts[1].strip().casefold() + "\0" + parts[2].strip().casefold()).encode()
-            ).hexdigest()
-            accounts[account] += 1
-            try:
-                timestamp = datetime.fromisoformat(parts[3])
-                if timestamp.tzinfo is None or timestamp.utcoffset() is None:
-                    raise ValueError("missing timezone")
-                timestamp = timestamp.astimezone(UTC)
-            except (ValueError, OverflowError):
-                malformed += 1
-                continue
-            current_year = timestamp.year
-            observed_dates.append(timestamp.isoformat().replace("+00:00", "Z"))
-            years[current_year] += 1
-            accounts_by_year.setdefault(current_year, Counter())[account] += 1
-        elif line.startswith(":") and not line_counts:
-            if current_commit and parse_raw_line(line) is not None:
-                file_entries += 1
-                if current_year is not None:
-                    files_by_year[current_year] += 1
-            else:
-                malformed += 1
-        elif line:
-            parts = line.split("\t", 2)
-            if (
-                line_counts
-                and current_commit
-                and len(parts) == 3
-                and parts[2]
-                and all(value == "-" or value.isascii() and value.isdigit() for value in parts[:2])
-            ):
-                file_entries += 1
-                if current_year is not None:
-                    files_by_year[current_year] += 1
-            else:
-                malformed += 1
-    commits = sum(accounts.values())
-    limited = commits >= commit_limit
-    reasons = []
-    if truncated:
-        reasons.append(
-            truncated_window_reason(
-                truncated,
-                commits,
-                min(observed_dates) if observed_dates else None,
-                max(observed_dates) if observed_dates else None,
-                commit_limit=commit_limit,
-                max_output_bytes=max_output_bytes,
-            )
-        )
-    if not line_counts:
-        reasons.append(PARTIAL_CLONE_REASON)
-    if shallow:
-        reasons.append("The local clone is shallow; earlier history is unavailable.")
-    if shallow is None:
-        reasons.append("The repository's shallow-history state could not be established.")
-    if limited:
-        reasons.append(
-            f"The {commit_limit:,}-commit collection cap was reached; counts cover the observed sample."
-        )
-    if malformed:
-        reasons.append(
-            "Some history metadata could not be interpreted; date/year coverage may be incomplete."
-        )
-    return RepositoryActivity(
-        path,
-        name,
-        "partial" if reasons else "completed",
-        commits,
-        file_entries,
-        len(accounts),
-        max(accounts.values()) / commits if commits else None,
-        min(observed_dates) if observed_dates else None,
-        max(observed_dates) if observed_dates else None,
-        shallow,
-        commit_limit,
-        limited,
-        [
-            RepositoryYearActivity(
-                year,
-                years[year],
-                files_by_year[year],
-                len(accounts_by_year[year]),
-                max(accounts_by_year[year].values()) / years[year],
-            )
-            for year in sorted(years)
-        ],
-        " ".join(reasons) or None,
-    )
+    """Parse captured numstat records, or blob-free raw records when not ``line_counts``."""
+    tally = _HistoryTally(line_counts=line_counts)
+    tally.add(output.split("\n"))
+    return tally.result(path, name, shallow=shallow, commit_limit=commit_limit)
+
+
+def _stream_history(
+    root: Path, args: Sequence[str], *, line_counts: bool, timeout: float
+) -> tuple[_HistoryTally, StreamOutcome]:
+    """Aggregate each whole commit as Git writes it; keep no raw output."""
+    tally = _HistoryTally(line_counts=line_counts)
+    with GitLogStream(root, args, timeout=timeout, is_header=_history_header) as stream:
+        for record in stream:
+            tally.add(record.tokens)
+    return tally, stream.outcome
 
 
 def _collect_one(
@@ -404,16 +400,16 @@ def _collect_one(
     until: str | None,
     commit_limit: int,
     deadline: float,
-    max_output_bytes: int,
+    max_total_seconds: float = TOTAL_TIMEOUT_SECONDS,
+    max_output_bytes: int = MAX_GIT_OUTPUT_BYTES,
 ) -> RepositoryActivity:
     name = root.name
+    budget_exhausted = "The total repository-activity time budget was exhausted."
 
     def run(*args: str) -> _GitResult:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            return _GitResult(
-                None, reason="The total repository-activity time budget was exhausted."
-            )
+            return _GitResult(None, reason=budget_exhausted)
         return _git(
             root,
             *args,
@@ -461,38 +457,47 @@ def _collect_one(
         f"--max-count={commit_limit}",
         "--format=%x00%H%x1f%an%x1f%ae%x1f%cI",
     ]
-    history = run(*log_args, "--numstat", "--no-ext-diff", "--no-textconv")
-    line_counts = True
-    # Exit status None means a timeout or output limit; retrying would not help.
-    if history.returncode not in (0, None) and is_partial_clone(run):
-        history = run(*log_args, *RAW_CHANGE_ARGS, "--no-ext-diff", "--no-textconv")
-        line_counts = False
-    output = history.stdout
-    if history.truncated:
-        # Keep the commits Git wrote completely before the limit stopped it.
-        output = complete_commit_prefix(output, _HISTORY_HEADER)
-        if not output:
-            return unavailable(
-                truncated_window_reason(
-                    history.truncated,
-                    0,
-                    None,
-                    None,
-                    commit_limit=commit_limit,
-                    max_output_bytes=max_output_bytes,
-                )
-            )
-    elif history.returncode != 0:
-        return unavailable(history.reason or unreadable_reason(history.category))
-    return _parse_history(
-        output,
+
+    def read(*extra: str, line_counts: bool) -> tuple[_HistoryTally, StreamOutcome, float] | None:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return None
+        timeout = min(HISTORY_TIMEOUT_SECONDS, remaining)
+        tally, outcome = _stream_history(
+            root, [*log_args, *extra], line_counts=line_counts, timeout=timeout
+        )
+        return tally, outcome, timeout
+
+    history = read("--numstat", "--no-ext-diff", "--no-textconv", line_counts=True)
+    # A stopped stream (deadline) has no exit status; retrying would not help.
+    if history is not None and history[1].returncode not in (0, None) and is_partial_clone(run):
+        history = read(*RAW_CHANGE_ARGS, "--no-ext-diff", "--no-textconv", line_counts=False)
+    if history is None:
+        return unavailable(budget_exhausted)
+    tally, outcome, timeout = history
+    stop = stopped_reason(
+        outcome,
+        tally.commits,
+        tally.first,
+        tally.last,
+        commit_limit=commit_limit,
+        deadline=deadline_label(timeout, HISTORY_TIMEOUT_SECONDS, max_total_seconds),
+        since=since,
+        until=until,
+    )
+    if stop and not tally.commits:
+        if outcome.timed_out:
+            return unavailable(stop)
+        return unavailable(outcome.reason or unreadable_reason(outcome.category))
+    return tally.result(
         relative,
         name,
         shallow=shallow,
         commit_limit=commit_limit,
-        line_counts=line_counts,
-        truncated=history.truncated,
-        max_output_bytes=max_output_bytes,
+        leading_reasons=[stop] if stop else [],
+        trailing_reasons=stream_notes(outcome),
+        since=since,
+        until=until,
     )
 
 
@@ -547,7 +552,10 @@ def collect_repository_activity(
     max_total_seconds: float = TOTAL_TIMEOUT_SECONDS,
     max_output_bytes: int = MAX_GIT_OUTPUT_BYTES,
 ) -> RepositoryActivityReport:
-    """Collect each exact worktree independently; preserve incomplete coverage explicitly."""
+    """Collect each exact worktree independently; preserve incomplete coverage explicitly.
+
+    History is streamed and bounded by ``commit_limit``, the date window and the time
+    budget; ``max_output_bytes`` bounds only the short Git queries around it."""
     lower, upper = _requested_date(since), _requested_date(until)
     if lower is not None and upper is not None and lower > upper:
         raise ValueError("history since must not follow until")
@@ -615,6 +623,7 @@ def collect_repository_activity(
                 until=until,
                 commit_limit=commit_limit,
                 deadline=deadline,
+                max_total_seconds=max_total_seconds,
                 max_output_bytes=max_output_bytes,
             )
         )
