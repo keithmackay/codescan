@@ -381,6 +381,20 @@ class FileClassification:
         return self.category == "third_party" and self.basis == DECLARED_VENDORED_REASON
 
 
+TEST_PARTS = frozenset({"test", "tests", "spec", "specs", "__tests__"})
+TEST_FILENAME_MARKER = re.compile(r"(?:^|[._-])(?:test|spec)(?:[._-]|$)", re.IGNORECASE)
+
+
+def is_test_path(relative_path: str) -> bool:
+    """Conventional test location or test-file name; a path clue, not proof of contents."""
+    path = PurePosixPath(relative_path.replace("\\", "/"))
+    return bool(
+        TEST_PARTS.intersection(part.casefold() for part in path.parts[:-1])
+        or TEST_PARTS.intersection({path.name.casefold()})
+        or TEST_FILENAME_MARKER.search(path.stem)
+    )
+
+
 def _format_name(filename: str, language: str, binary: bool) -> str:
     suffix = PurePosixPath(filename).suffix
     if filename.endswith((".js.map", ".mjs.map", ".cjs.map", ".ts.map")):

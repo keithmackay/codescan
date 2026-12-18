@@ -7,6 +7,7 @@ import csv
 import getpass
 import io
 import json
+import re
 import sys
 from collections.abc import Sequence
 from datetime import UTC, date, datetime, time
@@ -47,6 +48,13 @@ from codespyglass.integrations.privacy import protect_integration_identities
 from codespyglass.integrations.youtrack import collect_youtrack
 from codespyglass.languages.registry import PACK_IDS, manifest
 from codespyglass.languages.validation import validate_packs
+from codespyglass.optional_tools import (
+    DEFAULT_TOOL_MAX_BYTES,
+    DEFAULT_TOOL_MAX_FILES,
+    TOOL_MAX_BYTES_RANGE,
+    TOOL_MAX_FILES_RANGE,
+    validate_tool_limits,
+)
 from codespyglass.project_preferences import (
     ActivityView,
     ProjectPreferences,
@@ -105,6 +113,37 @@ def _non_negative_int(value: str) -> int:
     return parsed
 
 
+def _tool_max_files(value: str) -> int:
+    try:
+        parsed = int(value.replace(",", "").replace("_", ""))
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("must be a whole number") from exc
+    try:
+        validate_tool_limits(parsed, DEFAULT_TOOL_MAX_BYTES)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc).removeprefix("tool max files ")) from exc
+    return parsed
+
+
+_SIZE_UNITS = {"": 1, "k": 1024, "m": 1024**2, "g": 1024**3}
+
+
+def _tool_max_bytes(value: str) -> int:
+    match = re.fullmatch(
+        r"\s*(\d+)\s*(?:([kmg])(?:i?b)?|b)?\s*", value.replace(",", ""), re.IGNORECASE
+    )
+    if match is None:
+        raise argparse.ArgumentTypeError(
+            "must be a byte count, optionally with a KiB, MiB or GiB suffix (for example 512MiB)"
+        )
+    parsed = int(match.group(1)) * _SIZE_UNITS[(match.group(2) or "").lower()]
+    try:
+        validate_tool_limits(DEFAULT_TOOL_MAX_FILES, parsed)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc).removeprefix("tool max bytes ")) from exc
+    return parsed
+
+
 def _iso_datetime(value: str) -> datetime:
     try:
         parsed = datetime.fromisoformat(value)
@@ -160,6 +199,26 @@ def build_parser() -> argparse.ArgumentParser:
         default=[],
         choices=("scc", "gitleaks", "ruff", "bandit", "hadolint", "osv"),
         help="run a prepared optional static tool; use guided setup or tools prepare to install it (repeatable)",
+    )
+    scan.add_argument(
+        "--tool-max-files",
+        type=_tool_max_files,
+        default=DEFAULT_TOOL_MAX_FILES,
+        metavar="N",
+        help="most files copied into each --extra-tool's input snapshot (default "
+        f"{DEFAULT_TOOL_MAX_FILES:,}; {TOOL_MAX_FILES_RANGE[0]:,} to "
+        f"{TOOL_MAX_FILES_RANGE[1]:,}). First-party source and configuration are copied first, "
+        "then tests and documentation, then generated, then vendored and third-party files",
+    )
+    scan.add_argument(
+        "--tool-max-bytes",
+        type=_tool_max_bytes,
+        default=DEFAULT_TOOL_MAX_BYTES,
+        metavar="SIZE",
+        help="total size of each --extra-tool's input snapshot, in bytes or with a KiB, MiB or "
+        f"GiB suffix (default {DEFAULT_TOOL_MAX_BYTES // 1024**2} MiB; 1 MiB to "
+        f"{TOOL_MAX_BYTES_RANGE[1] // 1024**3} GiB). The copy is written to the system "
+        "temporary folder; files over 2 MiB each are never copied",
     )
     scan.add_argument("--output", type=Path, help="directory for generated report artifacts")
     scan.add_argument(
@@ -1243,6 +1302,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 developer_handle_mapping_path=args.developer_handle_mapping,
                 resolve_github_handles=args.resolve_github_handles,
                 external_tools=tuple(dict.fromkeys(args.extra_tool)),
+                tool_max_files=args.tool_max_files,
+                tool_max_bytes=args.tool_max_bytes,
                 run_contact=contact,
                 report_sections=tuple(args.section) if args.section else None,
                 insight_options=InsightOptions(

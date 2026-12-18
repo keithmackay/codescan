@@ -61,6 +61,11 @@ from codespyglass.models import (
     MetricCoverage,
     ScanScope,
 )
+from codespyglass.optional_tools import (
+    DEFAULT_TOOL_MAX_BYTES,
+    DEFAULT_TOOL_MAX_FILES,
+    validate_tool_limits,
+)
 from codespyglass.priorities import build_priority_assessments
 from codespyglass.reachability_tools import relevant_reachability_tools
 from codespyglass.remediation import build_remediation_plan
@@ -284,8 +289,12 @@ def write_scan(
     insight_options: InsightOptions | None = None,
     sibling_links: Sequence[SiblingReportLink] = (),
     vendored: tuple[str, ...] = (),
+    tool_max_files: int = DEFAULT_TOOL_MAX_FILES,
+    tool_max_bytes: int = DEFAULT_TOOL_MAX_BYTES,
 ) -> None:
     from codespyglass.sections import normalize_sections
+
+    validate_tool_limits(tool_max_files, tool_max_bytes)
 
     selected_sections = None if report_sections is None else normalize_sections(report_sections)
 
@@ -452,6 +461,8 @@ def write_scan(
                 "resolve_github_handles": resolve_github_handles,
                 "external_tools": external_tools,
                 "external_tool_preparations": external_tool_preparations,
+                "tool_max_files": tool_max_files,
+                "tool_max_bytes": tool_max_bytes,
                 "run_contact": run_contact,
                 "insight_options": insight_options,
                 **({"report_sections": selected_sections} if selected_sections is not None else {}),
@@ -1247,6 +1258,8 @@ def write_scan(
                 excludes=excludes,
                 exclude_paths=analyzer_excluded_paths,
                 include_hidden=include_hidden,
+                max_files=tool_max_files,
+                max_bytes=tool_max_bytes,
             ),
             [
                 {

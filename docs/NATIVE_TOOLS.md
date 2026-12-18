@@ -38,7 +38,12 @@ license metadata is provenance, not legal approval of every component/rule.
 The profile does not execute target packages, builds, tests, templates or plugins.
 Inputs are bounded regular text copies with relative paths; symlinks, oversized
 files, tool config/ignore policy and credential-file inputs outside the reviewed
-profile are not passed through. Each omission remains explicit. Target working
+profile are not passed through. Each omission remains explicit. The copy holds at
+most `--tool-max-files` files (default 50,000) and `--tool-max-bytes` bytes (default
+512 MiB), and no file over 2 MiB. Files are copied first-party first (source,
+configuration and metadata; then tests, documentation and assets; then generated;
+then declared-vendored and third-party), by the same path classification as the
+inventory's file categories. Target working
 files are never modified. Tool environments and output/temporary files are owned
 by CodeSpyglass outside the selected folder.
 
@@ -54,7 +59,17 @@ JSON adds `external_tool_contract_version: "1.0"` and `external_tool_runs`.
 Each normalized run retains tool/version/license, status/reason, original rule
 and severity, safe relative file/line, overview references, descriptive metrics,
 elapsed time, matched/supplied/omitted file counts, configuration and adapter
-provenance, execution/network boundary and limitations. Supplied files are not a
+provenance, execution/network boundary and limitations. Snapshot runs also record
+`snapshot_limits`, `snapshot_bytes`, `omitted_by_limit` (`files`, `file_bytes`,
+`snapshot_bytes`), `omitted_by_policy`, `unreadable_files`,
+`first_party_eligible_files`, `first_party_scanned_files`,
+`first_party_omitted_files`, `first_party_omitted_by_limit`,
+`first_party_coverage_percent` (scanned over eligible first-party text files; binary
+and policy-omitted files are not eligible) and `snapshot_priority` (tier order with
+matched and scanned counts). A run that hit a limit is partial and its `reason`
+names each limit with its count. A secret-scanning run (Gitleaks) that omitted
+first-party files carries `coverage_limitation`, listed first in its limitations and
+shown in the Security area of the brief. Supplied files are not a
 claim that every tool parsed every file. Unsupported upstream records and safety
 limits cause partial coverage.
 

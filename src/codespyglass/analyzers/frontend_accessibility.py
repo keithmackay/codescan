@@ -8,6 +8,7 @@ from pathlib import Path
 
 from codespyglass.analyzers.dependencies import Dependency
 from codespyglass.discovery import discover_files
+from codespyglass.file_classification import TEST_PARTS, is_test_path
 from codespyglass.models import AnalyzerState, Evidence, Finding
 
 ACCESSIBILITY_PACKAGES = {
@@ -40,7 +41,6 @@ ACCESSIBILITY_CONFIG_NAMES = {
 }
 
 ACCESSIBILITY_MARKERS = {"a11y", "accessibility"}
-TEST_PARTS = {"test", "tests", "spec", "specs", "__tests__"}
 USABILITY_MARKERS = (
     "usability",
     "user-research",
@@ -85,7 +85,6 @@ MAX_UNAVAILABLE_TEST_PATHS = 100
 MAX_CI_CONFIG_BYTES = 1024 * 1024
 MAX_CI_CONFIG_FILES = 500
 MAX_CI_CONFIG_SCAN_BYTES = 10 * 1024 * 1024
-TEST_FILENAME_MARKER = re.compile(r"(?:^|[._-])(?:test|spec)(?:[._-]|$)", re.IGNORECASE)
 CI_PATH_MARKERS = (
     ".github/workflows/",
     ".github/actions/",
@@ -266,10 +265,7 @@ class _ImageAlternativeParser(HTMLParser):
 
 
 def _is_test_file(relative_path: str) -> bool:
-    parts = Path(relative_path.casefold()).parts
-    return bool(
-        TEST_PARTS.intersection(parts) or TEST_FILENAME_MARKER.search(Path(relative_path).stem)
-    )
+    return is_test_path(relative_path)
 
 
 def _accessibility_test_calls(path: str, source: str) -> list[Evidence]:

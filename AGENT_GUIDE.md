@@ -155,7 +155,7 @@ codespyglass tools available TARGET          # reviewed tools that match this fo
 codespyglass tools prepare gitleaks scc      # explicit download of pinned tools; ask first
 ```
 
-Tool ids: `scc`, `gitleaks`, `ruff`, `bandit`, `hadolint`, `osv`. Add `--extra-tool ID` per chosen tool (repeatable) and, if `--section` is used, `--section extras`. A scan never downloads a missing tool; an unprepared one shows as unavailable. Details: [Native tools](docs/NATIVE_TOOLS.md).
+Tool ids: `scc`, `gitleaks`, `ruff`, `bandit`, `hadolint`, `osv`. Add `--extra-tool ID` per chosen tool (repeatable) and, if `--section` is used, `--section extras`. A scan never downloads a missing tool; an unprepared one shows as unavailable. Each tool reads a capped copy of the files, first-party code first (defaults 50,000 files and 512 MiB); if a run reports first-party files omitted by snapshot limits, rerun with a higher `--tool-max-files N` or `--tool-max-bytes SIZE`. Details: [Native tools](docs/NATIVE_TOOLS.md).
 
 ### Step 8. Other options (ask only if relevant)
 

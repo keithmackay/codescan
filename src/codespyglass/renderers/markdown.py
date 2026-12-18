@@ -567,6 +567,14 @@ def render_report(
             lines.append(
                 f"| {_table_cell(str(run.get('label') or run.get('tool_id', 'Tool')))} | {_table_cell(str(run.get('version') or 'Not measured'))} | {_table_cell(str(run.get('status', 'unavailable')))} | {len(run.get('findings', []))} |"
             )
+        limited = [
+            str(run["coverage_limitation"])
+            for run in external_tool_runs
+            if isinstance(run.get("coverage_limitation"), str)
+        ]
+        if limited:
+            lines.append("")
+            lines.extend(f"> **Limitation:** {_table_cell(text)}" for text in limited)
         lines.extend(
             [
                 "",

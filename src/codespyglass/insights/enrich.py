@@ -256,6 +256,7 @@ def build_insights(
         knowledge=knowledge,
         hidden_coupling=hidden,
         thresholds=thresholds,
+        external_tool_runs=payload.get("external_tool_runs") or (),
     )
     _annotate_advisory_action(brief, usage)
     model = llm.not_requested()
