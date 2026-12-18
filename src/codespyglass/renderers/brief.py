@@ -15,7 +15,12 @@ from codespyglass.renderers.work_estimate import (
     WORK_ESTIMATE_STYLE,
     render_work_estimate,
 )
-from codespyglass.renderers.work_mix import WORK_MIX_STYLE, clean_counts, render_work_mix
+from codespyglass.renderers.work_mix import (
+    DONUT_LABEL_SCRIPT,
+    WORK_MIX_STYLE,
+    clean_counts,
+    render_work_mix,
+)
 
 AREA_TITLES = {
     "security": "Security",
@@ -199,6 +204,7 @@ BRIEF_SCRIPT = (
 })();
 </script>"""
     + ESTIMATE_SCRIPT
+    + DONUT_LABEL_SCRIPT
 )
 
 

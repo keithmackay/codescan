@@ -172,3 +172,26 @@ def test_brief_embeds_donut_in_ai_box_and_still_parses():
     assert "Recent work, classified (most recent 199 commits)" in rendered
     assert "wm-donut" in rendered
     HTMLParser().feed(rendered)
+
+
+def test_each_slice_names_itself_for_hover_focus_and_click():
+    html = render_work_mix(_mix(counts={"feature": 3, "fix": 1}))
+    segs = _segments(html)
+    assert [(s["data-label"], s["data-share"], s["tabindex"]) for s in segs] == [
+        ("feature", "75.0%", "0"),
+        ("fix", "25.0%", "0"),
+    ]
+    assert "<title>feature: 3 commits (75.0%)</title>" in html
+    assert 'class="wm-c1"' in html and 'class="wm-c2"' in html
+
+
+def test_single_category_ring_is_named_too():
+    html = render_work_mix(_mix(commits_classified=5, counts={"docs": 5}))
+    assert "<title>docs: 5 commits (100.0%)</title>" in html
+    assert _segments(html)[0]["data-label"] == "docs"
+
+
+def test_report_script_ships_the_donut_label_handler_once():
+    from codespyglass.renderers.brief import BRIEF_SCRIPT
+
+    assert BRIEF_SCRIPT.count('id="codespyglass-donut-labels"') == 1

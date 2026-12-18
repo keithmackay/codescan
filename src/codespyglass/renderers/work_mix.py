@@ -92,24 +92,34 @@ def _point(radius: float, turn: float) -> str:
     return f"{_CENTER + radius * math.sin(angle):.2f},{_CENTER - radius * math.cos(angle):.2f}"
 
 
-def _segment(kind: str, start: float, end: float, color: str, surface: str = SURFACE) -> str:
+def _hover(kind: str, label: str, share: str, tip: str) -> tuple[str, str]:
+    """Attributes and child `<title>` that name a slice on hover, focus or click."""
+    attrs = f'data-kind="{kind}" data-label="{_e(label)}" data-share="{share}" tabindex="0"'
+    return attrs, f"<title>{_e(tip)}</title>"
+
+
+def _segment(
+    kind: str, start: float, end: float, color: str, surface: str, label: str, share: str, tip: str
+) -> str:
     large = 1 if end - start > 0.5 else 0
     path = (
         f"M{_point(_OUTER, start)}A{_OUTER:g},{_OUTER:g} 0 {large} 1 {_point(_OUTER, end)}"
         f"L{_point(_INNER, end)}A{_INNER:g},{_INNER:g} 0 {large} 0 {_point(_INNER, start)}Z"
     )
+    attrs, title = _hover(kind, label, share, tip)
     return (
-        f'<path class="wm-seg" data-kind="{kind}" d="{path}" fill="{color}" '
-        f'stroke="{surface}" stroke-width="2" stroke-linejoin="round"/>'
+        f'<path class="wm-seg" {attrs} d="{path}" fill="{color}" '
+        f'stroke="{surface}" stroke-width="2" stroke-linejoin="round">{title}</path>'
     )
 
 
-def _ring(kind: str, color: str) -> str:
+def _ring(kind: str, color: str, label: str, share: str, tip: str) -> str:
     # One category at 100%: a single arc cannot close a ring, so draw a stroked circle.
     mid = (_OUTER + _INNER) / 2
+    attrs, title = _hover(kind, label, share, tip)
     return (
-        f'<circle class="wm-seg wm-full" data-kind="{kind}" cx="{_CENTER:g}" cy="{_CENTER:g}" '
-        f'r="{mid:g}" fill="none" stroke="{color}" stroke-width="{_OUTER - _INNER:g}"/>'
+        f'<circle class="wm-seg wm-full" {attrs} cx="{_CENTER:g}" cy="{_CENTER:g}" '
+        f'r="{mid:g}" fill="none" stroke="{color}" stroke-width="{_OUTER - _INNER:g}">{title}</circle>'
     )
 
 
@@ -120,32 +130,46 @@ def donut_svg(
     *,
     order: Sequence[str] = WORK_TYPES,
     colors: Mapping[str, str] = WORK_COLORS,
+    labels: Mapping[str, str] | None = None,
     center: str | None = None,
     unit: str = "commits",
     surface: str = SURFACE,
 ) -> str:
     """Static donut for non-negative counts with a positive total; segments run clockwise from
-    the top in `order`. The work-mix estimate script draws the same markup in the browser."""
+    the top in `order`. Each slice names itself on hover (a `<title>`) and, with the donut script,
+    in the centre on hover, focus or click. The work-mix estimate script draws the same markup
+    in the browser."""
     fractions = _fractions(counts)
     total = sum(counts.values())
+    shares = tenths(counts)
+
+    def describe(kind: str) -> tuple[str, str, str]:
+        label = labels[kind] if labels and kind in labels else kind
+        share = _pct(shares[kind])
+        return label, share, f"{label}: {counts[kind]:,} {unit} ({share})"
+
     if len(fractions) == 1:
         only = next(iter(fractions))
-        body = _ring(only, colors[only])
+        body = _ring(only, colors[only], *describe(only))
     else:
         parts: list[str] = []
         turn = 0.0
         for kind in order:
             if kind in fractions:
-                parts.append(_segment(kind, turn, turn + fractions[kind], colors[kind], surface))
+                parts.append(
+                    _segment(
+                        kind, turn, turn + fractions[kind], colors[kind], surface, *describe(kind)
+                    )
+                )
                 turn += fractions[kind]
         body = "".join(parts)
     return (
         f'<svg class="wm-donut" role="img" viewBox="0 0 {_SIZE} {_SIZE}" width="{_SIZE}" '
         f'height="{_SIZE}" aria-label="{_e(title)}"><title>{_e(title)}</title>'
         f"<desc>{_e(description)}</desc>{body}"
-        f'<text x="{_CENTER:g}" y="{_CENTER - 2:g}" text-anchor="middle" font-size="26" '
+        f'<text class="wm-c1" x="{_CENTER:g}" y="{_CENTER - 2:g}" text-anchor="middle" font-size="26" '
         f'font-weight="700" fill="#1f2430">{_e(center or f"{total:,}")}</text>'
-        f'<text x="{_CENTER:g}" y="{_CENTER + 16:g}" text-anchor="middle" font-size="12" '
+        f'<text class="wm-c2" x="{_CENTER:g}" y="{_CENTER + 16:g}" text-anchor="middle" font-size="12" '
         f'fill="#4a5060">{_e(unit)}</text></svg>'
     )
 
@@ -245,9 +269,46 @@ def render_work_mix(mix: Mapping[str, Any]) -> str:
 WORK_MIX_STYLE = """
 .wm-wrap{display:flex;flex-wrap:wrap;gap:1rem 1.6rem;align-items:center;margin:.4rem 0 .6rem}
 .wm-donut{flex:0 0 auto;max-width:100%;height:auto}
+.wm-seg{cursor:pointer}.wm-seg:hover,.wm-seg:focus{opacity:.82;outline:none}
+.wm-seg.wm-pin{stroke:#1f2430}
 .wm-key{flex:1 1 15rem;min-width:0;width:auto;max-width:26rem}
 .wm-key th[scope=row]{font-weight:600}.wm-key td:first-child{width:1.4rem;padding-right:0}
 .wm-sw{display:inline-block;width:.95rem;height:.95rem;border-radius:3px;vertical-align:-2px;print-color-adjust:exact;-webkit-print-color-adjust:exact}
 .wm-sw0{background:transparent;border:2px solid;box-sizing:border-box}
 .wm-zero{color:var(--muted)}
 """
+
+# One delegated handler for every donut on the page, so charts the work-mix script redraws keep
+# working. Hover, focus or a click puts the slice's name and share in the centre; a click pins it
+# until the next click, and leaving a slice restores the pinned one, else the total.
+DONUT_LABEL_SCRIPT = """<script id="codespyglass-donut-labels">
+(function(){
+  function seg(e){var t=e.target; return t&&t.closest?t.closest('.wm-seg'):null;}
+  function paint(svg,s){
+    var a=svg.querySelector('.wm-c1'), b=svg.querySelector('.wm-c2'); if(!a||!b) return;
+    if(!svg.__wm) svg.__wm=[a.textContent,b.textContent,a.getAttribute('font-size'),b.getAttribute('font-size')];
+    if(s){
+      a.textContent=s.getAttribute('data-label'); b.textContent=s.getAttribute('data-share');
+      a.setAttribute('font-size','13'); b.setAttribute('font-size','13');
+    } else {
+      a.textContent=svg.__wm[0]; b.textContent=svg.__wm[1];
+      a.setAttribute('font-size',svg.__wm[2]); b.setAttribute('font-size',svg.__wm[3]);
+    }
+  }
+  function rest(svg){paint(svg,svg.__pin||null);}
+  function over(e){var s=seg(e); if(s) paint(s.ownerSVGElement,s);}
+  function out(e){var s=seg(e); if(s) rest(s.ownerSVGElement);}
+  function pick(s){
+    var svg=s.ownerSVGElement, was=svg.__pin===s;
+    Array.prototype.forEach.call(svg.querySelectorAll('.wm-pin'),function(n){n.classList.remove('wm-pin');});
+    svg.__pin=was?null:s; if(!was) s.classList.add('wm-pin');
+    paint(svg,s);
+  }
+  document.addEventListener('mouseover',over); document.addEventListener('mouseout',out);
+  document.addEventListener('focusin',over); document.addEventListener('focusout',out);
+  document.addEventListener('click',function(e){var s=seg(e); if(s) pick(s);});
+  document.addEventListener('keydown',function(e){
+    var s=seg(e); if(s&&(e.key==='Enter'||e.key===' ')){e.preventDefault(); pick(s);}
+  });
+})();
+</script>"""

@@ -118,6 +118,7 @@ def chart(kind: str, values: Mapping[str, int], included: int) -> str:
         f"{title}: {words}.",
         order=order,
         colors=PURPOSE_COLORS if purpose else TYPE_COLORS,
+        labels=labels,
         center=compact(total) if purpose else commas(total),
         unit="changed lines" if purpose else "commits",
         surface=SURFACE,
@@ -553,7 +554,11 @@ var CodespyglassWorkMix=(function(){
     data.types.forEach(function(t){r.total_commits+=r.types[t];});
     return r;
   }
-  function donut(g,counts,keys,colors,title,desc,center,unit){
+  function donut(g,counts,keys,colors,labels,title,desc,center,unit){
+    var sh=tenths(counts,keys);
+    function hover(k){
+      return 'data-kind="'+k+'" data-label="'+esc(labels[k])+'" data-share="'+pct(sh[k])+'" tabindex="0"';}
+    function tip(k){return '<title>'+esc(labels[k]+': '+commas(counts[k])+' '+unit+' ('+pct(sh[k])+')')+'</title>';}
     var total=0,raw={},rawKeys=[],small={},nSmall=0,big=0,fr={},frKeys=[],body='';
     keys.forEach(function(k){total+=counts[k];});
     keys.forEach(function(k){if(counts[k]>0){raw[k]=counts[k]/total; rawKeys.push(k);}});
@@ -564,19 +569,19 @@ var CodespyglassWorkMix=(function(){
     function pt(rad,turn){var a=2*Math.PI*turn; return (g.center+rad*Math.sin(a)).toFixed(2)+','+(g.center-rad*Math.cos(a)).toFixed(2);}
     if(frKeys.length===1){
       var only=frKeys[0];
-      body='<circle class="wm-seg wm-full" data-kind="'+only+'" cx="'+g.center+'" cy="'+g.center+'" r="'+((g.outer+g.inner)/2)+'" fill="none" stroke="'+colors[only]+'" stroke-width="'+(g.outer-g.inner)+'"/>';
+      body='<circle class="wm-seg wm-full" '+hover(only)+' cx="'+g.center+'" cy="'+g.center+'" r="'+((g.outer+g.inner)/2)+'" fill="none" stroke="'+colors[only]+'" stroke-width="'+(g.outer-g.inner)+'">'+tip(only)+'</circle>';
     } else {
       var turn=0;
       keys.forEach(function(k){
         if(!(k in fr)) return;
         var end=turn+fr[k], large=end-turn>0.5?1:0;
-        body+='<path class="wm-seg" data-kind="'+k+'" d="M'+pt(g.outer,turn)+'A'+g.outer+','+g.outer+' 0 '+large+' 1 '+pt(g.outer,end)+'L'+pt(g.inner,end)+'A'+g.inner+','+g.inner+' 0 '+large+' 0 '+pt(g.inner,turn)+'Z" fill="'+colors[k]+'" stroke="'+g.surface+'" stroke-width="2" stroke-linejoin="round"/>';
+        body+='<path class="wm-seg" '+hover(k)+' d="M'+pt(g.outer,turn)+'A'+g.outer+','+g.outer+' 0 '+large+' 1 '+pt(g.outer,end)+'L'+pt(g.inner,end)+'A'+g.inner+','+g.inner+' 0 '+large+' 0 '+pt(g.inner,turn)+'Z" fill="'+colors[k]+'" stroke="'+g.surface+'" stroke-width="2" stroke-linejoin="round">'+tip(k)+'</path>';
         turn+=fr[k];
       });
     }
     return '<svg class="wm-donut" role="img" viewBox="0 0 '+g.size+' '+g.size+'" width="'+g.size+'" height="'+g.size+'" aria-label="'+esc(title)+'"><title>'+esc(title)+'</title><desc>'+esc(desc)+'</desc>'+body+
-      '<text x="'+g.center+'" y="'+(g.center-2)+'" text-anchor="middle" font-size="26" font-weight="700" fill="#1f2430">'+esc(center)+'</text>'+
-      '<text x="'+g.center+'" y="'+(g.center+16)+'" text-anchor="middle" font-size="12" fill="#4a5060">'+esc(unit)+'</text></svg>';
+      '<text class="wm-c1" x="'+g.center+'" y="'+(g.center-2)+'" text-anchor="middle" font-size="26" font-weight="700" fill="#1f2430">'+esc(center)+'</text>'+
+      '<text class="wm-c2" x="'+g.center+'" y="'+(g.center+16)+'" text-anchor="middle" font-size="12" fill="#4a5060">'+esc(unit)+'</text></svg>';
   }
   function chart(data,kind,values,included){
     var purpose=kind==='purpose', keys=purpose?data.purposes:data.types, labels=purpose?data.purposeLabels:data.typeLabels, total=0;
@@ -585,7 +590,7 @@ var CodespyglassWorkMix=(function(){
     if(total<=0) return '<p class="wm-empty">No '+(purpose?'changed lines':'commits')+' in the included file types.</p>';
     var shares=tenths(values,keys), title=purpose?'Purpose of the work by changed lines':'Commit type by commits';
     var words=keys.filter(function(k){return values[k];}).map(function(k){return labels[k]+' '+commas(values[k])+' ('+pct(shares[k])+')';}).join('; ');
-    return donut(data.geometry,values,keys,purpose?data.purposeColors:data.typeColors,title,title+': '+words+'.',purpose?compact(total):commas(total),purpose?'changed lines':'commits');
+    return donut(data.geometry,values,keys,purpose?data.purposeColors:data.typeColors,labels,title,title+': '+words+'.',purpose?compact(total):commas(total),purpose?'changed lines':'commits');
   }
   function keyRows(data,kind,now,recent){
     var purpose=kind==='purpose', keys=purpose?data.purposes:data.types, labels=purpose?data.purposeLabels:data.typeLabels;
