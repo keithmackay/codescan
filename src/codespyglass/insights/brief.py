@@ -9,6 +9,7 @@ readability, not industry benchmarks.
 
 from __future__ import annotations
 
+from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from typing import Any
@@ -1265,6 +1266,30 @@ def _overall_path_to_a(
     }
 
 
+def external_tool_coverage_limits(
+    runs: Sequence[Mapping[str, Any]],
+) -> list[dict[str, Any]]:
+    """Coverage gaps an optional tool recorded that a reader of an area must see.
+
+    Today that is a secret scan whose input snapshot omitted first-party files: its
+    clean result covers only part of the team's code.
+    """
+    rows = []
+    for run in runs:
+        if not isinstance(run, Mapping) or not isinstance(run.get("coverage_limitation"), str):
+            continue
+        rows.append(
+            {
+                "area": "security",
+                "title": f"Partial secret scan ({run.get('label') or run.get('tool_id')})",
+                "current": str(run["coverage_limitation"]),
+                "target": "Scan every first-party file: raise --tool-max-files or "
+                "--tool-max-bytes until no first-party file is omitted.",
+            }
+        )
+    return rows
+
+
 def build_brief(
     priorities: Sequence[Mapping[str, Any]],
     *,
@@ -1275,6 +1300,7 @@ def build_brief(
     knowledge: Mapping[str, Any] | None = None,
     hidden_coupling: Sequence[Mapping[str, Any]] = (),
     thresholds: Thresholds | None = None,
+    external_tool_runs: Sequence[Mapping[str, Any]] = (),
     coverage_gaps: Sequence[Mapping[str, Any]] = (),
 ) -> dict[str, Any]:
     """Roll graded evidence up into areas, strengths, risks and ordered actions.
@@ -1299,7 +1325,13 @@ def build_brief(
         *structure_signals(module_graph, hotspots, knowledge, hidden_coupling, t),
     ]
     annotate_ci_evidence(signals, hosted, t)
+    coverage_limits = external_tool_coverage_limits(external_tool_runs)
     unmeasured = [*unmeasured, *unmeasured_notes(hosted)]
+    unmeasured += [f"{row['title']}: {row['current']}" for row in coverage_limits]
+    unmeasured_by_area = [*unmeasured_by_area, *coverage_limits]
+    area_limitations: dict[str, list[str]] = defaultdict(list)
+    for row in coverage_limits:
+        area_limitations[row["area"]].append(row["current"])
     credit_signals = t.integer("grade.credit_min_signals")
     credit_share = t.number("grade.credit_healthy_share")
     spread = t.integer("grade.overall_max_above_weakest")
@@ -1317,6 +1349,7 @@ def build_brief(
                     "headline": "Not measured in this scan",
                     "signals": 0,
                     "to_reach_a": _area_path_to_a(area, mine, unmeasured_by_area),
+                    "limitations": area_limitations.get(area, []),
                 }
             )
             continue
@@ -1339,6 +1372,7 @@ def build_brief(
                 "to_reach_a": None
                 if level == 5
                 else _area_path_to_a(area, mine, unmeasured_by_area),
+                "limitations": area_limitations.get(area, []),
             }
         )
     overall = None

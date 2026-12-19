@@ -386,6 +386,10 @@ class FileClassification:
         return self.category == "third_party" and self.basis == DECLARED_VENDORED_REASON
 
 
+TEST_PARTS = frozenset({"test", "tests", "spec", "specs", "__tests__"})
+TEST_FILENAME_MARKER = re.compile(r"(?:^|[._-])(?:test|spec)(?:[._-]|$)", re.IGNORECASE)
+
+
 def _format_name(filename: str, language: str, binary: bool) -> str:
     suffix = PurePosixPath(filename).suffix
     if filename.endswith((".js.map", ".mjs.map", ".cjs.map", ".ts.map")):
@@ -438,9 +442,21 @@ TEST_PATH = re.compile(
 """Paths that conventionally hold tests: test directories and test-file naming patterns."""
 
 
-def is_test_path(path: str) -> bool:
-    """True when a repository-relative path follows a common test directory or file pattern."""
-    return TEST_PATH.search(path) is not None
+def is_test_path(relative_path: str) -> bool:
+    """Conventional test location or test-file name; a path clue, not proof of contents.
+
+    True when either the ``TEST_PATH`` pattern or a test folder or file-name marker
+    (``TEST_PARTS``, ``TEST_FILENAME_MARKER``) matches.
+    """
+    normalized = relative_path.replace("\\", "/")
+    if TEST_PATH.search(normalized) is not None:
+        return True
+    path = PurePosixPath(normalized)
+    return bool(
+        TEST_PARTS.intersection(part.casefold() for part in path.parts[:-1])
+        or TEST_PARTS.intersection({path.name.casefold()})
+        or TEST_FILENAME_MARKER.search(path.stem)
+    )
 
 
 def classify_file(item: FileInventory) -> FileClassification:

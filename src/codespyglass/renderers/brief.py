@@ -83,6 +83,7 @@ BRIEF_STYLE = (
 .brief details[open]>summary .lbl-open{display:inline}
 .scorecard>li:has(details[open]){grid-column:1/-1}
 .score-text span.score-more{color:var(--blue);font-weight:600}
+.score-text span.score-limit{color:var(--amber);font-weight:600}
 .to-reach-a{padding:0 .8rem .75rem;font-size:.86rem}.to-reach-a p{margin:.3rem 0}
 .to-reach-a ul{margin:.3rem 0 0;padding:0;list-style:none}.to-reach-a li{padding:.4rem 0;border-top:1px solid var(--line)}
 .to-reach-a li span.now,.to-reach-a li span.goal{display:block;color:var(--muted)}.to-reach-a li span.goal{color:var(--ink)}
@@ -376,6 +377,10 @@ def _scorecard(brief: Mapping[str, Any]) -> str:
             f'aria-label="{_e(title)}: {_e(spoken)}">{_e(grade or "?")}</span>'
             f'<span class="score-text"><strong>{_e(area.get("title"))}</strong>'
             f"<span>{_e(area.get('headline'))}</span>"
+            + "".join(
+                f'<span class="score-limit">{_e(note)}</span>'
+                for note in area.get("limitations") or []
+            )
         )
         if isinstance(path, Mapping):
             items.append(
