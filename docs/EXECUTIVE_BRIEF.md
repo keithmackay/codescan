@@ -448,7 +448,9 @@ of one scan (pull requests, issues and every delivery-evidence group, quiet-work
 included) draw from one budget, `--hosted-max-requests N` (default 2,000, at most 50,000), and
 collection also stops when GitHub reports fewer requests or GraphQL points left than a reserve of
 10% of its hourly limit (at least 100; 500 for a standard 5,000-per-hour token), so the token keeps
-room for other tools. A safety bound of 200 pages per list stops a pathological list. A group is
+room for other tools. A safety bound of 200 pages per list stops a pathological list; it is counted in rows at the
+list's first page size (200 pages of 100 = 20,000 rows), so a list read at a page size reduced
+after a timeout (below) still reaches as far, and a reason naming it gives the rows and pages read. A group is
 `partial` only when one of these limits actually stopped it, and the reason names the limit and
 what was covered, for example "Merged pull requests created from 2026-10-02 to 2026-12-18 of the
 90-day window were read; stopped by the request budget (2,000 requests, --hosted-max-requests)."
@@ -458,6 +460,23 @@ A group the stop reached before its first request is `unavailable` with the same
 `lowest_rate_limit_remaining`; `github.requests` keeps the per-group counts. When a group is
 partial because of the budget, rerun with a larger `--hosted-max-requests`; when the reserve
 stopped it, rerun after GitHub's hourly window resets.
+
+**GitHub timeouts.** GitHub ends a query that runs past its time limit with HTTP 502, 503 or 504,
+or with a GraphQL error reporting a timeout ("Something went wrong while executing your query"); a
+gateway in front of it may instead return a body that is not valid JSON (an HTML page or a
+truncated body, even with status 200), which is handled the same way.
+A heavy page (merged pull requests with their checks, reviews and threads; default-branch commits
+with their checks) can hit that limit on a busy repository. CodeSpyglass then asks for the same page
+(same cursor, or the same first row of a REST list) at half the size, down to 5 per page, and keeps
+the smaller size for the rest of that list. Nested counts (checks, reviews and threads per pull
+request) are not reduced, because they decide what each row shows. Every retry is a request
+against the budget. A group that read a list this way carries `page_size_reductions`, one entry per
+list (`listing`, `initial_page_size`, `final_page_size`, `page_size_reductions`, `timeouts`,
+`floor_reached`, `last_cause`), and the brief's notes name the list and the sizes. A list that still times out
+at 5 per page keeps the pages already read and makes its group `partial`, for example "Merged pull
+requests created from 2026-11-20 to 2026-12-17 of the 90-day window were read; stopped by GitHub
+timing out (HTTP 504) even at 5 per page (reduced from 50; GitHub ends queries that run past its
+time limit)." Other errors (any 4xx, and 500) are not retried.
 
 | Group (`--hosted-signals`) | Permission (fine-grained) | Calls | Stored | In the brief |
 |---|---|---|---|---|
