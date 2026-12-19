@@ -29,7 +29,12 @@ from codespyglass.analyzers.git_history import analyze_git_history
 from codespyglass.analyzers.inventory import FileInventory, inventory_file
 from codespyglass.analyzers.license_files import analyze_license_files
 from codespyglass.analyzers.observability import analyze_observability_standards
-from codespyglass.analyzers.osv_scanner import Mode, OsvScanResult, run_osv_scanner
+from codespyglass.analyzers.osv_scanner import (
+    DEFAULT_LOOKUP_TIMEOUT_SECONDS,
+    Mode,
+    OsvScanResult,
+    run_osv_scanner,
+)
 from codespyglass.analyzers.package_licenses import (
     DeclaredPackageLicense,
     discover_declared_package_licenses,
@@ -268,6 +273,7 @@ def write_scan(
     report_sections: tuple[str, ...] | None = None,
     insight_options: InsightOptions | None = None,
     sibling_links: Sequence[SiblingReportLink] = (),
+    lookup_timeout: int = DEFAULT_LOOKUP_TIMEOUT_SECONDS,
     secret_history_commits: int = DEFAULT_HISTORY_COMMITS,
 ) -> None:
     from codespyglass.sections import normalize_sections
@@ -424,6 +430,7 @@ def write_scan(
                 "identity_seed": identity_seed,
                 "vulnerability_mode": vulnerability_mode,
                 "osv_scanner": osv_scanner,
+                "lookup_timeout": lookup_timeout,
                 "include_package_licenses": include_package_licenses,
                 "git_since": git_since,
                 "git_until": git_until,
@@ -854,6 +861,7 @@ def write_scan(
             lambda: run_osv_scanner(
                 root,
                 executable=osv_scanner,
+                timeout_seconds=lookup_timeout,
                 scope_paths=dependency_scope
                 if dependency_scope is not None
                 else in_scope_paths(
