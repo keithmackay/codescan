@@ -189,7 +189,7 @@ Ask: *"This reads pull-request and issue timing, plus delivery evidence such as 
 | Azure DevOps review-thread reads | `--hosted-review-threads N` (default 50, `0` skips) |
 | GitHub request budget | `--hosted-max-requests N` (default 2000, at most 50000): all GitHub requests of the scan; each group reads its whole window unless this budget or GitHub's rate-limit reserve (10% of the hourly limit) stops it |
 | GitHub run cap | `--hosted-max-runs N` (default 5000, at most 1000000): the newest workflow runs read for pipeline statistics; once reached, the statistics cover the newest N runs over the days they span (`window.run_cap_reached`, `window.incomplete_reason`) |
-| GitHub time budget | `--hosted-max-seconds N` (default 900, at most 86400): wall-clock seconds for the hosted stage; when spent, groups read are kept, the group in progress is `partial` and groups not started are `skipped`, each with the reason; progress goes to standard error at most every 30 seconds |
+| GitHub time budget | `--hosted-max-seconds N` (default 900, at most 86400): wall-clock seconds for the hosted stage, shared evenly among the groups (a group that reaches its share is `partial` and later groups still run); when spent, groups read are kept, the group in progress is `partial` and groups not started are `skipped`, each with the reason; progress goes to standard error at most every 30 seconds |
 
 Each group needs its own read permission. A group the credential lacks is reported "not collected", never as zero. Data-transfer detail: [GitHub](README.md#github-repositories), [Azure DevOps](docs/EXECUTIVE_BRIEF.md#azure-devops-setup-guide).
 
