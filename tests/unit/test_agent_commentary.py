@@ -34,7 +34,7 @@ def test_commentary_records_attribution_review_state_and_valid_references(bundle
         )
     )
     assert artifact["artifact_version"] == "1.0"
-    assert artifact["source"] == {"scan_id": "scan-123", "bundle_version": "1.0"}
+    assert artifact["source"] == {"scan_id": "scan-123", "bundle_version": "2.0"}
     assert artifact["assistant"] == {"name": "Codex", "model": "gpt-test"}
     assert artifact["created_at"] == "2026-11-12T17:00:00Z"
     assert artifact["referenced_finding_ids"] == ["QUALITY-001"]
@@ -118,3 +118,23 @@ def test_commentary_allows_empty_findings_bundle(bundle_source):
         )
     )
     assert artifact["referenced_finding_ids"] == []
+
+
+def test_commentary_accepts_bundles_written_by_the_previous_version(bundle_source):
+    previous = json.loads(bundle_source)
+    previous["bundle_version"] = "1.0"
+    artifact = json.loads(
+        create_agent_commentary(
+            json.dumps(previous),
+            "Review [QUALITY-001].",
+            assistant="Codex",
+            prompt_version="1.0",
+            created_at="2026-11-12T12:00:00Z",
+        )
+    )
+    assert artifact["source"]["bundle_version"] == "1.0"
+    previous["bundle_version"] = "0.9"
+    with pytest.raises(AgentCommentaryError, match="supported bundle version"):
+        create_agent_commentary(
+            json.dumps(previous), "Review [QUALITY-001].", assistant="Codex", prompt_version="1.0"
+        )

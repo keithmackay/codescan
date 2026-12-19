@@ -11,6 +11,14 @@ thresholds is pending. Recorded as the interstitial Drop-in phase P37 in
 `report.html` now opens with a one-screen brief. Everything the report showed before is still
 there, collapsed under **Show the full assessment**.
 
+`report.md` starts with the same brief, right after its header, built from the same data: the
+overall grade and verdict, the unmeasured-areas caveat, the scorecard as a table, What is good,
+Biggest risks, Fix in this order (why, how, at most five start-here examples and a link to the
+evidence, which is the metric's own section of `report.md` when it has one and `report.html`
+otherwise), each area's **To reach A** steps with Now and A-level lines, and what the scan did not
+measure, including the hosted evidence not collected and why. The interactive parts (team tiles,
+module map, hotspots) stay in `report.html`. When no brief could be built, `report.md` says so.
+
 1. **Overall grade and one-line verdict**, A (healthy) to F (critical). The scale is A, B, C, D, F; there is no E. Results written before 2026-12-18 used E for the lowest grade, and a report re-rendered from such a `results.json` shows it as F.
 2. **Scorecard** for eight areas: security, testing, code health, architecture, delivery process,
    team and knowledge, dependencies, documentation. An area with no evidence shows `?` and is left
@@ -36,6 +44,16 @@ there, collapsed under **Show the full assessment**.
 6. **How the modules connect**: a module dependency map.
 7. **Where change and risk meet**: complex files that change often, single-author modules, and
    files that change together without an import link.
+
+The security tile includes the local secret and cryptography review: `security.exposed_secrets`
+(a live-looking private key or cloud credential is Must fix, the worst level, and the tile takes
+its worst signal)
+and `security.cryptography` (quantum-vulnerable public-key use alone stays at "Improve for best
+practice"). Their fix items read "Rotate exposed credentials and purge them from Git history" and
+"Replace weak cryptography and plan the post-quantum migration". The brief, like the rest of the
+report, shows file and line locations only, never a credential value. What is read and stored is
+listed in [PRIVACY.md](PRIVACY.md#secrets-and-cryptography-review); the rules and states are in
+[SECURITY_ANALYSIS.md](SECURITY_ANALYSIS.md#secrets-and-cryptography-review).
 
 The report ends, after the full assessment, with **Thresholds used in this report**.
 
@@ -430,7 +448,9 @@ of one scan (pull requests, issues and every delivery-evidence group, quiet-work
 included) draw from one budget, `--hosted-max-requests N` (default 2,000, at most 50,000), and
 collection also stops when GitHub reports fewer requests or GraphQL points left than a reserve of
 10% of its hourly limit (at least 100; 500 for a standard 5,000-per-hour token), so the token keeps
-room for other tools. A safety bound of 200 pages per list stops a pathological list. A group is
+room for other tools. A safety bound of 200 pages per list stops a pathological list; it is counted in rows at the
+list's first page size (200 pages of 100 = 20,000 rows), so a list read at a page size reduced
+after a timeout (below) still reaches as far, and a reason naming it gives the rows and pages read. A group is
 `partial` only when one of these limits actually stopped it, and the reason names the limit and
 what was covered, for example "Merged pull requests created from 2026-10-02 to 2026-12-18 of the
 90-day window were read; stopped by the request budget (2,000 requests, --hosted-max-requests)."
@@ -440,6 +460,23 @@ A group the stop reached before its first request is `unavailable` with the same
 `lowest_rate_limit_remaining`; `github.requests` keeps the per-group counts. When a group is
 partial because of the budget, rerun with a larger `--hosted-max-requests`; when the reserve
 stopped it, rerun after GitHub's hourly window resets.
+
+**GitHub timeouts.** GitHub ends a query that runs past its time limit with HTTP 502, 503 or 504,
+or with a GraphQL error reporting a timeout ("Something went wrong while executing your query"); a
+gateway in front of it may instead return a body that is not valid JSON (an HTML page or a
+truncated body, even with status 200), which is handled the same way.
+A heavy page (merged pull requests with their checks, reviews and threads; default-branch commits
+with their checks) can hit that limit on a busy repository. CodeSpyglass then asks for the same page
+(same cursor, or the same first row of a REST list) at half the size, down to 5 per page, and keeps
+the smaller size for the rest of that list. Nested counts (checks, reviews and threads per pull
+request) are not reduced, because they decide what each row shows. Every retry is a request
+against the budget. A group that read a list this way carries `page_size_reductions`, one entry per
+list (`listing`, `initial_page_size`, `final_page_size`, `page_size_reductions`, `timeouts`,
+`floor_reached`, `last_cause`), and the brief's notes name the list and the sizes. A list that still times out
+at 5 per page keeps the pages already read and makes its group `partial`, for example "Merged pull
+requests created from 2026-11-20 to 2026-12-17 of the 90-day window were read; stopped by GitHub
+timing out (HTTP 504) even at 5 per page (reduced from 50; GitHub ends queries that run past its
+time limit)." Other errors (any 4xx, and 500) are not retried.
 
 | Group (`--hosted-signals`) | Permission (fine-grained) | Calls | Stored | In the brief |
 |---|---|---|---|---|
@@ -585,7 +622,8 @@ mix that `codespyglass delivery` produces (see
 [DELIVERY_WORK_CLASSIFICATION.md](DELIVERY_WORK_CLASSIFICATION.md)), which never infers anything.
 
 It reads the same single, bounded `git log` call as the other Git signals (newest 20,000 commits
-per repository, 96 MiB of output, 120 seconds), now with `--summary` so the call also reports
+per repository, 120 seconds, streamed so output size never limits it, at most 10,000 changed-file
+entries kept per commit), now with `--summary` so the call also reports
 which files a commit created. Merge commits and commits that change no file are left out and
 counted.
 
@@ -665,7 +703,9 @@ new file. Subject-word rules are English-only.
 
 Source files are grouped into directory modules. The largest module is split into its child
 folders repeatedly until about 40 modules exist, so detail goes where the code is. Modules are
-connected when a file in one imports a file in another. Imports are resolved for Rust (`use`,
+connected when a file in one imports a file in another. Files kept with the repository root
+still take their top-level folder's name (a file under `scripts/` is in module `scripts`);
+`(root)` holds only files directly at the root. Imports are resolved for Rust (`use`,
 `crate::`, `super::`, workspace crates), Python, JavaScript/TypeScript (relative, `@/`, workspace
 packages), C#, Java/Kotlin/Scala, PHP and Go. Resolved call sites from the existing code map are
 added where available.
@@ -674,6 +714,20 @@ The map is layered: modules nothing depends on are at the top and shared foundat
 bottom. Modules in a dependency cycle have a red outline. Red arrows are the lightest set of
 dependencies that run against the main direction; removing them would break the cycles. This is a
 greedy suggestion, not a proven minimum. Select a module to see what it uses and what uses it.
+
+Cycles, and the architecture grade they drive, are computed over production code only. Each
+import is classified by its importing file: test (test folders and `*.test.*`/`*.spec.*` names),
+build configuration (`vite.config.*`, `vitest.config.*`, `webpack.config.*`, `rollup.config.*`,
+`jest.config.*`, `eslint.config.*`, `next.config.*` and similar), tooling (any file under a
+`scripts/` or `tools/` folder, at any depth) or production. An edge closes a cycle only when at
+least one production file carries it. Edges carried only by tests, build configuration and
+tooling stay on the map and in `module_graph.edges` (each with a `roles` count and examples
+marked by `role`), are counted under `module_graph.non_production_edges`, and add one line to
+the finding: "N further edges from tests, build configuration and tooling scripts join these
+modules; not graded." Production code that imports a file in a `scripts/` or `tools/` folder is
+listed under `module_graph.layering_notes` with examples, as a layering note that is not graded
+and does not form a cycle by itself. The role is judged from the path alone, so a production
+package that happens to live in a folder named `tools/` is treated as tooling.
 
 Dynamic imports, dependency injection, reflection and network calls are not visible, so a missing
 edge does not prove independence.

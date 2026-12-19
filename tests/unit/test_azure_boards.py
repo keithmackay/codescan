@@ -147,7 +147,7 @@ def test_azure_boards_http_error_and_token_transport_are_sanitized(monkeypatch):
         def read(self, _limit):
             return b'{"workItems": []}'
 
-    def successful_request(request, timeout):
+    def successful_request(request, timeout, context):
         captured["authorization"] = request.get_header("Authorization")
         captured["url"] = request.full_url
         captured["method"] = request.get_method()
