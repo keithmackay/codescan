@@ -35,6 +35,7 @@ _ARTIFACT_NAMES = (
     "report.html",
     "evidence.html",
     "report.md",
+    "findings.md",
     "files.csv",
     "results.json",
     "developer-identities.enc.json",

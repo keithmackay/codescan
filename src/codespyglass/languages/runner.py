@@ -8,11 +8,12 @@ import stat
 import sys
 from collections import defaultdict
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from importlib import import_module, metadata
 from pathlib import Path
 from typing import TypedDict, cast
 
+from codespyglass.analyzer_reasons import grouped_reasons
 from codespyglass.analyzers.inventory import FileInventory
 from codespyglass.discovery import is_excluded_path
 from codespyglass.file_classification import counts_as_team_code, not_graded_line
@@ -35,6 +36,9 @@ from codespyglass.languages.treesitter import parse_source
 from codespyglass.models import AnalyzerState, AnalyzerStatus, Evidence, Finding
 
 MAX_SOURCE_BYTES = 2 * 1024 * 1024
+SQL_DIALECT_UNSELECTED = (
+    "SQL dialect has not been selected; use --sql-dialect or --sql-dialect-for."
+)
 LIMITATIONS = (
     "Capability profiles declare metric applicability independently. SQL and infrastructure "
     "use statement/schema/resource metrics; callable metrics can be not applicable. "
@@ -62,6 +66,8 @@ class SourceAnalysis:
     parsed: bool = False
     source_origin: SourceOrigin = "project"
     source_origin_reason: str | None = None
+    # SQL only: "explicit" (--sql-dialect or a --sql-dialect-for match) or "inferred".
+    dialect_basis: str | None = None
 
 
 class PackSummary(TypedDict):
@@ -182,7 +188,7 @@ def analyze_source(
                 None,
                 None,
                 (
-                    "SQL dialect has not been selected; use --sql-dialect or --sql-dialect-for."
+                    SQL_DIALECT_UNSELECTED
                     if profile == "sql-static-v1" and dialect is None
                     else "Source is malformed, unsupported, binary, or exceeded parser limits."
                 ),
@@ -262,7 +268,15 @@ def analyze_source(
             parser_version,
             functions,
             signals,
-            "One or more declared metrics has incomplete coverage." if partial else None,
+            _incomplete_metrics_reason(
+                [
+                    value
+                    for value in values
+                    if value.status in {"partial", "failed"} and requested(value.metric_id)
+                ]
+            )
+            if partial
+            else None,
             values,
             profile,
             getattr(tree, "dialect", dialect),
@@ -288,6 +302,18 @@ def analyze_source(
             source_origin=source_origin,
             source_origin_reason=source_origin_reason,
         )
+
+
+def _incomplete_metrics_reason(values: Sequence[MetricValue]) -> str:
+    """Name the incomplete metrics and the first recorded cause, not just that some were."""
+    names = ", ".join(value.metric_id for value in values[:4])
+    more = f" and {len(values) - 4} more" if len(values) > 4 else ""
+    cause = next((value.reason for value in values if value.reason), None)
+    return (
+        f"{len(values)} declared metric(s) incomplete ({names}{more})"
+        + (f": {cause.rstrip('.')}" if cause else "")
+        + "."
+    )
 
 
 def _read_source(root: Path, relative_path: str) -> bytes:
@@ -321,7 +347,14 @@ def analyze_languages(
     include_quality: bool = True,
     include_security: bool = True,
     include_structure: bool = True,
+    sql_dialect_inferred: bool = False,
+    sql_unselected_reason: str | None = None,
 ) -> list[SourceAnalysis]:
+    """``sql_dialect_inferred`` labels the default dialect as inferred, not chosen.
+
+    ``sql_unselected_reason`` replaces the generic message on SQL files left without a
+    dialect, so the report can name the flag and the candidates that were seen.
+    """
     results = []
     chart_roots = [Path(item.path).parent for item in items if Path(item.path).name == "Chart.yaml"]
     for item in items:
@@ -377,10 +410,12 @@ def analyze_languages(
             # SQL/IaC parsers are not prerequisites for those selected pieces.
             continue
         selected_dialect = sql_dialect
+        dialect_basis = "inferred" if sql_dialect_inferred and sql_dialect else "explicit"
         if language_id == "sql":
             for pattern, override in sql_dialect_overrides:
                 if is_excluded_path(item.path, (pattern,)):
                     selected_dialect = override
+                    dialect_basis = "explicit"
         try:
             source = _read_source(root, item.path)
         except OSError:
@@ -415,25 +450,36 @@ def analyze_languages(
                 language_id = "helm"
         if language_id is None:
             continue
-        results.append(
-            analyze_source(
-                language_id,
-                source,
-                suffix.lower(),
-                item.path,
-                dialect=selected_dialect if language_id == "sql" else None,
-                **(
-                    {}
-                    if include_quality and include_security and include_structure
-                    else {
-                        "include_quality": include_quality,
-                        "include_security": include_security,
-                        "include_structure": include_structure,
-                    }
-                ),
-            )
+        analysis = analyze_source(
+            language_id,
+            source,
+            suffix.lower(),
+            item.path,
+            dialect=selected_dialect if language_id == "sql" else None,
+            **(
+                {}
+                if include_quality and include_security and include_structure
+                else {
+                    "include_quality": include_quality,
+                    "include_security": include_security,
+                    "include_structure": include_structure,
+                }
+            ),
         )
+        if language_id == "sql":
+            analysis = _label_sql_dialect(
+                analysis, dialect_basis if selected_dialect else None, sql_unselected_reason
+            )
+        results.append(analysis)
     return results
+
+
+def _label_sql_dialect(
+    analysis: SourceAnalysis, basis: str | None, unselected_reason: str | None
+) -> SourceAnalysis:
+    if analysis.dialect is None and analysis.reason == SQL_DIALECT_UNSELECTED and unselected_reason:
+        return replace(analysis, reason=unselected_reason)
+    return replace(analysis, dialect_basis=basis) if basis else analysis
 
 
 def analyze_language_bundle(
@@ -446,6 +492,8 @@ def analyze_language_bundle(
     include_quality: bool = True,
     include_security: bool = True,
     include_structure: bool = True,
+    sql_dialect_inferred: bool = False,
+    sql_unselected_reason: str | None = None,
 ) -> tuple[list[SourceAnalysis], list[Finding]]:
     results = analyze_languages(
         root,
@@ -453,6 +501,8 @@ def analyze_language_bundle(
         sql_dialect=sql_dialect,
         sql_dialect_overrides=sql_dialect_overrides,
         c_header_language=c_header_language,
+        sql_dialect_inferred=sql_dialect_inferred,
+        sql_unselected_reason=sql_unselected_reason,
         **(
             {}
             if include_quality and include_security and include_structure
@@ -518,13 +568,59 @@ def summaries(results: Sequence[SourceAnalysis]) -> list[PackSummary]:
     return rows
 
 
-def analyzer_statuses(results: Sequence[SourceAnalysis]) -> list[AnalyzerStatus]:
+def _status_message(
+    row: PackSummary,
+    files: Sequence[SourceAnalysis],
+    excluded_ci_files: int,
+    sql_note: str | None,
+) -> str:
+    if not row["files_total"]:
+        if row["language"] == "ci" and excluded_ci_files:
+            return (
+                f"No files for the {row['name']} pack were analysed: {excluded_ci_files} "
+                "conventional CI configuration file(s) exist but were excluded by --exclude "
+                "pattern(s); remove the matching pattern to analyse them."
+            )
+        return (
+            f"No files for the {row['name']} pack were found in the scan scope; nothing to parse."
+        )
+    message = (
+        f"Parsed {row['files_analyzed']}/{row['files_total']} file(s); "
+        f"{row['metric_profile']}; per-metric applicability and coverage are reported separately."
+    )
+    if sql_note and row["language"] == "sql":
+        message += f" {sql_note}"
+    incomplete = [item for item in files if item.status != "completed"]
+    if incomplete:
+        message += (
+            f" {len(incomplete)} of {row['files_total']} file(s) not fully measured: "
+            + grouped_reasons(item.reason for item in incomplete)
+            + "."
+        )
+    return message
+
+
+def analyzer_statuses(
+    results: Sequence[SourceAnalysis],
+    *,
+    excluded_ci_files: int = 0,
+    sql_note: str | None = None,
+) -> list[AnalyzerStatus]:
+    """Per-pack statuses.
+
+    ``excluded_ci_files`` explains an empty CI pack; ``sql_note`` (how the SQL dialect
+    was chosen) is appended to the SQL pack's message.
+    """
     return [
         AnalyzerStatus(
             f"language.{row['language']}",
             row["status"],
-            f"Parsed {row['files_analyzed']}/{row['files_total']} file(s); "
-            f"{row['metric_profile']}; per-metric applicability and coverage are reported separately.",
+            _status_message(
+                row,
+                [item for item in results if item.language == row["language"]],
+                excluded_ci_files,
+                sql_note,
+            ),
         )
         for row in summaries(results)
     ]

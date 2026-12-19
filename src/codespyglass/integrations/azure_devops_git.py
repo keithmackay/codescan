@@ -16,6 +16,7 @@ from codespyglass.integrations.base import (
     IntegrationConfig,
     IntegrationResult,
 )
+from codespyglass.network_tls import tls_failure_message, urlopen_verified
 
 MAX_PAGES = 20
 PAGE_SIZE = 100
@@ -203,7 +204,7 @@ class AzureDevOpsGitAdapter:
             },
         )
         try:
-            with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:
+            with urlopen_verified(request, timeout=TIMEOUT_SECONDS) as response:
                 raw = response.read(MAX_RESPONSE_BYTES + 1)
             if len(raw) > MAX_RESPONSE_BYTES:
                 return {}, "partial", "Azure DevOps response exceeded the configured size limit."
@@ -223,8 +224,15 @@ class AzureDevOpsGitAdapter:
                     "Azure DevOps project or repository was not found or is inaccessible.",
                 )
             return {}, "partial", f"Azure DevOps API request failed with HTTP {exc.code}."
-        except (OSError, TimeoutError):
-            return {}, "partial", "Azure DevOps API request failed or timed out."
+        except (OSError, TimeoutError) as exc:
+            return (
+                {},
+                "partial",
+                (
+                    tls_failure_message("Azure DevOps API", exc)
+                    or "Azure DevOps API request failed or timed out."
+                ),
+            )
         except (json.JSONDecodeError, UnicodeDecodeError):
             return {}, "partial", "Azure DevOps returned invalid JSON."
 

@@ -32,6 +32,7 @@ from codespyglass.insights.module_graph import (
 )
 from codespyglass.insights.thresholds import Thresholds, default_thresholds
 from codespyglass.priorities import CI_PATH_MARKERS
+from codespyglass.sql_dialect_inference import brief_coverage_gaps
 
 CONTRACT_VERSION = "1.0"
 
@@ -259,6 +260,7 @@ def build_insights(
         knowledge=knowledge,
         hidden_coupling=hidden,
         thresholds=thresholds,
+        coverage_gaps=brief_coverage_gaps(payload.get("scope") or {}),
     )
     _annotate_advisory_action(brief, usage)
     model = llm.not_requested()
