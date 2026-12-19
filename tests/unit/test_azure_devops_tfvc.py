@@ -136,7 +136,7 @@ def test_tfvc_http_errors_and_authorization_are_sanitized(monkeypatch):
         def read(self, _limit):
             return b'{"value": []}'
 
-    def success(request, timeout):
+    def success(request, timeout, context):
         captured["authorization"] = request.get_header("Authorization")
         captured["url"] = request.full_url
         captured["timeout"] = timeout

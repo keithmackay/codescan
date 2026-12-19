@@ -85,7 +85,7 @@ def test_generated_analysis_keeps_raw_measurements():
 
 def test_generated_oversize_is_explicit_unavailable_and_not_a_syntax_error(monkeypatch):
     monkeypatch.setattr(
-        "codespyglass.languages.runner.parse_source",
+        "codespyglass.languages.runner.parse_source_tolerant",
         lambda *_: pytest.fail("Oversized generated source must not reach the parser"),
     )
     result = analyze_source(

@@ -38,6 +38,7 @@ from codespyglass.insights.hosted import (
     GITHUB_NEXT,
     GITHUB_REMAINING,
     HostedHttpError,
+    HostedMalformedResponse,
     HostedRateLimited,
     _github_request,
     collect_hosted_activity,
@@ -948,7 +949,7 @@ def test_transport_classifies_messages_without_keeping_bodies(monkeypatch):
     import urllib.request
 
     def respond(error):
-        def fake(request, timeout):
+        def fake(request, timeout, **_kwargs):
             raise error
 
         return fake
@@ -974,13 +975,13 @@ def test_transport_classifies_messages_without_keeping_bodies(monkeypatch):
     headers = {"Link": f'<{BASE}/releases?page=2>; rel="next", <https://evil.example/x>; rel="last"',
                "X-RateLimit-Remaining": "4321", "X-RateLimit-Limit": "5000"}  # fmt: skip
     monkeypatch.setattr(urllib.request, "urlopen",
-                        lambda request, timeout: _Response(b'[{"a": 1}]', headers))  # fmt: skip
+                        lambda request, timeout, **_kwargs: _Response(b'[{"a": 1}]', headers))  # fmt: skip
     payload = _github_request("GET", BASE + "/releases", None, TOKEN)
     assert payload["value"] == [{"a": 1}] and payload[GITHUB_REMAINING] == 4321
     assert payload[GITHUB_LIMIT] == 5000  # the hourly limit sizes the rate-limit reserve
     assert payload[GITHUB_NEXT] == f"{BASE}/releases?page=2"
     monkeypatch.setattr(urllib.request, "urlopen",
-                        lambda request, timeout: _Response(b"", {}, 204))  # fmt: skip
+                        lambda request, timeout, **_kwargs: _Response(b"", {}, 204))  # fmt: skip
     assert "value" not in _github_request("GET", BASE + "/vulnerability-alerts", None, TOKEN)
 
 
@@ -1196,7 +1197,8 @@ def test_safety_bound_stops_a_list_but_not_the_run(tmp_path, monkeypatch):
     assert pipelines["status"] == "partial" and pipelines["runs"] == 300
     assert pipelines["reason"].startswith("Workflow runs created from ")
     assert pipelines["reason"].endswith("of the 365-day window were read; stopped by the "
-                                        "safety bound of 3 pages per list.")  # fmt: skip
+                                        "safety bound of 300 rows per list (3 pages of 100; "
+                                        "300 rows read in 3 pages).")  # fmt: skip
     assert fake.hits("&branch=main")  # default-branch runs asked for directly
     assert groups["governance"]["status"] == "completed"
     assert report["github"]["request_budget"]["stopped_by"] is None
@@ -1531,3 +1533,265 @@ def test_triage_history_is_skipped_when_the_budget_runs_out(tmp_path):
     assert security["status"] == "partial"
     code = next(e for e in security["alerts"]["open_by_source"] if e["source"] == "code_scanning")
     assert all("low_confidence" not in rule for rule in code["by_rule"])
+
+
+# --- GitHub timeouts: smaller pages instead of a lost group (#15) ------------------------------
+# GitHub ends a query that runs past its time limit with HTTP 502/503/504 (or a GraphQL error
+# body reporting a timeout). The page is asked for again at half the size, down to a floor, and
+# pages already read are kept.
+
+_GRAPHQL_TIMEOUT_BODY = {
+    "data": None,
+    "errors": [{"message": "Something went wrong while executing your query. This may be the "
+                           "result of a timeout, or it could be a GitHub bug."}],
+}  # fmt: skip
+
+
+class TimingOutGitHub(BusyGitHub):
+    """Merged pull requests whose pages time out above `max_size` from row `fail_from` on.
+
+    Cursors are row offsets, so any page size reads the same rows in the same order.
+    """
+
+    def __init__(self, *, total=150, max_size=25, fail_from=0, failure=504, **kwargs):
+        super().__init__(**kwargs)
+        self.total, self.max_size, self.fail_from, self.failure = (
+            total,
+            max_size,
+            fail_from,
+            failure,
+        )
+        self.sizes = []
+
+    @staticmethod
+    def malformed():
+        """What the real transport makes of a gateway's HTML page served with status 200."""
+        import urllib.request
+        from unittest import mock
+
+        page = _Response(b"<html><body><h1>504 Gateway Time-out</h1></body></html>")
+        with mock.patch.object(urllib.request, "urlopen", lambda request, timeout, **_kwargs: page):
+            return _github_request("POST", "https://api.github.com/graphql", {}, TOKEN)
+
+    def __call__(self, method, url, body, token):
+        query = (body or {}).get("query") or ""
+        if not url.endswith("/graphql") or "pullRequests(" not in query:
+            return super().__call__(method, url, body, token)
+        self.calls.append((method, url + " pullRequests"))
+        size = int(query.split("pullRequests(first:", 1)[1].split(",", 1)[0])
+        self.sizes.append(size)
+        offset = int((body["variables"].get("cursor") or "o0")[1:])
+        if offset >= self.fail_from and size > self.max_size:
+            if self.failure == "graphql":
+                return {**copy.deepcopy(_GRAPHQL_TIMEOUT_BODY), GITHUB_REMAINING: 4000}
+            if self.failure == "html":
+                return self.malformed()
+            raise HostedHttpError(f"GitHub API request failed with HTTP {self.failure}.",
+                                  self.failure)  # fmt: skip
+        end = min(offset + size, self.total)
+        nodes = [
+            _pull(1 + i * 0.25, [_check("SUCCESS", 1.5 + i * 0.25)]) for i in range(offset, end)
+        ]
+        return {"data": {"rateLimit": self._limit(), "repository": {"pullRequests": {
+            "pageInfo": {"hasNextPage": end < self.total, "endCursor": f"o{end}"},
+            "nodes": nodes}}}}  # fmt: skip
+
+
+def test_timeout_is_retried_at_half_the_page_size_and_the_size_is_kept(tmp_path):
+    fake = TimingOutGitHub(total=150, max_size=25)
+    report = _budgeted(tmp_path, fake, groups=("pr-checks", "reviews"))
+    groups = report["github"]["repositories"][0]["groups"]
+    checks = groups["pr-checks"]
+    assert checks["status"] == "completed" and checks["reason"] is None
+    assert checks["into_default"] == 150  # every row once: nothing lost, nothing doubled
+    assert fake.sizes == [50, 25, 25, 25, 25, 25, 25]  # one retry, then 25 for the rest
+    reduction = {"listing": "merged pull requests", "initial_page_size": 50,
+                 "final_page_size": 25, "page_size_reductions": 1, "timeouts": 1,
+                 "floor_reached": False, "last_cause": "HTTP 504"}  # fmt: skip
+    assert checks["page_size_reductions"] == [reduction]
+    assert groups["reviews"]["page_size_reductions"] == [reduction]  # same list, read once
+    budget = report["github"]["request_budget"]
+    assert budget["used"] == len(fake.calls) + 2 == 10  # the timed-out request counts
+    assert report["github"]["requests"]["pr-checks"] == 7
+    notes = unmeasured_notes(report)
+    assert (
+        "Checks on merged pull requests (GitHub) was read with smaller pages after GitHub "
+        "timed out: merged pull requests 50 to 25 per page." in notes
+    )
+
+
+@pytest.mark.parametrize(
+    ("failure", "cause"),
+    [(504, "HTTP 504"), (502, "HTTP 502"), ("graphql", "a GraphQL timeout error")],
+)
+def test_timeouts_down_to_the_floor_keep_earlier_pages_and_make_the_group_partial(
+    tmp_path, failure, cause
+):
+    fake = TimingOutGitHub(total=300, max_size=0, fail_from=100, failure=failure)
+    report = _budgeted(tmp_path, fake, groups=("pr-checks", "governance"))
+    groups = report["github"]["repositories"][0]["groups"]
+    checks = groups["pr-checks"]
+    assert checks["status"] == "partial" and checks["into_default"] == 100  # two pages kept
+    assert fake.sizes == [50, 50, 50, 25, 12, 6, 5]
+    assert checks["reason"] == (
+        "Merged pull requests created from 2026-11-20 to 2026-12-17 of the 90-day window were "
+        f"read; stopped by GitHub timing out ({cause}) even at 5 per page (reduced from 50; "
+        "GitHub ends queries that run past its time limit)."
+    )
+    assert checks["page_size_reductions"] == [
+        {"listing": "merged pull requests", "initial_page_size": 50, "final_page_size": 5,
+         "page_size_reductions": 4, "timeouts": 5, "floor_reached": True,
+         "last_cause": cause}
+    ]  # fmt: skip
+    assert groups["governance"]["status"] == "completed"  # the run carries on
+    assert report["github"]["request_budget"]["stopped_by"] is None
+    notes = unmeasured_notes(report)
+    assert any(note.startswith("Checks on merged pull requests (GitHub) is partial: ") and
+               "GitHub timing out" in note for note in notes)  # fmt: skip
+    assert any("50 to 5 per page (still timing out at that size)" in note for note in notes)
+
+
+def test_timeout_retries_draw_from_the_request_budget(tmp_path):
+    # Flow (2) + repository (1) + one page (1) + two timed-out attempts at row 50 = 6.
+    fake = TimingOutGitHub(total=300, max_size=0, fail_from=50)
+    report = _budgeted(tmp_path, fake, groups=("pr-checks",), max_requests=6)
+    checks = report["github"]["repositories"][0]["groups"]["pr-checks"]
+    assert fake.sizes == [50, 50, 25]  # the budget ends the retries before the floor
+    assert checks["status"] == "partial" and checks["into_default"] == 50
+    assert checks["reason"].endswith(
+        "stopped by the request budget (6 requests, --hosted-max-requests)."
+    )
+    assert checks["page_size_reductions"][0]["timeouts"] == 2
+    budget = report["github"]["request_budget"]
+    assert (budget["used"], budget["stopped_by"]) == (6, "budget")
+    assert report["github"]["requests"]["pr-checks"] == 3
+
+
+@pytest.mark.parametrize("status", [400, 422, 500])
+def test_errors_other_than_timeouts_fail_once_without_retry(tmp_path, status):
+    fake = TimingOutGitHub(total=150, max_size=0, failure=status)
+    report = _budgeted(tmp_path, fake, groups=("pr-checks",))
+    checks = report["github"]["repositories"][0]["groups"]["pr-checks"]
+    assert fake.sizes == [50]
+    assert checks["status"] == "unavailable"
+    assert checks["reason"] == f"GitHub API request failed with HTTP {status}."
+    assert "page_size_reductions" not in checks
+
+
+def test_rest_list_timeout_resumes_from_the_same_row_at_half_the_page_size():
+    from codespyglass.insights.github_signals import _resize, _Session
+
+    rows = [{"id": i} for i in range(23)]
+    sizes = []
+
+    def transport(method, url, body, token):
+        query = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(url).query))
+        size, page = int(query["per_page"]), int(query.get("page", "1"))
+        sizes.append((size, page))
+        if size > 5 and page > 1:
+            raise HostedHttpError("GitHub API request failed with HTTP 503.", 503)
+        chunk = rows[(page - 1) * size : page * size]
+        payload = {"value": chunk, GITHUB_REMAINING: 4000}
+        if page * size < len(rows):
+            payload[GITHUB_NEXT] = f"{BASE}/deployments?per_page={size}&page={page + 1}"
+        return payload
+
+    session = _Session(TOKEN, transport)
+    found, cut = session.pages("deploys", f"/repos/{OWNER}/{NAME}/deployments?per_page=12")
+    assert cut is None and found == rows  # every row once, in order
+    # 12 per page; page 2 (row 12) times out; 6 per page from row 12 is page 3 and times out;
+    # 5 per page from row 12 starts at page 3 (row 10) and skips the two rows already read.
+    assert sizes == [(12, 1), (12, 2), (6, 3), (5, 3), (5, 4), (5, 5)]
+    assert session.reduced_pages() == [
+        {"listing": "deployments", "initial_page_size": 12, "final_page_size": 5,
+         "page_size_reductions": 2, "timeouts": 2, "floor_reached": False,
+         "last_cause": "HTTP 503"}
+    ]  # fmt: skip
+    assert session.total == 6
+    assert _resize(f"{BASE}/actions/runs?per_page=100&created=%3E%3D2026-01-01&page=3", 50) == (
+        f"{BASE}/actions/runs?per_page=50&created=%3E%3D2026-01-01&page=5",
+        0,
+    )
+
+
+def test_gateway_html_with_status_200_is_retried_at_half_the_page_size(tmp_path):
+    fake = TimingOutGitHub(total=150, max_size=25, failure="html")
+    report = _budgeted(tmp_path, fake, groups=("pr-checks",))
+    checks = report["github"]["repositories"][0]["groups"]["pr-checks"]
+    assert checks["status"] == "completed" and checks["into_default"] == 150
+    assert fake.sizes == [50, 25, 25, 25, 25, 25, 25]
+    assert checks["page_size_reductions"][0]["last_cause"] == "a malformed response"
+    assert report["github"]["request_budget"]["used"] == len(fake.calls) + 2 == 10
+    assert (
+        "Checks on merged pull requests (GitHub) was read with smaller pages after GitHub "
+        "returned malformed responses: merged pull requests 50 to 25 per page."
+        in unmeasured_notes(report)
+    )
+
+
+def test_malformed_bodies_down_to_the_floor_keep_earlier_pages(tmp_path):
+    fake = TimingOutGitHub(total=300, max_size=0, fail_from=100, failure="html")
+    report = _budgeted(tmp_path, fake, groups=("pr-checks",))
+    checks = report["github"]["repositories"][0]["groups"]["pr-checks"]
+    assert checks["status"] == "partial" and checks["into_default"] == 100
+    assert fake.sizes == [50, 50, 50, 25, 12, 6, 5]
+    assert checks["reason"] == (
+        "Merged pull requests created from 2026-11-20 to 2026-12-17 of the 90-day window were "
+        "read; stopped by malformed responses: GitHub returned a malformed response (not valid "
+        "JSON) even at 5 per page (reduced from 50; a gateway answers that way when a query "
+        "runs past GitHub's time limit)."
+    )
+    assert checks["page_size_reductions"][0]["floor_reached"] is True
+
+
+def test_malformed_rest_page_is_retried_from_the_same_row():
+    from codespyglass.insights.github_signals import _Session
+
+    rows = [{"id": i} for i in range(20)]
+    sizes = []
+
+    def transport(method, url, body, token):
+        query = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(url).query))
+        size, page = int(query["per_page"]), int(query.get("page", "1"))
+        sizes.append((size, page))
+        if size > 5 and page > 1:
+            raise HostedMalformedResponse("GitHub returned invalid JSON.")
+        payload = {"value": rows[(page - 1) * size : page * size], GITHUB_REMAINING: 4000}
+        if page * size < len(rows):
+            payload[GITHUB_NEXT] = f"{BASE}/releases?per_page={size}&page={page + 1}"
+        return payload
+
+    session = _Session(TOKEN, transport)
+    found, cut = session.pages("deploys", f"/repos/{OWNER}/{NAME}/releases?per_page=10")
+    assert cut is None and found == rows
+    assert sizes == [(10, 1), (10, 2), (5, 3), (5, 4)]
+
+
+def test_safety_bound_counts_rows_so_a_reduced_page_size_still_reaches_the_end(
+    tmp_path, monkeypatch
+):
+    from codespyglass.insights import github_signals
+
+    # The bound is 3 pages of 50 = 150 rows. The first page times out and the list is read
+    # at 25 per page: six pages, which a page-count bound would have stopped after three.
+    monkeypatch.setattr(github_signals, "MAX_LISTING_PAGES", 3)
+    fake = TimingOutGitHub(total=150, max_size=25)
+    report = _budgeted(tmp_path, fake, groups=("pr-checks",))
+    checks = report["github"]["repositories"][0]["groups"]["pr-checks"]
+    assert fake.sizes == [50, 25, 25, 25, 25, 25, 25]
+    assert checks["status"] == "completed" and checks["reason"] is None
+    assert checks["into_default"] == 150
+
+
+def test_safety_bound_reached_at_a_reduced_page_size_gives_rows_and_pages(tmp_path, monkeypatch):
+    from codespyglass.insights import github_signals
+
+    monkeypatch.setattr(github_signals, "MAX_LISTING_PAGES", 3)
+    fake = TimingOutGitHub(total=300, max_size=25)
+    report = _budgeted(tmp_path, fake, groups=("pr-checks",))
+    checks = report["github"]["repositories"][0]["groups"]["pr-checks"]
+    assert checks["status"] == "partial" and checks["into_default"] == 150
+    assert checks["reason"].endswith(
+        "stopped by the safety bound of 150 rows per list (3 pages of 50; 150 rows read in 6 "
+        "pages)."
+    )

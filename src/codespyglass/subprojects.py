@@ -20,6 +20,7 @@ from codespyglass.file_classification import (
     aggregate_file_categories,
     category_classifier_metadata,
     classify_file,
+    counts_as_team_code,
 )
 from codespyglass.languages.profiles import MetricSummary
 from codespyglass.languages.runner import SourceAnalysis, summaries
@@ -208,7 +209,11 @@ def _languages(items: Sequence[FileInventory], system_loc: int) -> list[dict[str
 
 def _language_metrics(sources: Sequence[SourceAnalysis]) -> list[dict[str, Any]]:
     raw = [row for row in summaries(sources) if row["files_total"]]
-    authored = [item for item in sources if item.source_origin == "project"]
+    authored = [
+        item
+        for item in sources
+        if item.source_origin == "project" and counts_as_team_code(item.path, item.source_origin)
+    ]
     project_rows = {row["language"]: row for row in summaries(authored)}
     output = []
     for row in raw:

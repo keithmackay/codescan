@@ -45,7 +45,8 @@ reject semantically. Files without PHP opening tags are template text and have
 no PHP callable or call measurements. Short-open-tag handling follows the
 grammar rather than a target runtime's configuration. Unsupported/malformed
 syntax causes a partial file result rather than measurements from an
-error-recovered tree. Source excerpts, identifiers, literal arguments, secrets,
+error-recovered tree, except small bounded grammar gaps, which are measured as
+`recovered` with the affected functions excluded ([parse status](../../../../docs/LANGUAGE_BUNDLE_SPEC.md#parse-status-and-recovered-files)). Source excerpts, identifiers, literal arguments, secrets,
 and parser error text are absent from metric records.
 
 References: [grammar and license](https://github.com/tree-sitter/tree-sitter-php),

@@ -17,7 +17,7 @@ from typing import Any
 from codespyglass.analyzers.inventory import FileInventory
 from codespyglass.file_classification import classify_file
 from codespyglass.insights.delivery import _TEST_PATH
-from codespyglass.insights.dependency_usage import is_tooling_config
+from codespyglass.insights.path_roles import is_tooling_config
 from codespyglass.insights.work_estimate import _BUILD_PATH
 
 SEVERITIES = ("critical", "high", "medium", "low")
