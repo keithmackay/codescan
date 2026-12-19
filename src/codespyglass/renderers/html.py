@@ -1342,6 +1342,20 @@ def render_html_report(
             '<div class="table-wrap" role="group" aria-label="Scan scope table" tabindex="0"><table><tbody>',
             f'<tr><th scope="row">Scan profile</th><td>{_e(scan_scope.analysis_profile)}</td></tr>',
             f'<tr><th scope="row">Hidden files included</th><td>{"Yes" if scan_scope.include_hidden else "No"}</td></tr>',
+            *(
+                [
+                    '<tr><th scope="row">Hidden CI configuration admitted by convention</th><td>'
+                    f"{scan_scope.conventional_ci_files_admitted} file(s)"
+                    + (
+                        f", {scan_scope.conventional_ci_files_excluded} more excluded by user patterns"
+                        if scan_scope.conventional_ci_files_excluded
+                        else ""
+                    )
+                    + f"; paths: {_scope_list(scan_scope.conventional_ci_paths)}</td></tr>"
+                ]
+                if scan_scope.conventional_ci_paths
+                else []
+            ),
             f'<tr><th scope="row">Symbolic links followed</th><td>{"Yes" if scan_scope.follow_symlinks else "No"}</td></tr>',
             f'<tr><th scope="row">Git history dates</th><td>Start: {_e(scan_scope.history_since or "no date limit")}; end: {_e(scan_scope.history_until or "no date limit")}</td></tr>',
             f'<tr><th scope="row">Files/folders excluded by user</th><td>{_scope_list(scan_scope.exclude_patterns)}</td></tr>',

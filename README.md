@@ -436,7 +436,7 @@ codespyglass packs validate sql --format json
 codespyglass scan PATH --minimal --sql-dialect postgres --sql-dialect-for 'legacy/**=tsql'
 ```
 
-`languages list|validate` remains supported. SQL is never assigned a dialect from `.sql` alone. HANA/Sybase and full procedural-body analysis remain explicit gaps; Helm/templates and project commands never execute. Hidden workflow files require `--include-hidden`. The [review backlog](docs/PROJECT_REVIEW_2026-11-29.md) retains licensing, platform/release and resource-isolation decisions.
+`languages list|validate` remains supported. SQL is never assigned a dialect from `.sql` alone. HANA/Sybase and full procedural-body analysis remain explicit gaps; Helm/templates and project commands never execute. Conventional CI configuration in hidden folders (`.github/workflows`, `.gitlab-ci.yml`, `.circleci` and similar) is analysed by default; other hidden files require `--include-hidden`. The [review backlog](docs/PROJECT_REVIEW_2026-11-29.md) retains licensing, platform/release and resource-isolation decisions.
 
 ## Command-line usage
 

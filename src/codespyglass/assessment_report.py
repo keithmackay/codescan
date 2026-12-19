@@ -333,7 +333,13 @@ def _analyzer_bucket(row: dict[str, Any]) -> str:
     if (
         isinstance(name, str)
         and name.startswith("language.")
-        and normalized.startswith("parsed 0/0 file")
+        and (
+            normalized.startswith("parsed 0/0 file")
+            or (
+                normalized.startswith("no files for the")
+                and normalized.endswith("nothing to parse.")
+            )
+        )
     ):
         return "not_applicable"
     if name in {"complexity", "source_security"} and (

@@ -642,6 +642,21 @@ def render_report(
             "",
             f"- Analysis profile: {scan_scope.analysis_profile}",
             f"- Include hidden files: {'yes' if scan_scope.include_hidden else 'no'}",
+            *(
+                [
+                    "- Hidden CI configuration admitted by convention: "
+                    f"{scan_scope.conventional_ci_files_admitted} file(s)"
+                    + (
+                        f", {scan_scope.conventional_ci_files_excluded} more excluded by user patterns"
+                        if scan_scope.conventional_ci_files_excluded
+                        else ""
+                    )
+                    + "; paths: "
+                    + ", ".join(_inline_code(path) for path in scan_scope.conventional_ci_paths)
+                ]
+                if scan_scope.conventional_ci_paths
+                else []
+            ),
             f"- Follow symlinks: {'yes' if scan_scope.follow_symlinks else 'no'}",
             f"- Git history window: since={scan_scope.history_since or 'unbounded'}, until={scan_scope.history_until or 'unbounded'}",
             f"- Explicit SQL dialect: {scan_scope.sql_dialect or 'unknown/unselected'}; per-path overrides: "

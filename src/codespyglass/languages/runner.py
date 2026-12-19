@@ -517,13 +517,31 @@ def summaries(results: Sequence[SourceAnalysis]) -> list[PackSummary]:
     return rows
 
 
-def analyzer_statuses(results: Sequence[SourceAnalysis]) -> list[AnalyzerStatus]:
+def _status_message(row: PackSummary, excluded_ci_files: int) -> str:
+    if row["files_total"] == 0:
+        message = (
+            f"No files for the {row['name']} pack were found in the scan scope; nothing to parse."
+        )
+        if row["language"] == "ci" and excluded_ci_files:
+            message = (
+                f"No files for the {row['name']} pack were analysed: {excluded_ci_files} "
+                "conventional CI configuration file(s) exist but were excluded by --exclude "
+                "pattern(s); remove the matching pattern to analyse them."
+            )
+        return message
+    return (
+        f"Parsed {row['files_analyzed']}/{row['files_total']} file(s); "
+        f"{row['metric_profile']}; per-metric applicability and coverage are reported separately."
+    )
+
+
+def analyzer_statuses(
+    results: Sequence[SourceAnalysis], *, excluded_ci_files: int = 0
+) -> list[AnalyzerStatus]:
+    """Per-pack statuses; ``excluded_ci_files`` explains an empty CI pack."""
     return [
         AnalyzerStatus(
-            f"language.{row['language']}",
-            row["status"],
-            f"Parsed {row['files_analyzed']}/{row['files_total']} file(s); "
-            f"{row['metric_profile']}; per-metric applicability and coverage are reported separately.",
+            f"language.{row['language']}", row["status"], _status_message(row, excluded_ci_files)
         )
         for row in summaries(results)
     ]
