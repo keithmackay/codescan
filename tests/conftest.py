@@ -43,3 +43,67 @@ def isolated_saved_credentials(monkeypatch):
         monkeypatch.delenv(name, raising=False)
     yield
     env_file.forget_loaded()
+
+
+_FAKE_GIT_LOG = """
+import json, sys, time
+source, returncode, stderr, linger = sys.argv[1:5]
+args = json.loads(sys.argv[5])
+if source.endswith(".py"):
+    exec(compile(open(source, encoding="utf-8").read(), source, "exec"))
+else:
+    with open(source, "rb") as handle:
+        sys.stdout.buffer.write(handle.read())
+sys.stdout.buffer.flush()
+sys.stderr.write(stderr)
+sys.stderr.flush()
+time.sleep(float(linger))
+sys.exit(int(returncode))
+"""
+
+
+@pytest.fixture
+def fake_git_log(monkeypatch, tmp_path):
+    """Make every streamed ``git log`` run a fake that prints fixed or generated output.
+
+    ``install(output=...)`` prints bytes or text; ``install(script=...)`` runs Python
+    that writes to ``sys.stdout.buffer`` (for output too large to keep in a file).
+    A script sees Git's arguments as ``args`` (to honour ``--max-count``). ``linger``
+    keeps the fake running after its output, to exercise the deadline.
+    Other Git commands still run real Git."""
+    import json
+    import sys
+
+    from codespyglass import git_stream
+
+    real = git_stream.git_command
+    calls: list[list[str]] = []
+
+    def install(output=b"", *, script=None, returncode=0, stderr="", linger=0.0):
+        index = len(list(tmp_path.glob("fake-git-log-*")))
+        if script is not None:
+            source = tmp_path / f"fake-git-log-{index}.py"
+            source.write_text(script, encoding="utf-8")
+        else:
+            source = tmp_path / f"fake-git-log-{index}.bin"
+            source.write_bytes(output.encode("utf-8") if isinstance(output, str) else output)
+
+        def command(root, args):
+            if "log" not in args:
+                return real(root, args)
+            calls.append(list(args))
+            return [
+                sys.executable,
+                "-c",
+                _FAKE_GIT_LOG,
+                str(source),
+                str(returncode),
+                stderr,
+                str(linger),
+                json.dumps(list(args)),
+            ]
+
+        monkeypatch.setattr(git_stream, "git_command", command)
+        return calls
+
+    return install

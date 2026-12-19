@@ -76,8 +76,11 @@ than zero added/deleted lines.
 Shared history in separate repositories can count more than once. Shallow,
 capped, malformed, unavailable and timed-out histories remain explicit; unknown
 totals never become measured zero. Collection is read-only and bounded to 100
-repositories, 10,000 commits per repository, 16 MiB Git output per repository,
-20 seconds per command and 120 seconds overall, plus developer/record caps.
+repositories, 10,000 commits per repository, 60 seconds per history read, 20
+seconds per other command and 120 seconds overall, plus developer/record caps.
+History is streamed commit by commit, so output size does not limit how much is
+read; a read stopped by the deadline or a Git error keeps the whole commits read
+and names the commits and dates it covered.
 It does not fetch, execute project code, or read source contents for attribution.
 
 ## Average and annual line-change views

@@ -25,6 +25,8 @@ def test_rating_guide_describes_heuristic_roll_up_when_brief_is_present(tmp_path
     assert "Unmeasured areas are excluded rather than assumed healthy" in report
     assert "no cost estimate is calculated" in report
     assert "no overall score" not in report
+    assert "no combined overall score" not in report
+    assert 'the area grades and overall grade in <a href="#brief">the opening brief</a>' in report
 
 
 def test_rating_guide_keeps_original_sentence_without_brief():
