@@ -54,7 +54,13 @@ from codespyglass.analyzers.tests_docs import analyze_tests_docs
 from codespyglass.assessments import build_metric_assessments
 from codespyglass.composition_graph import build_composition_graph, build_inventory_tree_files
 from codespyglass.developer_report import DeveloperCollection, collect_developer_report
-from codespyglass.discovery import IGNORED_DIRECTORIES, discover_files
+from codespyglass.discovery import (
+    CONVENTIONAL_CI_PATTERNS,
+    IGNORED_DIRECTORIES,
+    admitted_by_convention,
+    count_excluded_conventional_ci_files,
+    discover_files,
+)
 from codespyglass.identity_crypto import encrypt_identity_map
 from codespyglass.identity_mapping import IdentityMapping
 from codespyglass.insights.enrich import InsightOptions, build_insights
@@ -1115,6 +1121,17 @@ def write_scan(
             ),
         ]
     )
+    excluded_ci_files = 0
+    try:
+        if inventory_error is None:
+            excluded_ci_files = count_excluded_conventional_ci_files(
+                root,
+                excludes,
+                {item.path for item in items} | set(unreadable_files),
+                exclude_paths=analyzer_excluded_paths,
+            )
+    except OSError:
+        excluded_ci_files = 0
     scan_scope = ScanScope(
         analysis_profile=analysis_profile,
         include_hidden=include_hidden,
@@ -1134,8 +1151,19 @@ def write_scan(
         report_layout=report_layout,
         activity_view=activity_view,
         subproject_boundaries=tuple(project.path for project in discovered_projects.projects),
+        conventional_ci_paths=() if include_hidden else CONVENTIONAL_CI_PATTERNS,
+        conventional_ci_files_admitted=0
+        if include_hidden
+        else sum(admitted_by_convention(item.path) for item in items),
+        conventional_ci_files_excluded=excluded_ci_files,
     )
-    analyzers.extend(analyzer_statuses(language_results, sql_note=sql_selection.describe()))
+    analyzers.extend(
+        analyzer_statuses(
+            language_results,
+            excluded_ci_files=excluded_ci_files,
+            sql_note=sql_selection.describe(),
+        )
+    )
     if "language_packs" in not_requested:
         not_requested.update(
             analyzer.name for analyzer in analyzers if analyzer.name.startswith("language.")
