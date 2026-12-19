@@ -443,6 +443,40 @@ A group the stop reached before its first request is `unavailable` with the same
 partial because of the budget, rerun with a larger `--hosted-max-requests`; when the reserve
 stopped it, rerun after GitHub's hourly window resets.
 
+**GitHub's 1,000-result limit.** `GET /actions/runs` (and `/actions/workflows/{id}/runs`) returns at
+most 1,000 runs when the query is filtered by `actor`, `branch`, `check_suite_id`, `created`,
+`event`, `head_sha` or `status`; paging ends there without an error, while `total_count` still
+gives the number that matched. A real scan of a busy repository once read exactly 1,000 runs, one
+day of a 365-day window, and reported it as the year. The pipelines group therefore reads the run
+window in `created=A..B` date slices: the whole window first (one request for most repositories),
+and any slice whose `total_count` is above 1,000 is halved after its first page, the newer half
+first, down to one day. Runs are deduplicated by id. A day that alone has more than 1,000 runs keeps
+its newest 1,000 and is listed in `window.truncated_days` (`day`, `runs_read`, `runs_total`); the
+group is `partial` with a reason naming those days, and the default branch's own runs
+(`branch=<default>`, sliced the same way) are read for the covered span so default-branch health
+counts the runs the busy day hid. A list without a `total_count` that ends at exactly 1,000 rows is
+treated as cut there. Every slice draws from the request budget. When the budget, the reserve, a
+timeout or the safety bound stops the reading, the days after the oldest run of the interrupted
+slice were read in full (the list is newest first); every statistic (default-branch health, events,
+queue and run seconds, reruns) is computed on that newest contiguous span only, and the reason says
+so, for example "Workflow runs created from 2026-11-17 to 2026-12-17 were read in full (31 of the
+365-day window; 296 runs of the 2,500 GitHub reported for the window); stopped by the request
+budget (9 requests, --hosted-max-requests). Run statistics and default-branch health cover
+2026-11-17 to 2026-12-17 only." The `window` block records `from` (the start of the span read in
+full; the oldest run when the whole window was read), `to`, `requested_days`, `covered_days`,
+`complete` (false when a stop, a truncated day or a `total_count` above the runs read left runs
+out), `runs_total` (GitHub's `total_count` for the window), `runs_read` (the runs the statistics
+use), `truncated_days` and `long_window`, which is true only when `covered_days` is at least 90.
+The brief grades default-branch health only on a long window: a partial window of 90 days or more
+is graded with "Partial: these figures cover A to B (N of the 365 requested days read in full)"
+added to the signal and tile, and a shorter one is shown as "Not graded (short span)" with the
+dates and counts, because a few days of runs are not the year's pass rate and naming the span
+would still invite reading it as one. The approvals group's `status=waiting` list has the same
+limit; it has no date to slice by, so `pending` is GitHub's `total_count` and the group is partial
+with a reason saying how many waiting runs were read for the ages. The other GitHub lists CodeSpyglass
+reads (workflows, deployments, releases, environments, rulesets, artifacts and the alert lists)
+are not filtered queries under this rule, and CodeSpyglass uses no search API.
+
 **GitHub timeouts.** GitHub ends a query that runs past its time limit with HTTP 502, 503 or 504,
 or with a GraphQL error reporting a timeout ("Something went wrong while executing your query"); a
 gateway in front of it may instead return a body that is not valid JSON (an HTML page or a
@@ -463,11 +497,11 @@ time limit)." Other errors (any 4xx, and 500) are not retried.
 | Group (`--hosted-signals`) | Permission (fine-grained) | Calls | Stored | In the brief |
 |---|---|---|---|---|
 | `branch-policies` | Metadata (Read); Administration (Read) adds classic details | `GET /branches/{default}`, `GET /rules/branches/{default}`, `GET /branches/{default}/protection` only when the branch is protected | required status checks, required approving reviews and count, code-owner review, conversation resolution, signed commits, linear history, force pushes, admin enforcement (classic only), active rule count | Merge-gate signal (shared); Merge gates tile |
-| `pipelines` | Actions (Read) | `GET /actions/workflows`, `GET /actions/runs?created>=` (Link pages to the end of the 365-day window), the default-branch runs by `branch=` only when the safety bound stopped the list, `GET /actions/workflows/{id}/runs?per_page=1` for every quiet workflow, log retention (admin, optional) | workflows active, disabled, GitHub-managed; last-run buckets; runs by event; default-branch runs, failed and canceled shares, failure-to-next-success time; queue and run time median and p90 | CI coverage, silent pipelines, default-branch health and recovery (shared); CI workflows and Default branch health tiles |
+| `pipelines` | Actions (Read) | `GET /actions/workflows`, `GET /actions/runs?created=A..B` in date slices (the whole 365-day window, then halves of any slice over GitHub's 1,000-result limit, down to one day; Link pages within each slice), the default-branch runs by `branch=` (sliced the same way) only when a day was over the limit, `GET /actions/workflows/{id}/runs?per_page=1` for every quiet workflow, log retention (admin, optional) | workflows active, disabled, GitHub-managed; last-run buckets; runs by event; default-branch runs, failed and canceled shares, failure-to-next-success time; queue and run time median and p90 | CI coverage, silent pipelines, default-branch health and recovery (shared); CI workflows and Default branch health tiles |
 | `pr-checks` | Pull requests, Checks and Commit statuses (Read) | one GraphQL query of merged pull requests (50 per page, newest first, paged back to the start of the `pr_checks.window_days` window) with `commits(last:1){statusCheckRollup}`, reviews and review threads | per merged pull request into the default branch: passed, failing, no checks or not finished at merge; fork count; check-app slugs that are product names | "Pull requests merge without passing checks"; Checks at merge tile |
 | `reviews` | Pull requests (Read) | the same query | changes requested at merge, unresolved threads, approval-to-merge time, first-time contributor share | "Pull requests merge with open review concerns" |
 | `tests` | Checks (Read), Actions (Read) | GraphQL default-branch history of the window (all commits, 100 per page) with check rollups; `GET /actions/artifacts` (newest 100) | test-like checks from non-pull-request runs and their failures; merged pull requests that passed a test-like check before merge; coverage apps; report-like artifact count | Test evidence tile only (heuristic) |
-| `approvals` | Actions (Read) | `GET /environments`, `GET /actions/runs?status=waiting` (all pages) | environments by protection rule type; runs waiting for approval and their age | "Deployment approvals hold releases for days" (shared); Deployment approvals tile when environments exist |
+| `approvals` | Actions (Read) | `GET /environments`, `GET /actions/runs?status=waiting` (all pages, at most 1,000 rows; `total_count` gives the count beyond) | environments by protection rule type; runs waiting for approval and their age | "Deployment approvals hold releases for days" (shared); Deployment approvals tile when environments exist |
 | `deploys` | Deployments (Read), Contents (Read) | `GET /deployments` and `GET /releases`, newest first, paged back to the start of the 365-day window | deployment records and days in 30/90/365 days, environment count, production-like share; published releases | Deploy and release cadence tile only |
 | `advanced-security` | Dependabot, Code scanning and Secret scanning alerts (Read) | `GET /dependabot/alerts?state=open`, `GET /code-scanning/alerts?state=open`, `GET /secret-scanning/alerts?state=open` (all pages); push protection and security updates from the repository object (admin only) | each scanner's state (enabled, not enabled, not set up, not permitted); open alerts by severity; open secret-scanning alerts; oldest open high or secret alert | Security-alert signal (shared, only where enabled); "Free GitHub security features are on/off"; GitHub security features tile |
 | `projects` | Issues (Read); `read:project` for boards | GraphQL: milestones and the newest 100 issues' (and newest 100 open issues') project membership; up to 10 linked projects, all of their items (paged by cursor), with Status value, item type, dates and content state | issues and open issues in a project, issues with a milestone; milestones open, overdue and closed on time; board items by status group (to do, in progress, done, other, none) and type, share without a status, oldest not-done item, done in the last 90 days, stale not-done items | Projects and milestones tile only |

@@ -1032,14 +1032,41 @@ def test_board_summary_counts_closed_items_not_marked_done_and_caps_nothing_sile
 # one request budget per run, a rate-limit reserve and a high safety bound.
 
 
+def _runs_page(url, runs):
+    """GitHub's filtered run list: `created=A..B` and `branch=` applied, newest first, with
+    the true total_count but at most 1,000 rows reachable by paging."""
+    query = {k: v[0] for k, v in urllib.parse.parse_qs(urllib.parse.urlsplit(url).query).items()}
+    low, _, high = query.get("created", "..").partition("..")
+    matched = [
+        run for run in runs
+        if (not low or low <= run["created_at"][:10] <= high)
+        and ("branch" not in query or run["head_branch"] == query["branch"])
+    ]  # fmt: skip
+    reachable = matched[:1000]
+    size, page = int(query.get("per_page", 30)), int(query.get("page", 1))
+    payload = {"total_count": len(matched),
+               "workflow_runs": reachable[(page - 1) * size:page * size]}  # fmt: skip
+    if page * size < len(reachable):
+        payload[GITHUB_NEXT] = url.split("&page=")[0] + f"&page={page + 1}"
+    return payload
+
+
 class BusyGitHub(FakeGitHub):
     """A busy repository: every list spans more pages than the old caps allowed."""
 
     def __init__(self, *, pull_pages=6, run_pages=12, commit_pages=5, quiet=25, limit=None,
-                 low_value=50, **kwargs):  # fmt: skip
+                 low_value=50, runs=None, **kwargs):  # fmt: skip
         super().__init__(**kwargs)
         self.pull_pages, self.run_pages, self.commit_pages = pull_pages, run_pages, commit_pages
         self.quiet, self.limit, self.low_value = quiet, limit, low_value
+        # Ten runs a day, newest first, unless a test gives its own.
+        self.all_runs = sorted(
+            runs if runs is not None else [
+                _run(1000 + k, 1, "push", "main", "success", 1 + k / 10)
+                for k in range(run_pages * 100)
+            ],
+            key=lambda run: run["created_at"], reverse=True,
+        )  # fmt: skip
 
     @property
     def remaining(self):
@@ -1080,15 +1107,7 @@ class BusyGitHub(FakeGitHub):
             return {"workflow_runs": [], **self._meta()}
         if path.startswith("/actions/runs?") and "status=waiting" not in path:
             self.calls.append((method, url))
-            page = int(
-                urllib.parse.parse_qs(urllib.parse.urlsplit(url).query).get("page", ["1"])[0]
-            )
-            runs = [_run(page * 1000 + i, 1, "push", "main", "success", 1 + (page * 100 + i) / 10)
-                    for i in range(100)]  # fmt: skip
-            payload = {"workflow_runs": runs, **self._meta()}
-            if page < self.run_pages:
-                payload[GITHUB_NEXT] = url.split("&page=")[0] + f"&page={page + 1}"
-            return payload
+            return {**_runs_page(url, self.all_runs), **self._meta()}
         return super().__call__(method, url, body, token)
 
     def _pull_page(self, page):
@@ -1184,25 +1203,30 @@ def test_safety_bound_stops_a_list_but_not_the_run(tmp_path, monkeypatch):
     report = _budgeted(tmp_path, fake, groups=("pipelines", "governance"))
     groups = report["github"]["repositories"][0]["groups"]
     pipelines = groups["pipelines"]
-    assert pipelines["status"] == "partial" and pipelines["runs"] == 300
-    assert pipelines["reason"].startswith("Workflow runs created from ")
-    assert pipelines["reason"].endswith("of the 365-day window were read; stopped by the "
-                                        "safety bound of 300 rows per list (3 pages of 100; "
-                                        "300 rows read in 3 pages).")  # fmt: skip
-    assert fake.hits("&branch=main")  # default-branch runs asked for directly
+    # 300 of 500 runs (ten a day, newest first) were read; the oldest day read is partial, so
+    # the span read in full starts the day after it and holds 296 runs.
+    assert pipelines["status"] == "partial" and pipelines["runs"] == 296
+    assert pipelines["window"]["from"] == "2026-11-17"
+    assert pipelines["reason"] == (
+        "Workflow runs created from 2026-11-17 to 2026-12-17 were read in full (31 of the "
+        "365-day window; 296 runs of the 500 GitHub reported for the window); stopped by the "
+        "safety bound of 300 rows per list (3 pages of 100; 300 rows read in 3 pages). Run "
+        "statistics and default-branch health cover 2026-11-17 to 2026-12-17 only."
+    )
     assert groups["governance"]["status"] == "completed"
     assert report["github"]["request_budget"]["stopped_by"] is None
 
 
 def test_quiet_workflow_lookups_draw_from_the_budget(tmp_path):
-    # Flow (2) + repository (1) + workflows (1) + 12 run pages + 4 lookups = 20.
+    # Flow (2) + repository (1) + workflows (1) + 16 run requests (the window and its newer
+    # half are each over 1,000 runs, one page apiece; then 9 + 4 + 1 pages) + 4 lookups = 24.
     fake = BusyGitHub(quiet=25)
-    report = _budgeted(tmp_path, fake, groups=("pipelines",), max_requests=20)
+    report = _budgeted(tmp_path, fake, groups=("pipelines",), max_requests=24)
     pipelines = report["github"]["repositories"][0]["groups"]["pipelines"]
     assert pipelines["status"] == "partial" and pipelines["runs"] == 1200
     assert pipelines["reason"] == (
         "The last run was looked up for 4 of 27 quiet workflows; stopped by the request "
-        "budget (20 requests, --hosted-max-requests)."
+        "budget (24 requests, --hosted-max-requests)."
     )
     assert pipelines["log_retention_days"] is None  # optional, not requested once stopped
 
@@ -1512,4 +1536,167 @@ def test_safety_bound_reached_at_a_reduced_page_size_gives_rows_and_pages(tmp_pa
     assert checks["reason"].endswith(
         "stopped by the safety bound of 150 rows per list (3 pages of 50; 150 rows read in 6 "
         "pages)."
+    )
+
+
+# --- GitHub's 1,000-result limit on filtered workflow-run queries (#29) ----------------------
+
+
+def _spread(count, first_days_ago, per_day, *, failed_every=10, pr_every=4):
+    """`count` runs newest first, `per_day` a day from `first_days_ago` back; every
+    `pr_every`-th is a pull-request run on a feature branch, every `failed_every`-th failed."""
+    return [
+        _run(5000 + k, 1, "pull_request" if k % pr_every == 0 else "push",
+             PLANTED[3] if k % pr_every == 0 else "main",
+             "failure" if k % failed_every == 0 else "success", first_days_ago + k / per_day)
+        for k in range(count)
+    ]  # fmt: skip
+
+
+def _created_ranges(fake):
+    ranges = []
+    for url in fake.hits("/actions/runs?per_page"):
+        query = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
+        ranges.append(query["created"][0])
+    return ranges
+
+
+def test_a_window_over_the_result_limit_is_read_in_date_slices(tmp_path):
+    # 2,500 runs over about 250 days: GitHub would return only the newest 1,000 of them.
+    fake = BusyGitHub(quiet=0, runs=_spread(2500, 1, 10))
+    report = _budgeted(tmp_path, fake, groups=("pipelines",))
+    pipelines = report["github"]["repositories"][0]["groups"]["pipelines"]
+    assert pipelines["status"] == "completed" and pipelines["reason"] is None
+    assert pipelines["runs"] == 2500
+    assert pipelines["window"] == {
+        "from": "2026-04-10", "to": "2026-12-17", "requested_days": 365, "covered_days": 365,
+        "long_window": True, "complete": True, "runs_total": 2500, "runs_read": 2500,
+        "truncated_days": [],
+    }  # fmt: skip
+    assert sum(pipelines["events"].values()) == 2500  # each run counted once
+    ranges = list(dict.fromkeys(_created_ranges(fake)))
+    # The whole window first, then halves, newest first; no slice is over the limit.
+    assert ranges == ["2025-12-17..2026-12-17", "2026-06-18..2026-12-17",
+                      "2026-09-18..2026-12-17", "2026-06-18..2026-09-17",
+                      "2025-12-17..2026-06-17"]  # fmt: skip
+    assert not fake.hits("&branch=")  # nothing was hidden, so no default-branch query
+
+
+def test_a_day_over_the_result_limit_is_reported_truncated(tmp_path):
+    # 1,300 pull-request runs on 2026-12-15 hide 30 older default-branch runs of the same day
+    # from the all-runs query; the default-branch query reads them.
+    busy_day = [_run(9000 + i, 1, "pull_request", PLANTED[3], "success", 2 + i * 0.0003)
+                for i in range(1300)]  # fmt: skip
+    main_runs = [_run(8000 + i, 1, "push", "main", "failure" if i < 3 else "success",
+                      2.42 + i * 0.001) for i in range(30)]  # fmt: skip
+    others = [_run(7000 + i, 1, "push", "main", "success", 5 + i) for i in range(20)]
+    fake = BusyGitHub(quiet=0, runs=[*busy_day, *main_runs, *others])
+    report = _budgeted(tmp_path, fake, groups=("pipelines",))
+    pipelines = report["github"]["repositories"][0]["groups"]["pipelines"]
+    window = pipelines["window"]
+    assert window["truncated_days"] == [
+        {"day": "2026-12-15", "runs_read": 1000, "runs_total": 1330}
+    ]
+    assert window["complete"] is False and window["covered_days"] == 365
+    assert window["long_window"] is True and window["runs_total"] == 1350
+    assert pipelines["status"] == "partial"
+    assert pipelines["reason"] == (
+        "GitHub returns at most 1,000 workflow runs for one filtered query, and 1 day(s) had "
+        "more, so only the newest 1,000 of each were read: 2026-12-15 (1,000 of 1,330)."
+    )
+    assert fake.hits("&branch=main&created=")
+    assert pipelines["default_branch"]["runs"] == 50  # the 30 hidden runs are counted
+    assert pipelines["default_branch"]["failed"] == 3
+
+
+def test_budget_stop_keeps_the_newest_span_read_in_full(tmp_path):
+    # Flow (2) + repository (1) + workflows (1) + two probes over the limit + 3 pages of the
+    # newest slice = 9: 300 of its runs were read, ten a day.
+    fake = BusyGitHub(quiet=0, runs=_spread(2500, 1, 10))
+    report = _budgeted(tmp_path, fake, groups=("pipelines",), max_requests=9)
+    pipelines = report["github"]["repositories"][0]["groups"]["pipelines"]
+    assert pipelines["status"] == "partial"
+    # The oldest day read (2026-11-16) is incomplete, so the span starts the day after it.
+    assert pipelines["reason"].startswith(
+        "Workflow runs created from 2026-11-17 to 2026-12-17 were read in full (31 of the "
+        "365-day window; 296 runs of the 2,500 GitHub reported for the window); stopped by the "
+        "request budget (9 requests, --hosted-max-requests). Run statistics and default-branch "
+        "health cover 2026-11-17 to 2026-12-17 only."
+    )
+    window = pipelines["window"]
+    assert window["from"] == "2026-11-17" and window["covered_days"] == 31
+    assert window["long_window"] is False and window["complete"] is False
+    assert (window["runs_total"], window["runs_read"], pipelines["runs"]) == (2500, 296, 296)
+    # Every statistic is computed on the 296 runs of the span, not the 300 read.
+    assert pipelines["events"] == {"pull_request": 74, "push": 222}
+    assert pipelines["queue_seconds"]["count"] == 296
+    assert pipelines["default_branch"]["runs"] == 222
+    assert min(month["month"] for month in pipelines["default_branch"]["months"]) == "2026-11"
+
+
+def test_brief_does_not_grade_a_year_from_a_one_day_span(tmp_path):
+    # Two hundred runs a day from early today: after six probes over the limit the budget
+    # (11 requests) stops after one page of the newest slice, so only today (40 runs, half of
+    # them failed) was read in full.
+    runs = _spread(2500, 0.3, 200, failed_every=2, pr_every=1000)
+    fake = BusyGitHub(quiet=0, runs=runs)
+    report = _budgeted(tmp_path, fake, groups=("pipelines",), max_requests=11)
+    pipelines = report["github"]["repositories"][0]["groups"]["pipelines"]
+    window = pipelines["window"]
+    assert (window["from"], window["covered_days"], window["long_window"]) == (
+        "2026-12-17",
+        1,
+        False,
+    )
+    assert pipelines["default_branch"]["runs"] >= 10
+    assert pipelines["default_branch"]["failed_share"] > 0.25
+    assert not [s for s in pipeline_signals(report) if "default branch" in s.title.casefold()]
+    tile = next(t for t in pipeline_tiles(report) if t["id"] == "gh-default-branch")
+    assert tile["value"] == "Not graded (short span)" and tile["tone"] == "neutral"
+    assert (
+        "read in full only from 2026-12-17 to 2026-12-17 (1 of the 365 requested days)"
+        in (tile["detail"])
+    )
+    assert "A span shorter than 90 days is not graded" in tile["detail"]
+
+
+def test_brief_names_the_covered_span_of_a_long_partial_window():
+    hosted = _github(failed_share=0.3)
+    result = hosted["github"]["repositories"][0]["groups"]["pipelines"]
+    result["status"] = "partial"
+    result["window"].update(
+        {"from": "2026-08-10", "requested_days": 365, "covered_days": 130, "complete": False}
+    )
+    signal = next(s for s in pipeline_signals(hosted) if "often fails" in s.title)
+    assert signal.detail.endswith(
+        "Partial: these figures cover 2026-08-10 to 2026-12-17 (130 of the 365 requested days "
+        "read in full)."
+    )
+    tile = next(t for t in pipeline_tiles(hosted) if t["id"] == "gh-default-branch")
+    assert "Partial: these figures cover 2026-08-10 to 2026-12-17" in tile["detail"]
+
+
+def test_total_count_above_the_rows_read_is_detected(tmp_path):
+    fragment = "actions/runs?per_page=100&created="
+    fake = FakeGitHub({fragment: {"total_count": 30, "workflow_runs": RUNS}})
+    report = _hosted(tmp_path, fake, groups=("pipelines",))
+    pipelines = report["github"]["repositories"][0]["groups"]["pipelines"]
+    assert pipelines["status"] == "partial"
+    assert pipelines["reason"] == (
+        f"GitHub reported 30 workflow runs for the 365-day window but returned {len(RUNS)}."
+    )
+    assert pipelines["window"]["complete"] is False
+    assert (pipelines["window"]["runs_total"], pipelines["window"]["runs_read"]) == (30, len(RUNS))
+
+
+def test_waiting_runs_over_the_result_limit_are_counted_from_total_count(tmp_path):
+    waiting = [_run(300 + i, 2, "push", "main", None, 5) for i in range(3)]
+    fake = FakeGitHub({"status=waiting": {"total_count": 1500, "workflow_runs": waiting}})
+    report = _hosted(tmp_path, fake, groups=("approvals",))
+    approvals = report["github"]["repositories"][0]["groups"]["approvals"]
+    assert approvals["status"] == "partial" and approvals["pending"] == 1500
+    assert approvals["reason"] == (
+        "3 of the 1,500 runs waiting now were read: GitHub returns at most 1,000 runs for a "
+        "status-filtered query. The pending count is GitHub's total; the pending ages cover "
+        "the newest runs read."
     )

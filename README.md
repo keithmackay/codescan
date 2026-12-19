@@ -92,6 +92,16 @@ keeps the smaller size for the rest of that list; each retry counts against the 
 read that way lists it under `page_size_reductions`, and the brief says so. A list that still times
 out at 5 per page keeps the pages already read and makes its group `partial`.
 
+GitHub returns at most 1,000 workflow runs for a query filtered by date, branch or status, and
+paging simply ends there. CodeSpyglass compares the response's `total_count` with the rows it read and
+reads the 365-day run window in `created` date slices: the whole window first, then any slice over
+1,000 runs halved, newest first, down to one day. A single day with more than 1,000 runs keeps its
+newest 1,000 and is listed as truncated (the default branch's runs are then read separately, so its
+health is still complete). When the budget stops the reading, every pipelines statistic covers only
+the newest span read in full, `window.from` is its start, and the reason names the dates, the runs
+read against GitHub's total and the cause; default-branch health from a span shorter than 90 days
+is shown but not graded.
+
 The GitHub CLI's default token covers everything except project boards. To add those, run
 `gh auth refresh -s read:project` (optional; verified live: with it CodeSpyglass reads the repository's
 linked Projects boards, counting items by status group; without it the report says project boards
