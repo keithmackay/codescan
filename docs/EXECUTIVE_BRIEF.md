@@ -584,7 +584,8 @@ mix that `codespyglass delivery` produces (see
 [DELIVERY_WORK_CLASSIFICATION.md](DELIVERY_WORK_CLASSIFICATION.md)), which never infers anything.
 
 It reads the same single, bounded `git log` call as the other Git signals (newest 20,000 commits
-per repository, 96 MiB of output, 120 seconds), now with `--summary` so the call also reports
+per repository, 120 seconds, streamed so output size never limits it, at most 10,000 changed-file
+entries kept per commit), now with `--summary` so the call also reports
 which files a commit created. Merge commits and commits that change no file are left out and
 counted.
 

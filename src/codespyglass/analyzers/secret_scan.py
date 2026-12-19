@@ -34,7 +34,7 @@ from codespyglass.analyzers.review_rules import (
     read_text_file,
     shannon_entropy,
 )
-from codespyglass.repository_activity import git_command, git_environment
+from codespyglass.git_stream import git_command, git_environment
 
 SECRET_CATALOGUE = "secret-rules-v1.json"
 DEFAULT_HISTORY_COMMITS = 500
@@ -389,7 +389,7 @@ class _GitStream:
     def lines(self) -> Iterator[str]:
         try:
             process = subprocess.Popen(
-                git_command(self.root, *self.args),
+                git_command(self.root, self.args),
                 stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL,
                 env=git_environment(),
@@ -435,7 +435,7 @@ class _GitStream:
 def _git_value(root: Path, *args: str) -> tuple[int, str]:
     try:
         completed = subprocess.run(
-            git_command(root, *args),
+            git_command(root, args),
             capture_output=True,
             env=git_environment(),
             timeout=20,

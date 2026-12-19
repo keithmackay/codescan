@@ -18,13 +18,24 @@ from statistics import median
 from typing import Any
 
 from codespyglass.developer_report import _AI_COAUTHOR_EMAILS
+from codespyglass.git_history_bounds import commit_limit_reason, stopped_reason
+from codespyglass.git_partial_clone import (
+    PARTIAL_CLONE_REASON,
+    is_partial_clone,
+    parse_raw_line,
+    raw_fallback_args,
+    unreadable_reason,
+)
+from codespyglass.git_stream import GitLogStream, StreamOutcome, stream_notes
 from codespyglass.insights.thresholds import Thresholds, default_thresholds
-from codespyglass.repository_activity import _git
+from codespyglass.repository_activity import _git, _GitResult
 
 CONTRACT_VERSION = "1.0"
 COMMIT_LIMIT = 20_000
 GIT_TIMEOUT_SECONDS = 120.0
-MAX_LOG_BYTES = 96 * 1024 * 1024
+# History is streamed and bounded by COMMIT_LIMIT and time, never by output size. Each
+# kept commit holds at most this many changed-file entries, which bounds memory.
+MAX_FILE_ENTRIES_PER_COMMIT = 10_000
 MAX_REF_BYTES = 4 * 1024 * 1024
 MAX_COUPLING_FILES_PER_COMMIT = 25
 MAX_COUPLING_PAIRS = 400_000
@@ -111,6 +122,9 @@ class _Commit:
     # for the work-mix estimate.
     numstat: list[tuple[str, int | None, int | None]] = field(default_factory=list)
     created: set[str] = field(default_factory=set)
+    # False when the changed paths came from a partial clone without file contents:
+    # the per-file line counts above are then placeholders, never measurements.
+    lines_measured: bool = True
 
 
 @dataclass
@@ -176,49 +190,69 @@ def commit_type(subject: str) -> str:
     return "other"
 
 
+def _parse_record(lines: Sequence[str]) -> _Commit | None:
+    """Parse one commit record: a ``\\x1e`` header line, then numstat/summary/raw lines."""
+    if not lines or not lines[0].startswith("\x1e"):
+        return None
+    fields = lines[0][1:].split("\x1f")
+    if len(fields) < 7:
+        return None
+    sha, parents, authored_text, committed_text, author, subject, trailers = fields[:7]
+    try:
+        authored = datetime.fromisoformat(authored_text)
+        committed = int(committed_text)
+    except ValueError:
+        return None
+    if authored.tzinfo is None:
+        authored = authored.replace(tzinfo=UTC)
+    ai = any(
+        value.rpartition("<")[2].rstrip("> \n").casefold() in _AI_COAUTHOR_EMAILS
+        for value in trailers.split("\x1d")
+        if "<" in value
+    )
+    commit = _Commit(
+        sha, tuple(parents.split()), authored, committed, author.casefold(), subject, ai
+    )
+    for line in lines[1:]:
+        if line.startswith(" create mode "):
+            commit.created.add(line[1:].split(" ", 3)[-1])
+            continue
+        if line.startswith(":"):
+            raw = parse_raw_line(line)
+            if raw is None:
+                continue
+            status, path = raw
+            commit.lines_measured = False
+            commit.files.append((path, 0))
+            commit.numstat.append((path, None, None))
+            if status == "A":
+                commit.created.add(path)
+            continue
+        parts = line.split("\t")
+        if len(parts) != 3:
+            continue
+        added, removed, path = parts
+        changed = (int(added) if added.isdigit() else 0) + (
+            int(removed) if removed.isdigit() else 0
+        )
+        commit.files.append((path, changed))
+        commit.numstat.append(
+            (
+                path,
+                int(added) if added.isdigit() else None,
+                int(removed) if removed.isdigit() else None,
+            )
+        )
+    return commit
+
+
 def _parse_log(text: str) -> list[_Commit]:
-    commits: list[_Commit] = []
+    """Parse captured log output (the streamed reader parses record by record)."""
+    commits = []
     for chunk in text.split("\x1e")[1:]:
-        header, _, body = chunk.partition("\n")
-        fields = header.split("\x1f")
-        if len(fields) < 7:
-            continue
-        sha, parents, authored_text, committed_text, author, subject, trailers = fields[:7]
-        try:
-            authored = datetime.fromisoformat(authored_text)
-            committed = int(committed_text)
-        except ValueError:
-            continue
-        if authored.tzinfo is None:
-            authored = authored.replace(tzinfo=UTC)
-        ai = any(
-            value.rpartition("<")[2].rstrip("> \n").casefold() in _AI_COAUTHOR_EMAILS
-            for value in trailers.split("\x1d")
-            if "<" in value
-        )
-        commit = _Commit(
-            sha, tuple(parents.split()), authored, committed, author.casefold(), subject, ai
-        )
-        for line in body.splitlines():
-            if line.startswith(" create mode "):
-                commit.created.add(line[1:].split(" ", 3)[-1])
-                continue
-            parts = line.split("\t")
-            if len(parts) != 3:
-                continue
-            added, removed, path = parts
-            changed = (int(added) if added.isdigit() else 0) + (
-                int(removed) if removed.isdigit() else 0
-            )
-            commit.files.append((path, changed))
-            commit.numstat.append(
-                (
-                    path,
-                    int(added) if added.isdigit() else None,
-                    int(removed) if removed.isdigit() else None,
-                )
-            )
-        commits.append(commit)
+        commit = _parse_record(("\x1e" + chunk).split("\n"))
+        if commit is not None:
+            commits.append(commit)
     return commits
 
 
@@ -257,6 +291,32 @@ def _analyze_branches(repo: _Repo) -> None:
         repo.branch_commit_counts.append(len(branch))
 
 
+def _record_header(_previous: str | None, line: str) -> bool:
+    return line.startswith("\x1e")
+
+
+def _stream_log(directory: Path, args: Sequence[str]) -> tuple[list[_Commit], StreamOutcome]:
+    """Parse each whole commit as Git writes it; keep no raw output."""
+    commits = []
+    with GitLogStream(
+        directory,
+        args,
+        timeout=GIT_TIMEOUT_SECONDS,
+        is_header=_record_header,
+        # A header line, a summary line per created file and a numstat line per file.
+        max_record_tokens=2 * MAX_FILE_ENTRIES_PER_COMMIT + 1,
+    ) as stream:
+        for record in stream:
+            commit = _parse_record(record.tokens)
+            if commit is not None:
+                commits.append(commit)
+    return commits, stream.outcome
+
+
+def _iso(stamp: int) -> str:
+    return datetime.fromtimestamp(stamp, UTC).isoformat().replace("+00:00", "Z")
+
+
 def _collect_repo(root: Path, path: str, since: str | None, until: str | None, now: int) -> _Repo:
     directory = root if path == "." else root / path
     args = [
@@ -272,17 +332,50 @@ def _collect_repo(root: Path, path: str, since: str | None, until: str | None, n
         args.append(f"--since={since}")
     if until:
         args.append(f"--until={until}")
-    result = _git(
-        directory, *args, "HEAD", "--", timeout=GIT_TIMEOUT_SECONDS, max_output_bytes=MAX_LOG_BYTES
+
+    def run(*command: str) -> _GitResult:
+        return _git(
+            directory, *command, timeout=GIT_TIMEOUT_SECONDS, max_output_bytes=MAX_REF_BYTES
+        )
+
+    commits, outcome = _stream_log(directory, [*args, "HEAD", "--"])
+    partial_clone = False
+    # A stopped stream (deadline) has no exit status; retrying would not help.
+    if outcome.returncode not in (0, None) and is_partial_clone(run):
+        commits, outcome = _stream_log(directory, [*raw_fallback_args(args), "HEAD", "--"])
+        partial_clone = True
+    stamps = [commit.committed for commit in commits[:COMMIT_LIMIT]]
+    first, last = (_iso(min(stamps)), _iso(max(stamps))) if stamps else (None, None)
+    stop = stopped_reason(
+        outcome,
+        len(stamps),
+        first,
+        last,
+        commit_limit=COMMIT_LIMIT,
+        deadline=f"the {GIT_TIMEOUT_SECONDS:g}-second Git command time limit",
+        since=since,
+        until=until,
     )
-    if result.returncode != 0:
-        return _Repo(path, "unavailable", result.reason or "Git history could not be read.")
-    repo = _Repo(path, "completed", commits=_parse_log(result.stdout))
+    if stop and not commits:
+        if outcome.timed_out:
+            return _Repo(path, "unavailable", stop)
+        return _Repo(path, "unavailable", outcome.reason or unreadable_reason(outcome.category))
+    repo = _Repo(path, "completed", commits=commits)
+    reasons = [stop] if stop else []
+    if partial_clone:
+        reasons.append(PARTIAL_CLONE_REASON)
     if len(repo.commits) > COMMIT_LIMIT:
         repo.commits = repo.commits[:COMMIT_LIMIT]
         repo.truncated = True
+        reasons.append(
+            commit_limit_reason(
+                COMMIT_LIMIT, first, last, commit_limit=COMMIT_LIMIT, since=since, until=until
+            )
+        )
+    reasons.extend(stream_notes(outcome))
+    if reasons:
         repo.status = "partial"
-        repo.reason = f"History was limited to the newest {COMMIT_LIMIT} commits."
+        repo.reason = " ".join(reasons)
     _analyze_branches(repo)
     refs = _git(
         directory,
@@ -400,7 +493,15 @@ def _summarize(repos: Sequence[_Repo], now: int, thresholds: Thresholds) -> dict
     )
 
     sizes_files = [len(commit.files) for commit in changes if commit.files]
-    sizes_lines = [sum(lines for _, lines in commit.files) for commit in changes if commit.files]
+    # Partial-clone commits have no line counts; they are left out, never counted as zero.
+    sizes_lines = [
+        sum(lines for _, lines in commit.files)
+        for commit in changes
+        if commit.files and commit.lines_measured
+    ]
+    unmeasured_line_commits = sum(
+        bool(commit.files) and not commit.lines_measured for commit in changes
+    )
     large = sum(lines > large_lines for lines in sizes_lines)
 
     types = Counter(commit_type(commit.subject) for commit in changes)
@@ -442,7 +543,8 @@ def _summarize(repos: Sequence[_Repo], now: int, thresholds: Thresholds) -> dict
         last_seen[commit.author] = max(last_seen.get(commit.author, 0), commit.committed)
     lines_by_author: Counter[str] = Counter()
     for commit in changes:
-        lines_by_author[commit.author] += min(sum(lines for _, lines in commit.files), 5000)
+        if commit.lines_measured:
+            lines_by_author[commit.author] += min(sum(lines for _, lines in commit.files), 5000)
     inactive_cutoff = last - inactive_days * 86400
     all_lines = sum(lines_by_author.values())
     inactive_lines = sum(
@@ -502,6 +604,14 @@ def _summarize(repos: Sequence[_Repo], now: int, thresholds: Thresholds) -> dict
             "median_lines": _round(median(sizes_lines) if sizes_lines else None, 0),
             "p90_lines": _round(_percentile(sizes_lines, 0.9), 0),
             "over_500_lines_share": _share(large, len(sizes_lines)),
+            **(
+                {
+                    "line_counts": "partial" if sizes_lines else "unavailable",
+                    "commits_without_line_counts": unmeasured_line_commits,
+                }
+                if unmeasured_line_commits
+                else {}
+            ),
         },
         "work_mix": {
             "types": dict(sorted(types.items())),
