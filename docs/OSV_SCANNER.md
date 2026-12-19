@@ -26,6 +26,10 @@ Online mode sends package names, versions, and ecosystems to OSV.dev. Package-li
 codespyglass scan ./project --no-license-scan
 ```
 
+`--lookup-timeout SECONDS` (default 600, at most 86400) bounds the OSV-Scanner run and each deps.dev HTTP fallback request. If OSV-Scanner does not finish in time, the advisory lookup is reported partial and the message names the limit that was hit.
+
+With OSV-Scanner 2.x, CodeSpyglass always passes `--no-call-analysis=all`. Call analysis (Go reachability through govulncheck) loads and builds the scanned project's packages with the Go toolchain and can download modules, and CodeSpyglass never builds or runs scanned code. Advisories are matched by package version only, so a reported advisory may be unreachable from the project's code. OSV-Scanner 1.x ran call analysis only when explicitly requested, so its command is unchanged.
+
 It uses OSV-Scanner's license feature, whose data comes from deps.dev. CodeSpyglass does not set an allowlist or make a legal-risk conclusion; it records returned SPDX identifiers and scanner-reported violations for review. Local detection of root-level LICENSE/COPYING/NOTICE files remains offline and only reports their presence. CodeSpyglass never enables guided remediation. Review [OSV-Scanner's data and privacy documentation](https://google.github.io/osv-scanner/usage/) when upgrading the scanner.
 
 If OSV-Scanner's deps.dev gRPC lookup fails while advisory scanning succeeds, CodeSpyglass tries deps.dev's HTTP batch endpoint as a fallback when `curl` is available. It queries exact resolved package versions and exact declared versions (including PyPI `==VERSION` pins) only; unresolved version ranges remain visible as incomplete coverage. The fallback uses deps.dev's v3alpha `versionbatch` API, which permits up to 5,000 requests per batch and paginates large responses; the API is experimental and may change. Reports identify the fallback source and mark coverage partial when any dependencies could not be queried. This repeats package coordinates/version metadata to deps.dev, but still does not send source files. See the [deps.dev API reference](https://docs.deps.dev/api/v3alpha/).
