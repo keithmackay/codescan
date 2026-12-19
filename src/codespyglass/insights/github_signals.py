@@ -58,6 +58,7 @@ from codespyglass.insights.hosted import (
     HostedRateLimited,
     _time,
 )
+from codespyglass.insights.security_alerts import source_entries, tool_name
 from codespyglass.insights.thresholds import Thresholds, default_thresholds
 
 CONTRACT_VERSION = "1.0"
@@ -1564,6 +1565,20 @@ def _alert_tool(
         if error.status in {403, 404}:
             return {"status": "not_permitted"}, permission
         raise
+    summary = _alert_counts(state, tool, rows)
+    if tool == "code_scanning":  # one summary per code-scanning tool (CodeQL or another)
+        by_tool: dict[str, list[Mapping[str, Any]]] = {}
+        for row in rows:
+            by_tool.setdefault(tool_name(row) or "", []).append(row)
+        summary["by_tool"] = {
+            name: _alert_counts(state, tool, group) for name, group in by_tool.items() if name
+        }
+    return {"status": "enabled", "complete": cut is None, "cut": cut, **summary}, None
+
+
+def _alert_counts(
+    state: _Repository, tool: str, rows: Sequence[Mapping[str, Any]]
+) -> dict[str, Any]:
     severity: Counter[str] = Counter()
     ages: list[float] = []
     for row in rows:
@@ -1573,13 +1588,10 @@ def _alert_tool(
         if age is not None and label in {"critical", "high", "secret"}:
             ages.append(age)
     return {
-        "status": "enabled",
-        "complete": cut is None,
-        "cut": cut,
         "open": len(rows),
         "open_by_severity": dict(sorted(severity.items())),
         "oldest_open_high_days": round(max(ages), 1) if ages else None,
-    }, None
+    }
 
 
 def _feature(settings: Mapping[str, Any] | None, key: str) -> str:
@@ -1620,6 +1632,7 @@ def _advanced_security(state: _Repository) -> tuple[dict[str, Any], str | None]:
     for tool, entry in tools.items():
         if tool != "secret_scanning":
             severity.update(entry.get("open_by_severity") or {})
+    sources = source_entries(tools, tools["code_scanning"].pop("by_tool", None) or {})
     enabled = "enabled" in statuses
     facts = {
         "state": "enabled"
@@ -1639,7 +1652,9 @@ def _advanced_security(state: _Repository) -> tuple[dict[str, Any], str | None]:
             "status": "completed"
             if all(entry.get("complete", True) for entry in tools.values())
             else "partial",
+            # Labelled total of Dependabot and code scanning; each source is in open_by_source.
             "open_by_severity": dict(sorted(severity.items())),
+            "open_by_source": sources,
             "open_secrets": tools["secret_scanning"].get("open"),
             "open_by_tool": {tool: entry.get("open") for tool, entry in tools.items()},
             "oldest_open_high_days": max(oldest) if oldest else None,
@@ -1653,8 +1668,11 @@ def _advanced_security(state: _Repository) -> tuple[dict[str, Any], str | None]:
         "basis": "Each scanner's state comes from its own alert list: GitHub answers 'disabled' "
         "(Dependabot, secret scanning), 'no analysis found' (code scanning not configured) or "
         "refuses the request (not permitted). Not enabled and not permitted are their own "
-        "states, never zero alerts. Open alerts are counted by severity and age; secret-scanning alerts "
-        "have no severity and are counted on their own. Push protection and Dependabot security "
+        "states, never zero alerts. Open alerts are counted by severity and age per source "
+        "(Dependabot; code scanning per tool, such as CodeQL; secret scanning), never as one "
+        "merged count: open_by_severity is the combined Dependabot and code-scanning total, and "
+        "open_by_source has each source's own counts. Secret-scanning alerts have no severity "
+        "and are counted on their own. Push protection and Dependabot security "
         "updates come from the repository's security settings, which only admins can see. "
         "Advisory, rule, secret and file details are not stored.",
     }
