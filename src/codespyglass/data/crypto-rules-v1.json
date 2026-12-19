@@ -1,0 +1,1163 @@
+{
+  "catalogue_id": "codespyglass-crypto-rules",
+  "version": "1.0.0",
+  "reviewed": "2026-12-18",
+  "description": "Reviewed cryptography inventory and risk rules. 'weak' rules flag algorithms, modes, key sizes and settings that current guidance treats as broken or deprecated; 'quantum_vulnerable' rules flag public-key cryptography that needs a post-quantum migration plan but is not broken today. A match shows a pattern, not that the use protects sensitive data or is exploitable.",
+  "authorities": [
+    {
+      "name": "NIST SP 800-131A Rev. 2",
+      "url": "https://csrc.nist.gov/pubs/sp/800/131/a/r2/final"
+    },
+    {
+      "name": "NIST IR 8547 (transition to post-quantum cryptography)",
+      "url": "https://csrc.nist.gov/pubs/ir/8547/ipd"
+    },
+    {
+      "name": "NIST SP 800-52 Rev. 2 (TLS)",
+      "url": "https://csrc.nist.gov/pubs/sp/800/52/r2/final"
+    },
+    {
+      "name": "ENISA post-quantum cryptography guidance",
+      "url": "https://www.enisa.europa.eu/publications/post-quantum-cryptography-integration-study"
+    }
+  ],
+  "review_cadence": "Review at least every six months and whenever NIST or ENISA guidance changes.",
+  "file_types": {
+    "python": {
+      "label": "Python",
+      "extensions": [
+        ".py",
+        ".pyi"
+      ]
+    },
+    "javascript": {
+      "label": "JavaScript/TypeScript",
+      "extensions": [
+        ".js",
+        ".jsx",
+        ".mjs",
+        ".cjs",
+        ".ts",
+        ".tsx",
+        ".mts",
+        ".cts"
+      ]
+    },
+    "jvm": {
+      "label": "Java/Kotlin/Scala",
+      "extensions": [
+        ".java",
+        ".kt",
+        ".kts",
+        ".scala",
+        ".groovy"
+      ]
+    },
+    "csharp": {
+      "label": "C#",
+      "extensions": [
+        ".cs"
+      ]
+    },
+    "go": {
+      "label": "Go",
+      "extensions": [
+        ".go"
+      ]
+    },
+    "ruby": {
+      "label": "Ruby",
+      "extensions": [
+        ".rb"
+      ]
+    },
+    "php": {
+      "label": "PHP",
+      "extensions": [
+        ".php"
+      ]
+    },
+    "rust": {
+      "label": "Rust",
+      "extensions": [
+        ".rs"
+      ]
+    },
+    "c": {
+      "label": "C/C++",
+      "extensions": [
+        ".c",
+        ".h",
+        ".cc",
+        ".cpp",
+        ".cxx",
+        ".hpp",
+        ".hh",
+        ".hxx",
+        ".m",
+        ".mm"
+      ]
+    },
+    "shell": {
+      "label": "Shell and PowerShell scripts",
+      "extensions": [
+        ".sh",
+        ".bash",
+        ".zsh",
+        ".ps1",
+        ".psm1",
+        ".bat",
+        ".cmd"
+      ],
+      "filenames": [
+        "Makefile",
+        "makefile",
+        "Justfile"
+      ]
+    },
+    "config": {
+      "label": "Configuration and infrastructure",
+      "extensions": [
+        ".yaml",
+        ".yml",
+        ".json",
+        ".toml",
+        ".ini",
+        ".cfg",
+        ".conf",
+        ".cnf",
+        ".properties",
+        ".xml",
+        ".env",
+        ".tf",
+        ".hcl",
+        ".bicep",
+        ".config"
+      ],
+      "filenames": [
+        "Dockerfile",
+        "Containerfile",
+        ".env",
+        "sshd_config",
+        "ssh_config"
+      ],
+      "filename_prefixes": [
+        "Dockerfile.",
+        ".env."
+      ]
+    }
+  },
+  "excluded_filenames": [
+    "package-lock.json",
+    "npm-shrinkwrap.json",
+    "yarn.lock",
+    "pnpm-lock.yaml",
+    "poetry.lock",
+    "Pipfile.lock",
+    "uv.lock",
+    "Cargo.lock",
+    "go.sum",
+    "composer.lock",
+    "Gemfile.lock",
+    "packages.lock.json",
+    "gradle.lockfile",
+    "flake.lock",
+    "crypto-rules-v1.json",
+    "secret-rules-v1.json"
+  ],
+  "key_material_extensions": {
+    ".pem": "PEM-encoded key or certificate",
+    ".crt": "certificate",
+    ".cer": "certificate",
+    ".der": "DER-encoded key or certificate",
+    ".p7b": "certificate bundle",
+    ".p7c": "certificate bundle",
+    ".csr": "certificate signing request",
+    ".key": "private key",
+    ".p12": "PKCS#12 keystore",
+    ".pfx": "PKCS#12 keystore",
+    ".jks": "Java keystore",
+    ".keystore": "keystore",
+    ".bks": "BouncyCastle keystore",
+    ".ppk": "PuTTY private key"
+  },
+  "post_quantum_options": {
+    "python": {
+      "text": "No standard-library ML-KEM/ML-DSA yet; Open Quantum Safe (liboqs-python) bindings, or a cryptography/pyOpenSSL build linked against OpenSSL 3.5 or later.",
+      "source": "https://openquantumsafe.org/"
+    },
+    "javascript": {
+      "text": "Audited JavaScript libraries such as @noble/post-quantum implement ML-KEM and ML-DSA; Node.js builds on OpenSSL 3.5 or later expose them natively.",
+      "source": "https://github.com/paulmillr/noble-post-quantum"
+    },
+    "jvm": {
+      "text": "JDK 24 adds ML-KEM (JEP 496) and ML-DSA (JEP 497); Bouncy Castle supports them on earlier JDKs.",
+      "source": "https://openjdk.org/jeps/496"
+    },
+    "csharp": {
+      "text": ".NET 10 adds MLKem, MLDsa and SlhDsa in System.Security.Cryptography where the platform provides them.",
+      "source": "https://learn.microsoft.com/dotnet/core/whats-new/dotnet-10/libraries"
+    },
+    "go": {
+      "text": "Go 1.24 adds crypto/mlkem, and crypto/tls negotiates hybrid X25519MLKEM768 by default.",
+      "source": "https://go.dev/doc/go1.24"
+    },
+    "rust": {
+      "text": "RustCrypto ml-kem and ml-dsa crates; rustls supports hybrid X25519MLKEM768 key exchange.",
+      "source": "https://github.com/RustCrypto/KEMs"
+    },
+    "c": {
+      "text": "OpenSSL 3.5 or later provides ML-KEM, ML-DSA and SLH-DSA; liboqs is an alternative.",
+      "source": "https://openssl-library.org/post/2025-04-08-openssl-35-final-release/"
+    },
+    "ruby": {
+      "text": "Through OpenSSL 3.5 or later where the Ruby openssl gem exposes it, or liboqs bindings.",
+      "source": "https://openquantumsafe.org/"
+    },
+    "php": {
+      "text": "Through OpenSSL 3.5 or later where the PHP build exposes it, or liboqs bindings.",
+      "source": "https://openquantumsafe.org/"
+    },
+    "shell": {
+      "text": "OpenSSL 3.5 or later command-line tools support ML-KEM, ML-DSA and SLH-DSA keys.",
+      "source": "https://openssl-library.org/post/2025-04-08-openssl-35-final-release/"
+    },
+    "config": {
+      "text": "TLS stacks on OpenSSL 3.5+, Go 1.24+ or recent BoringSSL can enable hybrid X25519MLKEM768 groups.",
+      "source": "https://datatracker.ietf.org/doc/draft-ietf-tls-ecdhe-mlkem/"
+    }
+  },
+  "rules": [
+    {
+      "id": "CRYPTO-WEAK-HASH-MD5-001",
+      "title": "MD5 digest",
+      "category": "weak",
+      "algorithm": "MD5",
+      "severity": "medium",
+      "confidence": "pattern",
+      "replacement": "SHA-256 or SHA-3 for integrity; Argon2id, scrypt or PBKDF2 for passwords; HMAC-SHA-256 for message authentication.",
+      "source": "https://www.rfc-editor.org/rfc/rfc6151",
+      "covered_by": {
+        "python": [
+          "SEC-PY-HASH-WEAK-001"
+        ],
+        "csharp": [
+          "SEC-CSHARP-HASH-WEAK-001"
+        ],
+        "go": [
+          "SEC-GO-HASH-WEAK-001"
+        ],
+        "jvm": [
+          "SEC-JAVA-HASH-WEAK-001",
+          "SEC-KOTLIN-HASH-WEAK-001",
+          "SEC-SCALA-HASH-WEAK-001"
+        ]
+      },
+      "patterns": {
+        "javascript": [
+          "createHash\\(\\s{0,3}['\\\"]md5['\\\"]",
+          "\\bCryptoJS\\.MD5\\b",
+          "require\\(\\s{0,3}['\\\"]md5['\\\"]\\s{0,3}\\)"
+        ],
+        "ruby": [
+          "\\bDigest::MD5\\b",
+          "OpenSSL::Digest(?:::MD5\\b|\\.new\\(\\s{0,3}['\\\"]md5['\\\"])"
+        ],
+        "php": [
+          "(?<![\\w$>:])md5(?:_file)?\\s{0,3}\\(",
+          "\\bhash(?:_file)?\\(\\s{0,3}['\\\"]md5['\\\"]"
+        ],
+        "rust": [
+          "\\bmd5::compute\\b",
+          "\\bMd5::new\\(\\)",
+          "\\bmd5::Md5\\b"
+        ],
+        "c": [
+          "\\bEVP_md5\\s{0,3}\\(",
+          "\\bMD5_Init\\s{0,3}\\(",
+          "\\bMD5\\s{0,3}\\(\\s{0,3}[A-Za-z_(]"
+        ],
+        "shell": [
+          "\\bopenssl\\s+(?:dgst\\s+-)?md5\\b",
+          "-Algorithm\\s+MD5\\b"
+        ]
+      },
+      "file_types": [
+        "javascript",
+        "ruby",
+        "php",
+        "rust",
+        "c",
+        "shell"
+      ]
+    },
+    {
+      "id": "CRYPTO-WEAK-HASH-SHA1-001",
+      "title": "SHA-1 digest",
+      "category": "weak",
+      "algorithm": "SHA-1",
+      "severity": "medium",
+      "confidence": "pattern",
+      "replacement": "SHA-256 or SHA-3; for signatures use SHA-256 or stronger with the signature scheme.",
+      "source": "https://www.nist.gov/news-events/news/2022/12/nist-retires-sha-1-cryptographic-algorithm",
+      "covered_by": {
+        "python": [
+          "SEC-PY-HASH-WEAK-001"
+        ],
+        "csharp": [
+          "SEC-CSHARP-HASH-WEAK-001"
+        ],
+        "go": [
+          "SEC-GO-HASH-WEAK-001"
+        ],
+        "jvm": [
+          "SEC-JAVA-HASH-WEAK-001",
+          "SEC-KOTLIN-HASH-WEAK-001",
+          "SEC-SCALA-HASH-WEAK-001"
+        ]
+      },
+      "patterns": {
+        "javascript": [
+          "createHash\\(\\s{0,3}['\\\"]sha1['\\\"]",
+          "\\bCryptoJS\\.SHA1\\b",
+          "digest\\(\\s{0,3}['\\\"]SHA-1['\\\"]"
+        ],
+        "ruby": [
+          "\\bDigest::SHA1\\b",
+          "OpenSSL::Digest(?:::SHA1\\b|\\.new\\(\\s{0,3}['\\\"]sha1['\\\"])"
+        ],
+        "php": [
+          "(?<![\\w$>:])sha1(?:_file)?\\s{0,3}\\(",
+          "\\bhash(?:_file)?\\(\\s{0,3}['\\\"]sha1['\\\"]"
+        ],
+        "rust": [
+          "\\bSha1::new\\(\\)",
+          "\\bsha1::Sha1\\b"
+        ],
+        "c": [
+          "\\bEVP_sha1\\s{0,3}\\(",
+          "\\bSHA1_Init\\s{0,3}\\(",
+          "\\bSHA1\\s{0,3}\\(\\s{0,3}[A-Za-z_(]"
+        ],
+        "shell": [
+          "\\bopenssl\\s+(?:dgst\\s+-)?sha1\\b",
+          "-Algorithm\\s+SHA1\\b"
+        ]
+      },
+      "file_types": [
+        "javascript",
+        "ruby",
+        "php",
+        "rust",
+        "c",
+        "shell"
+      ]
+    },
+    {
+      "id": "CRYPTO-WEAK-CIPHER-DES-001",
+      "title": "DES or Triple DES cipher",
+      "category": "weak",
+      "algorithm": "DES/3DES",
+      "severity": "medium",
+      "confidence": "pattern",
+      "replacement": "AES-GCM (128- or 256-bit) or ChaCha20-Poly1305.",
+      "source": "https://csrc.nist.gov/pubs/sp/800/131/a/r2/final",
+      "patterns": {
+        "*": [
+          "['\\\"](?:DES|DESede|TripleDES|3DES|DES-EDE3?(?:-CBC)?|des-ede3?(?:-cbc)?|des-cbc|des3|DES-CBC3-SHA)(?:/[A-Za-z0-9]{1,12}/[A-Za-z0-9]{1,16})?['\\\"]",
+          "\\bDES3?\\.new\\s{0,3}\\(",
+          "\\b(?:TripleDES(?:CryptoServiceProvider)?|DESCryptoServiceProvider)\\b",
+          "\\b(?:TripleDES|DES)\\.Create\\(",
+          "\\balgorithms\\.TripleDES\\b",
+          "\\bEVP_des_\\w{1,20}\\(",
+          "\\bdes\\.New(?:TripleDES)?Cipher\\b",
+          "(?<![!\\w-])DES-CBC3-SHA\\b"
+        ]
+      },
+      "file_types": [
+        "python",
+        "javascript",
+        "jvm",
+        "csharp",
+        "go",
+        "ruby",
+        "php",
+        "rust",
+        "c",
+        "shell",
+        "config"
+      ]
+    },
+    {
+      "id": "CRYPTO-WEAK-CIPHER-RC4-001",
+      "title": "RC4 stream cipher",
+      "category": "weak",
+      "algorithm": "RC4",
+      "severity": "medium",
+      "confidence": "pattern",
+      "replacement": "AES-GCM or ChaCha20-Poly1305; remove RC4 from TLS cipher lists.",
+      "source": "https://www.rfc-editor.org/rfc/rfc7465",
+      "patterns": {
+        "*": [
+          "(?i)['\\\"](?:rc4|arc4|arcfour)(?:-[a-z0-9]{1,10})?['\\\"]",
+          "\\bARC4\\.new\\b",
+          "\\balgorithms\\.ARC4\\b",
+          "\\bEVP_rc4\\s{0,3}\\(",
+          "(?<![!\\w-])[A-Z0-9]{2,12}-RC4-[A-Z0-9]{2,12}\\b"
+        ],
+        "config": [
+          "(?i)(?<![!\\w])(?:RC4|ARC4|ARCFOUR)(?![A-Za-z0-9])"
+        ]
+      },
+      "file_types": [
+        "python",
+        "javascript",
+        "jvm",
+        "csharp",
+        "go",
+        "ruby",
+        "php",
+        "rust",
+        "c",
+        "shell",
+        "config"
+      ]
+    },
+    {
+      "id": "CRYPTO-WEAK-MODE-ECB-001",
+      "title": "Electronic Codebook (ECB) block-cipher mode",
+      "category": "weak",
+      "algorithm": "ECB mode",
+      "severity": "medium",
+      "confidence": "pattern",
+      "replacement": "An authenticated mode such as AES-GCM, or AES-CTR/CBC with a MAC.",
+      "source": "https://csrc.nist.gov/pubs/sp/800/38/a/final",
+      "patterns": {
+        "*": [
+          "\\bMODE_ECB\\b",
+          "['\\\"][A-Za-z0-9]{2,12}/ECB/",
+          "(?i)['\\\"](?:aes|des|bf|blowfish|sm4|camellia)-\\d{0,3}-?ecb['\\\"]",
+          "\\bCipherMode\\.ECB\\b",
+          "\\bmodes\\.ECB\\s{0,3}\\(",
+          "\\bEVP_\\w{1,20}_ecb\\s{0,3}\\("
+        ]
+      },
+      "file_types": [
+        "python",
+        "javascript",
+        "jvm",
+        "csharp",
+        "go",
+        "ruby",
+        "php",
+        "rust",
+        "c",
+        "shell",
+        "config"
+      ]
+    },
+    {
+      "id": "CRYPTO-WEAK-MODE-ECB-DEFAULT-001",
+      "title": "Java/JVM cipher requested without a mode (provider default is ECB)",
+      "category": "weak",
+      "algorithm": "ECB mode",
+      "severity": "medium",
+      "confidence": "heuristic",
+      "replacement": "Name an authenticated transformation explicitly, for example AES/GCM/NoPadding.",
+      "source": "https://docs.oracle.com/en/java/javase/21/docs/specs/security/standard-names.html#cipher-algorithms",
+      "patterns": {
+        "jvm": [
+          "Cipher\\.getInstance\\(\\s{0,3}\\\"(?:AES|DES|DESede|Blowfish)\\\"\\s{0,3}\\)"
+        ]
+      },
+      "file_types": [
+        "jvm"
+      ]
+    },
+    {
+      "id": "CRYPTO-WEAK-KEY-RSA-SHORT-001",
+      "title": "RSA key shorter than 2048 bits",
+      "category": "weak",
+      "algorithm": "RSA",
+      "severity": "high",
+      "confidence": "pattern",
+      "min_bits": 2048,
+      "replacement": "RSA 3072 bits or more for new keys (2048 minimum), with a post-quantum migration plan.",
+      "source": "https://csrc.nist.gov/pubs/sp/800/131/a/r2/final",
+      "patterns": {
+        "python": [
+          "rsa\\.generate_private_key\\([^)\\n]{0,120}?key_size\\s{0,3}=\\s{0,3}(?P<bits>\\d{3,5})",
+          "\\bRSA\\.generate\\(\\s{0,3}(?P<bits>\\d{3,5})",
+          "\\brsa\\.newkeys\\(\\s{0,3}(?P<bits>\\d{3,5})"
+        ],
+        "javascript": [
+          "\\bmodulusLength\\s{0,3}:\\s{0,3}(?P<bits>\\d{3,5})"
+        ],
+        "jvm": [
+          "\\bRSAKeyGenParameterSpec\\(\\s{0,3}(?P<bits>\\d{3,5})"
+        ],
+        "csharp": [
+          "\\bnew\\s+RSACryptoServiceProvider\\(\\s{0,3}(?P<bits>\\d{3,5})",
+          "\\bRSA\\.Create\\(\\s{0,3}(?P<bits>\\d{3,5})"
+        ],
+        "go": [
+          "\\brsa\\.GenerateKey\\([^,\\n]{1,80},\\s{0,3}(?P<bits>\\d{3,5})"
+        ],
+        "ruby": [
+          "OpenSSL::PKey::RSA\\.(?:new|generate)\\(\\s{0,3}(?P<bits>\\d{3,5})"
+        ],
+        "php": [
+          "['\\\"]private_key_bits['\\\"]\\s{0,3}=>\\s{0,3}(?P<bits>\\d{3,5})"
+        ],
+        "rust": [
+          "\\bRsaPrivateKey::new\\([^,\\n]{1,80},\\s{0,3}(?P<bits>\\d{3,5})",
+          "\\bRsa::generate\\(\\s{0,3}(?P<bits>\\d{3,5})"
+        ],
+        "c": [
+          "\\bRSA_generate_key\\(\\s{0,3}(?P<bits>\\d{3,5})",
+          "\\bRSA_generate_key_ex\\([^,\\n]{1,80},\\s{0,3}(?P<bits>\\d{3,5})",
+          "\\bEVP_PKEY_CTX_set_rsa_keygen_bits\\([^,\\n]{1,80},\\s{0,3}(?P<bits>\\d{3,5})"
+        ],
+        "shell": [
+          "\\bopenssl\\s+genrsa\\b[^\\n#]{0,200}?\\s(?P<bits>\\d{3,5})\\b",
+          "-newkey\\s+rsa:(?P<bits>\\d{3,5})\\b",
+          "\\bssh-keygen\\b[^\\n#]{0,120}-t\\s+rsa\\b[^\\n#]{0,120}-b\\s+(?P<bits>\\d{3,5})\\b"
+        ],
+        "config": [
+          "(?i)\\brsa[_-]key[_-]size\\s{0,3}[=:]\\s{0,3}(?P<bits>\\d{3,5})\\b"
+        ]
+      },
+      "file_types": [
+        "python",
+        "javascript",
+        "jvm",
+        "csharp",
+        "go",
+        "ruby",
+        "php",
+        "rust",
+        "c",
+        "shell",
+        "config"
+      ]
+    },
+    {
+      "id": "CRYPTO-WEAK-KEY-DH-SHORT-001",
+      "title": "Diffie-Hellman group shorter than 2048 bits",
+      "category": "weak",
+      "algorithm": "DH",
+      "severity": "high",
+      "confidence": "pattern",
+      "min_bits": 2048,
+      "replacement": "A 2048-bit or larger named group (ffdhe2048+) or ECDHE/hybrid post-quantum key exchange.",
+      "source": "https://www.rfc-editor.org/rfc/rfc7919",
+      "patterns": {
+        "python": [
+          "dh\\.generate_parameters\\([^)\\n]{0,120}?key_size\\s{0,3}=\\s{0,3}(?P<bits>\\d{3,5})"
+        ],
+        "javascript": [
+          "\\bcreateDiffieHellman\\(\\s{0,3}(?P<bits>\\d{3,5})\\s{0,3}\\)",
+          "\\bgetDiffieHellman\\(\\s{0,3}['\\\"]modp[12]['\\\"]"
+        ],
+        "shell": [
+          "\\bopenssl\\s+dhparam\\b[^\\n#]{0,200}?\\s(?P<bits>\\d{3,5})\\b"
+        ]
+      },
+      "file_types": [
+        "python",
+        "javascript",
+        "shell"
+      ]
+    },
+    {
+      "id": "CRYPTO-WEAK-EC-CURVE-001",
+      "title": "Elliptic curve smaller than 224 bits",
+      "category": "weak",
+      "algorithm": "Small elliptic curve",
+      "severity": "medium",
+      "confidence": "pattern",
+      "replacement": "P-256 or larger (or X25519/Ed25519), with a post-quantum migration plan.",
+      "source": "https://csrc.nist.gov/pubs/sp/800/186/final",
+      "patterns": {
+        "*": [
+          "(?i)\\b(?:secp112r[12]|secp128r[12]|secp160[kr][12]?|secp192[kr]1|prime192v[123]|sect1\\d{2}[kr][12]|brainpoolP1[6-9]\\dr1|nistp192)\\b",
+          "\\bP-192\\b"
+        ]
+      },
+      "file_types": [
+        "python",
+        "javascript",
+        "jvm",
+        "csharp",
+        "go",
+        "ruby",
+        "php",
+        "rust",
+        "c",
+        "shell",
+        "config"
+      ]
+    },
+    {
+      "id": "CRYPTO-WEAK-DSA-001",
+      "title": "DSA signatures (withdrawn for new signatures)",
+      "category": "weak",
+      "algorithm": "DSA",
+      "severity": "medium",
+      "confidence": "pattern",
+      "replacement": "ECDSA P-256+ or Ed25519 today; ML-DSA (FIPS 204) when your platform supports it.",
+      "source": "https://csrc.nist.gov/pubs/fips/186-5/final",
+      "patterns": {
+        "*": [
+          "\\bdsa\\.generate_private_key\\b",
+          "\\bDSA\\.generate\\(",
+          "getInstance\\(\\s{0,3}\\\"(?:DSA|\\w{0,12}withDSA)\\\"",
+          "\\bssh-dss\\b",
+          "\\bDSA(?:CryptoServiceProvider|\\.Create\\()",
+          "\\bdsa\\.GenerateParameters\\b",
+          "OpenSSL::PKey::DSA\\b",
+          "\\bopenssl\\s+(?:gendsa|dsaparam)\\b",
+          "\\bssh-keygen\\b[^\\n#]{0,120}-t\\s+dsa\\b",
+          "\\bDSA_generate_(?:key|parameters(?:_ex)?)\\b"
+        ]
+      },
+      "file_types": [
+        "python",
+        "javascript",
+        "jvm",
+        "csharp",
+        "go",
+        "ruby",
+        "php",
+        "rust",
+        "c",
+        "shell",
+        "config"
+      ]
+    },
+    {
+      "id": "CRYPTO-WEAK-TLS-VERSION-001",
+      "title": "TLS or SSL protocol older than TLS 1.2",
+      "category": "weak",
+      "algorithm": "TLS < 1.2",
+      "severity": "high",
+      "confidence": "pattern",
+      "replacement": "Require TLS 1.2 or later (prefer TLS 1.3).",
+      "source": "https://www.rfc-editor.org/rfc/rfc8996",
+      "patterns": {
+        "*": [
+          "(?<![A-Za-z0-9!-])(?<!NO_)SSLv[23](?!\\d)",
+          "(?<![A-Za-z0-9!-])(?<!NO_)TLSv1(?:[._][01])?(?![.\\d_])",
+          "\\bTLSv1(?:_1)?_(?:client_|server_)?method\\b",
+          "\\bVersion(?:TLS1[01]|SSL30)\\b",
+          "\\bSslProtocols\\.(?:Tls|Tls11|Ssl2|Ssl3)(?![\\w])",
+          "\\b(?:TLS1_VERSION|TLS1_1_VERSION|SSL3_VERSION)\\b",
+          "SSLContext\\.getInstance\\(\\s{0,3}\\\"SSL(?:v3)?\\\"\\s{0,3}\\)",
+          "(?i)\\bmin(?:imum)?[_-]?tls[_-]?version[\\\"']?\\s{0,3}[=:]\\s{0,3}[\\\"']?(?:tls)?v?1[._]?[01][\\\"']?(?![.\\d])"
+        ]
+      },
+      "file_types": [
+        "python",
+        "javascript",
+        "jvm",
+        "csharp",
+        "go",
+        "ruby",
+        "php",
+        "rust",
+        "c",
+        "shell",
+        "config"
+      ]
+    },
+    {
+      "id": "CRYPTO-WEAK-TLS-VERIFY-001",
+      "title": "TLS certificate or hostname verification disabled",
+      "category": "weak",
+      "algorithm": "TLS verification",
+      "severity": "high",
+      "confidence": "pattern",
+      "replacement": "Keep certificate and hostname verification on; trust a private CA explicitly instead of disabling checks.",
+      "source": "https://cwe.mitre.org/data/definitions/295.html",
+      "covered_by": {
+        "python": [
+          "SEC-PY-TLS-VERIFY-DISABLED-001"
+        ]
+      },
+      "patterns": {
+        "python": [
+          "\\bssl\\._create_unverified_context\\b",
+          "\\b_create_default_https_context\\s{0,3}=",
+          "\\bcheck_hostname\\s{0,3}=\\s{0,3}False\\b",
+          "\\bverify_mode\\s{0,3}=\\s{0,3}(?:ssl\\.)?CERT_NONE\\b",
+          "\\bhttpx\\.(?:\\w{1,20}|(?:Async)?Client)\\([^)\\n]{0,200}?verify\\s{0,3}=\\s{0,3}False\\b",
+          "\\bPYTHONHTTPSVERIFY\\W{0,6}0\\b"
+        ],
+        "javascript": [
+          "\\brejectUnauthorized\\s{0,3}:\\s{0,3}false\\b",
+          "\\bNODE_TLS_REJECT_UNAUTHORIZED\\W{0,6}0\\b",
+          "\\bstrictSSL\\s{0,3}:\\s{0,3}false\\b"
+        ],
+        "go": [
+          "\\bInsecureSkipVerify\\s{0,3}:\\s{0,3}true\\b"
+        ],
+        "jvm": [
+          "\\bALLOW_ALL_HOSTNAME_VERIFIER\\b",
+          "\\bNoopHostnameVerifier\\b",
+          "\\bTrustAllStrategy\\b",
+          "\\bInsecureTrustManagerFactory\\b",
+          "setHostnameVerifier\\(\\s{0,3}\\(?[^)\\n]{0,40}\\)?\\s{0,3}->\\s{0,3}true"
+        ],
+        "csharp": [
+          "ServerCertificate(?:Custom)?ValidationCallback\\s{0,3}\\+?=\\s{0,3}[^;\\n]{0,120}=>\\s{0,3}true\\b",
+          "\\bDangerousAcceptAnyServerCertificateValidator\\b"
+        ],
+        "php": [
+          "\\bCURLOPT_SSL_VERIFY(?:PEER|HOST)\\s{0,3},\\s{0,3}(?:false|0)\\b",
+          "['\\\"]verify_peer(?:_name)?['\\\"]\\s{0,3}=>\\s{0,3}false\\b",
+          "['\\\"]verify['\\\"]\\s{0,3}=>\\s{0,3}false\\b"
+        ],
+        "ruby": [
+          "\\bVERIFY_NONE\\b",
+          "\\bverify_ssl\\s{0,3}:\\s{0,3}false\\b"
+        ],
+        "rust": [
+          "\\bdanger_accept_invalid_(?:certs|hostnames)\\(\\s{0,3}true\\s{0,3}\\)"
+        ],
+        "c": [
+          "\\bSSL_CTX_set_verify\\([^,\\n]{1,80},\\s{0,3}SSL_VERIFY_NONE\\b",
+          "\\bCURLOPT_SSL_VERIFY(?:PEER|HOST)\\s{0,3},\\s{0,3}0L?\\b"
+        ],
+        "shell": [
+          "\\bcurl\\b[^\\n#]{0,200}?\\s(?:-k|--insecure)(?![\\w-])",
+          "\\bwget\\b[^\\n#]{0,200}?--no-check-certificate\\b",
+          "\\bGIT_SSL_NO_VERIFY\\W{0,4}(?:1|true)\\b",
+          "\\bhttp\\.sslVerify\\s{0,3}=?\\s{0,3}false\\b",
+          "-SkipCertificateCheck\\b",
+          "\\bstrict-ssl\\s+false\\b"
+        ],
+        "config": [
+          "(?i)\\b(?:insecure[_-]?skip[_-]?(?:tls[_-]?)?verify|insecureSkipTLSVerify)[\\\"']?\\s{0,3}[:=]\\s{0,3}[\\\"']?true\\b",
+          "(?i)\\b(?:ssl[_-]?verify|tls[_-]?verify|verify[_-]?ssl|sslverify|strict-ssl|ssl-verify)[\\\"']?\\s{0,3}[:=]\\s{0,3}[\\\"']?(?:false|0|no)\\b",
+          "\\brejectUnauthorized[\\\"']?\\s{0,3}:\\s{0,3}false\\b"
+        ]
+      },
+      "file_types": [
+        "python",
+        "javascript",
+        "go",
+        "jvm",
+        "csharp",
+        "php",
+        "ruby",
+        "rust",
+        "c",
+        "shell",
+        "config"
+      ]
+    },
+    {
+      "id": "CRYPTO-WEAK-HARDCODED-KEY-001",
+      "title": "Hard-coded cryptographic key, IV, nonce or salt",
+      "category": "weak",
+      "algorithm": "Static key material",
+      "severity": "high",
+      "confidence": "heuristic",
+      "sensitive_value": true,
+      "replacement": "Generate keys and IVs/nonces with a CSPRNG per use, store keys in a secrets manager or KMS, and use random per-record salts.",
+      "source": "https://cwe.mitre.org/data/definitions/321.html",
+      "patterns": {
+        "*": [
+          "(?i)(?<![A-Za-z0-9])(?:[A-Za-z0-9]{1,30}_)?(?:iv|nonce|salt|aes_?key|enc(?:ryption)?_?key|cipher_?key|crypto_?key|hmac_?key|signing_?key|initialization_?vector)[\\\"']?\\s{0,3}(?::=|=>|[:=])\\s{0,3}(?:b|bytes\\(|new\\s+byte\\[\\]\\s{0,3})?[\\\"'](?P<value>[^\\\"'\\s]{8,200})[\\\"']"
+        ],
+        "jvm": [
+          "\\bnew\\s+IvParameterSpec\\(\\s{0,3}(?:new\\s+byte\\[\\s{0,3}\\d{1,3}\\s{0,3}\\]|\\\"[^\\\"\\n]{1,200}\\\"\\.getBytes)",
+          "\\bnew\\s+SecretKeySpec\\(\\s{0,3}\\\"(?P<value>[^\\\"\\n]{1,200})\\\"\\.getBytes"
+        ]
+      },
+      "file_types": [
+        "python",
+        "javascript",
+        "jvm",
+        "csharp",
+        "go",
+        "ruby",
+        "php",
+        "rust",
+        "c",
+        "shell"
+      ]
+    },
+    {
+      "id": "CRYPTO-WEAK-RNG-001",
+      "title": "Non-cryptographic random source near key, token or salt generation",
+      "category": "weak",
+      "algorithm": "Non-cryptographic RNG",
+      "severity": "medium",
+      "confidence": "heuristic",
+      "context": "(?i)(?:key|token|secret|passw|salt|nonce|(?<![a-z])iv(?![a-z])|otp|session|csrf)",
+      "replacement": "Use the platform CSPRNG: secrets/os.urandom, crypto.getRandomValues/randomBytes, SecureRandom, RandomNumberGenerator, crypto/rand, random_bytes.",
+      "source": "https://cwe.mitre.org/data/definitions/338.html",
+      "patterns": {
+        "javascript": [
+          "\\bMath\\.random\\s{0,3}\\("
+        ],
+        "python": [
+          "(?<![\\w.])random\\.(?:random|randint|randrange|choice|choices|getrandbits|sample)\\s{0,3}\\("
+        ],
+        "jvm": [
+          "\\bnew\\s+(?:java\\.util\\.)?Random\\s{0,3}\\(",
+          "\\bThreadLocalRandom\\.current\\(\\)"
+        ],
+        "csharp": [
+          "\\bnew\\s+(?:System\\.)?Random\\s{0,3}\\("
+        ],
+        "php": [
+          "(?<![\\w$>:])(?:mt_rand|rand|uniqid|lcg_value)\\s{0,3}\\("
+        ],
+        "ruby": [
+          "(?<![\\w.:])rand\\s{0,3}\\(",
+          "\\bRandom\\.(?:rand|new)\\b"
+        ],
+        "go": [
+          "\\brand\\.(?:Intn|Int63|Int31|Int31n|Int63n|Uint32|Uint64|Float64)\\s{0,3}\\("
+        ],
+        "c": [
+          "(?<![\\w.])(?:rand|random)\\s{0,3}\\(\\s{0,3}\\)"
+        ],
+        "shell": [
+          "\\$RANDOM\\b"
+        ]
+      },
+      "file_requires": {
+        "go": "\\\"math/rand(?:/v2)?\\\""
+      },
+      "file_types": [
+        "javascript",
+        "python",
+        "jvm",
+        "csharp",
+        "php",
+        "ruby",
+        "go",
+        "c",
+        "shell"
+      ]
+    },
+    {
+      "id": "CRYPTO-PQ-RSA-001",
+      "title": "RSA public-key cryptography (quantum-vulnerable)",
+      "category": "quantum_vulnerable",
+      "algorithm": "RSA",
+      "severity": "low",
+      "confidence": "pattern",
+      "replacement": "Plan migration to ML-KEM (FIPS 203) for key establishment and ML-DSA (FIPS 204) or SLH-DSA (FIPS 205) for signatures, using hybrid modes during transition.",
+      "source": "https://csrc.nist.gov/pubs/ir/8547/ipd",
+      "patterns": {
+        "python": [
+          "\\brsa\\.generate_private_key\\b",
+          "\\bRSA\\.(?:generate|import_key|importKey)\\b",
+          "\\bPKCS1_(?:OAEP|v1_5)\\b",
+          "\\brsa\\.newkeys\\b"
+        ],
+        "javascript": [
+          "generateKeyPair(?:Sync)?\\(\\s{0,3}['\\\"]rsa(?:-pss)?['\\\"]",
+          "['\\\"](?:RSA-OAEP|RSASSA-PKCS1-v1_5|RSA-PSS)['\\\"]",
+          "\\bNodeRSA\\b",
+          "\\bforge\\.pki\\.rsa\\b"
+        ],
+        "jvm": [
+          "getInstance\\(\\s{0,3}\\\"RSA[^\\\"\\n]{0,40}\\\"",
+          "\\bSHA\\d{1,3}withRSA\\b",
+          "\\bRSAKeyGenParameterSpec\\b"
+        ],
+        "csharp": [
+          "\\bRSA\\.Create\\b",
+          "\\bRSACryptoServiceProvider\\b",
+          "\\bRSA(?:Cng|OpenSsl)\\b"
+        ],
+        "go": [
+          "\\brsa\\.(?:GenerateKey|EncryptOAEP|EncryptPKCS1v15|SignPKCS1v15|SignPSS)\\b"
+        ],
+        "ruby": [
+          "OpenSSL::PKey::RSA\\b"
+        ],
+        "php": [
+          "\\bOPENSSL_KEYTYPE_RSA\\b",
+          "\\\\Crypt\\\\RSA\\b"
+        ],
+        "rust": [
+          "\\bRsa(?:PrivateKey|PublicKey)\\b",
+          "\\bRsa::generate\\b"
+        ],
+        "c": [
+          "\\bRSA_generate_key(?:_ex)?\\b",
+          "\\bEVP_PKEY_RSA\\b",
+          "\\bRSA_new\\s{0,3}\\("
+        ],
+        "shell": [
+          "\\bopenssl\\s+(?:genrsa|rsautl)\\b",
+          "-newkey\\s+rsa\\b",
+          "\\bssh-keygen\\b[^\\n#]{0,120}-t\\s+rsa\\b",
+          "-keyalg\\s+RSA\\b"
+        ],
+        "config": [
+          "(?i)[\\\"']?\\b(?:alg|algorithm|signing[_-]?alg(?:orithm)?)[\\\"']?\\s{0,3}[:=]\\s{0,3}[\\\"']?(?:RS|PS)(?:256|384|512)\\b"
+        ],
+        "*": [
+          "['\\\"](?:RS|PS)(?:256|384|512)['\\\"]"
+        ]
+      },
+      "file_types": [
+        "python",
+        "javascript",
+        "jvm",
+        "csharp",
+        "go",
+        "ruby",
+        "php",
+        "rust",
+        "c",
+        "shell",
+        "config"
+      ]
+    },
+    {
+      "id": "CRYPTO-PQ-ECC-001",
+      "title": "Elliptic-curve public-key cryptography: ECDSA, ECDH, EdDSA, X25519 (quantum-vulnerable)",
+      "category": "quantum_vulnerable",
+      "algorithm": "ECC (ECDSA/ECDH/EdDSA)",
+      "severity": "low",
+      "confidence": "pattern",
+      "replacement": "Plan migration to ML-KEM (key establishment) and ML-DSA (signatures); prefer hybrid key exchange such as X25519MLKEM768 where supported.",
+      "source": "https://csrc.nist.gov/pubs/ir/8547/ipd",
+      "patterns": {
+        "python": [
+          "\\bec\\.(?:generate_private_key|SECP\\d{3}R1|SECP256K1|ECDSA|ECDH)\\b",
+          "\\b(?:ed25519|x25519|ed448|x448)\\.\\w{1,40}PrivateKey\\b",
+          "\\bECC\\.(?:generate|import_key)\\b",
+          "\\becdsa\\.SigningKey\\b"
+        ],
+        "javascript": [
+          "generateKeyPair(?:Sync)?\\(\\s{0,3}['\\\"](?:ec|ed25519|ed448|x25519|x448)['\\\"]",
+          "\\bcreateECDH\\(",
+          "['\\\"](?:ECDSA|ECDH|Ed25519)['\\\"]",
+          "\\bnamedCurve\\s{0,3}:\\s{0,3}['\\\"]P-(?:256|384|521)['\\\"]"
+        ],
+        "jvm": [
+          "getInstance\\(\\s{0,3}\\\"(?:EC|ECDSA|ECDH|EdDSA|Ed25519|Ed448|X25519|X448|XDH)\\\"",
+          "\\bSHA\\d{1,3}withECDSA\\b",
+          "\\bECGenParameterSpec\\b"
+        ],
+        "csharp": [
+          "\\bECDsa(?:Cng)?\\b(?:\\.Create)?",
+          "\\bECDiffieHellman(?:Cng)?\\b"
+        ],
+        "go": [
+          "\\becdsa\\.(?:GenerateKey|Sign|SignASN1|Verify|VerifyASN1)\\b",
+          "\\becdh\\.(?:P256|P384|P521|X25519)\\(",
+          "\\bed25519\\.(?:GenerateKey|Sign|Verify|NewKeyFromSeed)\\b",
+          "\\belliptic\\.P(?:224|256|384|521)\\b"
+        ],
+        "ruby": [
+          "OpenSSL::PKey::EC\\b",
+          "\\bEd25519::"
+        ],
+        "php": [
+          "\\bOPENSSL_KEYTYPE_EC\\b",
+          "\\bsodium_crypto_(?:sign|box|kx)_\\w{1,40}\\("
+        ],
+        "rust": [
+          "\\b(?:p256|p384|k256|ed25519_dalek|x25519_dalek|ecdsa)::"
+        ],
+        "c": [
+          "\\bEC_KEY_new_by_curve_name\\b",
+          "\\bEVP_PKEY_(?:EC|ED25519|X25519|ED448|X448)\\b"
+        ],
+        "shell": [
+          "\\bopenssl\\s+(?:ecparam|ec)\\b",
+          "\\bopenssl\\s+genpkey\\b[^\\n#]{0,120}-algorithm\\s+(?:EC|ED25519|X25519)\\b",
+          "\\bssh-keygen\\b[^\\n#]{0,120}-t\\s+(?:ecdsa|ed25519)\\b",
+          "-keyalg\\s+EC\\b"
+        ],
+        "config": [
+          "\\b(?:ecdsa-sha2-nistp\\d{3}|ssh-ed25519)\\b",
+          "(?i)[\\\"']?\\b(?:alg|algorithm)[\\\"']?\\s{0,3}[:=]\\s{0,3}[\\\"']?(?:ES(?:256|384|512)|EdDSA)\\b",
+          "\\b(?:secp256r1|secp384r1|secp521r1|prime256v1)\\b",
+          "(?i)\\bx25519(?!mlkem|kyber)\\b"
+        ],
+        "*": [
+          "['\\\"](?:ES(?:256|384|512)K?|EdDSA)['\\\"]"
+        ]
+      },
+      "file_types": [
+        "python",
+        "javascript",
+        "jvm",
+        "csharp",
+        "go",
+        "ruby",
+        "php",
+        "rust",
+        "c",
+        "shell",
+        "config"
+      ]
+    },
+    {
+      "id": "CRYPTO-PQ-DH-001",
+      "title": "Finite-field Diffie-Hellman key agreement (quantum-vulnerable)",
+      "category": "quantum_vulnerable",
+      "algorithm": "DH",
+      "severity": "low",
+      "confidence": "pattern",
+      "replacement": "Plan migration to ML-KEM or a hybrid key exchange (for example X25519MLKEM768).",
+      "source": "https://csrc.nist.gov/pubs/ir/8547/ipd",
+      "patterns": {
+        "*": [
+          "\\bcreateDiffieHellman(?:Group)?\\(",
+          "\\bgetDiffieHellman\\(",
+          "\\bdh\\.generate_parameters\\b",
+          "\\bDHParameterSpec\\b",
+          "KeyAgreement\\.getInstance\\(\\s{0,3}\\\"DH\\\"",
+          "\\bopenssl\\s+dhparam\\b",
+          "\\bssl_dhparam\\b",
+          "\\bffdhe\\d{4}\\b",
+          "\\bDH_generate_parameters(?:_ex)?\\b",
+          "\\bEVP_PKEY_DH\\b",
+          "OpenSSL::PKey::DH\\b",
+          "\\bdiffie-hellman-group\\d{1,2}(?:-sha\\d{1,3})?\\b"
+        ]
+      },
+      "file_types": [
+        "python",
+        "javascript",
+        "jvm",
+        "csharp",
+        "go",
+        "ruby",
+        "php",
+        "rust",
+        "c",
+        "shell",
+        "config"
+      ]
+    },
+    {
+      "id": "CRYPTO-PQC-PRESENT-001",
+      "title": "Post-quantum or hybrid algorithm reference",
+      "category": "post_quantum",
+      "algorithm": "Post-quantum (ML-KEM/ML-DSA/SLH-DSA)",
+      "severity": "info",
+      "confidence": "pattern",
+      "replacement": "No change needed; confirm the implementation and parameters follow FIPS 203/204/205.",
+      "source": "https://csrc.nist.gov/projects/post-quantum-cryptography",
+      "patterns": {
+        "*": [
+          "(?i)\\b(?:ml[-_]?kem(?:[-_]?\\d{3,4})?|ml[-_]?dsa(?:[-_]?\\d{2})?|slh[-_]?dsa|kyber\\d{0,4}|dilithium\\d?|sphincs\\+?|frodokem|x25519mlkem768|x25519kyber768\\w{0,10}|secp256r1mlkem768|liboqs|oqsprovider)\\b",
+          "\\bcrypto/mlkem\\b"
+        ]
+      },
+      "file_types": [
+        "python",
+        "javascript",
+        "jvm",
+        "csharp",
+        "go",
+        "ruby",
+        "php",
+        "rust",
+        "c",
+        "shell",
+        "config"
+      ]
+    },
+    {
+      "id": "CRYPTO-INV-AES-001",
+      "title": "AES symmetric cipher reference",
+      "category": "inventory",
+      "algorithm": "AES",
+      "severity": "info",
+      "confidence": "pattern",
+      "replacement": "No change needed; prefer authenticated modes (GCM, CCM, SIV) with unique nonces.",
+      "source": "https://csrc.nist.gov/pubs/fips/197/final",
+      "patterns": {
+        "*": [
+          "(?i)(?<![A-Za-z0-9])aes(?:[-_]?(?:128|192|256))?(?:[-_/](?:gcm|cbc|ctr|ccm|siv|ocb|cfb|ofb))?(?![A-Za-z0-9])",
+          "\\bAesGcm\\b",
+          "\\bAESGCM\\b"
+        ]
+      },
+      "file_types": [
+        "python",
+        "javascript",
+        "jvm",
+        "csharp",
+        "go",
+        "ruby",
+        "php",
+        "rust",
+        "c",
+        "shell",
+        "config"
+      ]
+    },
+    {
+      "id": "CRYPTO-INV-CHACHA-001",
+      "title": "ChaCha20 symmetric cipher reference",
+      "category": "inventory",
+      "algorithm": "ChaCha20",
+      "severity": "info",
+      "confidence": "pattern",
+      "replacement": "No change needed.",
+      "source": "https://www.rfc-editor.org/rfc/rfc8439",
+      "patterns": {
+        "*": [
+          "(?i)\\bx?chacha20(?:[-_]?poly1305)?\\b"
+        ]
+      },
+      "file_types": [
+        "python",
+        "javascript",
+        "jvm",
+        "csharp",
+        "go",
+        "ruby",
+        "php",
+        "rust",
+        "c",
+        "shell",
+        "config"
+      ]
+    },
+    {
+      "id": "CRYPTO-INV-SHA2-001",
+      "title": "SHA-2, SHA-3 or BLAKE hash reference",
+      "category": "inventory",
+      "algorithm": "SHA-2/SHA-3/BLAKE",
+      "severity": "info",
+      "confidence": "pattern",
+      "replacement": "No change needed.",
+      "source": "https://csrc.nist.gov/pubs/fips/180-4/upd1/final",
+      "patterns": {
+        "*": [
+          "(?i)\\bsha[-_]?(?:224|256|384|512)\\b",
+          "(?i)\\bsha3[-_]?(?:224|256|384|512)\\b",
+          "(?i)\\bblake(?:2[bs]?|3)\\b"
+        ]
+      },
+      "file_types": [
+        "python",
+        "javascript",
+        "jvm",
+        "csharp",
+        "go",
+        "ruby",
+        "php",
+        "rust",
+        "c",
+        "shell"
+      ]
+    }
+  ]
+}
