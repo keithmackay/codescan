@@ -1241,8 +1241,13 @@ def build_brief(
     knowledge: Mapping[str, Any] | None = None,
     hidden_coupling: Sequence[Mapping[str, Any]] = (),
     thresholds: Thresholds | None = None,
+    coverage_gaps: Sequence[Mapping[str, Any]] = (),
 ) -> dict[str, Any]:
-    """Roll graded evidence up into areas, strengths, risks and ordered actions."""
+    """Roll graded evidence up into areas, strengths, risks and ordered actions.
+
+    ``coverage_gaps`` are checks that could not run (``area``, ``title``, ``current``,
+    ``target``); they appear under the area's path to A and in the unmeasured list.
+    """
     from codespyglass.insights.brief_pipelines import (
         annotate_ci_evidence,
         pipeline_signals,
@@ -1251,6 +1256,8 @@ def build_brief(
 
     t = thresholds or default_thresholds()
     metric_signals, unmeasured, unmeasured_by_area = _priority_signals(priorities)
+    unmeasured_by_area = [*unmeasured_by_area, *(dict(gap) for gap in coverage_gaps)]
+    unmeasured = [*unmeasured, *(f"{gap['title']}: {gap['current']}" for gap in coverage_gaps)]
     signals = [
         *metric_signals,
         *delivery_signals(delivery, hosted, t),

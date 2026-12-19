@@ -76,6 +76,7 @@ from codespyglass.renderers.system_sections import (
 from codespyglass.report_context import build_report_context
 from codespyglass.report_links import SiblingReportLink
 from codespyglass.run_contact import RunContact, RunContactError, parse_run_contact
+from codespyglass.sql_dialect_inference import scope_dialect_text
 from codespyglass.subprojects import SubprojectDiscovery
 
 MAX_HTML_EVIDENCE_PER_FINDING = 100
@@ -1364,6 +1365,16 @@ def render_html_report(
             f'<tr><th scope="row">Scan profile</th><td>{_e(scan_scope.analysis_profile)}</td></tr>',
             f'<tr><th scope="row">Hidden files included</th><td>{"Yes" if scan_scope.include_hidden else "No"}</td></tr>',
             f'<tr><th scope="row">Symbolic links followed</th><td>{"Yes" if scan_scope.follow_symlinks else "No"}</td></tr>',
+            '<tr><th scope="row">SQL dialect</th><td>'
+            + _e(
+                scope_dialect_text(
+                    scan_scope.sql_dialect,
+                    scan_scope.sql_dialect_basis,
+                    scan_scope.sql_dialect_evidence,
+                    scan_scope.sql_dialect_candidates,
+                )
+            )
+            + "</td></tr>",
             f'<tr><th scope="row">Git history dates</th><td>Start: {_e(scan_scope.history_since or "no date limit")}; end: {_e(scan_scope.history_until or "no date limit")}</td></tr>',
             f'<tr><th scope="row">Files/folders excluded by user</th><td>{_scope_list(scan_scope.exclude_patterns)}</td></tr>',
             f'<tr><th scope="row">Folders skipped by default</th><td>{_scope_list(scan_scope.default_ignored_directories)}</td></tr>',
