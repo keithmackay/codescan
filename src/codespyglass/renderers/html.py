@@ -619,16 +619,26 @@ def render_html_report(
         if secret_file_candidate_count
         else "No potential local-secrets filename candidate was recorded; this is not proof that secrets are absent."
     )
+    vendored_vulnerabilities = [item for item in vulnerabilities if item.vendored]
+    vendored_note = (
+        f" Of these, {len(vendored_vulnerabilities):,} are in vendored code "
+        f"({sum((item.severity or '').strip().casefold() in {'critical', 'high'} for item in vendored_vulnerabilities):,} critical/high), "
+        "from lockfiles in folders declared with --vendored."
+        if vendored_vulnerabilities
+        else ""
+    )
     if vulnerability_lookup_state == "completed":
         vulnerability_summary = (
             f"{len(vulnerabilities):,} known advisory match(es) "
             f"({vulnerability_severity['critical']:,} critical, "
             f"{vulnerability_severity['high']:,} high); Lookup status: completed."
+            f"{vendored_note}"
         )
     elif vulnerability_lookup_state in {"partial", "failed"}:
         vulnerability_summary = (
             f"Known advisory lookup {vulnerability_lookup_state}; "
             f"{len(vulnerabilities):,} match record(s) available, with incomplete coverage."
+            f"{vendored_note}"
         )
     else:
         vulnerability_summary = (
@@ -1395,6 +1405,7 @@ def render_html_report(
             + "</td></tr>",
             f'<tr><th scope="row">Git history dates</th><td>Start: {_e(scan_scope.history_since or "no date limit")}; end: {_e(scan_scope.history_until or "no date limit")}</td></tr>',
             f'<tr><th scope="row">Files/folders excluded by user</th><td>{_scope_list(scan_scope.exclude_patterns)}</td></tr>',
+            f'<tr><th scope="row">Declared vendored folders (third-party for code metrics, still checked for advisories)</th><td>{_scope_list(scan_scope.vendored_patterns)}</td></tr>',
             f'<tr><th scope="row">Folders skipped by default</th><td>{_scope_list(scan_scope.default_ignored_directories)}</td></tr>',
             f'<tr><th scope="row">Report files/folders excluded from scan</th><td>{_scope_list(scan_scope.excluded_output_paths)}</td></tr>',
             f'<tr><th scope="row">Supplied developer identity file inside this folder excluded from inventory</th><td>{"Yes (path omitted)" if scan_scope.identity_mapping_file_excluded else "Not applicable (no identity file supplied inside this folder)"}</td></tr>',

@@ -460,6 +460,13 @@ def write_scan_collection(
                     )
             kwargs.update(
                 excludes=tuple(dict.fromkeys(child_excludes)),
+                vendored=tuple(
+                    dict.fromkeys(
+                        mapped
+                        for pattern in scan_kwargs.get("vendored", ())
+                        for mapped in _mapped_globs(pattern, plan)
+                    )
+                ),
                 sql_dialect_overrides=tuple(
                     (mapped, dialect)
                     for pattern, dialect in scan_kwargs.get("sql_dialect_overrides", ())
@@ -536,6 +543,7 @@ def write_scan_collection(
         "scope": {
             "include_hidden": include_hidden,
             "exclude_patterns": excludes,
+            "vendored_patterns": tuple(scan_kwargs.get("vendored", ())),
             "history_since": scan_kwargs.get("git_since"),
             "history_until": scan_kwargs.get("git_until"),
         },

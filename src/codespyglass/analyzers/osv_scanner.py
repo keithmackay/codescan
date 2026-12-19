@@ -14,6 +14,7 @@ from typing import Any, Literal
 from codespyglass.advisories import AdvisoryOverview, advisory_url, cve_ids, cve_overviews
 from codespyglass.advisory_severity import advisory_severity
 from codespyglass.analyzers.dependencies import Dependency
+from codespyglass.languages.source_origin import is_declared_vendored
 
 Mode = Literal["offline", "online"]
 ScanStatus = Literal["completed", "partial", "skipped"]
@@ -33,9 +34,15 @@ class Vulnerability:
     severity: str | None
     modified: str | None = None
     source: str = "OSV.dev via OSV-Scanner"
+    # "vendored" when the source lockfile is under a folder declared with --vendored.
+    origin: str = "first_party"
     cvss_score: float | None = None
     cvss_vector: str | None = None
     severity_source: str | None = None
+
+    @property
+    def vendored(self) -> bool:
+        return self.origin == "vendored"
 
     @property
     def cve_ids(self) -> list[str]:
@@ -575,11 +582,18 @@ def normalize_osv_results(payload: dict[str, Any], root: Path) -> list[Vulnerabi
                         if isinstance(vulnerability.get("modified"), str)
                         else None
                     ),
+                    origin="vendored" if is_declared_vendored(source_path) else "first_party",
                     cvss_score=resolved.cvss_score,
                     cvss_vector=resolved.cvss_vector,
                     severity_source=resolved.source,
                 )
-                normalized[(ecosystem, name, version, advisory_id)] = record
+                key = (ecosystem, name, version, advisory_id)
+                previous = normalized.get(key)
+                if previous is not None and not previous.vendored and record.vendored:
+                    # A match in a first-party lockfile is the one the team must act on;
+                    # a vendored duplicate must not relabel it as vendored-only.
+                    continue
+                normalized[key] = record
     return sorted(
         normalized.values(),
         key=lambda item: (
@@ -880,6 +894,12 @@ def run_osv_scanner(
             f"Dropped {dropped_vulnerabilities:,} advisory finding(s) and {dropped_licenses:,} "
             "license record(s) from lockfiles outside the scan scope (excluded, ignored, hidden, "
             "generated/build output or third-party paths)."
+        )
+    vendored_matches = sum(item.vendored for item in vulnerabilities)
+    if vendored_matches:
+        notes.append(
+            f"{vendored_matches:,} advisory finding(s) come from lockfiles in folders declared "
+            "vendored (--vendored); they are reported separately as in vendored code."
         )
     note = " ".join(notes) or None
     if result.returncode not in {0, 1}:

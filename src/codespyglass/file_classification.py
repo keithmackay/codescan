@@ -14,7 +14,7 @@ from pathlib import PurePosixPath
 from typing import Any
 
 from codespyglass.analyzers.inventory import FileInventory
-from codespyglass.languages.source_origin import classify_source_origin
+from codespyglass.languages.source_origin import DECLARED_VENDORED_REASON, classify_source_origin
 
 CLASSIFIER_ID = "codespyglass.file-classification"
 CLASSIFIER_VERSION = "1.0"
@@ -375,6 +375,11 @@ class FileClassification:
     category_label: str
     basis: str
 
+    @property
+    def declared_vendored(self) -> bool:
+        """Third-party only because the user declared the path with ``--vendored``."""
+        return self.category == "third_party" and self.basis == DECLARED_VENDORED_REASON
+
 
 def _format_name(filename: str, language: str, binary: bool) -> str:
     suffix = PurePosixPath(filename).suffix
@@ -469,7 +474,8 @@ def classify_file(item: FileInventory) -> FileClassification:
             file_format = "MSBuild up-to-date tracking"
         elif suffix == ".cache":
             file_format = ".NET build cache"
-    if origin == "vendor":
+    declared_vendored = origin == "vendor" and reason == DECLARED_VENDORED_REASON
+    if origin == "vendor" and not declared_vendored:
         return result("third_party", reason or "Conventional third-party directory path.")
     if origin == "generated":
         return result("generated_build", reason or "Conventional generated artifact filename/path.")
@@ -495,6 +501,10 @@ def classify_file(item: FileInventory) -> FileClassification:
             "generated_build",
             "Explicit generated/build/cache filename or output-directory convention.",
         )
+    if declared_vendored:
+        # After the generated/build rules, so build output inside a vendored copy stays
+        # generated (and out of dependency scope) like it would anywhere else.
+        return result("third_party", DECLARED_VENDORED_REASON)
     if item.is_binary or suffix in _ASSET_FORMATS:
         return result(
             "assets_binary",
@@ -553,6 +563,7 @@ def category_classifier_metadata() -> dict[str, Any]:
         "limitations": [
             "Categories and formats are descriptive heuristics, not verified authorship, runtime use or parser support.",
             "Generated and third-party filename/path conventions take precedence over other purposes. Binary/asset flags precede manifest/documentation/source categories.",
+            "Paths declared with --vendored are third-party unless a generated/build convention matches first; the declaration is the user's, not a verified provenance.",
             "Source-code LOC excludes configuration/data, dependency/project metadata, documentation, generated/vendor artifacts, assets/binaries and unrecognized files; it is not an analyzer coverage denominator.",
         ],
     }
