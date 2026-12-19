@@ -6,8 +6,9 @@ import re
 from html.parser import HTMLParser
 from pathlib import Path
 
-from codespyglass.analyzers.dependencies import Dependency
+from codespyglass.analyzers.dependencies import Dependency, team_dependencies
 from codespyglass.discovery import discover_files
+from codespyglass.file_classification import not_graded_suffix, team_code_entries
 from codespyglass.models import AnalyzerState, Evidence, Finding
 
 ACCESSIBILITY_PACKAGES = {
@@ -318,6 +319,7 @@ def analyze_frontend_accessibility(
     excludes: tuple[str, ...] = (),
     exclude_paths: tuple[Path, ...] = (),
 ) -> tuple[list[Finding], AnalyzerState, str]:
+    dependencies, dependencies_left_out = team_dependencies(dependencies)
     accessibility: list[Evidence] = []
     usability: list[Evidence] = []
     source_issues: list[Evidence] = []
@@ -361,9 +363,11 @@ def analyze_frontend_accessibility(
                 )
             )
 
-    for entry in discover_files(
-        root, excludes=excludes, include_hidden=True, exclude_paths=exclude_paths
-    ):
+    # Generated and vendored files are not the team's code; they are counted, not graded.
+    team_files, files_left_out = team_code_entries(
+        discover_files(root, excludes=excludes, include_hidden=True, exclude_paths=exclude_paths)
+    )
+    for entry in team_files:
         relative = entry.relative_path.casefold()
         parts = Path(relative).parts
         filename = Path(relative).name
@@ -678,5 +682,8 @@ def analyze_frontend_accessibility(
             f"across {scanned_ci_count} inspected CI file(s), {len(usability)} usability artifact candidate(s), "
             f"{len(unparsed_html)} unavailable HTML file(s), and {unavailable_test_count} "
             f"uninspected test file(s), plus {unavailable_ci_count} uninspected CI file(s)."
+        )
+        + not_graded_suffix(
+            (files_left_out, "file(s)"), (dependencies_left_out, "dependency record(s)")
         ),
     )
