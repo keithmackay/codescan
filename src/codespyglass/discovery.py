@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
-from fnmatch import fnmatchcase
-from functools import cache
 from pathlib import Path
 
 from codespyglass.languages.registry import PACK_IDS, language_for_suffix, manifest
 from codespyglass.legacy_names import LEGACY_OUTPUT_FOLDER
+from codespyglass.path_globs import matches_any_glob
+from codespyglass.path_globs import matches_glob as _matches_exclude
 
 IGNORED_DIRECTORIES = {
     ".git",
@@ -145,37 +145,9 @@ class DiscoveredFile:
     relative_path: str
 
 
-def _matches_exclude(relative_path: str, pattern: str) -> bool:
-    normalized = pattern.replace("\\", "/").strip("/")
-    while normalized.startswith("./"):
-        normalized = normalized[2:]
-    if not normalized:
-        return False
-    path_parts = relative_path.split("/")
-    pattern_parts = normalized.split("/")
-    if len(pattern_parts) == 1:
-        return any(fnmatchcase(part, pattern_parts[0]) for part in path_parts)
-
-    @cache
-    def match(path_index: int, pattern_index: int) -> bool:
-        if pattern_index == len(pattern_parts):
-            return path_index == len(path_parts)
-        if pattern_parts[pattern_index] == "**":
-            return match(path_index, pattern_index + 1) or (
-                path_index < len(path_parts) and match(path_index + 1, pattern_index)
-            )
-        return (
-            path_index < len(path_parts)
-            and fnmatchcase(path_parts[path_index], pattern_parts[pattern_index])
-            and match(path_index + 1, pattern_index + 1)
-        )
-
-    return match(0, 0)
-
-
 def is_excluded_path(relative_path: str, patterns: tuple[str, ...]) -> bool:
     """Return whether a normalized relative path matches an exclude pattern."""
-    return any(_matches_exclude(relative_path, pattern) for pattern in patterns if pattern)
+    return matches_any_glob(relative_path, patterns)
 
 
 def detect_language(filename: str | Path) -> str:
