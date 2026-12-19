@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Any
 
+from codespyglass.insights.alert_context import context_sentences
 from codespyglass.insights.brief import Signal, _days, _num, _pct, _share
 from codespyglass.insights.security_alerts import (
     action_title,
@@ -582,6 +583,17 @@ def _security_signals(hosted: Mapping[str, Any] | None, t: Thresholds) -> list[S
     return _worst(signals)
 
 
+def _context_text(enabled: Sequence[tuple[Mapping[str, Any], Mapping[str, Any]]]) -> str:
+    """Why the alerts stay open: enforcement, Dependabot automation and age (issue #31)."""
+    parts = []
+    for row, evidence in enabled:
+        sentences = context_sentences(evidence.get("alert_context"), evidence.get("features") or {})
+        if sentences:
+            label = str(row["pipeline_evidence"].get("project") or "a repository")
+            parts.append(_prefix(label, len(enabled) > 1) + ". ".join(sentences) + ".")
+    return "".join(" " + part for part in parts)
+
+
 def _alert_signal(
     provider: str, enabled: Sequence[tuple[Mapping[str, Any], Mapping[str, Any]]], t: Thresholds
 ) -> Signal:
@@ -627,6 +639,7 @@ def _alert_signal(
             )
             + (f" {rest}." if rest else "")
             + (f" {rules}." if rules else "")
+            + _context_text(enabled)
         )
     else:
         detail = (
@@ -1406,7 +1419,8 @@ def _github_security_tile(found: Found, many: bool) -> dict[str, Any]:
         f"{len(on)} of {len(features)} on" if features else "Unknown",
         _prefix(found.label, many)
         + f"{text}."
-        + (_open_alerts_text(alerts) if alerts else " Off is not the same as zero alerts."),
+        + (_open_alerts_text(alerts) if alerts else " Off is not the same as zero alerts.")
+        + "".join(f" {text}." for text in context_sentences(result.get("alert_context"), features)),
         "neutral",
         "measured",
     )

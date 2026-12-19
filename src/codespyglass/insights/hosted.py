@@ -1303,6 +1303,7 @@ def _github_pipeline_evidence(
     thresholds: Thresholds | None,
     flow_requests: int,
     max_requests: int = DEFAULT_MAX_REQUESTS,
+    root: Path | None = None,
 ) -> dict[str, Any]:
     """Run the GitHub delivery-evidence groups once per repository and attach the facts.
 
@@ -1336,6 +1337,9 @@ def _github_pipeline_evidence(
         section, facts = collect_github_signals(
             targets, token, transport, groups=selected, now=now, thresholds=thresholds,
             max_requests=max_requests, prior_requests=flow_requests,
+            checkouts={path: root if path == "." else root / path for path in targets}
+            if root is not None
+            else None,
         )  # fmt: skip
         report["data_transfer"] += " " + data_transfer(section["hosts"])
         report["limitations"].extend(limitations())
@@ -1577,7 +1581,7 @@ def collect_hosted_activity(
     if "github" in selected:
         report["github"] = _github_pipeline_evidence(
             report, github_targets, credentials.get("github"), github_transport,
-            github_signals, moment, thresholds, calls["github"], max_requests,
+            github_signals, moment, thresholds, calls["github"], max_requests, root,
         )  # fmt: skip
     report["elapsed_seconds"] = round(time.monotonic() - started, 1)
     combined = _combined(pools, moment, thresholds)
