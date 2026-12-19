@@ -25,6 +25,14 @@ from codespyglass.analyzers.osv_scanner import (
     MAX_LOOKUP_TIMEOUT_SECONDS,
 )
 from codespyglass.analyzers.secret_scan import DEFAULT_HISTORY_COMMITS
+from codespyglass.composition_graph import (
+    MAX_CALL_SITES,
+    MAX_GRAPH_CALL_SITES_LIMIT,
+    MAX_GRAPH_FILES,
+    MAX_GRAPH_NODES_LIMIT,
+    MAX_TOTAL_BYTES,
+    MIN_GRAPH_NODES,
+)
 from codespyglass.contact_prompt import (
     ContactPromptCancelled,
     collect_run_contact,
@@ -123,6 +131,39 @@ def _lookup_timeout(value: str) -> int:
             f"must be between 1 and {MAX_LOOKUP_TIMEOUT_SECONDS} seconds"
         )
     return parsed
+
+
+def _graph_max_nodes(value: str) -> int:
+    from codespyglass.composition_graph import validate_graph_max_nodes
+
+    try:
+        return validate_graph_max_nodes(int(value))
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(
+            f"must be a whole number from {MIN_GRAPH_NODES} to {MAX_GRAPH_NODES_LIMIT:,}"
+        ) from exc
+
+
+def _graph_max_bytes(value: str) -> int:
+    from codespyglass.composition_graph import parse_byte_size, validate_graph_max_bytes
+
+    try:
+        return validate_graph_max_bytes(parse_byte_size(value))
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(
+            "must be a byte size from 1 byte to 16G, such as 1073741824, 512M or 2G"
+        ) from exc
+
+
+def _graph_max_call_sites(value: str) -> int:
+    from codespyglass.composition_graph import validate_graph_max_call_sites
+
+    try:
+        return validate_graph_max_call_sites(int(value))
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(
+            f"must be a whole number from 1 to {MAX_GRAPH_CALL_SITES_LIMIT:,}"
+        ) from exc
 
 
 def _iso_datetime(value: str) -> datetime:
@@ -386,6 +427,38 @@ def build_parser() -> argparse.ArgumentParser:
         "--c-header-language",
         choices=("c", "cpp"),
         help="explicitly parse ambiguous .h headers as C or C++",
+    )
+    scan.add_argument(
+        "--graph-max-nodes",
+        type=_graph_max_nodes,
+        default=MAX_GRAPH_FILES,
+        metavar="N",
+        help=(
+            f"most source files in the composition graph (default {MAX_GRAPH_FILES:,}, "
+            f"{MIN_GRAPH_NODES}-{MAX_GRAPH_NODES_LIMIT:,}); generated and third-party files are "
+            "left out first, then tests"
+        ),
+    )
+    scan.add_argument(
+        "--graph-max-bytes",
+        type=_graph_max_bytes,
+        default=None,
+        metavar="SIZE",
+        help=(
+            "most source bytes the composition graph reads, e.g. 512M or 2G "
+            f"(default {MAX_TOTAL_BYTES // (1024 * 1024):,}M); files past it are graphed "
+            "without call links"
+        ),
+    )
+    scan.add_argument(
+        "--graph-max-call-sites",
+        type=_graph_max_call_sites,
+        default=None,
+        metavar="N",
+        help=(
+            f"most call sites the composition graph keeps (default {MAX_CALL_SITES:,}, "
+            f"1-{MAX_GRAPH_CALL_SITES_LIMIT:,}); files past it are graphed without call links"
+        ),
     )
     languages = commands.add_parser(
         "languages",
@@ -1279,6 +1352,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                 sql_dialect=args.sql_dialect,
                 sql_dialect_overrides=tuple(dialect_overrides),
                 c_header_language=args.c_header_language,
+                graph_max_nodes=args.graph_max_nodes,
+                graph_max_bytes=args.graph_max_bytes,
+                graph_max_call_sites=args.graph_max_call_sites,
                 report_layout=reporting.report_layout,
                 activity_view=reporting.activity_view,
                 subproject_discovery=subproject_discovery,

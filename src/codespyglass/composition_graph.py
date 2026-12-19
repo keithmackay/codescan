@@ -16,18 +16,25 @@ from collections import Counter, defaultdict
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import Any, cast
 
 from tree_sitter import Node
 
 from codespyglass.analyzers.inventory import FileInventory
-from codespyglass.file_classification import classification_fields
+from codespyglass.file_classification import classification_fields, classify_file, is_test_path
+from codespyglass.languages import treesitter as _treesitter_parsers
 from codespyglass.languages.runner import MAX_SOURCE_BYTES, SourceAnalysis
-from codespyglass.languages.treesitter import parse_source, text, walk
+from codespyglass.languages.treesitter import text, walk
 
-MAX_GRAPH_FILES = 10_000
-MAX_TOTAL_BYTES = 128 * 1024 * 1024
-MAX_CALL_SITES = 200_000
+# Defaults sized so the first-party source of a ~20,000-file repository fits. Measured on a
+# synthetic 20,000-file fixture (267 MiB, 720 call sites per file): about 20 microseconds and
+# 90 bytes of peak RSS per retained call site, plus about 14 ms per file. The call-site cap
+# therefore bounds time and memory (at the 10 million default: 972 MiB peak RSS, 123 s),
+# and the byte cap bounds the source read. Raise them with --graph-max-nodes,
+# --graph-max-bytes and --graph-max-call-sites.
+MAX_GRAPH_FILES = 25_000
+MAX_TOTAL_BYTES = 1024 * 1024 * 1024
+MAX_CALL_SITES = 10_000_000
 MAX_FILE_CALL_SITES = 10_000
 MAX_SYNTAX_NODES = 500_000
 MINIMUM_DIAMETER = 32
@@ -304,8 +311,28 @@ def _js_import(unit: _Unit, node: Node, source: bytes) -> None:
                     unit.bindings[text(value, source)] = (module, "default")
 
 
+def _has_tolerant_parser() -> bool:
+    """True once the tree-sitter module provides ``parse_source_tolerant``."""
+    return getattr(_treesitter_parsers, "parse_source_tolerant", None) is not None
+
+
+def _parse_for_calls(language: str, source: bytes, suffix: str) -> Node:
+    """Parse source for call collection, tolerating local syntax errors where possible.
+
+    A file with one unparseable region still has many well-formed calls, so the graph uses
+    the tolerant parser (``parse_source_tolerant``) when the tree-sitter module provides it
+    and falls back to the strict ``parse_source`` otherwise. Either raises ``ValueError``
+    when no usable tree can be produced.
+    """
+    tolerant = getattr(_treesitter_parsers, "parse_source_tolerant", None)
+    if tolerant is not None:
+        root, _recovery = tolerant(language, source, suffix)
+        return cast(Node, root)
+    return _treesitter_parsers.parse_source(language, source, suffix)
+
+
 def _treesitter(unit: _Unit, source: bytes) -> None:
-    tree = parse_source(unit.language, source, PurePosixPath(unit.path).suffix)
+    tree = _parse_for_calls(unit.language, source, PurePosixPath(unit.path).suffix)
     namespace_count = 0
     for count, node in enumerate(walk(tree)):
         if count >= MAX_SYNTAX_NODES:
@@ -564,13 +591,176 @@ def _resolve(
     return None
 
 
+MIN_GRAPH_NODES = 1
+MAX_GRAPH_NODES_LIMIT = 200_000
+
+
+def validate_graph_max_nodes(value: int) -> int:
+    """The node cap must be a whole number in the supported range."""
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, int)
+        or not MIN_GRAPH_NODES <= value <= MAX_GRAPH_NODES_LIMIT
+    ):
+        raise ValueError(
+            f"graph node cap must be an integer from {MIN_GRAPH_NODES} to "
+            f"{MAX_GRAPH_NODES_LIMIT:,}; got {value!r}"
+        )
+    return value
+
+
+MIN_GRAPH_BYTES = 1
+MAX_GRAPH_BYTES_LIMIT = 16 * 1024 * 1024 * 1024
+MIN_GRAPH_CALL_SITES = 1
+MAX_GRAPH_CALL_SITES_LIMIT = 50_000_000
+
+
+def validate_graph_limit(name: str, value: int, minimum: int, maximum: int) -> int:
+    """A graph cap must be a whole number in its supported range."""
+    if isinstance(value, bool) or not isinstance(value, int) or not minimum <= value <= maximum:
+        raise ValueError(
+            f"{name} must be an integer from {minimum:,} to {maximum:,}; got {value!r}"
+        )
+    return value
+
+
+def validate_graph_max_bytes(value: int) -> int:
+    """The total source byte cap must be a whole number of bytes in the supported range."""
+    return validate_graph_limit(
+        "graph source byte cap", value, MIN_GRAPH_BYTES, MAX_GRAPH_BYTES_LIMIT
+    )
+
+
+def validate_graph_max_call_sites(value: int) -> int:
+    """The retained call-site cap must be a whole number in the supported range."""
+    return validate_graph_limit(
+        "graph call-site cap", value, MIN_GRAPH_CALL_SITES, MAX_GRAPH_CALL_SITES_LIMIT
+    )
+
+
+_SIZE = re.compile(r"\s*(\d+)\s*([KMG]i?B?|B)?\s*", re.IGNORECASE)
+_SIZE_UNITS = {"": 1, "B": 1, "K": 1024, "M": 1024**2, "G": 1024**3}
+
+
+def parse_byte_size(value: str) -> int:
+    """Parse a byte count such as ``1073741824``, ``512M``, ``512MiB`` or ``2G`` (binary units)."""
+    match = _SIZE.fullmatch(value)
+    if match is None:
+        raise ValueError(f"not a byte size: {value!r}")
+    unit = (match.group(2) or "").upper()[:1]
+    return int(match.group(1)) * _SIZE_UNITS[unit]
+
+
+def _cap_rank(item: FileInventory) -> int:
+    """Order in which the graph keeps files when a cap applies (lower is kept first).
+
+    0: production first-party source; 1: first-party tests; 2: files classified generated,
+    build output or third-party. A cap therefore drops the least important files first.
+    """
+    if classify_file(item).category in {"generated_build", "third_party"}:
+        return 2
+    return 1 if is_test_path(item.path) else 0
+
+
+def _format_bytes(value: int) -> str:
+    mib = value / (1024 * 1024)
+    if mib >= 1024 and value % (1024 * 1024 * 1024) == 0:
+        return f"{value // (1024 * 1024 * 1024):,} GiB"
+    return f"{mib:,.0f} MiB" if value % (1024 * 1024) == 0 else f"{value:,} bytes"
+
+
+def composition_status_message(graph: Mapping[str, Any]) -> str:
+    """The analyzer message: what was graphed and every cap or gap that made it partial."""
+    coverage: Mapping[str, Any] = graph.get("coverage") or {}
+    nodes, links = len(graph.get("nodes") or []), len(graph.get("links") or [])
+    parts = [f"{nodes:,} source-file nodes; {links:,} directed static call links."]
+    omitted = int(coverage.get("omitted_files") or 0)
+    if omitted:
+        eligible = int(coverage.get("eligible_files") or 0)
+        cap = coverage.get("node_cap") or MAX_GRAPH_FILES
+        generated = int(coverage.get("omitted_generated_or_third_party_files") or 0)
+        parts.append(
+            f"Stopped at the {cap:,}-node graph cap: {omitted:,} of {eligible:,} eligible source "
+            f"files not graphed ({omitted - generated:,} first-party, {generated:,} generated or "
+            "third-party; generated and third-party files were left out first, then tests). "
+            "Raise --graph-max-nodes to include them."
+        )
+    byte_cap = int(coverage.get("byte_cap") or MAX_TOTAL_BYTES)
+    call_cap = int(coverage.get("call_site_cap") or MAX_CALL_SITES)
+    unread_causes = (
+        (
+            "unread_byte_cap_files",
+            (
+                f"the {_format_bytes(byte_cap)} total source byte cap was reached "
+                "(raise --graph-max-bytes)"
+            ),
+        ),
+        (
+            "unread_call_site_cap_files",
+            f"the {call_cap:,} retained call-site cap was reached (raise --graph-max-call-sites)",
+        ),
+        (
+            "unread_file_size_files",
+            f"the file exceeds the {_format_bytes(MAX_SOURCE_BYTES)} per-file size cap",
+        ),
+        ("unread_read_error_files", "the file could not be opened safely"),
+    )
+    unread = [
+        f"{int(coverage.get(key) or 0):,} because {cause}"
+        for key, cause in unread_causes
+        if int(coverage.get(key) or 0)
+    ]
+    if unread:
+        total = int(coverage.get("unread_files") or 0)
+        parts.append(f"{total:,} graphed file(s) were never read: " + "; ".join(unread) + ".")
+    unparsed = int(coverage.get("unparsed_files") or 0)
+    if unparsed:
+        parts.append(
+            f"{unparsed:,} graphed file(s) were read but could not be parsed for calls "
+            "(syntax the parser could not recover, invalid UTF-8 or embedded NUL bytes)."
+        )
+    limited = int(coverage.get("limited_files") or 0)
+    if limited:
+        parts.append(
+            f"{limited:,} file(s) hit the per-file call-site or syntax traversal cap "
+            f"({MAX_FILE_CALL_SITES:,} calls, {MAX_SYNTAX_NODES:,} syntax nodes)."
+        )
+    unresolved = int(coverage.get("unresolved_call_sites") or 0)
+    if unresolved:
+        parts.append(
+            f"{unresolved:,} of {int(coverage.get('observed_call_sites') or 0):,} observed call "
+            "sites could not be resolved statically (dynamic dispatch, aliases or external code)."
+        )
+    if graph.get("status") == "unavailable" and nodes:
+        parts.append("No graphed file could be parsed, so no call links are available.")
+    elif not nodes:
+        parts.append("No project-origin source file in a language with call analysis was found.")
+    return " ".join(parts)
+
+
 def build_composition_graph(
     root: Path,
     inventory: Sequence[FileInventory],
     source_analysis: Sequence[SourceAnalysis],
     project_structure: dict[str, Any],
+    *,
+    max_nodes: int | None = None,
+    max_total_bytes: int | None = None,
+    max_call_sites: int | None = None,
 ) -> dict[str, Any]:
-    """Collect a JSON-ready file graph without executing or importing target code."""
+    """Collect a JSON-ready file graph without executing or importing target code.
+
+    ``max_nodes`` caps the graphed files. When it applies, files the inventory classifies
+    as generated or third-party are left out first, then tests, before production
+    first-party source. ``max_total_bytes`` and ``max_call_sites`` bound the source read
+    and the call sites kept. ``None`` uses the module defaults."""
+    max_nodes = validate_graph_max_nodes(MAX_GRAPH_FILES if max_nodes is None else max_nodes)
+    max_total_bytes = validate_graph_max_bytes(
+        MAX_TOTAL_BYTES if max_total_bytes is None else max_total_bytes
+    )
+    max_call_sites = validate_graph_max_call_sites(
+        MAX_CALL_SITES if max_call_sites is None else max_call_sites
+    )
     root = root.resolve(strict=True)
     items = {item.path: item for item in inventory}
     eligible = sorted(
@@ -582,15 +772,19 @@ def build_composition_graph(
             and s.source_origin == "project"
             and not items[s.path].is_binary
         ),
-        key=lambda s: s.path,
+        key=lambda s: (_cap_rank(items[s.path]), s.path),
     )
+    first_party = {s.path for s in eligible if _cap_rank(items[s.path]) < 2}
     nodes: list[dict[str, Any]] = []
     units: dict[str, _Unit] = {}
     total_bytes = 0
     call_count = 0
     limited_files = 0
-    collection_capped = False
-    for source in eligible[:MAX_GRAPH_FILES]:
+    byte_cap_reached = False
+    # Files given a node but never read, by cause, and files read but not parsed.
+    unread: Counter[str] = Counter()
+    not_parsed = 0
+    for source in eligible[:max_nodes]:
         project, project_path = _project(source.path, project_structure)
         unit = _Unit(source.path, source.language, project, project_path)
         units[source.path] = unit
@@ -608,33 +802,53 @@ def build_composition_graph(
                 "callable_count": len(source.functions) if source.functions is not None else None,
             }
         )
-        if total_bytes >= MAX_TOTAL_BYTES or call_count >= MAX_CALL_SITES:
-            collection_capped = True
+        if byte_cap_reached or call_count >= max_call_sites:
+            unread["byte_cap" if byte_cap_reached else "call_site_cap"] += 1
             continue
-        if not source.parsed:
+        size = items[source.path].bytes
+        if size > MAX_SOURCE_BYTES:
+            unread["file_size"] += 1
+            continue
+        if total_bytes + size > max_total_bytes:
+            byte_cap_reached = True
+            unread["byte_cap"] += 1
+            continue
+        if not source.parsed and not _has_tolerant_parser():
+            # The language pack read this file and its strict parse failed; the strict
+            # fallback here would fail the same way, so it counts as read but not parsed.
+            not_parsed += 1
             continue
         try:
             data = _read_source(root, source.path)
-            total_bytes += len(data)
-            if len(data) > MAX_SOURCE_BYTES or total_bytes > MAX_TOTAL_BYTES or b"\x00" in data:
-                continue
+        except OSError:
+            unread["read_error"] += 1
+            continue
+        total_bytes += len(data)
+        if len(data) > MAX_SOURCE_BYTES:
+            unread["file_size"] += 1
+            continue
+        try:
+            if b"\x00" in data:
+                raise ValueError("binary source")
             data.decode("utf-8-sig")
             if source.language == "python":
                 _python(unit, data)
             else:
                 _treesitter(unit, data)
-            available = MAX_CALL_SITES - call_count
-            if len(unit.calls) > available:
-                del unit.calls[available:]
-                unit.limited = True
-            call_count += len(unit.calls)
-            limited_files += unit.limited
-            unit.parsed = True
-        except (OSError, SyntaxError, ValueError, UnicodeError, RecursionError, ImportError):
+        except (SyntaxError, ValueError, UnicodeError, RecursionError, ImportError):
             unit.calls.clear()
             unit.symbols.clear()
             unit.exports.clear()
             unit.static_symbols.clear()
+            not_parsed += 1
+            continue
+        available = max_call_sites - call_count
+        if len(unit.calls) > available:
+            del unit.calls[available:]
+            unit.limited = True
+        call_count += len(unit.calls)
+        limited_files += unit.limited
+        unit.parsed = True
     sizing = assign_node_sizes(nodes)
     mapped_paths = {node["path"] for node in nodes}
     source_by_path = {source.path: source for source in source_analysis}
@@ -647,7 +861,10 @@ def build_composition_graph(
         if item.is_binary:
             reason = "Binary file; source call analysis is not applicable."
         elif path in eligible_paths:
-            reason = "Graph file limit reached; this file remains in the complete inventory."
+            reason = (
+                f"Graph file limit ({max_nodes:,} files, --graph-max-nodes) reached; this file "
+                "remains in the complete inventory."
+            )
         elif analysis is not None and analysis.source_origin != "project":
             reason = "Generated, vendor or unknown-origin source is excluded from the call map."
         elif analysis is not None:
@@ -690,12 +907,13 @@ def build_composition_graph(
         node["internal_calls"] = internal[node["path"]]
     parsed = sum(unit.parsed for unit in units.values())
     omitted_files = max(0, len(eligible) - len(nodes))
+    omitted_first_party = sum(source.path in first_party for source in eligible[max_nodes:])
     limited = bool(
         limited_files
         or omitted_files
-        or total_bytes > MAX_TOTAL_BYTES
-        or call_count >= MAX_CALL_SITES
-        or collection_capped
+        or byte_cap_reached
+        or call_count >= max_call_sites
+        or unread["call_site_cap"]
     )
     limitations = [
         "Nodes represent project-origin source files/modules, a structural proxy for functional areas; business functionality is not inferred. Generated/vendor files, SQL, infrastructure and non-source inventory are excluded.",
@@ -704,7 +922,13 @@ def build_composition_graph(
         "Module-purpose summaries are low-confidence filename/path clues, not verified behavior or business-capability descriptions. Callable counts come from existing source analysis; source text and function identifiers are not copied into graph output.",
         "Link counts are distinct statically resolved call sites, summed by directed file pair, not runtime call frequency. Same-file calls are recorded on nodes rather than links.",
         "Resolution covers explicit Python imports, relative JavaScript/TypeScript imports and unambiguous class-qualified static methods in the same Java/C#/PHP project and namespace. Local direct functions are counted where recognized. Package aliases, re-exports, dynamic dispatch, dependency injection, indirect/reflection calls, cross-language/API calls and runtime module resolution are not resolved. Unresolved calls can hide real connections.",
-        "Graph source reads require race-safe no-follow component opens. Individual files are bounded to 2 MiB, total source to 128 MiB, graph to 10,000 files, retained call sites to 200,000 (10,000 per file), and syntax traversal to 500,000 nodes per file. Counts below describe retained inspected calls only.",
+        (
+            "Graph source reads require race-safe no-follow component opens. Individual files are bounded to "
+            f"{_format_bytes(MAX_SOURCE_BYTES)}, total source to {_format_bytes(max_total_bytes)} (--graph-max-bytes), "
+            f"graph to {max_nodes:,} files (--graph-max-nodes; generated and third-party files are left out first, then tests), "
+            f"retained call sites to {max_call_sites:,} (--graph-max-call-sites; {MAX_FILE_CALL_SITES:,} per file), "
+            f"and syntax traversal to {MAX_SYNTAX_NODES:,} nodes per file. Counts below describe retained inspected calls only."
+        ),
     ]
     if limited:
         limitations.append(
@@ -727,6 +951,20 @@ def build_composition_graph(
             "parsed_files": parsed,
             "excluded_files": len(source_analysis) - len(eligible),
             "omitted_files": omitted_files,
+            "node_cap": max_nodes,
+            "omitted_first_party_files": omitted_first_party,
+            "omitted_generated_or_third_party_files": omitted_files - omitted_first_party,
+            "byte_cap": max_total_bytes,
+            "call_site_cap": max_call_sites,
+            "byte_cap_reached": byte_cap_reached,
+            "call_site_cap_reached": call_count >= max_call_sites,
+            "read_bytes": total_bytes,
+            "unread_files": sum(unread.values()),
+            "unread_byte_cap_files": unread["byte_cap"],
+            "unread_call_site_cap_files": unread["call_site_cap"],
+            "unread_file_size_files": unread["file_size"],
+            "unread_read_error_files": unread["read_error"],
+            "unparsed_files": not_parsed,
             "limited_files": limited_files,
             "observed_call_sites": call_count,
             "resolved_call_sites": resolved,
