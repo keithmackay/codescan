@@ -144,6 +144,10 @@ class HostedError(Exception):
     """A sanitized, user-presentable collection failure."""
 
 
+class HostedMalformedResponse(HostedError):
+    """The body was not valid JSON, as when a gateway answers a query that ran too long."""
+
+
 class HostedRateLimited(HostedError):
     """The service throttled the request; collection stops instead of waiting."""
 
@@ -377,7 +381,7 @@ def _post(query: str, variables: Mapping[str, Any], token: str) -> Mapping[str, 
     try:
         payload = json.loads(raw)
     except (json.JSONDecodeError, UnicodeDecodeError):
-        raise HostedError("GitHub returned invalid JSON.") from None
+        raise HostedMalformedResponse("GitHub returned invalid JSON.") from None
     if not isinstance(payload, dict):
         raise HostedError("GitHub returned an unexpected response shape.")
     return payload
@@ -472,7 +476,7 @@ def _github_request(
     try:
         payload = json.loads(raw) if raw.strip() else {}
     except (json.JSONDecodeError, UnicodeDecodeError):
-        raise HostedError("GitHub returned invalid JSON.") from None
+        raise HostedMalformedResponse("GitHub returned invalid JSON.") from None
     if isinstance(payload, list):
         payload = {"value": payload}
     if not isinstance(payload, dict):

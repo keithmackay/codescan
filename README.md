@@ -81,11 +81,16 @@ every workflow run of the last 365 days), not a fixed number of pages. One scan'
 flow included, share one budget: `--hosted-max-requests N` (default 2,000, at most 50,000).
 Collection also stops when GitHub reports fewer than 10% of its hourly limit left (at least 100),
 so the token keeps room for other tools. A group is reported `partial` only when the budget, that
-reserve or the safety bound of 200 pages per list actually stopped it, and its reason says which
+reserve or the safety bound of 200 pages per list (counted in rows at the list's first page size)
+actually stopped it, and its reason says which
 and what was read, for example "Merged pull requests created from 2026-10-02 to 2026-12-18 of the
 90-day window were read; stopped by the request budget (2,000 requests, --hosted-max-requests)."
 The hosted output records the requests used, the budget and the lowest remaining rate limit under
-`github.request_budget`.
+`github.request_budget`. When GitHub times out on a page (HTTP 502, 503 or 504, a GraphQL
+timeout error, or a body that is not valid JSON, as a gateway returns), CodeSpyglass asks for the same page again at half the size, down to 5 per page, and
+keeps the smaller size for the rest of that list; each retry counts against the budget. A group
+read that way lists it under `page_size_reductions`, and the brief says so. A list that still times
+out at 5 per page keeps the pages already read and makes its group `partial`.
 
 The GitHub CLI's default token covers everything except project boards. To add those, run
 `gh auth refresh -s read:project` (optional; verified live: with it CodeSpyglass reads the repository's
