@@ -102,16 +102,25 @@ def test_bash_expansions_the_grammar_rejects_are_recovered(name, line):
     assert result.functions
 
 
-def test_bash_gap_that_derails_the_rest_of_the_file_is_still_rejected_with_its_line():
+def test_bash_gap_that_derails_the_rest_of_the_file_is_localised_to_its_function():
     # tree-sitter-bash 0.25.1 loses every following line after this nested
-    # expansion inside a function, so the tree is mostly errors.
+    # expansion inside a function. Since #27 the failure is localised to the
+    # top-level chunk holding it (the function on lines 21-25), and the rest of
+    # the file is measured.
+    assert not treesitter.tolerable(
+        _regions("bash", (FIXTURES / "nested_alternate.sh").read_bytes()),
+        len((FIXTURES / "nested_alternate.sh").read_bytes()),
+    )
     result = _analyze("nested_alternate.sh", "bash")
 
-    assert result.status == "partial"
-    assert result.parse_status == "unparsed"
-    assert result.functions is None
+    assert result.status == "completed"
+    assert result.parse_status == "recovered"
+    assert result.unparsed_regions == 1
     assert result.first_unparsed_line == 21
     assert result.reason is not None and "line 21" in result.reason
+    assert result.functions is not None
+    assert 21 not in {item.line for item in result.functions}
+    assert len(result.functions) == 16
 
 
 def test_mostly_garbage_source_is_still_rejected():
