@@ -176,7 +176,7 @@ def test_licenses_only_uses_metadata_without_invoking_advisory_scanner(tmp_path,
 
     def metadata(dependencies, **kwargs):
         metadata_requests.extend(dependencies)
-        return [], "completed", "Selected dependency license metadata collected."
+        return [], "completed", "Selected dependency license metadata collected.", []
 
     def no_process(*args, **kwargs):
         raise AssertionError("Advisory scanner process must not run")
