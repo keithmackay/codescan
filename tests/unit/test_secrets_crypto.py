@@ -6,7 +6,7 @@ import hashlib
 import json
 import subprocess
 import uuid
-from dataclasses import replace
+from dataclasses import asdict, replace
 from pathlib import Path
 
 import pytest
@@ -30,12 +30,15 @@ from codespyglass.analyzers.review_rules import (
 from codespyglass.analyzers.secret_scan import (
     HistoryResult,
     build_secret_rules,
+    is_word_structured,
     scan_history,
     scan_secret_lines,
     scan_working_tree,
     secret_rules,
 )
-from codespyglass.analyzers.secrets_crypto import review_secrets_and_crypto
+from codespyglass.analyzers.secrets_crypto import review_secrets_and_crypto, secret_coverage_gaps
+from codespyglass.insights.brief import build_brief
+from codespyglass.insights.enrich import InsightOptions, build_insights
 from codespyglass.models import Evidence, Finding
 from codespyglass.priorities import build_priority_assessments
 
@@ -179,6 +182,106 @@ def test_heuristics_cover_secret_named_literals_and_high_entropy_values():
         ("SECRET-HIGH-ENTROPY-001", 2),
     ]
     assert all(match.confidence == "heuristic" and match.live_looking for match in matches)
+
+
+@pytest.mark.parametrize(
+    ("line", "path"),
+    [
+        ('"key": "disk-usage-warning-level"', "src/a.json"),
+        ("key: 'archive-old-records-daily'", "src/a.ts"),
+        ('"contextKey": "orderMatchContextKey"', "src/a.json"),
+        ('dataKey="passRatePercentByRegion"', "src/a.jsx"),
+        ('"styleToken":"body-text-10"', "src/a.json"),
+        ('KEY_DRAFTS_PATCH = "key-drafts-patch-1234"', "src/a.py"),
+        ('"model_env_key": "JUDGE_MODEL_IDENTIFIER"', "src/a.json"),
+        (f'"key": "sum-{pseudo_random("sum", 32)}"', "web/package-lock.json"),
+    ],
+)
+def test_identifiers_and_lock_file_checksums_are_not_secret_candidates(line, path):
+    assert _scan(line, path) == []
+
+
+@pytest.mark.parametrize(
+    ("line", "path"),
+    [
+        ("ADMIN_PASSWORD: app-admin-password", "deploy/values.yaml"),
+        ('"serverKeySecret": "app-environment-key"', "deploy/values.json"),
+        ('"owner_token": "content"', "src/schema.json"),
+    ],
+)
+def test_names_of_secrets_are_listed_but_not_rated_live(line, path):
+    matches = _scan(line, path)
+    assert matches and not any(match.live_looking for match in matches)
+
+
+def test_random_values_and_word_passwords_stay_live_looking():
+    for seed in range(200):
+        value = pseudo_random(f"live-{seed}", 32)
+        for name in ("storageKey", "key", "signing_key_material"):
+            matches = _scan(f'{name} = "{value}"')
+            assert matches and matches[0].live_looking, (name, seed)
+        assert _scan(f'styleToken = "{value}"')[0].live_looking
+        digest = hashlib.sha256(value.encode()).hexdigest()
+        assert not is_word_structured(digest) and not is_word_structured(digest[:20])
+    assert _scan('db_password = "correct-horse-battery"')[0].live_looking
+
+
+def test_headline_and_action_separate_confirmed_patterns_from_heuristics(tmp_path):
+    secrets = synthetic_secrets()
+    heuristic = {"src/a.py": f'db_password = "{secrets.password}"'}
+
+    def row(files, name):
+        section = _review(tmp_path / name, files).section
+        rows = build_priority_assessments(secrets_crypto=section)
+        return next(item for item in rows if item.metric_id == "security.exposed_secrets")
+
+    only = row(heuristic, "one")
+    assert "(0 confirmed credential pattern(s) and 1 heuristic candidate(s))" in only.summary
+    assert only.level == 3 and only.action.startswith("Check each live-looking heuristic")
+    both = row({**heuristic, "src/b.py": f"token = '{secrets.github_token}'"}, "two")
+    assert "(1 confirmed credential pattern(s) and 1 heuristic candidate(s))" in both.summary
+    assert both.level < 3 and both.action.startswith("Start with the confirmed patterns")
+    assert both.examples[0].path == "src/b.py"
+    titles = [
+        next(a["title"] for a in build_brief([asdict(item)])["actions"]) for item in (only, both)
+    ]
+    assert titles == [
+        "Check the possible secrets and rotate any real credential",
+        "Rotate exposed credentials and purge them from Git history",
+    ]
+
+
+def test_partial_secret_scans_are_named_in_the_brief_and_called_a_lower_bound(tmp_path):
+    section = _review(
+        tmp_path, {"src/a.py": f"token = '{synthetic_secrets().github_token}'"}
+    ).section
+    assert secret_coverage_gaps(section) == []  # complete; history was not requested
+    section["secrets"]["working_tree"].update(
+        status="partial", files_scanned=1200, files_not_reached=4321
+    )
+    section["secrets"]["history"].update(
+        state="limit_reached", status="partial", commits_scanned=175, commits_available=14383
+    )
+    files = [{"path": "src/a.py", "lines": 1, "category": "source"}]
+    insights = build_insights(
+        tmp_path,
+        {"secrets_crypto_review": section, "files": files},
+        [],
+        InsightOptions(delivery=False),
+    )
+    notes = " ".join(insights["brief"]["unmeasured"])
+    assert "Secret scan of the working tree: Partial: 1,200 file(s) were checked; 4,321" in notes
+    assert "Secret scan of the Git history: 175 of 14,383 non-merge commit(s)" in notes
+    assert "--secret-history-commits" in notes
+    rows = build_priority_assessments(secrets_crypto=section)
+    summary = next(row.summary for row in rows if row.metric_id == "security.exposed_secrets")
+    assert summary.endswith("so these counts are a lower bound.")
+
+
+@pytest.mark.parametrize("state", ["disabled", "not_repository", "no_commits", "completed"])
+def test_history_that_was_not_wanted_or_is_complete_is_not_a_gap(state):
+    review = {"secrets": {"working_tree": {"status": "completed"}, "history": {"state": state}}}
+    assert secret_coverage_gaps(review) == []
 
 
 def test_env_style_rule_only_applies_to_configuration_files():
@@ -525,6 +628,38 @@ def _levels(section) -> dict[str, int | None]:
         for row in rows
         if row.metric_id in {"security.exposed_secrets", "security.cryptography"}
     }
+
+
+@pytest.mark.parametrize(
+    ("counts", "expected"),
+    [
+        (
+            {"total": 2302, "live_looking": 817},
+            (
+                "2302 secret candidate(s): 817 live-looking and 1485 marked test, example or "
+                "placeholder (the 500 highest-priority are listed)"
+            ),
+        ),
+        (
+            None,
+            "500 secret candidate(s): 500 live-looking and 0 marked test, example or placeholder.",
+        ),
+        (
+            {"total": True, "live_looking": 1},
+            "500 secret candidate(s): 500 live-looking and 0 marked test, example or placeholder.",
+        ),
+    ],
+)
+def test_secret_summary_uses_complete_counts_not_the_capped_rows(tmp_path, counts, expected):
+    section = _review(
+        tmp_path, {"src/a.py": f"token = '{synthetic_secrets().github_token}'"}
+    ).section
+    secrets = section["secrets"]
+    secrets["findings"] = secrets["findings"][:1] * 500
+    secrets["counts"] = counts
+    rows = build_priority_assessments(secrets_crypto=section)
+    summary = next(row.summary for row in rows if row.metric_id == "security.exposed_secrets")
+    assert summary.startswith(expected)
 
 
 def test_priority_levels_follow_the_rubric(tmp_path):
