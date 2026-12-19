@@ -46,7 +46,11 @@ from codespyglass.identity_crypto import decrypt_identity_map, encrypt_identity_
 from codespyglass.identity_mapping import load_identity_mapping
 from codespyglass.insights.enrich import InsightOptions
 from codespyglass.insights.github_signals import ALL_GROUPS as HOSTED_SIGNAL_GROUPS
-from codespyglass.insights.hosted import DEFAULT_REVIEW_THREAD_LIMIT
+from codespyglass.insights.hosted import (
+    DEFAULT_MAX_REQUESTS,
+    DEFAULT_REVIEW_THREAD_LIMIT,
+    MAX_REQUESTS_CEILING,
+)
 from codespyglass.insights.hosted import PROVIDERS as HOSTED_PROVIDERS
 from codespyglass.insights.llm import PROVIDERS as LLM_PROVIDERS
 from codespyglass.insights.llm import missing_credentials_message as llm_credentials_problem
@@ -126,6 +130,16 @@ def _non_negative_int(value: str) -> int:
         raise argparse.ArgumentTypeError("must be a whole number") from exc
     if parsed < 0:
         raise argparse.ArgumentTypeError("must be zero or more")
+    return parsed
+
+
+def _request_budget(value: str) -> int:
+    try:
+        parsed = int(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("must be a whole number") from exc
+    if not 1 <= parsed <= MAX_REQUESTS_CEILING:
+        raise argparse.ArgumentTypeError(f"must be between 1 and {MAX_REQUESTS_CEILING}")
     return parsed
 
 
@@ -343,6 +357,18 @@ def build_parser() -> argparse.ArgumentParser:
         help="with --hosted azure-devops, read comment threads of at most N newest merged pull "
         "requests to estimate time to first review (one request each; 0 skips it; default "
         f"{DEFAULT_REVIEW_THREAD_LIMIT})",
+    )
+    scan.add_argument(
+        "--hosted-max-requests",
+        type=_request_budget,
+        default=DEFAULT_MAX_REQUESTS,
+        metavar="N",
+        help="with --hosted github, the most GitHub API requests one scan makes (pull requests, "
+        "issues and delivery evidence together; default "
+        f"{DEFAULT_MAX_REQUESTS}, at most {MAX_REQUESTS_CEILING}). Each delivery-evidence group "
+        "reads its whole window unless this budget, or GitHub's remaining rate limit falling "
+        "below 10%% of the hourly limit, stops it; a stopped group is partial and says what "
+        "it covered",
     )
     scan.add_argument(
         "--hosted-signals",
@@ -1445,6 +1471,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     ),
                     hosted_review_threads=args.hosted_review_threads,
                     hosted_signals=args.hosted_signals,
+                    hosted_max_requests=args.hosted_max_requests,
                     llm_provider=args.llm,
                     llm_model=args.llm_model,
                     llm_excerpts=args.llm_excerpts,

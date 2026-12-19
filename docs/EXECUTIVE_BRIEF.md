@@ -442,17 +442,34 @@ facts (`merge_gates`, `pipelines`, `advanced_security`), so the brief grades the
 signals and thresholds; only the wording differs where the facts differ. Repositories are labelled
 "repository 1", "repository 2" and never pooled. `--hosted-signals` picks the groups.
 
+**Windows and the request budget.** Each group reads its whole stated window: a list is paged until
+its rows fall outside the window or the pages end, never to a fixed page count. All GitHub requests
+of one scan (pull requests, issues and every delivery-evidence group, quiet-workflow lookups
+included) draw from one budget, `--hosted-max-requests N` (default 2,000, at most 50,000), and
+collection also stops when GitHub reports fewer requests or GraphQL points left than a reserve of
+10% of its hourly limit (at least 100; 500 for a standard 5,000-per-hour token), so the token keeps
+room for other tools. A safety bound of 200 pages per list stops a pathological list. A group is
+`partial` only when one of these limits actually stopped it, and the reason names the limit and
+what was covered, for example "Merged pull requests created from 2026-10-02 to 2026-12-18 of the
+90-day window were read; stopped by the request budget (2,000 requests, --hosted-max-requests)."
+A group the stop reached before its first request is `unavailable` with the same wording. The
+`github.request_budget` block records `max_requests`, `used` (flow and groups), `stopped_by`
+(`budget`, `reserve`, `rate_limited` or `null`), `rate_limit_reserve` and
+`lowest_rate_limit_remaining`; `github.requests` keeps the per-group counts. When a group is
+partial because of the budget, rerun with a larger `--hosted-max-requests`; when the reserve
+stopped it, rerun after GitHub's hourly window resets.
+
 | Group (`--hosted-signals`) | Permission (fine-grained) | Calls | Stored | In the brief |
 |---|---|---|---|---|
 | `branch-policies` | Metadata (Read); Administration (Read) adds classic details | `GET /branches/{default}`, `GET /rules/branches/{default}`, `GET /branches/{default}/protection` only when the branch is protected | required status checks, required approving reviews and count, code-owner review, conversation resolution, signed commits, linear history, force pushes, admin enforcement (classic only), active rule count | Merge-gate signal (shared); Merge gates tile |
-| `pipelines` | Actions (Read) | `GET /actions/workflows`, `GET /actions/runs?created>=` (Link pages, at most 1,000 runs), the default-branch runs by `branch=` only when the window holds more, `GET /actions/workflows/{id}/runs?per_page=1` for quiet workflows (at most 20), log retention (admin, optional) | workflows active, disabled, GitHub-managed; last-run buckets; runs by event; default-branch runs, failed and canceled shares, failure-to-next-success time; queue and run time median and p90 | CI coverage, silent pipelines, default-branch health and recovery (shared); CI workflows and Default branch health tiles |
-| `pr-checks` | Pull requests, Checks and Commit statuses (Read) | one GraphQL query of merged pull requests (50 per page, at most 4 pages, newest first) with `commits(last:1){statusCheckRollup}`, reviews and review threads | per merged pull request into the default branch: passed, failing, no checks or not finished at merge; fork count; check-app slugs that are product names | "Pull requests merge without passing checks"; Checks at merge tile |
+| `pipelines` | Actions (Read) | `GET /actions/workflows`, `GET /actions/runs?created>=` (Link pages to the end of the 365-day window), the default-branch runs by `branch=` only when the safety bound stopped the list, `GET /actions/workflows/{id}/runs?per_page=1` for every quiet workflow, log retention (admin, optional) | workflows active, disabled, GitHub-managed; last-run buckets; runs by event; default-branch runs, failed and canceled shares, failure-to-next-success time; queue and run time median and p90 | CI coverage, silent pipelines, default-branch health and recovery (shared); CI workflows and Default branch health tiles |
+| `pr-checks` | Pull requests, Checks and Commit statuses (Read) | one GraphQL query of merged pull requests (50 per page, newest first, paged back to the start of the `pr_checks.window_days` window) with `commits(last:1){statusCheckRollup}`, reviews and review threads | per merged pull request into the default branch: passed, failing, no checks or not finished at merge; fork count; check-app slugs that are product names | "Pull requests merge without passing checks"; Checks at merge tile |
 | `reviews` | Pull requests (Read) | the same query | changes requested at merge, unresolved threads, approval-to-merge time, first-time contributor share | "Pull requests merge with open review concerns" |
-| `tests` | Checks (Read), Actions (Read) | GraphQL default-branch history (at most 300 commits) with check rollups; `GET /actions/artifacts` (newest 100) | test-like checks from non-pull-request runs and their failures; merged pull requests that passed a test-like check before merge; coverage apps; report-like artifact count | Test evidence tile only (heuristic) |
-| `approvals` | Actions (Read) | `GET /environments`, `GET /actions/runs?status=waiting` | environments by protection rule type; runs waiting for approval and their age | "Deployment approvals hold releases for days" (shared); Deployment approvals tile when environments exist |
-| `deploys` | Deployments (Read), Contents (Read) | `GET /deployments` (at most 300), `GET /releases` (at most 200) | deployment records and days in 30/90/365 days, environment count, production-like share; published releases | Deploy and release cadence tile only |
-| `advanced-security` | Dependabot, Code scanning and Secret scanning alerts (Read) | `GET /dependabot/alerts?state=open`, `GET /code-scanning/alerts?state=open`, `GET /secret-scanning/alerts?state=open`; push protection and security updates from the repository object (admin only) | each scanner's state (enabled, not enabled, not set up, not permitted); open alerts by severity; open secret-scanning alerts; oldest open high or secret alert | Security-alert signal (shared, only where enabled); "Free GitHub security features are on/off"; GitHub security features tile |
-| `projects` | Issues (Read); `read:project` for boards | GraphQL: milestones and the newest 100 issues' (and newest 100 open issues') project membership; up to 10 linked projects, up to 500 items each (paged by cursor), with Status value, item type, dates and content state | issues and open issues in a project, issues with a milestone; milestones open, overdue and closed on time; board items by status group (to do, in progress, done, other, none) and type, share without a status, oldest not-done item, done in the last 90 days, stale not-done items | Projects and milestones tile only |
+| `tests` | Checks (Read), Actions (Read) | GraphQL default-branch history of the window (all commits, 100 per page) with check rollups; `GET /actions/artifacts` (newest 100) | test-like checks from non-pull-request runs and their failures; merged pull requests that passed a test-like check before merge; coverage apps; report-like artifact count | Test evidence tile only (heuristic) |
+| `approvals` | Actions (Read) | `GET /environments`, `GET /actions/runs?status=waiting` (all pages) | environments by protection rule type; runs waiting for approval and their age | "Deployment approvals hold releases for days" (shared); Deployment approvals tile when environments exist |
+| `deploys` | Deployments (Read), Contents (Read) | `GET /deployments` and `GET /releases`, newest first, paged back to the start of the 365-day window | deployment records and days in 30/90/365 days, environment count, production-like share; published releases | Deploy and release cadence tile only |
+| `advanced-security` | Dependabot, Code scanning and Secret scanning alerts (Read) | `GET /dependabot/alerts?state=open`, `GET /code-scanning/alerts?state=open`, `GET /secret-scanning/alerts?state=open` (all pages); push protection and security updates from the repository object (admin only) | each scanner's state (enabled, not enabled, not set up, not permitted); open alerts by severity; open secret-scanning alerts; oldest open high or secret alert | Security-alert signal (shared, only where enabled); "Free GitHub security features are on/off"; GitHub security features tile |
+| `projects` | Issues (Read); `read:project` for boards | GraphQL: milestones and the newest 100 issues' (and newest 100 open issues') project membership; up to 10 linked projects, all of their items (paged by cursor), with Status value, item type, dates and content state | issues and open issues in a project, issues with a milestone; milestones open, overdue and closed on time; board items by status group (to do, in progress, done, other, none) and type, share without a status, oldest not-done item, done in the last 90 days, stale not-done items | Projects and milestones tile only |
 | `governance` | Metadata (Read) | `GET /community/profile`, `GET /codeowners/errors`, GraphQL `isSecurityPolicyEnabled` | merge methods, auto-merge, branch deletion, discussions, community files present, CODEOWNERS present, security policy | Repository governance tile only |
 
 **Probe and verification (2026-12-17).** A read-only probe of one public, user-owned Rust
@@ -486,7 +503,8 @@ request titles, branch, workflow and label names found none introduced by this e
   state. The single-select `Status` field is read with `fieldValueByName`; its option names are
   user-authored, so CodeSpyglass maps them to to do, in progress, done, other or none in memory and
   stores counts only. Cost: 1 GraphQL point per query; 2 requests for the group. Items page by
-  cursor (100 per page, at most 5 pages per board); a board larger than that reports the shortfall.
+  cursor (100 per page) to the end of each board, within the request budget; a board the budget
+  stopped reports the shortfall.
 - Without `read:project`, GraphQL answers HTTP 200 with an `INSUFFICIENT_SCOPES` error naming the
   scope; issue `projectItems{totalCount}` is still readable. Classic projects are sunset.
 - The community profile and GraphQL `issueTemplates` count Markdown issue templates only; the
@@ -500,9 +518,10 @@ request titles, branch, workflow and label names found none introduced by this e
 or 404 on a group's endpoint (other than the feature-state messages above) marks that group
 `unavailable` and names its permission ("Grant Actions (Read) to collect it"); the other groups
 continue. Classic protection details without admin are a `partial` note, not a failure: rulesets
-and the branch's required checks still count. Collection stops when GitHub reports fewer than 100
-requests or GraphQL points left (or a 403/429 rate limit), and the remaining groups are reported
-as stopped.
+and the branch's required checks still count. Collection stops when the request budget is used,
+when GitHub reports fewer requests or GraphQL points left than the reserve (10% of the hourly
+limit, at least 100), or on a 403/429 rate limit; the group it interrupted is `partial` and the
+groups after it are `unavailable`, each naming the limit (see "Windows and the request budget").
 
 <!-- github-permissions:start (generated from GITHUB_PERMISSIONS in src/codespyglass/integrations/github_token.py) -->
 | Permission (fine-grained token) | Classic token scope | Tier | What CodeSpyglass learns | Needs | Used by CodeSpyglass today |

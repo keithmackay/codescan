@@ -11,6 +11,7 @@ import io
 import json
 import subprocess
 import urllib.error
+import urllib.parse
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -33,6 +34,7 @@ from codespyglass.insights.github_signals import (
     summarize_rules,
 )
 from codespyglass.insights.hosted import (
+    GITHUB_LIMIT,
     GITHUB_NEXT,
     GITHUB_REMAINING,
     HostedHttpError,
@@ -577,14 +579,17 @@ def test_refused_repository_read_is_not_reported_as_a_missing_permission(tmp_pat
 
 def test_low_rate_limit_stops_with_partial_results(tmp_path):
     # The fourth request (classic protection) reports 50 left: it is used, then nothing more.
+    # branch-policies needed no further request, so it is completed (issue #8: a group is
+    # partial only when a stop actually cost it data; before, it was marked partial).
     fake = FakeGitHub(low_after=4)
     report = _hosted(tmp_path, fake)
     groups = report["github"]["repositories"][0]["groups"]
-    assert groups["branch-policies"]["status"] == "partial"
+    assert groups["branch-policies"]["status"] == "completed"
     assert groups["branch-policies"]["classic_protection"] == "protected"
     assert all(groups[g]["status"] == "unavailable" for g in GROUPS[1:])
-    assert "rate limit" in groups["pipelines"]["reason"]
+    assert "rate-limit reserve" in groups["pipelines"]["reason"]
     assert report["github"]["lowest_rate_limit_remaining"] == 50 and len(fake.calls) == 4
+    assert report["github"]["request_budget"]["stopped_by"] == "reserve"
     everything = FakeGitHub(remaining=50)
     stopped = _hosted(tmp_path / "early", everything)
     assert all(
@@ -957,11 +962,12 @@ def test_transport_classifies_messages_without_keeping_bodies(monkeypatch):
     with pytest.raises(HostedRateLimited):
         _github_request("GET", BASE, None, TOKEN)
     headers = {"Link": f'<{BASE}/releases?page=2>; rel="next", <https://evil.example/x>; rel="last"',
-               "X-RateLimit-Remaining": "4321"}  # fmt: skip
+               "X-RateLimit-Remaining": "4321", "X-RateLimit-Limit": "5000"}  # fmt: skip
     monkeypatch.setattr(urllib.request, "urlopen",
                         lambda request, timeout, context: _Response(b'[{"a": 1}]', headers))  # fmt: skip
     payload = _github_request("GET", BASE + "/releases", None, TOKEN)
     assert payload["value"] == [{"a": 1}] and payload[GITHUB_REMAINING] == 4321
+    assert payload[GITHUB_LIMIT] == 5000  # the hourly limit sizes the rate-limit reserve
     assert payload[GITHUB_NEXT] == f"{BASE}/releases?page=2"
     monkeypatch.setattr(urllib.request, "urlopen",
                         lambda request, timeout, context: _Response(b"", {}, 204))  # fmt: skip
@@ -1016,3 +1022,230 @@ def test_board_summary_counts_closed_items_not_marked_done_and_caps_nothing_sile
     assert summary["closed_but_not_done"] == 1 and summary["by_type"] == {"pull_request": 1}
     assert summary["items_total"] == 250 and summary["items_read"] == 1
     assert summarize_boards([{"items": None}], NOW, 90)["items_read"] == 0
+
+
+# --- request budget (issue #8) ---------------------------------------------------------------
+# An active repository was reported partial after 63 requests with 4,679 of the hourly limit
+# left, because fixed page caps (4 pages of merged pull requests, 3 of commits, 10 of runs, 20
+# quiet-workflow lookups) cut each list. Lists are now read to the end of their window within
+# one request budget per run, a rate-limit reserve and a high safety bound.
+
+
+class BusyGitHub(FakeGitHub):
+    """A busy repository: every list spans more pages than the old caps allowed."""
+
+    def __init__(self, *, pull_pages=6, run_pages=12, commit_pages=5, quiet=25, limit=None,
+                 low_value=50, **kwargs):  # fmt: skip
+        super().__init__(**kwargs)
+        self.pull_pages, self.run_pages, self.commit_pages = pull_pages, run_pages, commit_pages
+        self.quiet, self.limit, self.low_value = quiet, limit, low_value
+
+    @property
+    def remaining(self):
+        low = self.low_after is not None and len(self.calls) >= self.low_after
+        return self.low_value if low else self._remaining
+
+    def _meta(self):
+        meta = {GITHUB_REMAINING: self.remaining}
+        if self.limit is not None:
+            meta[GITHUB_LIMIT] = self.limit
+        return meta
+
+    def _limit(self):
+        block = {"cost": 1, "remaining": self.remaining}
+        if self.limit is not None:
+            block["limit"] = self.limit
+        return block
+
+    def __call__(self, method, url, body, token):
+        assert token == TOKEN
+        if url.endswith("/graphql"):
+            query, variables = body["query"], body.get("variables") or {}
+            if "pullRequests(" in query or "history(" in query:
+                self.calls.append((method, url + " " + query[:60]))
+                page = int((variables.get("cursor") or "c0")[1:])
+                if "pullRequests(" in query:
+                    return self._pull_page(page)
+                return self._commit_page(page)
+            return super().__call__(method, url, body, token)
+        path = url.removeprefix(BASE)
+        if path.startswith("/actions/workflows?"):
+            self.calls.append((method, url))
+            quiet = [{"id": 10 + i, "name": "q", "path": f".github/workflows/q{i}.yml",
+                      "state": "active"} for i in range(self.quiet)]  # fmt: skip
+            return {"workflows": [*WORKFLOWS, *quiet], **self._meta()}
+        if path.startswith("/actions/workflows/") and "/runs" in path and "/3/" not in path:
+            self.calls.append((method, url))
+            return {"workflow_runs": [], **self._meta()}
+        if path.startswith("/actions/runs?") and "status=waiting" not in path:
+            self.calls.append((method, url))
+            page = int(
+                urllib.parse.parse_qs(urllib.parse.urlsplit(url).query).get("page", ["1"])[0]
+            )
+            runs = [_run(page * 1000 + i, 1, "push", "main", "success", 1 + (page * 100 + i) / 10)
+                    for i in range(100)]  # fmt: skip
+            payload = {"workflow_runs": runs, **self._meta()}
+            if page < self.run_pages:
+                payload[GITHUB_NEXT] = url.split("&page=")[0] + f"&page={page + 1}"
+            return payload
+        return super().__call__(method, url, body, token)
+
+    def _pull_page(self, page):
+        nodes = [_pull(1 + (page * 50 + i) * 0.25, [_check("SUCCESS", 1.5 + (page * 50 + i) * 0.25)])
+                 for i in range(50)]  # fmt: skip
+        more = page + 1 < self.pull_pages
+        return {"data": {"rateLimit": self._limit(), "repository": {"pullRequests": {
+            "pageInfo": {"hasNextPage": more, "endCursor": f"c{page + 1}"}, "nodes": nodes}}}}  # fmt: skip
+
+    def _commit_page(self, page):
+        nodes = [{"committedDate": _iso(1 + (page * 100 + i) * 0.1), **COMMITS[0]}
+                 for i in range(100)]  # fmt: skip
+        more = page + 1 < self.commit_pages
+        history = {"totalCount": 100 * self.commit_pages, "nodes": nodes,
+                   "pageInfo": {"hasNextPage": more, "endCursor": f"c{page + 1}"}}  # fmt: skip
+        return {"data": {"rateLimit": self._limit(),
+                         "repository": {"ref": {"target": {"history": history}}}}}  # fmt: skip
+
+
+DELIVERY = ("pipelines", "pr-checks", "reviews", "tests")
+
+
+def _budgeted(tmp_path, fake, groups=DELIVERY, max_requests=2000):
+    _git(tmp_path / "widget", f"git@github.com:{OWNER}/{NAME}.git")
+    return collect_hosted_activity(
+        tmp_path, ["widget"], providers=["github"], token=TOKEN, transport=_flow,
+        github_transport=fake, now=NOW, github_signals=groups, max_requests=max_requests,
+    )  # fmt: skip
+
+
+def test_window_beyond_the_old_page_caps_is_read_completely(tmp_path):
+    fake = BusyGitHub()
+    report = _budgeted(tmp_path, fake)
+    groups = report["github"]["repositories"][0]["groups"]
+    assert {name: group["status"] for name, group in groups.items()} == dict.fromkeys(
+        DELIVERY, "completed"
+    )
+    assert all(group["reason"] is None for group in groups.values())
+    assert groups["pipelines"]["runs"] == 1200  # 12 pages; the old cap stopped at 1,000
+    # Every quiet workflow's last run is looked up (25 added, plus two of the fixture's);
+    # the old cap looked up 20.
+    assert sum("/actions/workflows/" in u and "/runs" in u for _, u in fake.calls) == 27
+    assert groups["pr-checks"]["into_default"] == 300  # 6 pages of 50; the old cap was 200
+    assert groups["tests"]["default_branch_commits"] == 500  # 5 pages; the old cap was 300
+    budget = report["github"]["request_budget"]
+    assert budget["stopped_by"] is None and budget["max_requests"] == 2000
+    assert budget["used"] == len(fake.calls) + 2  # the two flow queries draw from it too
+
+
+def test_request_budget_stops_a_group_and_the_reason_says_so(tmp_path):
+    # Flow (2) + repository (1) + three pages of merged pull requests = 6.
+    fake = BusyGitHub()
+    report = _budgeted(tmp_path, fake, groups=("pr-checks", "governance"), max_requests=6)
+    groups = report["github"]["repositories"][0]["groups"]
+    checks = groups["pr-checks"]
+    assert checks["status"] == "partial" and checks["into_default"] == 150
+    assert checks["reason"] == (
+        "Merged pull requests created from 2026-11-08 to 2026-12-17 of the 90-day window were "
+        "read; stopped by the request budget (6 requests, --hosted-max-requests)."
+    )
+    assert groups["governance"]["status"] == "unavailable"
+    assert "request budget (6 requests" in groups["governance"]["reason"]
+    budget = report["github"]["request_budget"]
+    assert (budget["used"], budget["stopped_by"]) == (6, "budget") and len(fake.calls) == 4
+
+
+def test_budget_reached_on_the_last_needed_request_is_not_partial(tmp_path):
+    # Flow (2) + repository (1) + both pages of merged pull requests = exactly 5.
+    report = _budgeted(tmp_path, BusyGitHub(pull_pages=2), groups=("pr-checks",), max_requests=5)
+    checks = report["github"]["repositories"][0]["groups"]["pr-checks"]
+    assert checks["status"] == "completed" and checks["reason"] is None
+    assert report["github"]["request_budget"]["stopped_by"] == "budget"
+
+
+def test_rate_limit_reserve_stops_collection_at_ten_percent(tmp_path):
+    # 450 left of 5,000 is above the old floor of 100 but below the 10% reserve of 500.
+    fake = BusyGitHub(limit=5000, low_after=3, low_value=450)
+    report = _budgeted(tmp_path, fake, groups=("pr-checks",))
+    checks = report["github"]["repositories"][0]["groups"]["pr-checks"]
+    assert checks["status"] == "partial" and checks["into_default"] == 100
+    assert "stopped by the rate-limit reserve (GitHub reported 450 left in the hour; CodeSpyglass " \
+        "leaves 500 unused)." in checks["reason"]  # fmt: skip
+    budget = report["github"]["request_budget"]
+    assert budget["stopped_by"] == "reserve" and budget["rate_limit_reserve"] == 500
+    assert budget["lowest_rate_limit_remaining"] == 450 and len(fake.calls) == 3
+
+
+def test_safety_bound_stops_a_list_but_not_the_run(tmp_path, monkeypatch):
+    from codespyglass.insights import github_signals
+
+    monkeypatch.setattr(github_signals, "MAX_LISTING_PAGES", 3)
+    fake = BusyGitHub(run_pages=5, quiet=0)
+    report = _budgeted(tmp_path, fake, groups=("pipelines", "governance"))
+    groups = report["github"]["repositories"][0]["groups"]
+    pipelines = groups["pipelines"]
+    assert pipelines["status"] == "partial" and pipelines["runs"] == 300
+    assert pipelines["reason"].startswith("Workflow runs created from ")
+    assert pipelines["reason"].endswith("of the 365-day window were read; stopped by the "
+                                        "safety bound of 3 pages per list.")  # fmt: skip
+    assert fake.hits("&branch=main")  # default-branch runs asked for directly
+    assert groups["governance"]["status"] == "completed"
+    assert report["github"]["request_budget"]["stopped_by"] is None
+
+
+def test_quiet_workflow_lookups_draw_from_the_budget(tmp_path):
+    # Flow (2) + repository (1) + workflows (1) + 12 run pages + 4 lookups = 20.
+    fake = BusyGitHub(quiet=25)
+    report = _budgeted(tmp_path, fake, groups=("pipelines",), max_requests=20)
+    pipelines = report["github"]["repositories"][0]["groups"]["pipelines"]
+    assert pipelines["status"] == "partial" and pipelines["runs"] == 1200
+    assert pipelines["reason"] == (
+        "The last run was looked up for 4 of 27 quiet workflows; stopped by the request "
+        "budget (20 requests, --hosted-max-requests)."
+    )
+    assert pipelines["log_retention_days"] is None  # optional, not requested once stopped
+
+
+def test_flow_requests_share_the_budget(tmp_path):
+    report = _budgeted(tmp_path, BusyGitHub(), groups=("governance",), max_requests=1)
+    repository = report["repositories"][0]
+    assert repository["status"] == "unavailable" and "request budget" in repository["reason"]
+    governance = report["github"]["repositories"][0]["groups"]["governance"]
+    assert (
+        governance["status"] == "unavailable"
+        and "request budget (1 request" in (governance["reason"])
+    )
+    assert report["github"]["requests"]["all_github"] == 1
+
+
+@pytest.mark.parametrize("value", ["0", "-5", "50001", "many", "1.5"])
+def test_cli_request_budget_rejects_bad_values(value, capsys):
+    with pytest.raises(SystemExit):
+        build_parser().parse_args(["scan", ".", "--hosted-max-requests", value])
+    assert "--hosted-max-requests" in capsys.readouterr().err
+
+
+def test_cli_request_budget_default_and_value(tmp_path):
+    parse = build_parser().parse_args
+    assert parse(["scan", "."]).hosted_max_requests == 2000
+    assert parse(["scan", ".", "--hosted-max-requests", "500"]).hosted_max_requests == 500
+    with pytest.raises(ValueError, match="between 1 and 50,000"):
+        collect_hosted_activity(tmp_path, [], max_requests=0)
+
+
+def test_request_budget_reaches_the_hosted_collector(tmp_path, monkeypatch):
+    from codespyglass.insights import enrich
+
+    seen = {}
+
+    class Captured(Exception):
+        pass
+
+    def capture(*args, **kwargs):
+        seen.update(kwargs)
+        raise Captured
+
+    monkeypatch.setattr(enrich, "collect_hosted_activity", capture)
+    options = enrich.InsightOptions(delivery=False, hosted=("github",), hosted_max_requests=77)
+    with pytest.raises(Captured):
+        enrich.build_insights(tmp_path, {}, [], options)
+    assert seen["max_requests"] == 77

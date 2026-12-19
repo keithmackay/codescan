@@ -23,7 +23,11 @@ from codespyglass.insights.dependency_usage import (
     usage_statement,
 )
 from codespyglass.insights.github_signals import ALL_GROUPS as HOSTED_SIGNAL_GROUPS
-from codespyglass.insights.hosted import DEFAULT_REVIEW_THREAD_LIMIT, collect_hosted_activity
+from codespyglass.insights.hosted import (
+    DEFAULT_MAX_REQUESTS,
+    DEFAULT_REVIEW_THREAD_LIMIT,
+    collect_hosted_activity,
+)
 from codespyglass.insights.module_graph import (
     ImportScan,
     assign_modules,
@@ -45,6 +49,7 @@ class InsightOptions:
     hosted: tuple[str, ...] = ()
     hosted_review_threads: int = DEFAULT_REVIEW_THREAD_LIMIT
     hosted_signals: tuple[str, ...] = HOSTED_SIGNAL_GROUPS
+    hosted_max_requests: int = DEFAULT_MAX_REQUESTS
     llm_provider: str | None = None
     llm_model: str | None = None
     llm_excerpts: bool = False
@@ -223,6 +228,7 @@ def build_insights(
         thresholds=thresholds,
         azure_signals=options.hosted_signals,
         github_signals=options.hosted_signals,
+        max_requests=options.hosted_max_requests,
     )
     local = _local_repository_facts(files, repository_paths)
     for row in hosted.get("repositories") or []:
