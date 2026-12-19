@@ -115,7 +115,8 @@ slice or page is read, the statistics cover the newest runs and the days they sp
 says so ("these figures cover the newest 4,980 runs over 21 days"); the `window` block records
 `run_cap`, `run_cap_reached`, `runs_read`, `runs_total`, `covered_days`, `complete: false` and
 `incomplete_reason`. `--hosted-max-seconds N` (default 900) is a wall-clock budget for the hosted
-stage: when it runs out, groups already read are kept, the group in progress keeps what it read and
+stage. Each group gets an even share of the time left and is `partial` if it reaches it, so later
+groups still run. When the whole budget runs out, groups already read are kept, the group in progress keeps what it read and
 is `partial` with the reason, and groups not started are `skipped` with the reason
 (`github.request_budget.stopped_by` is `time`). During a long hosted read CodeSpyglass prints the
 repository label, the group and the requests used to standard error, at most every 30 seconds.
