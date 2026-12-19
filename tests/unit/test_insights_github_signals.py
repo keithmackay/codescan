@@ -1253,6 +1253,96 @@ def test_request_budget_reaches_the_hosted_collector(tmp_path, monkeypatch):
     assert seen["max_requests"] == 77
 
 
+# --- alerts per source (issue #16) -----------------------------------------------------------
+
+
+def _code_alert(severity, days_ago, tool="CodeQL", rule="js/polynomial-redos", path="src/app.js"):
+    return {"number": 1, "state": "open", "created_at": _iso(days_ago),
+            "rule": {"id": rule, "security_severity_level": severity, "tags": ["security"]},
+            "tool": {"name": tool},
+            "most_recent_instance": {"location": {"path": path, "start_line": 7}}}  # fmt: skip
+
+
+def _per_source_report(tmp_path):
+    code = [_code_alert("critical", 50), *[_code_alert("high", 10) for _ in range(4)],
+            _code_alert("medium", 3), _code_alert("high", 2, tool="Semgrep", rule="py/x")]  # fmt: skip
+    return _hosted(tmp_path, FakeGitHub({"/code-scanning/alerts": {"value": code}}))
+
+
+def test_alerts_are_reported_per_source_and_code_scanning_per_tool(tmp_path):
+    report = _per_source_report(tmp_path)
+    alerts = _group(report, "advanced-security")["alerts"]
+    assert alerts["open_by_source"] == [
+        {"source": "dependabot", "label": "Dependabot (dependencies)", "open": 3,
+         "open_by_severity": {"critical": 1, "high": 1, "medium": 1},
+         "oldest_open_high_days": 40.0},
+        {"source": "code_scanning", "tool": "CodeQL", "label": "code scanning (CodeQL)",
+         "open": 6, "open_by_severity": {"critical": 1, "high": 4, "medium": 1},
+         "oldest_open_high_days": 50.0},
+        {"source": "code_scanning", "tool": "Semgrep", "label": "code scanning (Semgrep)",
+         "open": 1, "open_by_severity": {"high": 1}, "oldest_open_high_days": 2.0},
+        {"source": "secret_scanning", "label": "secret scanning", "open": 1,
+         "oldest_open_days": 3.0},
+    ]  # fmt: skip
+    # The combined figure stays, documented as the Dependabot plus code-scanning total.
+    assert alerts["open_by_severity"] == {"critical": 2, "high": 6, "medium": 2}
+    assert (
+        "combined Dependabot and code-scanning total"
+        in _group(report, "advanced-security")["basis"]
+    )
+    assert _facts(report)["advanced_security"]["alerts"]["open_by_source"][0]["open"] == 3
+
+
+def test_tile_and_recommendation_name_each_source_never_a_merged_total(tmp_path):
+    report = _per_source_report(tmp_path)
+    tile = next(t for t in pipeline_tiles(report) if t["id"] == "gh-security")
+    assert (
+        "Open alerts by source: Dependabot (dependencies) 3 open: 1 critical, 1 high, 1 medium; "
+        "code scanning (CodeQL) 6 open: 1 critical, 4 high, 1 medium; code scanning (Semgrep) "
+        "1 open: 0 critical, 1 high; secret scanning 1 open." in tile["detail"]
+    )
+    assert "in all" not in tile["detail"]
+    signal = next(s for s in pipeline_signals(report) if s.title.startswith("Open critical"))
+    assert "code scanning (CodeQL) 6 open" in signal.detail and "in all" not in signal.detail
+    # The high alerts come mostly from CodeQL: the advice says so, before Dependabot's.
+    assert signal.action == (
+        "Resolve open security alerts from code scanning (CodeQL), Dependabot (dependencies), "
+        "code scanning (Semgrep) and secret scanning"
+    )
+    assert signal.how.startswith(
+        "The critical, high and secret alerts come from: 5 in code scanning (CodeQL), 2 in "
+        "Dependabot (dependencies), 1 in code scanning (Semgrep), 1 in secret scanning."
+    )
+    assert signal.how.index("fix the flagged code") < signal.how.index(
+        "Dependabot security updates"
+    )
+    brief = build_brief([], hosted=report)
+    action = next(a for a in brief["actions"] if a["title"] == signal.action)
+    assert "code scanning (CodeQL)" in action["why"] and "code scanning (CodeQL)" in action["how"]
+
+
+def test_only_dependabot_high_alerts_name_dependabot_alone(tmp_path):
+    code = [_code_alert("medium", 3)]
+    secrets = {"value": []}
+    fake = FakeGitHub(
+        {"/code-scanning/alerts": {"value": code}, "/secret-scanning/alerts": secrets}
+    )
+    signal = next(
+        s for s in pipeline_signals(_hosted(tmp_path, fake)) if s.title.startswith("Open critical")
+    )
+    assert signal.action == "Resolve open Dependabot (dependencies) alerts"
+    assert "fix the flagged code" not in signal.how and "merge the Dependabot" in signal.how
+
+
+def test_older_alert_facts_without_sources_keep_a_labelled_combined_total():
+    alerts = {"status": "completed", "open_by_severity": {"high": 2, "low": 1}, "open_secrets": 0,
+              "oldest_open_high_days": 3.0}  # fmt: skip
+    hosted = _github(alerts=alerts)
+    signal = next(s for s in pipeline_signals(hosted) if s.title.startswith("Open critical"))
+    assert "Dependabot and code-scanning alerts combined" in signal.detail
+    assert signal.action == "Resolve open security alerts"
+
+
 # --- GitHub timeouts: smaller pages instead of a lost group (#15) ------------------------------
 # GitHub ends a query that runs past its time limit with HTTP 502/503/504 (or a GraphQL error
 # body reporting a timeout). The page is asked for again at half the size, down to a floor, and
