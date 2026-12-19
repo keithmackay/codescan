@@ -18,6 +18,7 @@ from typing import Any
 
 from codespyglass.insights.alert_context import context_sentences
 from codespyglass.insights.brief import Signal, _days, _num, _pct, _share
+from codespyglass.insights.github_signals import LONG_WINDOW_DAYS
 from codespyglass.insights.security_alerts import (
     action_title,
     alert_how,
@@ -385,6 +386,7 @@ def _health_signals(hosted: Mapping[str, Any] | None, t: Thresholds) -> list[Sig
             f"{runs} runs on default branches across {health.get('pipelines')} {pipelines} since "
             f"{since}: {health.get('failed')} failed ({_pct(failed)}) and "
             f"{health.get('canceled')} were canceled. {_HEALTH_SOURCE[found.provider]}"
+            + _partial_span(result)
         )
         target = f"No more than {_share(warn)} of default-branch runs fail."
         if failed > warn:
@@ -433,9 +435,32 @@ def _health_signals(hosted: Mapping[str, Any] | None, t: Thresholds) -> list[Sig
 
 
 def _long_window(result: Mapping[str, Any]) -> bool:
-    """Runs over a long window (Analytics or Actions history), not short Build API retention."""
+    """Runs over a long window (Analytics or Actions history), not short Build API retention.
+
+    GitHub sets `window.long_window` only when the span read in full is at least
+    LONG_WINDOW_DAYS long, so a read that the request budget cut to a few days is not graded
+    as the year's default-branch health.
+    """
     return (
         bool((result.get("window") or {}).get("long_window")) or result.get("source") == "analytics"
+    )
+
+
+def _partial_span(result: Mapping[str, Any]) -> str:
+    """The " Partial: ..." suffix naming the span a GitHub run window covers, or "" if whole."""
+    window = result.get("window") or {}
+    if window.get("complete") is not False:
+        return ""
+    truncated = window.get("truncated_days") or []
+    hidden = (
+        f"; on {len(truncated)} day(s) GitHub returned only the newest 1,000 runs"
+        if truncated
+        else ""
+    )
+    return (
+        f" Partial: these figures cover {window.get('from') or 'no day'} to {window.get('to')} "
+        f"({window.get('covered_days')} of the {window.get('requested_days')} requested days "
+        f"read in full{hidden})."
     )
 
 
@@ -1171,6 +1196,23 @@ def _health_tile(found: Found, many: bool, t: Thresholds) -> dict[str, Any]:
     runs = health.get("runs") or 0
     failed = health.get("failed_share")
     counts = f"{health.get('failed', 0)} failed, {health.get('canceled', 0)} canceled"
+    if not _long_window(result) and found.provider == "github":
+        # Collection stopped after a short span: a share over a few days is not the year's
+        # default-branch health, so it is reported without a grade.
+        window = result.get("window") or {}
+        return {
+            "id": identifier,
+            "title": "Default branch health",
+            "value": "Not graded (short span)",
+            "detail": _prefix(label, many)
+            + f"Workflow runs were read in full only from {window.get('from') or 'no day'} to "
+            f"{window.get('to')} ({window.get('covered_days', 0)} of the "
+            f"{window.get('requested_days')} requested days) before collection stopped: {runs} "
+            f"default-branch runs, {counts}. A span shorter than {LONG_WINDOW_DAYS} days is not "
+            "graded as default-branch health; rerun with a larger --hosted-max-requests.",
+            "tone": "neutral",
+            "basis": "measured",
+        }
     if not _long_window(result):
         # The Build API deletes most runs after 10 to 30 days but keeps a few per branch for
         # longer, so neither a window start nor a share would mean anything.
@@ -1206,7 +1248,8 @@ def _health_tile(found: Found, many: bool, t: Thresholds) -> dict[str, Any]:
             if recovery is not None
             else ""
         )
-        + f". {source}",
+        + f". {source}"
+        + _partial_span(result),
         "tone": "neutral"
         if not runs
         else "warn"
