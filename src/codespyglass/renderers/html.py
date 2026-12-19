@@ -733,7 +733,11 @@ def render_html_report(
         render_repository_activity(repository_activity, escape=_e),
         render_developer_activity(developer_activity, escape=_e),
         render_priority_dashboard(
-            priorities, escape=_e, resolve_ref=resolve_priority_ref, include_ungraded=False
+            priorities,
+            escape=_e,
+            resolve_ref=resolve_priority_ref,
+            include_ungraded=False,
+            has_brief=bool(brief_markup),
         ),
         render_secrets_crypto_html(
             saved_header.get("secrets_crypto_review"),
