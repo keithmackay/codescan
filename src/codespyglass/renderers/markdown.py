@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-import re
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from hashlib import sha256
-from html import escape
 from typing import Any
 
 from codespyglass.advisories import vulnerability_sort_key
@@ -33,8 +31,13 @@ from codespyglass.renderers.composition_formats import (
     group_composition_formats,
 )
 from codespyglass.renderers.line_units import LINE_UNITS_NOTE, format_kloc, format_line_prose
+from codespyglass.renderers.markdown_brief import render_markdown_brief
+from codespyglass.renderers.markdown_text import escape_markdown, inline_code
+from codespyglass.renderers.priority_dashboard import priority_anchor
+from codespyglass.renderers.secrets_crypto import render_secrets_crypto_markdown
 from codespyglass.renderers.work_estimate import work_estimate_markdown
 from codespyglass.run_contact import RunContact, mailto_href
+from codespyglass.sql_dialect_inference import scope_dialect_text
 from codespyglass.subprojects import build_project_composition
 
 
@@ -46,18 +49,8 @@ def _prose(value: str) -> str:
     return _escape_markdown(value)
 
 
-def _escape_markdown(value: str) -> str:
-    normalized = escape(value.replace("\r", " ").replace("\n", " "), quote=False)
-    escaped = re.sub(r"([\\`*_{}\[\]()!|])", r"\\\1", normalized)
-    escaped = re.sub(r"^([ \t]{0,3})(#{1,6}|>|[-+*])(?=\s)", r"\1\\\2", escaped)
-    return re.sub(r"^([ \t]{0,3}\d+)([.)])(?=\s)", r"\1\\\2", escaped)
-
-
-def _inline_code(value: str) -> str:
-    normalized = value.replace("\r", " ").replace("\n", " ")
-    longest_run = max((len(run) for run in re.findall(r"`+", normalized)), default=0)
-    delimiter = "`" * (longest_run + 1)
-    return f"{delimiter}{normalized}{delimiter}"
+_escape_markdown = escape_markdown
+_inline_code = inline_code
 
 
 def _priority_anchor(metric_id: str) -> str:
@@ -84,9 +77,11 @@ def _priority_sections(assessments: Sequence[PriorityAssessment]) -> list[str]:
         "## What to fix first",
         "",
         (
-            "Each metric uses the same five action levels. Lower levels need earlier attention; "
-            "there is no overall project grade. A rating reflects the available evidence and its "
-            "coverage, rather than a guarantee about the whole product."
+            "Each metric uses the same five action levels. Lower levels need earlier attention. "
+            "These per-metric priority levels are not blended into a score; they are separate "
+            "from the area grades and overall grade in the [Executive brief](#executive-brief), "
+            "which is a heuristic roll-up of them. A rating reflects the available evidence and "
+            "its coverage, rather than a guarantee about the whole product."
         ),
         "",
         (
@@ -584,6 +579,8 @@ def render_report(
     run_contact: RunContact | None = None,
     dependency_usage: Mapping[str, Any] | None = None,
     work_mix_estimate: Mapping[str, Any] | None = None,
+    insights: Mapping[str, Any] | None = None,
+    secrets_crypto: Mapping[str, Any] | None = None,
 ) -> str:
     if project_structure is None:
         project_structure = build_project_composition(
@@ -600,6 +597,7 @@ def render_report(
             package_licenses=package_licenses,
             declared_package_licenses=declared_package_licenses,
             language_analysis=language_analysis,
+            secrets_crypto=secrets_crypto,
         )
     language_counts = Counter(item.language for item in items)
     loc_total = sum(item.loc for item in items)
@@ -627,6 +625,13 @@ def render_report(
         _prose(LINE_UNITS_NOTE),
         "",
     ]
+    # The brief opens report.md as it opens report.html (#30); its priority anchors use the
+    # HTML scheme, so map them to this file's metric anchors.
+    local_anchors = {
+        priority_anchor(item.metric_id): _priority_anchor(item.metric_id)
+        for item in priority_assessments
+    }
+    lines.extend(render_markdown_brief(insights, local_anchors))
     lines.extend(_composition_sections(project_structure))
     if any(str(row.severity).upper() == "CRITICAL" for row in vulnerabilities):
         lines.extend(
@@ -728,9 +733,31 @@ def render_report(
             "",
             f"- Analysis profile: {scan_scope.analysis_profile}",
             f"- Include hidden files: {'yes' if scan_scope.include_hidden else 'no'}",
+            *(
+                [
+                    "- Hidden CI configuration admitted by convention: "
+                    f"{scan_scope.conventional_ci_files_admitted} file(s)"
+                    + (
+                        f", {scan_scope.conventional_ci_files_excluded} more excluded by user patterns"
+                        if scan_scope.conventional_ci_files_excluded
+                        else ""
+                    )
+                    + "; paths: "
+                    + ", ".join(_inline_code(path) for path in scan_scope.conventional_ci_paths)
+                ]
+                if scan_scope.conventional_ci_paths
+                else []
+            ),
             f"- Follow symlinks: {'yes' if scan_scope.follow_symlinks else 'no'}",
             f"- Git history window: since={scan_scope.history_since or 'unbounded'}, until={scan_scope.history_until or 'unbounded'}",
-            f"- Explicit SQL dialect: {scan_scope.sql_dialect or 'unknown/unselected'}; per-path overrides: "
+            "- SQL dialect: "
+            + scope_dialect_text(
+                scan_scope.sql_dialect,
+                scan_scope.sql_dialect_basis,
+                scan_scope.sql_dialect_evidence,
+                scan_scope.sql_dialect_candidates,
+            )
+            + "; per-path overrides: "
             + (
                 ", ".join(
                     _inline_code(pattern + "=" + dialect)
@@ -835,6 +862,9 @@ def render_report(
             lines.append(
                 f"| {_table_cell(layer)} | {values['files']} | {_table_cell(format_kloc(values['loc']))} |"
             )
+    lines.extend(
+        render_secrets_crypto_markdown(secrets_crypto, cell=_table_cell, code=_inline_code)
+    )
     lines.extend(["", "## Findings", ""])
     if findings:
         lines.extend(

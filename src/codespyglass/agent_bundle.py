@@ -10,7 +10,6 @@ from pathlib import PurePosixPath, PureWindowsPath
 from typing import Any
 
 from codespyglass.legacy_names import LEGACY_RESULTS_VERSION_KEY, results_version
-
 from codespyglass.priorities import PRIORITY_LABELS
 
 BUNDLE_VERSION = "2.0"
@@ -428,8 +427,8 @@ def create_agent_bundle(
     }
     # Results saved before the rename carry the same value as ``codescan_version``.
     if "codespyglass_version" in result or LEGACY_RESULTS_VERSION_KEY in result:
-        bundle["source"]["codespyglass_version"] = results_version(result)
-    bundle |= {
+        header["source"]["codespyglass_version"] = results_version(result)
+    header |= {
         "redactions": {
             "absolute_paths": True,
             "emails": True,
