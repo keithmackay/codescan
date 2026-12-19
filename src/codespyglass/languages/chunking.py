@@ -74,27 +74,21 @@ def _here_string_end(
     return None
 
 
-def chunk_starts(source: bytes) -> list[int]:
-    """Line numbers (0-based) where a top-level chunk starts; always includes 0."""
-    lines = _lines(source)
+def _scan(lines: list[tuple[int, bytes]]) -> list[tuple[int, bool]]:
+    """Per line: the bracket depth before it, and whether it is heredoc or here-string body.
+
+    A heredoc's terminator line counts as body; the line after it does not.
+    """
     terminators = _closing_lines(lines)
     closers = _here_string_closers(lines)
-    starts = [0]
+    states: list[tuple[int, bool]] = []
     depth = 0
     skip_until = -1
     for number, (_, line) in enumerate(lines):
         if number <= skip_until:
+            states.append((depth, True))
             continue
-        if (
-            number > 0
-            and depth == 0
-            and not _blank(line)
-            and line[:1] not in (b" ", b"\t")
-            and line[:1] not in (b")", b"]", b"}")
-            and _blank(lines[number - 1][1])
-            and not (number > 1 and lines[number - 2][1].rstrip().endswith((b"\\", b"`")))
-        ):
-            starts.append(number)
+        states.append((depth, False))
         end = _here_string_end(lines, closers, number)
         for match in _HEREDOC.finditer(line):
             found = _next(terminators, match.group(2), number)
@@ -110,7 +104,52 @@ def chunk_starts(source: bytes) -> list[int]:
                 depth += 1
             elif byte in _CLOSE:
                 depth = max(depth - 1, 0)
+    return states
+
+
+def _continues(line: bytes) -> bool:
+    return line.rstrip().endswith((b"\\", b"`"))
+
+
+def chunk_starts(source: bytes) -> list[int]:
+    """Line numbers (0-based) where a top-level chunk starts; always includes 0."""
+    lines = _lines(source)
+    starts = [0]
+    for number, (depth, body) in enumerate(_scan(lines)):
+        line = lines[number][1]
+        if (
+            number > 0
+            and not body
+            and depth == 0
+            and not _blank(line)
+            and line[:1] not in (b" ", b"\t")
+            and line[:1] not in (b")", b"]", b"}")
+            and _blank(lines[number - 1][1])
+            and not (number > 1 and _continues(lines[number - 2][1]))
+        ):
+            starts.append(number)
     return starts
+
+
+def statement_starts(source: bytes, *, nested: bool = False) -> list[int]:
+    """Byte offsets of lines that can start a statement, at any indentation.
+
+    Such a line is not blank, not heredoc or here-string body, does not start
+    with a closing bracket and is not continued from the line before. Without ``nested`` it must also be outside open
+    brackets. These are the cut points used to narrow a blamed chunk; the
+    caller re-parses every narrowing, so an imperfect cut is rejected, never
+    trusted.
+    """
+    lines = _lines(source)
+    return [
+        lines[number][0]
+        for number, (depth, body) in enumerate(_scan(lines))
+        if not body
+        and (nested or depth == 0)
+        and not _blank(lines[number][1])
+        and lines[number][1].lstrip()[:1] not in (b")", b"]", b"}")
+        and not (number > 0 and _continues(lines[number - 1][1]))
+    ]
 
 
 def top_level_chunks(source: bytes) -> list[tuple[int, int]]:

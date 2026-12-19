@@ -12,6 +12,7 @@ from codespyglass.languages.chunking import (
     blank_spans,
     chunk_starts,
     comment_only,
+    statement_starts,
     top_level_chunks,
 )
 from codespyglass.languages.runner import analyze_source
@@ -19,6 +20,8 @@ from codespyglass.languages.runner import analyze_source
 FIXTURES = Path(__file__).parents[1] / "fixtures" / "parser_gaps"
 WHOLE_FILE = FIXTURES / "whole_file_gap.sh"
 GAP_LINE = 110
+ASSIGNMENT_RUN = FIXTURES / "assignment_run_gap.sh"
+RUN_GAP_LINE = 119  # The middle of an 18-line run of assignments (lines 110-127).
 
 POWERSHELL = b"""# ===========================================
 # Synthetic maintenance helpers
@@ -317,3 +320,126 @@ def test_deadline_during_localisation_keeps_the_original_rejection(monkeypatch):
     with pytest.raises(treesitter.SourceSyntaxUnavailable) as raised:
         treesitter.parse_source_tolerant("bash", source)
     assert raised.value.recovery is not None
+
+
+# -- narrowing to the failing lines -----------------------------------------
+
+
+def _line_offsets(source: bytes) -> list[int]:
+    return [0, *(index + 1 for index, byte in enumerate(source[:-1]) if byte == 0x0A)]
+
+
+def test_statement_starts_skip_nested_heredoc_continued_and_closing_lines():
+    source = _lines("a=1\nf() {\n  inner\n}\ncat <<EOF\nbody\nEOF\ncmd \\\n  arg\n\n  last\n")
+    offsets = _line_offsets(source)
+    assert statement_starts(source) == [offsets[i] for i in (0, 1, 4, 7, 10)]
+    assert statement_starts(source, nested=True) == [offsets[i] for i in (0, 1, 2, 4, 7, 10)]
+
+
+def test_failing_line_in_a_run_of_assignments_is_blanked_alone():
+    source = ASSIGNMENT_RUN.read_bytes()
+    assert not treesitter.tolerable(_first_pass("bash", source), len(source))
+
+    root, recovery = treesitter.parse_source_tolerant("bash", source, ".sh")
+
+    assert recovery.regions == ((RUN_GAP_LINE, RUN_GAP_LINE),)
+    assert not root.has_error
+    lines = source.split(b"\n")
+    gap = lines[RUN_GAP_LINE - 1]
+    assert recovery.unparsed_bytes == len(gap.strip())
+    # Every other assignment in the run is still parsed.
+    names = {
+        treesitter.text(node, source).split("=")[0]
+        for node in treesitter.walk(root)
+        if node.type == "variable_assignment" and node.parent.type == "program"
+    }
+    assert {"MODE", "CRASH_PATTERN", "WORKER_NAME", "KEEP_LOGS"} <= names
+    assert "MODULE_ERRORS" not in names
+
+
+def test_chunk_over_budget_is_recovered_at_line_granularity(monkeypatch):
+    source = ASSIGNMENT_RUN.read_bytes()
+    offsets = _line_offsets(source)
+    chunk = next(
+        span for span in top_level_chunks(source) if span[0] <= offsets[RUN_GAP_LINE - 1] < span[1]
+    )
+    assert treesitter._weight(source, chunk) > treesitter.LOCALISED_MAX_FRACTION * len(source)
+
+    result = analyze_source("bash", source, ".sh", ASSIGNMENT_RUN.name)
+    assert result.parse_status == "recovered"
+    assert result.first_unparsed_line == RUN_GAP_LINE
+    assert result.reason is not None
+    assert f"1 region(s), first at line {RUN_GAP_LINE}" in result.reason
+    assert result.functions is not None and len(result.functions) == 12
+
+    # Without narrowing the chunk is over budget and the file is rejected.
+    monkeypatch.setattr(treesitter, "statement_starts", lambda *_args, **_kwargs: [])
+    with pytest.raises(treesitter.SourceSyntaxUnavailable):
+        treesitter.parse_source_tolerant("bash", source)
+
+
+def test_context_only_failures_are_restored_before_the_chunk_cap():
+    # Each `else` after a blank line is a chunk that fails alone but parses in
+    # context; there are far more of them than LOCALISED_MAX_CHUNKS.
+    block = b'if [[ -n "$X%d" ]]; then\n  echo yes%d\n\nelse\n  echo no%d\nfi\n\n'
+    source = (
+        b"".join(block % (i, i, i) for i in range(10))
+        + b'X="${V:-a|b|c}"\n\n'
+        + b"".join(block % (i, i, i) for i in range(10, 20))
+    )
+    assert not treesitter.tolerable(_first_pass("bash", source), len(source))
+    failing_alone = [
+        span
+        for span in top_level_chunks(source)
+        if treesitter._parse("bash", source[span[0] : span[1]], "").has_error
+    ]
+    assert len(failing_alone) > 16
+
+    _, recovery = treesitter.parse_source_tolerant("bash", source)
+
+    assert recovery.regions == ((71, 71),)
+
+
+@pytest.mark.parametrize("cap", [1, 5, 25, 40, 60])
+def test_total_parse_budget_is_honoured(monkeypatch, cap):
+    source = ASSIGNMENT_RUN.read_bytes()
+    calls: list[int] = []
+    real = treesitter._parse
+
+    def counting(language_id, data, suffix, deadline=None):
+        calls.append(len(data))
+        return real(language_id, data, suffix, deadline)
+
+    monkeypatch.setattr(treesitter, "_parse", counting)
+    monkeypatch.setattr(treesitter, "LOCALISE_MAX_PARSES", cap)
+    try:
+        root, recovery = treesitter.parse_source_tolerant("bash", source)
+    except treesitter.SourceSyntaxUnavailable:
+        root = None
+    assert len(calls) <= cap + 1  # The first pass is not localisation.
+    if root is not None:
+        # Whatever the budget allowed is a validated state, never a guess.
+        assert not root.has_error
+        assert recovery.first_line is not None and recovery.first_line <= RUN_GAP_LINE
+        assert recovery.regions[0][1] >= RUN_GAP_LINE
+
+
+def test_deadline_during_narrowing_keeps_the_last_validated_span(monkeypatch):
+    source = ASSIGNMENT_RUN.read_bytes()
+    real = treesitter._parse
+    full_parses: list[int] = []
+
+    def expire_after_restore(language_id, data, suffix, deadline=None):
+        if len(data) == len(source):
+            full_parses.append(1)
+            if len(full_parses) > 3:  # First pass, blank-all, one narrowing step.
+                raise treesitter.ParseDeadlineExceeded(2)
+        return real(language_id, data, suffix, deadline)
+
+    monkeypatch.setattr(treesitter, "_parse", expire_after_restore)
+    try:
+        root, recovery = treesitter.parse_source_tolerant("bash", source)
+    except treesitter.SourceSyntaxUnavailable:
+        return  # The chunk-sized span is over budget; rejection is correct.
+    assert not root.has_error
+    assert recovery.regions[0][0] <= RUN_GAP_LINE <= recovery.regions[0][1]

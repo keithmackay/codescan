@@ -13,7 +13,12 @@ from time import monotonic
 from tree_sitter import Language, Node, Parser
 
 from codespyglass.languages.base import FunctionMetric
-from codespyglass.languages.chunking import blank_spans, comment_only, top_level_chunks
+from codespyglass.languages.chunking import (
+    blank_spans,
+    comment_only,
+    statement_starts,
+    top_level_chunks,
+)
 
 _SAFE_PROGRESS_CALLBACK = sys.version_info >= (3, 14)
 _PARSE_TIMEOUT_SECONDS = 2
@@ -33,18 +38,23 @@ TOLERATED_UNPARSED_REGIONS = 5
 TOLERATED_REGION_MIN_BYTES = 16
 
 # When one unsupported construct makes error recovery swallow most of a file,
-# the failure is localised to whole top-level chunks (see chunking.py): failing
-# chunks are blanked and the file re-parsed. The blanked chunks are accepted as
-# recovered regions only while they are few and small. Ten per cent is five
-# times the general tolerance because each blanked chunk is a known statement
-# boundary, not an unbounded error-recovery guess. LOCALISE_MAX_CANDIDATES bounds
-# the full-file re-parses; LOCALISE_MAX_CHUNK_PARSES bounds per-chunk parses (more
-# chunks than that are merged into coarser ones). All of it runs inside the
-# file's single parse deadline.
+# the failure is localised (see chunking.py): top-level chunks that fail alone
+# are blanked and the file re-parsed; chunks that only fail alone are restored;
+# each remaining chunk is then narrowed to the smallest run of statement lines
+# whose blanking still leaves a re-parse no worse than the chunk's. The blanked
+# spans are accepted as recovered regions only while they are few and small.
+# Ten per cent is five times the general tolerance because each blanked span is
+# a validated statement boundary, not an unbounded error-recovery guess; its
+# weight is its bytes without surrounding whitespace. LOCALISE_MAX_PARSES bounds
+# every parse localisation makes (chunks, re-parses, narrowing), of which chunks
+# take at most LOCALISE_MAX_CHUNK_PARSES (more chunks are merged into coarser
+# ones). All of it runs inside the file's single parse deadline; when the budget
+# or the deadline runs out during restoring or narrowing, the best validated
+# state so far is judged.
 LOCALISED_MAX_FRACTION = 0.10
 LOCALISED_MAX_CHUNKS = 5
-LOCALISE_MAX_CANDIDATES = 16
-LOCALISE_MAX_CHUNK_PARSES = 400
+LOCALISE_MAX_PARSES = 400
+LOCALISE_MAX_CHUNK_PARSES = 200
 
 _UTF8_BOM = b"\xef\xbb\xbf"
 
@@ -194,8 +204,9 @@ def parse_source_tolerant(
 ) -> tuple[Node, ParseRecovery]:
     """Accept an error-recovered tree only when its unparsed regions are small and few.
 
-    A tree over the budget gets one more chance: the failure is localised to
-    whole top-level chunks (``_localise``). Otherwise the original rejection stands.
+    A tree over the budget gets one more chance: the failure is localised to the
+    smallest spans of lines the grammar cannot parse (``_localise``). Otherwise
+    the original rejection stands.
     """
     # One deadline covers the first parse and any localisation after it.
     deadline = monotonic() + parse_deadline_seconds(len(source))
@@ -224,7 +235,7 @@ def _coarsen(chunks: list[tuple[int, int]], limit: int) -> list[tuple[int, int]]
 
 
 def _region(source: bytes, start: int, end: int) -> tuple[int, int]:
-    """1-based first and last non-blank lines of a chunk."""
+    """1-based first and last non-blank lines of a span."""
     body = source[start:end]
     leading = len(body) - len(body.lstrip())
     trailing = len(body.rstrip())
@@ -233,50 +244,152 @@ def _region(source: bytes, start: int, end: int) -> tuple[int, int]:
     return first, last
 
 
-def _localise(
-    language_id: str, source: bytes, suffix: str, deadline: float
-) -> tuple[Node, ParseRecovery] | None:
-    """Blame the top-level chunks the grammar cannot parse, or return None."""
-    size = len(source)
-    masked = _mask_bom(source)
-    chunks = _coarsen(top_level_chunks(masked), LOCALISE_MAX_CHUNK_PARSES)
-    if len(chunks) < 2:
-        return None
-    candidates = [
-        (start, end)
-        for start, end in chunks
-        if not comment_only(masked[start:end])
-        and _parse(language_id, masked[start:end], suffix, deadline).has_error
-    ]
-    if not candidates or len(candidates) > LOCALISE_MAX_CANDIDATES:
-        return None
+def _weight(source: bytes, span: tuple[int, int]) -> int:
+    """A blanked span weighs its bytes without surrounding whitespace, at least the minimum."""
+    return max(len(source[span[0] : span[1]].strip()), TOLERATED_REGION_MIN_BYTES)
 
-    def attempt(blamed: list[tuple[int, int]]) -> tuple[Node, ParseRecovery] | None:
-        root = _parse(language_id, blank_spans(masked, blamed), suffix, deadline)
+
+def _no_worse(recovery: ParseRecovery, baseline: ParseRecovery) -> bool:
+    return (
+        len(recovery.regions) <= len(baseline.regions)
+        and recovery.unparsed_bytes <= baseline.unparsed_bytes
+    )
+
+
+class _BudgetExhausted(Exception):
+    """The localisation parse budget is spent."""
+
+
+_STOP = (_BudgetExhausted, ParseDeadlineExceeded)
+Span = tuple[int, int]
+Attempt = tuple[Node, ParseRecovery]
+
+
+class _Localiser:
+    """Blame the smallest spans the grammar cannot parse, within one parse budget."""
+
+    def __init__(self, language_id: str, source: bytes, suffix: str, deadline: float) -> None:
+        self.language_id = language_id
+        self.source = _mask_bom(source)
+        self.suffix = suffix
+        self.deadline = deadline
+        self.parses_left = LOCALISE_MAX_PARSES
+        self.stopped = False
+
+    def parse(self, data: bytes) -> Node:
+        if self.parses_left <= 0:
+            raise _BudgetExhausted
+        self.parses_left -= 1
+        return _parse(self.language_id, data, self.suffix, self.deadline)
+
+    def attempt(self, blamed: list[Span]) -> Attempt | None:
+        """Re-parse with the spans blanked; None unless the residual is tolerable."""
+        root = self.parse(blank_spans(self.source, blamed))
         residual = error_recovery(root)
-        if residual.recovered and not tolerable(residual, size):
+        if residual.recovered and not tolerable(residual, len(self.source)):
             return None
         if root.has_error and not residual.recovered:
             return None
         return root, residual
 
-    result = attempt(candidates)
-    if result is None:
-        return None
-    # A chunk that only fails alone (a PowerShell param block, a lone `else`)
-    # is restored when the file still parses without blaming it.
-    blamed = list(candidates)
-    for chunk in candidates:
-        trial = [item for item in blamed if item != chunk]
-        retried = attempt(trial) if trial else None
-        if retried is not None:
-            blamed, result = trial, retried
-    weight = sum(max(end - start, TOLERATED_REGION_MIN_BYTES) for start, end in blamed)
-    if len(blamed) > LOCALISED_MAX_CHUNKS or weight > LOCALISED_MAX_FRACTION * size:
-        return None
-    root, residual = result
-    regions = tuple(sorted([*(_region(masked, *chunk) for chunk in blamed), *residual.regions]))
-    return root, ParseRecovery(regions, weight + residual.unparsed_bytes)
+    def run(self) -> Attempt | None:
+        chunks = _coarsen(top_level_chunks(self.source), LOCALISE_MAX_CHUNK_PARSES)
+        if len(chunks) < 2:
+            return None
+        try:
+            candidates = [
+                (start, end)
+                for start, end in chunks
+                if not comment_only(self.source[start:end])
+                and self.parse(self.source[start:end]).has_error
+            ]
+            result = self.attempt(candidates) if candidates else None
+        except _STOP:
+            return None
+        if result is None:
+            return None
+        blamed, result = self.restore(candidates, result)
+        if len(blamed) > LOCALISED_MAX_CHUNKS:
+            return None
+        for nested in (False, True):
+            cuts = statement_starts(self.source, nested=nested)
+            for span in sorted(blamed, key=lambda item: item[1] - item[0], reverse=True):
+                if self.stopped:
+                    break
+                blamed, result = self.narrow(blamed, span, result, cuts)
+        weight = sum(_weight(self.source, span) for span in blamed)
+        if weight > LOCALISED_MAX_FRACTION * len(self.source):
+            return None
+        root, residual = result
+        regions = sorted([*(_region(self.source, *span) for span in blamed), *residual.regions])
+        return root, ParseRecovery(tuple(regions), weight + residual.unparsed_bytes)
+
+    def restore(self, candidates: list[Span], result: Attempt) -> tuple[list[Span], Attempt]:
+        """Un-blame chunks that only fail alone (a PowerShell param block, a lone `else`)."""
+        blamed = list(candidates)
+        for chunk in candidates:
+            trial = [item for item in blamed if item != chunk]
+            if not trial:
+                break
+            try:
+                retried = self.attempt(trial)
+            except _STOP:
+                self.stopped = True
+                break
+            if retried is not None:
+                blamed, result = trial, retried
+        return blamed, result
+
+    def narrow(
+        self, blamed: list[Span], span: Span, result: Attempt, cuts: list[int]
+    ) -> tuple[list[Span], Attempt]:
+        """Shrink one blamed span to the smallest run of cut-point lines still accepted.
+
+        Binary search moves the start forward, then the end back. Every
+        accepted step is smaller and validated by a re-parse no worse than the
+        span's, so running out of budget keeps the last accepted span.
+        """
+        start, end = span
+        inner = [cut for cut in cuts if start < cut < end]
+        if not inner:
+            return blamed, result
+        others = [item for item in blamed if item != span]
+        baseline = result[1]
+        best, best_result = span, result
+
+        def accepted(candidate: Span) -> Attempt | None:
+            trial = self.attempt([*others, candidate])
+            return trial if trial is not None and _no_worse(trial[1], baseline) else None
+
+        try:
+            starts = [start, *inner]
+            low, high = 0, len(starts) - 1
+            while low < high:
+                middle = (low + high + 1) // 2
+                trial = accepted((starts[middle], end))
+                if trial is None:
+                    high = middle - 1
+                else:
+                    low, best, best_result = middle, (starts[middle], end), trial
+            ends = [cut for cut in inner if cut > best[0]] + [end]
+            low, high = 0, len(ends) - 1
+            while low < high:
+                middle = (low + high) // 2
+                trial = accepted((best[0], ends[middle]))
+                if trial is None:
+                    low = middle + 1
+                else:
+                    high, best, best_result = middle, (best[0], ends[middle]), trial
+        except _STOP:
+            self.stopped = True
+        return [*others, best], best_result
+
+
+def _localise(
+    language_id: str, source: bytes, suffix: str, deadline: float
+) -> tuple[Node, ParseRecovery] | None:
+    """Blame the smallest spans the grammar cannot parse, or return None."""
+    return _Localiser(language_id, source, suffix, deadline).run()
 
 
 def parse_source(language_id: str, source: bytes, suffix: str = "") -> Node:
