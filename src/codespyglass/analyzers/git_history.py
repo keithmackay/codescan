@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 from collections import Counter
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 
+from codespyglass.git_history_bounds import analyzer_window
 from codespyglass.git_partial_clone import (
     PARTIAL_CLONE_REASON,
     is_partial_clone,
@@ -18,6 +20,7 @@ from codespyglass.git_partial_clone import (
 from codespyglass.models import Evidence, Finding
 
 HISTORY_COMMIT_LIMIT = 10_000
+_SUMMARY = re.compile(r"(\d+) commits; observed date range (\S+) to (\S+);")
 GIT_TIMEOUT_SECONDS = 20
 HistoryState = Literal["completed", "partial", "skipped"]
 
@@ -35,6 +38,27 @@ def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
         timeout=GIT_TIMEOUT_SECONDS,
         env=environment,
     )
+
+
+def history_window_message(findings: list[Finding]) -> str | None:
+    """The window the git-history analyzer read, from its own summary evidence."""
+    for finding in findings:
+        if finding.id != "GIT-CONCENTRATION-001":
+            continue
+        for evidence in finding.evidence:
+            if evidence.kind != "git_commit_summary" or evidence.detail is None:
+                continue
+            match = _SUMMARY.match(evidence.detail)
+            if match:
+                commits = int(match.group(1))
+                return analyzer_window(
+                    commits,
+                    match.group(2),
+                    match.group(3),
+                    commit_limit=HISTORY_COMMIT_LIMIT,
+                    limit_reached=commits >= HISTORY_COMMIT_LIMIT,
+                )
+    return None
 
 
 def analyze_git_history(
@@ -216,12 +240,16 @@ def analyze_git_history_detail(
                 ],
             )
         )
-    reasons = [f"{total:,} commit(s) read ({min(commit_dates)[:10]} to {max(commit_dates)[:10]})."]
-    if history_limited:
-        reasons.append(
-            f"Stopped at the {HISTORY_COMMIT_LIMIT:,}-commit history limit; older commits were "
-            "not read."
+    # The same window wording as repository and developer activity, so they compare directly.
+    reasons = [
+        analyzer_window(
+            total,
+            min(commit_dates)[:10],
+            max(commit_dates)[:10],
+            commit_limit=HISTORY_COMMIT_LIMIT,
+            limit_reached=history_limited,
         )
+    ]
     if shallow_history:
         reasons.append("The clone is shallow; earlier history is not available locally.")
     if partial_clone:

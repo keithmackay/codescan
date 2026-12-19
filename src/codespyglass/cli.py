@@ -15,8 +15,16 @@ from pathlib import Path
 from typing import Literal, cast
 
 from codespyglass import TAGLINE, __version__, program_name
+from codespyglass.agent_bundle import DEFAULT_MAX_BYTES as DEFAULT_BUNDLE_MAX_BYTES
+from codespyglass.agent_bundle import DEFAULT_MAX_EXAMPLES as DEFAULT_BUNDLE_MAX_EXAMPLES
+from codespyglass.agent_bundle import SECTIONS as BUNDLE_SECTIONS
 from codespyglass.agent_bundle import AgentBundleError, create_agent_bundle
 from codespyglass.agent_commentary import AgentCommentaryError, create_agent_commentary
+from codespyglass.analyzers.osv_scanner import (
+    DEFAULT_LOOKUP_TIMEOUT_SECONDS,
+    MAX_LOOKUP_TIMEOUT_SECONDS,
+)
+from codespyglass.analyzers.secret_scan import DEFAULT_HISTORY_COMMITS
 from codespyglass.composition_graph import (
     MAX_CALL_SITES,
     MAX_GRAPH_CALL_SITES_LIMIT,
@@ -110,6 +118,18 @@ def _non_negative_int(value: str) -> int:
         raise argparse.ArgumentTypeError("must be a whole number") from exc
     if parsed < 0:
         raise argparse.ArgumentTypeError("must be zero or more")
+    return parsed
+
+
+def _lookup_timeout(value: str) -> int:
+    try:
+        parsed = int(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("must be a whole number of seconds") from exc
+    if not 1 <= parsed <= MAX_LOOKUP_TIMEOUT_SECONDS:
+        raise argparse.ArgumentTypeError(
+            f"must be between 1 and {MAX_LOOKUP_TIMEOUT_SECONDS} seconds"
+        )
     return parsed
 
 
@@ -310,6 +330,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="run a minimized scan without online OSV/license lookups or developer activity tracking",
     )
     scan.add_argument(
+        "--secret-history-commits",
+        type=_non_negative_int,
+        default=DEFAULT_HISTORY_COMMITS,
+        metavar="N",
+        help="check lines added in the N most recent non-merge commits for secrets "
+        f"(default {DEFAULT_HISTORY_COMMITS}; 0 skips the history scan; local only)",
+    )
+    scan.add_argument(
         "--since", type=_iso_date, help="include Git activity on or after this date (YYYY-MM-DD)"
     )
     scan.add_argument(
@@ -362,6 +390,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="OSV-Scanner executable name or path (default: osv-scanner on PATH, otherwise the binary from `codespyglass tools prepare osv`)",
     )
     scan.add_argument(
+        "--lookup-timeout",
+        type=_lookup_timeout,
+        default=DEFAULT_LOOKUP_TIMEOUT_SECONDS,
+        metavar="SECONDS",
+        help="time limit for the OSV-Scanner run and each deps.dev license request "
+        f"(default: {DEFAULT_LOOKUP_TIMEOUT_SECONDS}; at most {MAX_LOOKUP_TIMEOUT_SECONDS})",
+    )
+    scan.add_argument(
         "--license-scan",
         dest="license_scan",
         action="store_true",
@@ -377,7 +413,8 @@ def build_parser() -> argparse.ArgumentParser:
     scan.add_argument(
         "--sql-dialect",
         choices=tuple(manifest("sql")["dialects"]),
-        help="explicit SQL dialect; .sql alone never selects a dialect",
+        help="explicit SQL dialect; wins over the dialect CodeSpyglass infers from drivers, "
+        "server images and dialect-only syntax (.sql alone never selects one)",
     )
     scan.add_argument(
         "--sql-dialect-for",
@@ -528,9 +565,27 @@ def build_parser() -> argparse.ArgumentParser:
     )
     bundle.add_argument(
         "--section",
-        choices=("findings", "analyzers"),
+        choices=BUNDLE_SECTIONS,
         action="append",
-        help="include a report section; repeat to include both (default: findings only)",
+        help="include only this section; repeat for several (default: all sections)",
+    )
+    bundle.add_argument(
+        "--max-bytes",
+        type=int,
+        default=DEFAULT_BUNDLE_MAX_BYTES,
+        help=(
+            "size budget for the bundle in bytes; examples are reduced to fit "
+            f"(default: {DEFAULT_BUNDLE_MAX_BYTES})"
+        ),
+    )
+    bundle.add_argument(
+        "--max-examples",
+        type=int,
+        default=DEFAULT_BUNDLE_MAX_EXAMPLES,
+        help=(
+            "examples kept per finding, priority and vulnerability package before budget "
+            f"reductions (default: {DEFAULT_BUNDLE_MAX_EXAMPLES})"
+        ),
     )
     bundle.add_argument(
         "--finding-id",
@@ -1310,6 +1365,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 external_tools=tuple(dict.fromkeys(args.extra_tool)),
                 run_contact=contact,
                 report_sections=tuple(args.section) if args.section else None,
+                secret_history_commits=args.secret_history_commits,
                 insight_options=InsightOptions(
                     delivery=not (args.minimal or args.no_insights),
                     hosted=tuple(
@@ -1323,6 +1379,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     thresholds=thresholds,
                     work_mix_exclude=tuple(args.work_mix_exclude),
                 ),
+                lookup_timeout=args.lookup_timeout,
             )
         except FileExistsError as exc:
             print(f"codespyglass: {exc}", file=sys.stderr)
@@ -1415,8 +1472,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             bundle_text = create_agent_bundle(
                 source,
                 finding_ids=args.finding_id,
-                sections=args.section or ("findings",),
+                sections=args.section or BUNDLE_SECTIONS,
                 include_developer_ids=args.include_developer_ids,
+                max_bytes=args.max_bytes,
+                max_examples=args.max_examples,
             )
         except (OSError, AgentBundleError) as exc:
             print(f"codespyglass: unable to create agent bundle: {exc}", file=sys.stderr)
@@ -1429,6 +1488,13 @@ def main(argv: Sequence[str] | None = None) -> int:
                 f"codespyglass: unable to write agent bundle: {type(exc).__name__}", file=sys.stderr
             )
             return 1
+        budget = json.loads(bundle_text).get("budget", {})
+        if not budget.get("within_budget", True):
+            print(
+                f"codespyglass: warning: the agent bundle is larger than --max-bytes "
+                f"{args.max_bytes}; narrow it with --section or --finding-id",
+                file=sys.stderr,
+            )
         print(f"Redacted agent bundle written to {args.output}")
         return 0
     if args.command == "agent-commentary":

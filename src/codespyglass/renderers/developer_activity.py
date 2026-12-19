@@ -738,6 +738,8 @@ def render_developer_activity(
                 ("path", "Repository"),
                 ("status", "Status"),
                 ("commits", "Observed commits"),
+                ("first_commit_at", "First commit read (UTC)"),
+                ("last_commit_at", "Last commit read (UTC)"),
                 ("shallow", "Shallow history"),
                 ("commit_limit_reached", "Commit cap reached"),
                 ("reason", "Coverage detail"),

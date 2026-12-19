@@ -175,7 +175,7 @@ def test_partial_clone_scan_gives_every_incomplete_analyzer_a_specific_reason(
     assert "--graph-max-nodes" in graph
     assert "Partial clone without local file contents" in by_name["git_history"]["message"]
     assert "repository . partial: Partial clone" in by_name["repository_activity"]["message"]
-    assert "SQL dialect has not been selected" in by_name["language.sql"]["message"]
+    assert "no SQL dialect selected" in by_name["language.sql"]["message"]
     assert "coverage.xml" in by_name["tests_docs_discovery"]["message"]
 
 

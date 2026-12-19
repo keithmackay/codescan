@@ -13,7 +13,6 @@ from types import SimpleNamespace
 
 import pytest
 
-from codespyglass import repository_activity
 from codespyglass.analyzers.git_history import analyze_git_history
 from codespyglass.developer_report import collect_developer_report
 from codespyglass.git_partial_clone import (
@@ -235,22 +234,16 @@ def test_repository_activity_measures_commits_and_paths_on_a_partial_clone(clone
     assert full.status == "completed" and full.commits == 4
 
 
-def test_non_partial_numstat_failure_keeps_a_categorized_unreadable_reason(clones, monkeypatch):
-    real = repository_activity._git
-
-    def failing(root, *args, **kwargs):
-        if "--numstat" in args:
-            return _GitResult(128, category="Git reported corrupt objects")
-        if args[:1] == ("config",):
-            return _GitResult(1)
-        return real(root, *args, **kwargs)
-
-    monkeypatch.setattr(repository_activity, "_git", failing)
+def test_non_partial_numstat_failure_keeps_a_categorized_unreadable_reason(clones, fake_git_log):
+    # The history stream fails before writing a commit; Git's stderr is categorized,
+    # never echoed. The origin is not a partial clone, so there is no raw retry.
+    calls = fake_git_log(returncode=128, stderr="fatal: corrupt loose object 1234\n")
     (record,) = collect_repository_activity(clones.origin, ["."]).repositories
     assert record.commits is None
     assert record.reason == (
         "The selected local Git history could not be read (Git reported corrupt objects)."
     )
+    assert len(calls) == 1 and "--numstat" in calls[0]
 
 
 def test_developer_report_keeps_authors_and_marks_line_counts_unavailable(clones):

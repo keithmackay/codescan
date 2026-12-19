@@ -6,6 +6,7 @@ Decoder records are returned separately for an explicitly requested private expo
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import hmac
 import json
@@ -24,9 +25,9 @@ from codespyglass.analyzers.inventory import FileInventory
 from codespyglass.discovery import detect_language, is_excluded_path
 from codespyglass.file_classification import classify_file
 from codespyglass.git_history_bounds import (
-    Truncation,
-    complete_commit_prefix,
-    truncated_window_reason,
+    commit_limit_reason,
+    deadline_label,
+    stopped_reason,
 )
 from codespyglass.git_partial_clone import (
     PARTIAL_CLONE_REASON,
@@ -35,12 +36,14 @@ from codespyglass.git_partial_clone import (
     raw_fallback_args,
     unreadable_reason,
 )
+from codespyglass.git_stream import GitLogStream, StreamOutcome, stream_notes
 from codespyglass.identity_crypto import developer_id
 from codespyglass.identity_mapping import AuthorPair, IdentityMapping
 from codespyglass.models import Evidence, Finding
 from codespyglass.repository_activity import (
     GIT_TIMEOUT_SECONDS,
     HISTORY_COMMIT_LIMIT,
+    HISTORY_TIMEOUT_SECONDS,
     MAX_GIT_OUTPUT_BYTES,
     MAX_REPOSITORIES,
     TOTAL_TIMEOUT_SECONDS,
@@ -85,9 +88,6 @@ _AI_COAUTHOR_EMAILS = frozenset(
         "223556219+copilot@users.noreply.github.com",
     }
 )
-# A commit record starts with NUL + object id + NUL, after the previous record's NUL
-# terminator (or at the start). No path or numstat/raw token has that shape.
-_COMMIT_HEADER = re.compile(r"(?:\A|(?<=\x00))\x00(?=(?:[0-9a-f]{64}|[0-9a-f]{40})\x00)")
 _COAUTHOR_FORMAT = "%(trailers:key=Co-authored-by,separator=%x1f,key_value_separator=%x1e,unfold)"
 
 
@@ -215,6 +215,25 @@ def _area(path: str, repository: str, projects: Sequence[str]) -> str:
     return suffix if base == "." else base + "/" + suffix
 
 
+def _is_commit_header(previous: str | None, token: str) -> bool:
+    """A commit record starts with an object id after an empty token or at the start.
+
+    Our format writes NUL before the object id, after the previous record's NUL
+    terminator, so the id follows an empty token. No path or numstat/raw token does."""
+    return not previous and _SHA.fullmatch(token) is not None
+
+
+@dataclass
+class _RepositoryParse:
+    """Per-repository tallies while commit records stream in."""
+
+    counts: dict[str, int] = field(default_factory=_counts)
+    reasons: set[str] = field(default_factory=set)
+    headers: int = 0
+    first: str | None = None
+    last: str | None = None
+
+
 class _Accumulator:
     def __init__(
         self,
@@ -243,6 +262,15 @@ class _Accumulator:
         self.totals = _counts()
         self.alias_count = 0
         self.alias_limit_reached = False
+
+    _FIXED = frozenset({"key", "mapping", "projects", "excludes", "excluded_paths"})
+
+    def snapshot(self) -> dict[str, Any]:
+        """A copy of every running tally, to roll back an abandoned history read."""
+        return copy.deepcopy({k: v for k, v in vars(self).items() if k not in self._FIXED})
+
+    def restore(self, snapshot: dict[str, Any]) -> None:
+        vars(self).update(snapshot)
 
     def excluded(self, path: str) -> bool:
         return is_excluded_path(path, self.excludes) or any(
@@ -301,26 +329,56 @@ class _Accumulator:
         *,
         line_counts: bool = True,
     ) -> tuple[dict[str, int], list[str], int]:
-        """Parse ``--numstat -z`` output, or blob-free ``--raw -z`` when not ``line_counts``."""
-        counts = _counts()
-        reasons: set[str] = set()
-        tokens = output.split("\0")
-        index = headers = 0
+        """Parse captured ``--numstat -z`` output, or blob-free ``--raw -z`` output."""
+        state = _RepositoryParse()
+        record: list[str] | None = None
+        previous: str | None = None
+        for token in output.split("\0"):
+            if _is_commit_header(previous, token):
+                if record is not None:
+                    self.add_record(
+                        record, state, repository, since, until, line_counts=line_counts
+                    )
+                record = []
+            previous = token
+            if record is not None:
+                record.append(token)
+        if record is not None:
+            self.add_record(record, state, repository, since, until, line_counts=line_counts)
+        return state.counts, sorted(state.reasons), state.headers
+
+    def add_record(
+        self,
+        tokens: Sequence[str],
+        state: _RepositoryParse,
+        repository: str,
+        since: str | None,
+        until: str | None,
+        *,
+        line_counts: bool = True,
+    ) -> None:
+        """Aggregate one whole commit record; ``tokens[0]`` is its object id."""
+        counts = state.counts
+        reasons = state.reasons
+        index = 0
         current: str | None = None
         touched: set[str] = set()
         current_year: str | None = None
         current_kind = "unknown"
+        normalized = ""
         while index < len(tokens):
             token = tokens[index]
             index += 1
             if not token:
                 continue
-            if _SHA.fullmatch(token):
+            # Only the record's first token is a commit header; a later object-id-shaped
+            # token is a file path.
+            if index == 1 and _SHA.fullmatch(token):
                 current = None
                 current_year = None
                 current_kind = "unknown"
                 touched = set()
-                headers += 1
+                state.headers += 1
                 if index + 4 > len(tokens):
                     reasons.add("Some commit metadata was malformed or incomplete.")
                     break
@@ -357,6 +415,8 @@ class _Accumulator:
                         "The private author-alias detail limit was reached; some alias details were omitted."
                     )
                 counts["commits"] += 1
+                state.first = normalized if state.first is None else min(state.first, normalized)
+                state.last = normalized if state.last is None else max(state.last, normalized)
                 self.totals["commits"] += 1
                 self.developers[current]["commits"] += 1
                 current_kind = _contribution_kind(coauthors)
@@ -511,7 +571,31 @@ class _Accumulator:
                 touched.add(area)
             for metric, value in delta.items():
                 area_row[metric] += value
-        return counts, sorted(reasons), headers
+
+
+def _stream_developer_history(
+    accumulator: _Accumulator,
+    directory: Path,
+    args: Sequence[str],
+    repository: str,
+    since: str | None,
+    until: str | None,
+    *,
+    timeout: float,
+    line_counts: bool = True,
+) -> tuple[_RepositoryParse, StreamOutcome] | None:
+    """Aggregate each whole commit record as Git writes it; keep no raw output."""
+    if timeout <= 0:
+        return None
+    state = _RepositoryParse()
+    with GitLogStream(
+        directory, args, timeout=timeout, is_header=_is_commit_header, separator=b"\0"
+    ) as stream:
+        for commit in stream:
+            accumulator.add_record(
+                commit.tokens, state, repository, since, until, line_counts=line_counts
+            )
+    return state, stream.outcome
 
 
 def collect_developer_report(
@@ -570,6 +654,8 @@ def collect_developer_report(
             "commits": None,
             "shallow": None,
             "commit_limit_reached": False,
+            "first_commit_at": None,
+            "last_commit_at": None,
         }
         if directory is None:
             record["reason"] = (
@@ -636,9 +722,10 @@ def collect_developer_report(
         if head.reason:
             record.update(status="partial", reason=head.reason)
             continue
-        output = ""
+        state = _RepositoryParse()
         line_counts = True
-        truncated: Truncation | None = None
+        outcome: StreamOutcome | None = None
+        stop: str | None = None
         if head.returncode:
             refs = run("for-each-ref", "--count=1", "--format=%(refname)")
             if refs.returncode != 0 or refs.stdout.strip():
@@ -672,65 +759,82 @@ def collect_developer_report(
                 "--no-notes",
                 "--diff-merges=off",
             )
-            history = run(*log_args)
-            # Exit status None means a timeout or output limit; retrying would not help.
-            if history.returncode not in (0, None) and is_partial_clone(run):
-                history = run(*raw_fallback_args(log_args))
+            # Records aggregate into the shared accumulator as they stream, so a numstat
+            # read a partial clone may abandon needs a snapshot to roll back to.
+            partial_clone = is_partial_clone(run)
+            snapshot = accumulator.snapshot() if partial_clone else None
+            timeout = min(HISTORY_TIMEOUT_SECONDS, deadline - time.monotonic())
+            read = _stream_developer_history(
+                accumulator, directory, log_args, relative, since, until, timeout=timeout
+            )
+            if read is not None and read[1].returncode not in (0, None) and snapshot is not None:
+                accumulator.restore(snapshot)
+                timeout = min(HISTORY_TIMEOUT_SECONDS, deadline - time.monotonic())
                 line_counts = False
-            truncated = history.truncated
-            output = history.stdout
-            if truncated:
-                # Keep the commits Git wrote completely before the limit stopped it.
-                output = complete_commit_prefix(output, _COMMIT_HEADER)
-            if (not truncated and history.returncode != 0) or (truncated and not output):
+                read = _stream_developer_history(
+                    accumulator,
+                    directory,
+                    raw_fallback_args(log_args),
+                    relative,
+                    since,
+                    until,
+                    timeout=timeout,
+                    line_counts=False,
+                )
+            if read is None:
+                record.update(
+                    status="partial",
+                    reason="The total developer-activity time budget was exhausted.",
+                )
+                continue
+            state, outcome = read
+            stop = stopped_reason(
+                outcome,
+                state.counts["commits"],
+                state.first,
+                state.last,
+                commit_limit=HISTORY_COMMIT_LIMIT,
+                deadline=deadline_label(timeout, HISTORY_TIMEOUT_SECONDS, TOTAL_TIMEOUT_SECONDS),
+                since=since,
+                until=until,
+            )
+            if stop and not state.headers:
                 record.update(
                     status="partial",
                     reason=(
-                        truncated_window_reason(
-                            truncated,
-                            0,
-                            None,
-                            None,
-                            commit_limit=HISTORY_COMMIT_LIMIT,
-                            max_output_bytes=MAX_GIT_OUTPUT_BYTES,
-                        )
-                        if truncated
-                        else history.reason or unreadable_reason(history.category)
+                        stop
+                        if outcome.timed_out
+                        else outcome.reason or unreadable_reason(outcome.category)
                     ),
                 )
                 continue
-        counts, reasons, headers = accumulator.parse(
-            output, relative, since, until, line_counts=line_counts
-        )
+        counts = state.counts
+        reasons = sorted(state.reasons)
         if not line_counts:
             reasons.insert(0, PARTIAL_CLONE_REASON)
-        if truncated:
-            spans = [
-                span
-                for (repository, _), span in accumulator.repository_developer_dates.items()
-                if repository == relative
-            ]
-            reasons.insert(
-                0,
-                truncated_window_reason(
-                    truncated,
-                    counts["commits"],
-                    min(first for first, _ in spans) if spans else None,
-                    max(last for _, last in spans) if spans else None,
-                    commit_limit=HISTORY_COMMIT_LIMIT,
-                    max_output_bytes=MAX_GIT_OUTPUT_BYTES,
-                ),
-            )
+        if stop:
+            reasons.insert(0, stop)
         record.update(_public_counts(counts))
-        record["commit_limit_reached"] = headers >= HISTORY_COMMIT_LIMIT
+        record["first_commit_at"] = state.first
+        record["last_commit_at"] = state.last
+        record["commit_limit_reached"] = state.headers >= HISTORY_COMMIT_LIMIT
         if record["commit_limit_reached"]:
             reasons.append(
-                "The commit collection cap was reached; counts cover the observed sample."
+                commit_limit_reason(
+                    counts["commits"],
+                    state.first,
+                    state.last,
+                    commit_limit=HISTORY_COMMIT_LIMIT,
+                    since=since,
+                    until=until,
+                )
             )
         if record["shallow"] is True:
             reasons.append("The local clone is shallow; earlier history is unavailable.")
         elif record["shallow"] is None:
             reasons.append("The shallow-history state could not be established.")
+        if outcome is not None:
+            reasons.extend(stream_notes(outcome))
         record.update(
             status="partial" if reasons else "completed", reason=" ".join(reasons) or None
         )
@@ -963,7 +1067,7 @@ def collect_developer_report(
             "One commit can touch several areas; area commit counts overlap and must not be summed as distinct commits. Renames are attributed once to their destination area.",
             "File counts are numstat change entries, not unique files. Binary changes have no measured line additions/deletions. Merge commits count, but merge file diffs are omitted.",
             "File/line and area counts exclude requested paths; commit totals still include commits touching only excluded paths. Tracked documentation, generated files and other file types can contribute.",
-            f"Collection is bounded to {MAX_REPOSITORIES} repositories, {HISTORY_COMMIT_LIMIT:,} commits per repository, {MAX_GIT_OUTPUT_BYTES:,} bytes per Git command and {TOTAL_TIMEOUT_SECONDS:g} seconds overall; incomplete coverage is marked partial.",
+            f"Collection is bounded to {MAX_REPOSITORIES} repositories, {HISTORY_COMMIT_LIMIT:,} commits per repository (streamed, so output size does not limit history), {HISTORY_TIMEOUT_SECONDS:g} seconds per history read and {TOTAL_TIMEOUT_SECONDS:g} seconds overall; incomplete coverage is marked partial with the commits and dates read.",
         ],
     }
     findings = (

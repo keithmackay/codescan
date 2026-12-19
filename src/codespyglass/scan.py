@@ -30,13 +30,26 @@ from codespyglass.analyzers.git_history import analyze_git_history_detail
 from codespyglass.analyzers.inventory import FileInventory, inventory_file
 from codespyglass.analyzers.license_files import analyze_license_files
 from codespyglass.analyzers.observability import analyze_observability_standards
-from codespyglass.analyzers.osv_scanner import Mode, OsvScanResult, run_osv_scanner
+from codespyglass.analyzers.osv_scanner import (
+    DEFAULT_LOOKUP_TIMEOUT_SECONDS,
+    Mode,
+    OsvScanResult,
+    run_osv_scanner,
+)
 from codespyglass.analyzers.package_licenses import (
     DeclaredPackageLicense,
     discover_declared_package_licenses,
 )
 from codespyglass.analyzers.process_artifacts import analyze_process_artifacts
 from codespyglass.analyzers.repository import analyze_repository
+from codespyglass.analyzers.secret_scan import DEFAULT_HISTORY_COMMITS
+from codespyglass.analyzers.secrets_crypto import (
+    ANALYZER_NAMES as SECRETS_CRYPTO_ANALYZERS,
+)
+from codespyglass.analyzers.secrets_crypto import (
+    review_secrets_and_crypto,
+    unavailable_review,
+)
 from codespyglass.analyzers.security import analyze_python_security
 from codespyglass.analyzers.tests_docs import analyze_tests_docs, tests_docs_message
 from codespyglass.assessments import build_metric_assessments
@@ -50,7 +63,14 @@ from codespyglass.composition_graph import (
     validate_graph_max_nodes,
 )
 from codespyglass.developer_report import DeveloperCollection, collect_developer_report
-from codespyglass.discovery import IGNORED_DIRECTORIES, discover_files
+from codespyglass.discovery import (
+    CONVENTIONAL_CI_PATTERNS,
+    IGNORED_DIRECTORIES,
+    admitted_by_convention,
+    count_excluded_conventional_ci_files,
+    discover_files,
+)
+from codespyglass.git_history_bounds import analyzer_window
 from codespyglass.identity_crypto import encrypt_identity_map
 from codespyglass.identity_mapping import IdentityMapping
 from codespyglass.insights.enrich import InsightOptions, build_insights
@@ -74,11 +94,12 @@ from codespyglass.renderers.csv import render_inventory_csv
 from codespyglass.renderers.evidence_explorer import render_evidence_report
 from codespyglass.renderers.html import render_html_report
 from codespyglass.renderers.json import render_results
-from codespyglass.renderers.markdown import render_report
+from codespyglass.renderers.markdown import render_findings_report, render_report
 from codespyglass.renderers.remediation import render_remediation_report
 from codespyglass.report_context import build_report_context
 from codespyglass.report_links import SiblingReportLink
 from codespyglass.repository_activity import (
+    HISTORY_COMMIT_LIMIT,
     ActivityMode,
     RepositoryActivityReport,
     activity_status_message,
@@ -86,12 +107,18 @@ from codespyglass.repository_activity import (
 )
 from codespyglass.run_contact import RunContact
 from codespyglass.scope import in_scope_paths
+from codespyglass.sql_dialect_inference import (
+    SqlDialectSelection,
+    select_sql_dialect,
+    selection_findings,
+)
 from codespyglass.subprojects import SubprojectDiscovery, discover_subprojects
 
 OUTPUT_FILES = (
     "report.html",
     "evidence.html",
     "report.md",
+    "findings.md",
     "files.csv",
     "results.json",
     "remediation.html",
@@ -205,6 +232,67 @@ def osv_scope_paths(
     )
 
 
+def _activity_window(report: RepositoryActivityReport) -> str:
+    """The history window repository activity covered, comparable with git_history's."""
+    measured = [record for record in report.repositories if record.commits is not None]
+    root = next((record for record in measured if record.path == "."), None)
+    if root is not None:
+        return " " + analyzer_window(
+            root.commits,
+            root.first_commit_at,
+            root.last_commit_at,
+            commit_limit=root.commit_limit,
+            limit_reached=root.commit_limit_reached,
+            complete=root.status == "completed",
+            subject="Root repository history read",
+        )
+    if not measured:
+        return ""
+    firsts = [record.first_commit_at for record in measured if record.first_commit_at]
+    lasts = [record.last_commit_at for record in measured if record.last_commit_at]
+    return " " + analyzer_window(
+        sum(record.commits or 0 for record in measured),
+        min(firsts) if firsts else None,
+        max(lasts) if lasts else None,
+        commit_limit=measured[0].commit_limit,
+        limit_reached=any(record.commit_limit_reached for record in measured),
+        complete=all(record.status == "completed" for record in measured),
+        subject=f"History read across {len(measured)} repositories (commit records summed)",
+    )
+
+
+def _developer_window(report: Mapping[str, Any]) -> str:
+    """The history window developer activity covered, comparable with git_history's."""
+    repositories = [
+        record
+        for record in report.get("repositories") or []
+        if isinstance(record, Mapping) and record.get("commits") is not None
+    ]
+    root = next((record for record in repositories if record.get("path") == "."), None)
+    if root is not None:
+        return " " + analyzer_window(
+            root.get("commits"),
+            root.get("first_commit_at"),
+            root.get("last_commit_at"),
+            commit_limit=HISTORY_COMMIT_LIMIT,
+            limit_reached=bool(root.get("commit_limit_reached")),
+            complete=root.get("status") == "completed",
+            subject="Root repository history read",
+        )
+    totals = report.get("totals") or {}
+    if not repositories or totals.get("commits") is None:
+        return ""
+    return " " + analyzer_window(
+        totals.get("commits"),
+        report.get("first_commit_at"),
+        report.get("last_commit_at"),
+        commit_limit=HISTORY_COMMIT_LIMIT,
+        limit_reached=any(record.get("commit_limit_reached") for record in repositories),
+        complete=report.get("status") == "completed",
+        subject=f"History read across {len(repositories)} repositories",
+    )
+
+
 def _dependency_inventory_message(
     in_scope: int, skipped_hidden: int, skipped_other: int, parse_errors: int
 ) -> str | None:
@@ -291,6 +379,8 @@ def write_scan(
     report_sections: tuple[str, ...] | None = None,
     insight_options: InsightOptions | None = None,
     sibling_links: Sequence[SiblingReportLink] = (),
+    lookup_timeout: int = DEFAULT_LOOKUP_TIMEOUT_SECONDS,
+    secret_history_commits: int = DEFAULT_HISTORY_COMMITS,
 ) -> None:
     from codespyglass.sections import normalize_sections
 
@@ -309,6 +399,8 @@ def write_scan(
     def metric_wanted(metric_id: str) -> bool:
         if metric_id.startswith(("maintainability.", "code.complexity.")):
             return wanted("quality")
+        if metric_id in {"security.exposed_secrets", "security.cryptography"}:
+            return wanted("security")
         if metric_id.startswith(("security.source_", "code.security.", "infrastructure.")):
             return wanted("security")
         if metric_id == "dependencies.license_visibility":
@@ -335,6 +427,7 @@ def write_scan(
         "repository_hygiene": ("repository",),
         "complexity": ("quality",),
         "source_security": ("security",),
+        "secrets_crypto": ("security",),
         "project_license_files": ("licenses",),
         "tests_docs_discovery": ("tests", "documentation"),
         "git_history": ("repository",),
@@ -448,6 +541,7 @@ def write_scan(
                 "identity_seed": identity_seed,
                 "vulnerability_mode": vulnerability_mode,
                 "osv_scanner": osv_scanner,
+                "lookup_timeout": lookup_timeout,
                 "include_package_licenses": include_package_licenses,
                 "git_since": git_since,
                 "git_until": git_until,
@@ -468,6 +562,7 @@ def write_scan(
                 "external_tool_preparations": external_tool_preparations,
                 "run_contact": run_contact,
                 "insight_options": insight_options,
+                "secret_history_commits": secret_history_commits,
                 **({"report_sections": selected_sections} if selected_sections is not None else {}),
             },
         )
@@ -550,19 +645,39 @@ def write_scan(
         cast(tuple[list[FileInventory], list[str]], ([], [])),
     )
     items, unreadable_files = inventory_result
-    language_bundle, language_error, language_failure = run_selected(
-        "language_packs",
-        lambda: analyze_language_bundle(
+    sql_parsed = selected_sections is None or wanted("security", "architecture")
+
+    def language_packs() -> tuple[list[SourceAnalysis], list[Finding], SqlDialectSelection]:
+        selection = (
+            select_sql_dialect(root, items, explicit=sql_dialect, overrides=sql_dialect_overrides)
+            if sql_parsed
+            else SqlDialectSelection(sql_dialect, "explicit" if sql_dialect else "not_applicable")
+        )
+        results, findings = analyze_language_bundle(
             root,
             items,
-            sql_dialect=sql_dialect,
+            sql_dialect=selection.dialect,
             sql_dialect_overrides=sql_dialect_overrides,
             c_header_language=c_header_language,
             **language_options,
+            sql_dialect_inferred=selection.basis == "inferred",
+            sql_unselected_reason=selection.describe() if selection.unselected_files else None,
+        )
+        return results, [*findings, *selection_findings(selection)], selection
+
+    language_bundle, language_error, language_failure = run_selected(
+        "language_packs",
+        language_packs,
+        cast(
+            tuple[list[SourceAnalysis], list[Finding], SqlDialectSelection],
+            (
+                [],
+                [],
+                SqlDialectSelection(sql_dialect, "explicit" if sql_dialect else "not_applicable"),
+            ),
         ),
-        cast(tuple[list[SourceAnalysis], list[Finding]], ([], [])),
     )
-    language_results, language_findings = language_bundle
+    language_results, language_findings, sql_selection = language_bundle
     application_layers, layer_error, layer_failure = run_selected(
         "application_layer_context",
         lambda: classify_application_layers(items),
@@ -615,6 +730,26 @@ def write_scan(
         cast(tuple[list[Finding], AnalyzerState, str], ([], "failed", "Analyzer failed.")),
     )
     security_findings, security_status, security_message = security_result
+    secrets_crypto, secrets_crypto_error, secrets_crypto_failure = run_selected(
+        "secrets_crypto",
+        lambda: review_secrets_and_crypto(
+            root,
+            items,
+            existing_findings=[*language_findings, *security_findings],
+            scan_git_history=discovered_projects.root_is_git,
+            history_commits=secret_history_commits,
+            excludes=excludes,
+            include_hidden=include_hidden,
+            excluded_relative=output_scope_paths,
+        ),
+        unavailable_review(
+            "failed", "The secret and cryptography review failed; other checks continued."
+        ),
+    )
+    if secrets_crypto_error is not None and secrets_crypto_error.status == "skipped":
+        secrets_crypto = unavailable_review("skipped", "Not requested for this scan.")
+        not_requested.discard("secrets_crypto")
+        not_requested.update(SECRETS_CRYPTO_ANALYZERS)
     license_findings, license_error, license_failure = run_selected(
         "project_license_files",
         lambda: analyze_license_files(
@@ -870,6 +1005,7 @@ def write_scan(
             lambda: run_osv_scanner(
                 root,
                 executable=osv_scanner,
+                timeout_seconds=lookup_timeout,
                 scope_paths=dependency_scope
                 if dependency_scope is not None
                 else in_scope_paths(
@@ -914,6 +1050,7 @@ def write_scan(
             declared_license_failure,
             vulnerability_failure,
             security_failure,
+            secrets_crypto_failure,
             layer_failure,
             observability_failure,
             data_layer_failure,
@@ -928,6 +1065,7 @@ def write_scan(
         *repository_findings,
         *complexity_findings,
         *security_findings,
+        *secrets_crypto.findings,
         *observability_findings,
         *data_layer_findings,
         *accessibility_findings,
@@ -992,6 +1130,7 @@ def write_scan(
                 status=developer_status,
                 message=(
                     "Pseudonymous author evidence across selected local Git roots; decoder identities are separate."
+                    + _developer_window(developer_data)
                     + _developer_reasons(developer_data)
                     if developer_data is not None
                     else "Developer tracking was omitted. Use --developer-pseudonyms for scan-local generic labels."
@@ -1018,6 +1157,7 @@ def write_scan(
             status=security_status,
             message=security_message,
         ),
+        *secrets_crypto.analyzers,
         observability_error
         or AnalyzerStatus(
             name="observability_standards",
@@ -1102,10 +1242,21 @@ def write_scan(
             AnalyzerStatus(
                 "repository_activity",
                 nested_activity.status,
-                activity_status_message(nested_activity),
+                activity_status_message(nested_activity) + _activity_window(nested_activity),
             ),
         ]
     )
+    excluded_ci_files = 0
+    try:
+        if inventory_error is None:
+            excluded_ci_files = count_excluded_conventional_ci_files(
+                root,
+                excludes,
+                {item.path for item in items} | set(unreadable_files),
+                exclude_paths=analyzer_excluded_paths,
+            )
+    except OSError:
+        excluded_ci_files = 0
     scan_scope = ScanScope(
         analysis_profile=analysis_profile,
         include_hidden=include_hidden,
@@ -1116,14 +1267,28 @@ def write_scan(
         history_until=git_until,
         excluded_output_paths=output_scope_paths,
         identity_mapping_file_excluded=identity_mapping_file_excluded,
-        sql_dialect=sql_dialect,
+        sql_dialect=sql_selection.dialect,
         sql_dialect_overrides=sql_dialect_overrides,
+        sql_dialect_basis=sql_selection.basis,
+        sql_dialect_evidence=sql_selection.evidence,
+        sql_dialect_candidates=sql_selection.candidates,
         c_header_language=c_header_language,
         report_layout=report_layout,
         activity_view=activity_view,
         subproject_boundaries=tuple(project.path for project in discovered_projects.projects),
+        conventional_ci_paths=() if include_hidden else CONVENTIONAL_CI_PATTERNS,
+        conventional_ci_files_admitted=0
+        if include_hidden
+        else sum(admitted_by_convention(item.path) for item in items),
+        conventional_ci_files_excluded=excluded_ci_files,
     )
-    analyzers.extend(analyzer_statuses(language_results))
+    analyzers.extend(
+        analyzer_statuses(
+            language_results,
+            excluded_ci_files=excluded_ci_files,
+            sql_note=sql_selection.describe(),
+        )
+    )
     if "language_packs" in not_requested:
         not_requested.update(
             analyzer.name for analyzer in analyzers if analyzer.name.startswith("language.")
@@ -1155,6 +1320,7 @@ def write_scan(
         package_licenses=vulnerability_result.licenses,
         declared_package_licenses=declared_package_licenses,
         language_analysis=language_results,
+        secrets_crypto=secrets_crypto.section,
     )
     if selected_sections is not None:
         metric_assessments = [
@@ -1386,6 +1552,7 @@ def write_scan(
         dependencies=dependencies,
         vulnerabilities=vulnerability_result.vulnerabilities,
         package_licenses=vulnerability_result.licenses,
+        package_license_missing=vulnerability_result.license_missing,
         declared_package_licenses=declared_package_licenses,
         scope=scan_scope,
         started_at=started_at,
@@ -1401,6 +1568,7 @@ def write_scan(
         external_tool_runs=external_runs,
         scan_timing=scan_timing,
         run_contact=run_contact,
+        secrets_crypto=secrets_crypto.section,
     )
     insights = _build_insights(
         root,
@@ -1482,9 +1650,12 @@ def write_scan(
                 run_contact=run_contact,
                 dependency_usage=dependency_usage,
                 work_mix_estimate=((insights or {}).get("delivery") or {}).get("work_mix_estimate"),
+                insights=insights,
+                secrets_crypto=secrets_crypto.section,
             ),
             False,
         ),
+        output / "findings.md": (render_findings_report(root_label, findings), False),
         output / "files.csv": (render_inventory_csv(items), False),
         output / "results.json": (serialized_results, False),
     }
