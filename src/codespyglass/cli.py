@@ -17,6 +17,7 @@ from typing import Literal, cast
 from codespyglass import TAGLINE, __version__, program_name
 from codespyglass.agent_bundle import AgentBundleError, create_agent_bundle
 from codespyglass.agent_commentary import AgentCommentaryError, create_agent_commentary
+from codespyglass.analyzers.secret_scan import DEFAULT_HISTORY_COMMITS
 from codespyglass.contact_prompt import (
     ContactPromptCancelled,
     collect_run_contact,
@@ -267,6 +268,14 @@ def build_parser() -> argparse.ArgumentParser:
         "--minimal",
         action="store_true",
         help="run a minimized scan without online OSV/license lookups or developer activity tracking",
+    )
+    scan.add_argument(
+        "--secret-history-commits",
+        type=_non_negative_int,
+        default=DEFAULT_HISTORY_COMMITS,
+        metavar="N",
+        help="check lines added in the N most recent non-merge commits for secrets "
+        f"(default {DEFAULT_HISTORY_COMMITS}; 0 skips the history scan; local only)",
     )
     scan.add_argument(
         "--since", type=_iso_date, help="include Git activity on or after this date (YYYY-MM-DD)"
@@ -1234,6 +1243,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 external_tools=tuple(dict.fromkeys(args.extra_tool)),
                 run_contact=contact,
                 report_sections=tuple(args.section) if args.section else None,
+                secret_history_commits=args.secret_history_commits,
                 insight_options=InsightOptions(
                     delivery=not (args.minimal or args.no_insights),
                     hosted=tuple(

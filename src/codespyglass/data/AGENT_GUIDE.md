@@ -64,7 +64,7 @@ Show this list (ids and labels come from `src/codespyglass/sections.py`):
 |---|---|---|---|
 | `composition` | Composition | yes | Size, languages, code map |
 | `quality` | Code quality | yes | Complexity and maintainability |
-| `security` | Source security | yes | Static source patterns |
+| `security` | Source security | yes | Static source patterns, plus a local secret scan of files and recent Git history (`--secret-history-commits N`, default 500, `0` skips history; values are never stored) and a cryptography review |
 | `dependencies` | Dependencies and advisories | yes | Package inventory; advisory lookup is a separate online choice (step 6) |
 | `licenses` | Licenses | yes | Licence files and package licences |
 | `tests` | Testing | yes | Looks for tests and coverage files; never runs tests |

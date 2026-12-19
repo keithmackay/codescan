@@ -36,6 +36,14 @@ from codespyglass.analyzers.package_licenses import (
 )
 from codespyglass.analyzers.process_artifacts import analyze_process_artifacts
 from codespyglass.analyzers.repository import analyze_repository
+from codespyglass.analyzers.secret_scan import DEFAULT_HISTORY_COMMITS
+from codespyglass.analyzers.secrets_crypto import (
+    ANALYZER_NAMES as SECRETS_CRYPTO_ANALYZERS,
+)
+from codespyglass.analyzers.secrets_crypto import (
+    review_secrets_and_crypto,
+    unavailable_review,
+)
 from codespyglass.analyzers.security import analyze_python_security
 from codespyglass.analyzers.tests_docs import analyze_tests_docs
 from codespyglass.assessments import build_metric_assessments
@@ -260,6 +268,7 @@ def write_scan(
     report_sections: tuple[str, ...] | None = None,
     insight_options: InsightOptions | None = None,
     sibling_links: Sequence[SiblingReportLink] = (),
+    secret_history_commits: int = DEFAULT_HISTORY_COMMITS,
 ) -> None:
     from codespyglass.sections import normalize_sections
 
@@ -273,6 +282,8 @@ def write_scan(
     def metric_wanted(metric_id: str) -> bool:
         if metric_id.startswith(("maintainability.", "code.complexity.")):
             return wanted("quality")
+        if metric_id in {"security.exposed_secrets", "security.cryptography"}:
+            return wanted("security")
         if metric_id.startswith(("security.source_", "code.security.", "infrastructure.")):
             return wanted("security")
         if metric_id == "dependencies.license_visibility":
@@ -299,6 +310,7 @@ def write_scan(
         "repository_hygiene": ("repository",),
         "complexity": ("quality",),
         "source_security": ("security",),
+        "secrets_crypto": ("security",),
         "project_license_files": ("licenses",),
         "tests_docs_discovery": ("tests", "documentation"),
         "git_history": ("repository",),
@@ -429,6 +441,7 @@ def write_scan(
                 "external_tool_preparations": external_tool_preparations,
                 "run_contact": run_contact,
                 "insight_options": insight_options,
+                "secret_history_commits": secret_history_commits,
                 **({"report_sections": selected_sections} if selected_sections is not None else {}),
             },
         )
@@ -576,6 +589,26 @@ def write_scan(
         cast(tuple[list[Finding], AnalyzerState, str], ([], "failed", "Analyzer failed.")),
     )
     security_findings, security_status, security_message = security_result
+    secrets_crypto, secrets_crypto_error, secrets_crypto_failure = run_selected(
+        "secrets_crypto",
+        lambda: review_secrets_and_crypto(
+            root,
+            items,
+            existing_findings=[*language_findings, *security_findings],
+            scan_git_history=discovered_projects.root_is_git,
+            history_commits=secret_history_commits,
+            excludes=excludes,
+            include_hidden=include_hidden,
+            excluded_relative=output_scope_paths,
+        ),
+        unavailable_review(
+            "failed", "The secret and cryptography review failed; other checks continued."
+        ),
+    )
+    if secrets_crypto_error is not None and secrets_crypto_error.status == "skipped":
+        secrets_crypto = unavailable_review("skipped", "Not requested for this scan.")
+        not_requested.discard("secrets_crypto")
+        not_requested.update(SECRETS_CRYPTO_ANALYZERS)
     license_findings, license_error, license_failure = run_selected(
         "project_license_files",
         lambda: analyze_license_files(
@@ -865,6 +898,7 @@ def write_scan(
             declared_license_failure,
             vulnerability_failure,
             security_failure,
+            secrets_crypto_failure,
             layer_failure,
             observability_failure,
             data_layer_failure,
@@ -879,6 +913,7 @@ def write_scan(
         *repository_findings,
         *complexity_findings,
         *security_findings,
+        *secrets_crypto.findings,
         *observability_findings,
         *data_layer_findings,
         *accessibility_findings,
@@ -958,6 +993,7 @@ def write_scan(
             status=security_status,
             message=security_message,
         ),
+        *secrets_crypto.analyzers,
         observability_error
         or AnalyzerStatus(
             name="observability_standards",
@@ -1095,6 +1131,7 @@ def write_scan(
         package_licenses=vulnerability_result.licenses,
         declared_package_licenses=declared_package_licenses,
         language_analysis=language_results,
+        secrets_crypto=secrets_crypto.section,
     )
     if selected_sections is not None:
         metric_assessments = [
@@ -1335,6 +1372,7 @@ def write_scan(
         external_tool_runs=external_runs,
         scan_timing=scan_timing,
         run_contact=run_contact,
+        secrets_crypto=secrets_crypto.section,
     )
     insights = _build_insights(
         root,
@@ -1416,6 +1454,7 @@ def write_scan(
                 run_contact=run_contact,
                 dependency_usage=dependency_usage,
                 work_mix_estimate=((insights or {}).get("delivery") or {}).get("work_mix_estimate"),
+                secrets_crypto=secrets_crypto.section,
             ),
             False,
         ),
