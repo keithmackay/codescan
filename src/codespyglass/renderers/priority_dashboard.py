@@ -49,6 +49,13 @@ details.technical-evidence{padding:1rem;background:#fff;border:1px solid var(--l
 """
 
 
+NO_SCORE_NOTE = "They are action priorities, with no combined overall score."
+ROLL_UP_NOTE = (
+    "They are action priorities, not blended into a score; the area grades and overall grade in "
+    '<a href="#brief">the opening brief</a> are a separate heuristic roll-up of them.'
+)
+
+
 def priority_anchor(metric_id: str) -> str:
     slug = re.sub(r"[^a-z0-9_-]", "-", metric_id.lower())[:70]
     digest = hashlib.sha256(metric_id.encode("utf-8", errors="replace")).hexdigest()[:10]
@@ -148,6 +155,7 @@ def render_priority_dashboard(
     escape: Callable[[object], str],
     resolve_ref: Callable[[str], str | None],
     include_ungraded: bool = True,
+    has_brief: bool = False,
 ) -> str:
     """Render the same versioned assessments used by JSON and Markdown."""
     e = escape
@@ -264,6 +272,6 @@ def render_priority_dashboard(
         out.extend(metric(item) for item in ungraded)
         out.append("</details>")
     out.append(
-        '<p class="priority-footnote">Ratings apply to the named check and measured evidence. They are action priorities, with no combined overall score. Code-quality priorities exclude recognized generated/vendor files; raw inventory retains them.</p></section>'
+        f'<p class="priority-footnote">Ratings apply to the named check and measured evidence. {ROLL_UP_NOTE if has_brief else NO_SCORE_NOTE} Code-quality priorities exclude recognized generated/vendor files; raw inventory retains them.</p></section>'
     )
     return "\n".join(out)

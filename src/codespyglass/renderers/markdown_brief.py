@@ -11,6 +11,7 @@ from codespyglass.renderers.brief import action_labels, brief_lede, brief_limita
 from codespyglass.renderers.markdown_text import escape_markdown, inline_code
 
 MAX_EXAMPLES = 5
+BRIEF_ANCHOR = '<a id="executive-brief"></a>'
 _BASIS_NOTES = {"heuristic": " (Inferred)", "model": " (AI-written)"}
 
 
@@ -29,6 +30,8 @@ def _unavailable(insights: Mapping[str, Any] | None) -> list[str]:
         else "The insight step produced no brief."
     )
     return [
+        BRIEF_ANCHOR,
+        "",
         "## Executive brief",
         "",
         (
@@ -152,6 +155,8 @@ def render_markdown_brief(
     areas = [area for area in brief.get("areas") or [] if isinstance(area, Mapping)]
     ungraded = [str(area.get("title")) for area in areas if not canonical_grade(area.get("grade"))]
     lines = [
+        BRIEF_ANCHOR,
+        "",
         "## Executive brief",
         "",
         f"**Overall grade: {_text(grade or 'not graded')}** — {headline}",

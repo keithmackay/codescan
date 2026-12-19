@@ -718,7 +718,11 @@ def render_html_report(
         render_repository_activity(repository_activity, escape=_e),
         render_developer_activity(developer_activity, escape=_e),
         render_priority_dashboard(
-            priorities, escape=_e, resolve_ref=resolve_priority_ref, include_ungraded=False
+            priorities,
+            escape=_e,
+            resolve_ref=resolve_priority_ref,
+            include_ungraded=False,
+            has_brief=bool(brief_markup),
         ),
         render_language_scorecards(project_structure, escape=_e),
         render_external_tool_results(external_tool_runs or (), escape=_e),

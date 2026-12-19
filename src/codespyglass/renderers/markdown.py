@@ -75,9 +75,11 @@ def _priority_sections(assessments: Sequence[PriorityAssessment]) -> list[str]:
         "## What to fix first",
         "",
         (
-            "Each metric uses the same five action levels. Lower levels need earlier attention; "
-            "there is no overall project grade. A rating reflects the available evidence and its "
-            "coverage, rather than a guarantee about the whole product."
+            "Each metric uses the same five action levels. Lower levels need earlier attention. "
+            "These per-metric priority levels are not blended into a score; they are separate "
+            "from the area grades and overall grade in the [Executive brief](#executive-brief), "
+            "which is a heuristic roll-up of them. A rating reflects the available evidence and "
+            "its coverage, rather than a guarantee about the whole product."
         ),
         "",
         (

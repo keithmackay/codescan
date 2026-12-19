@@ -77,7 +77,11 @@ def test_markdown_leads_with_linked_actions_and_metric_specific_five_level_crite
     assert assessment.next_target in report
     assert "Toward Yellow" in report
     assert "improvement is conditional" in report
-    assert "no overall project grade" in report
+    # The levels are separate from the brief's grades, not a claim that no grade exists (#30).
+    assert "no overall project grade" not in report
+    assert "not blended into a score" in report
+    assert "[Executive brief](#executive-brief)" in report
+    assert '<a id="executive-brief"></a>' in report
     assert "project source only" in report
     assert "totals below also include generated and third-party files" in report
     for value in range(1, 6):
@@ -126,7 +130,12 @@ def test_priority_markdown_escapes_untrusted_text_and_uses_safe_anchors():
     assert "&lt;script&gt;" in report
     assert "``folder/`name|file.py:2``" in report
     anchors = re.findall(r'<a id="([^"]+)"', report)
-    assert anchors and all(re.fullmatch(r"priority-[a-f0-9]{16}", anchor) for anchor in anchors)
+    # The fixed brief anchor opens report.md (#30); every metric anchor is a digest.
+    assert anchors[0] == "executive-brief"
+    metric_anchors = anchors[1:]
+    assert metric_anchors and all(
+        re.fullmatch(r"priority-[a-f0-9]{16}", anchor) for anchor in metric_anchors
+    )
 
 
 @pytest.mark.parametrize("renderer", ["json", "markdown"])
