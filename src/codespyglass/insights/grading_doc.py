@@ -516,7 +516,9 @@ def _pipeline_rules() -> list[SignalRule]:
             ),
             "Azure DevOps Advanced Security (Read), or GitHub Dependabot, code scanning and "
             "secret scanning alerts (Read), only where the scanner is enabled; not enabled is "
-            "never graded here.",
+            "never graded here. On GitHub only alerts in application code count (Dependabot: "
+            "runtime or unknown scope); alerts in tests, scripts and tooling, generated and "
+            "vendored or third-party code are reported separately and never graded.",
         ),
         SignalRule(
             "security",
@@ -821,7 +823,8 @@ def _flow_rules() -> list[SignalRule]:
                 "A dependency cycle exists and the largest links fewer than "
                 f"{t.integer('architecture.large_cycle_modules')} modules."
             ),
-            "Needs at least one import relationship between modules.",
+            "Needs at least one production import relationship between modules; imports from "
+            "tests, build configuration and scripts/ or tools/ folders never close a cycle.",
         ),
         SignalRule(
             "architecture",
@@ -831,13 +834,16 @@ def _flow_rules() -> list[SignalRule]:
                 "The largest dependency cycle links at least "
                 f"{t.integer('architecture.large_cycle_modules')} modules."
             ),
-            "Needs at least one import relationship between modules.",
+            "Needs at least one production import relationship between modules; imports from "
+            "tests, build configuration and scripts/ or tools/ folders never close a cycle.",
         ),
         SignalRule(
             "architecture",
             "Module dependencies flow one way",
             5,
-            lambda t: "Import relationships exist between modules and contain no cycles.",
+            lambda t: (
+                "Production import relationships exist between modules and contain no cycles."
+            ),
         ),
         SignalRule(
             "architecture",

@@ -305,7 +305,11 @@ def _sql_choice(files: Sequence[DiscoveredFile], ask: Input, tell: Output) -> st
     while True:
         selected = _answer(ask, "SQL dialect [skip]: ").casefold()
         if selected in {"", "skip", "none"}:
-            tell("SQL dialect left unselected; the report will show this analysis gap.")
+            tell(
+                "SQL dialect left unselected; CodeSpyglass infers one only when drivers, server "
+                "images or dialect-only syntax clearly point to a single dialect, and otherwise "
+                "reports the gap."
+            )
             return None
         if selected in dialects:
             return selected

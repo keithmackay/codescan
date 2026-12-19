@@ -16,6 +16,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import ClassVar, Literal
 
+from codespyglass.git_partial_clone import unreadable_reason
 from codespyglass.repository_activity import (
     GIT_TIMEOUT_SECONDS,
     HISTORY_COMMIT_LIMIT,
@@ -126,7 +127,7 @@ def _result(
     if result.reason:
         return None, result.reason
     if result.returncode != 0:
-        return None, "The selected local Git history could not be read."
+        return None, unreadable_reason(result.category)
     return result.stdout, None
 
 

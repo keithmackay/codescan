@@ -418,7 +418,11 @@ def test_empty_graph_and_no_source_text_or_function_names_in_artifact(tmp_path):
     assert "SECRET_LITERAL" not in json.dumps(result)
 
 
-def test_declared_unparsed_source_is_not_reparsed(tmp_path):
+def test_declared_unparsed_source_is_not_reparsed(tmp_path, monkeypatch):
+    from codespyglass.languages import treesitter
+
+    # Only the strict-parser fallback skips the reparse; the tolerant parser retries.
+    monkeypatch.delattr(treesitter, "parse_source_tolerant")
     path = tmp_path / "main.py"
     path.write_text("run()\n")
     inventory = [inventory_file(path, tmp_path)]

@@ -34,8 +34,10 @@ from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
+from codespyglass.insights import alert_context
 from codespyglass.insights.ado_pipelines import GROUPS as AZURE_GROUPS
 from codespyglass.insights.ado_pipelines import (
     _days_between,
@@ -58,6 +60,18 @@ from codespyglass.insights.hosted import (
     HostedRateLimited,
     _time,
 )
+from codespyglass.insights.security_alerts import (
+    EXAMPLE_CAP,
+    NOT_GRADED_WORDS,
+    alert_record,
+    apply_prior,
+    prior_dismissals,
+    source_entries,
+    tool_name,
+    top_examples,
+    triage,
+)
+from codespyglass.insights.security_alerts import examples as alert_examples
 from codespyglass.insights.thresholds import Thresholds, default_thresholds
 
 CONTRACT_VERSION = "1.0"
@@ -592,6 +606,20 @@ class _Repository:
     pulls_cut: str | None = None  # what stopped the merged pull-request list, if anything
     pulls_oldest: date | None = None
     pulls_group: str = ""
+    checkout: Path | None = None  # the scanned checkout, for files read as data only
+    memo: dict[str, tuple[bool, Any]] = field(default_factory=dict)
+
+    def once(self, key: str, fetch: Callable[[], Any]) -> Any:
+        """A response (or HTTP refusal) shared by the groups that need it; read once."""
+        if key not in self.memo:
+            try:
+                self.memo[key] = (True, fetch())
+            except HostedHttpError as error:
+                self.memo[key] = (False, error)
+        ok, value = self.memo[key]
+        if not ok:
+            raise value
+        return value
 
     @property
     def base(self) -> str:
@@ -723,13 +751,30 @@ def _merge(rules: Mapping[str, Any], classic: Mapping[str, Any] | None) -> dict[
     return gates
 
 
-def _branch_policies(state: _Repository) -> tuple[dict[str, Any], str | None]:
-    branch = _q(state.default_branch)
-    info = state.session.get("branch-policies", f"{state.base}/branches/{branch}")
-    protected = info.get("protected") is True
-    rule_rows, rules_cut = state.session.pages(
-        "branch-policies", f"{state.base}/rules/branches/{branch}?per_page=100"
+def _branch(state: _Repository, group: str) -> Mapping[str, Any]:
+    path = f"{state.base}/branches/{_q(state.default_branch)}"
+    payload: Mapping[str, Any] = state.once(path, lambda: state.session.get(group, path))
+    return payload
+
+
+def _branch_rules(state: _Repository, group: str) -> tuple[list[Mapping[str, Any]], str | None]:
+    path = f"{state.base}/rules/branches/{_q(state.default_branch)}?per_page=100"
+    found: tuple[list[Mapping[str, Any]], str | None] = state.once(
+        path, lambda: state.session.pages(group, path)
     )
+    return found
+
+
+def _protection(state: _Repository, group: str) -> Mapping[str, Any]:
+    path = f"{state.base}/branches/{_q(state.default_branch)}/protection"
+    payload: Mapping[str, Any] = state.once(path, lambda: state.session.get(group, path))
+    return payload
+
+
+def _branch_policies(state: _Repository) -> tuple[dict[str, Any], str | None]:
+    info = _branch(state, "branch-policies")
+    protected = info.get("protected") is True
+    rule_rows, rules_cut = _branch_rules(state, "branch-policies")
     rules = summarize_rules(rule_rows)
     classic: dict[str, Any] | None = None
     classic_state = "not_protected"
@@ -738,7 +783,7 @@ def _branch_policies(state: _Repository) -> tuple[dict[str, Any], str | None]:
     )
     if protected:
         try:
-            raw = state.session.get("branch-policies", f"{state.base}/branches/{branch}/protection")
+            raw = _protection(state, "branch-policies")
             classic, classic_state = summarize_protection(raw), "protected"
         except HostedHttpError as error:
             if error.type_key == "not_protected":
@@ -1736,6 +1781,22 @@ def _alert_tool(
         if error.status in {403, 404}:
             return {"status": "not_permitted"}, permission
         raise
+    summary = _alert_counts(state, tool, rows)
+    if tool == "code_scanning":  # one summary per code-scanning tool (CodeQL or another)
+        by_tool: dict[str, list[Mapping[str, Any]]] = {}
+        for row in rows:
+            by_tool.setdefault(tool_name(row) or "", []).append(row)
+        summary["by_tool"] = {
+            name: _without_records(_alert_counts(state, tool, group))
+            for name, group in by_tool.items()
+            if name
+        }
+    return {"status": "enabled", "complete": cut is None, "cut": cut, **summary}, None
+
+
+def _alert_counts(
+    state: _Repository, tool: str, rows: Sequence[Mapping[str, Any]]
+) -> dict[str, Any]:
     severity: Counter[str] = Counter()
     ages: list[float] = []
     for row in rows:
@@ -1744,14 +1805,53 @@ def _alert_tool(
         age = _days_between(_github_time(row.get("created_at")), state.now)
         if age is not None and label in {"critical", "high", "secret"}:
             ages.append(age)
-    return {
-        "status": "enabled",
-        "complete": cut is None,
-        "cut": cut,
+    summary: dict[str, Any] = {
         "open": len(rows),
         "open_by_severity": dict(sorted(severity.items())),
         "oldest_open_high_days": round(max(ages), 1) if ages else None,
-    }, None
+    }
+    if tool != "secret_scanning":  # classify each alert by where it lives (issue #17)
+        records = [
+            alert_record(tool, row, _alert_severity(tool, row),
+                         _days_between(_github_time(row.get("created_at")), state.now))
+            for row in rows
+        ]  # fmt: skip
+        summary.update(triage(records))
+        summary["examples"] = alert_examples(records, state.label)
+    else:
+        records = [
+            {"source": tool, "severity": "secret",
+             "age_days": _days_between(_github_time(row.get("created_at")), state.now)}
+            for row in rows
+        ]  # fmt: skip
+    summary["records"] = records  # in memory only: popped before the facts are written
+    return summary
+
+
+def _without_records(summary: dict[str, Any]) -> dict[str, Any]:
+    summary.pop("records", None)
+    return summary
+
+
+def _prior_dismissals(state: _Repository) -> tuple[dict[str, dict[str, int]], dict[str, Any]]:
+    """One page of closed code-scanning alerts: how often each rule was dismissed as noise.
+
+    A single optional request; a budget stop, a refusal or an odd response skips it.
+    """
+    path = f"{state.base}/code-scanning/alerts?state=closed&per_page=100"
+    try:
+        payload = state.session.optional_get("advanced-security", path)
+    except (_Stop, HostedError):
+        payload = None
+    rows = payload.get("value") if payload is not None else None
+    if not isinstance(rows, list):
+        return {}, {"status": "not_read"}
+    closed = [row for row in rows if isinstance(row, dict)]
+    more = isinstance(payload.get(GITHUB_NEXT), str) if payload is not None else False
+    return prior_dismissals(closed), {
+        "status": "sampled" if more else "completed",
+        "closed_read": len(closed),
+    }
 
 
 def _feature(settings: Mapping[str, Any] | None, key: str) -> str:
@@ -1792,6 +1892,31 @@ def _advanced_security(state: _Repository) -> tuple[dict[str, Any], str | None]:
     for tool, entry in tools.items():
         if tool != "secret_scanning":
             severity.update(entry.get("open_by_severity") or {})
+    records = {tool: entry.pop("records", None) for tool, entry in tools.items()}
+    context = _alert_context(state, tools, records, settings)
+    sources = source_entries(tools, tools["code_scanning"].pop("by_tool", None) or {})
+    graded: Counter[str] = Counter()
+    not_graded = {"open": 0, "critical_high": 0}
+    reasons: Counter[str] = Counter()
+    graded_ages: list[float] = []
+    found_examples: list[dict[str, Any]] = []
+    for tool in ("dependabot", "code_scanning"):
+        entry = tools[tool]
+        found_examples.extend(entry.pop("examples", None) or [])
+        if "graded" not in entry:
+            continue
+        graded.update(entry["graded"]["open_by_severity"])
+        if entry["graded"]["oldest_open_high_days"] is not None:
+            graded_ages.append(entry["graded"]["oldest_open_high_days"])
+        not_graded["open"] += entry["not_graded"]["open"]
+        not_graded["critical_high"] += entry["not_graded"]["critical_high"]
+        reasons.update(entry["not_graded"]["by_reason"])
+    if tools["secret_scanning"].get("oldest_open_high_days") is not None:
+        graded_ages.append(tools["secret_scanning"]["oldest_open_high_days"])
+    prior: dict[str, Any] = {"status": "not_requested"}
+    if tools["code_scanning"].get("open"):
+        prior_rules, prior = _prior_dismissals(state)
+        apply_prior(sources, prior_rules)
     enabled = "enabled" in statuses
     facts = {
         "state": "enabled"
@@ -1811,13 +1936,30 @@ def _advanced_security(state: _Repository) -> tuple[dict[str, Any], str | None]:
             "status": "completed"
             if all(entry.get("complete", True) for entry in tools.values())
             else "partial",
+            # Labelled total of Dependabot and code scanning; each source is in open_by_source.
             "open_by_severity": dict(sorted(severity.items())),
+            "open_by_source": sources,
+            # Graded: Dependabot and code-scanning alerts in application code (Dependabot:
+            # runtime or unknown scope); secret-scanning alerts always count.
+            "graded_by_severity": {
+                name: graded[name] for name in (*_SEVERITIES, "unknown") if graded.get(name)
+            },
+            "oldest_graded_high_days": max(graded_ages) if graded_ages else None,
+            "not_graded": {
+                **not_graded,
+                "by_reason": {
+                    name: reasons[name] for name in NOT_GRADED_WORDS if reasons.get(name)
+                },
+            },
+            "examples": top_examples(found_examples),
+            "prior_dismissals": prior,
             "open_secrets": tools["secret_scanning"].get("open"),
             "open_by_tool": {tool: entry.get("open") for tool, entry in tools.items()},
             "oldest_open_high_days": max(oldest) if oldest else None,
         }
         if enabled
         else None,
+        "alert_context": context,
     }
     data = {
         **facts,
@@ -1825,10 +1967,22 @@ def _advanced_security(state: _Repository) -> tuple[dict[str, Any], str | None]:
         "basis": "Each scanner's state comes from its own alert list: GitHub answers 'disabled' "
         "(Dependabot, secret scanning), 'no analysis found' (code scanning not configured) or "
         "refuses the request (not permitted). Not enabled and not permitted are their own "
-        "states, never zero alerts. Open alerts are counted by severity and age; secret-scanning alerts "
-        "have no severity and are counted on their own. Push protection and Dependabot security "
+        "states, never zero alerts. Open alerts are counted by severity and age per source "
+        "(Dependabot; code scanning per tool, such as CodeQL; secret scanning), never as one "
+        "merged count: open_by_severity is the combined Dependabot and code-scanning total, and "
+        "open_by_source has each source's own counts. Secret-scanning alerts have no severity "
+        "and are counted on their own. Each Dependabot and code-scanning alert is classified "
+        "by where its file (or manifest) lives, with the scan's own path rules: application, "
+        "test, script or tooling, generated, or vendored and third-party; only application "
+        "code (and, for Dependabot, runtime or unknown scope) is graded, and the rest is "
+        "counted separately. Code-scanning alerts are unverified static-analysis candidates, "
+        "counted per rule; one page of closed alerts shows how often this repository "
+        "dismissed each rule as a false positive, won't fix or used in tests. The rule id, "
+        "file path, line, package, scope and age of up to "
+        f"{EXAMPLE_CAP} application-code critical and high alerts are kept as examples. Push protection and Dependabot security "
         "updates come from the repository's security settings, which only admins can see. "
-        "Advisory, rule, secret and file details are not stored.",
+        "Advisory text, alert messages, code, secret values and alert URLs are not stored. "
+        + ALERT_CONTEXT_BASIS,
     }
     notes = ["Not readable with this token: " + ", ".join(missing) + "."] if missing else []
     for tool, entry in tools.items():
@@ -1841,6 +1995,137 @@ def _advanced_security(state: _Repository) -> tuple[dict[str, Any], str | None]:
     if missing:
         data["missing_scope"] = ", ".join(missing)
     return data, note
+
+
+ALERT_CONTEXT_BASIS = (
+    "alert_context explains why alerts stay open. code_scanning_enforcement: whether a "
+    "required status check whose name reads as a code-scanning analysis (classic protection "
+    "or a ruleset) or a ruleset code_scanning rule (its tools and thresholds) makes analysis "
+    "results a merge requirement, whether administrators are held to classic protection "
+    "(ruleset bypass lists are not read), and the default setup's state, query suite and "
+    "schedule (GET /code-scanning/default-setup; advanced setup when code scanning has "
+    "analyses but default setup is not configured). dependabot_automation: whether "
+    "security updates are on (GET /automated-security-fixes, else the security settings), "
+    "the checkout's .github/dependabot.yml read as YAML data (never executed) with its update "
+    "directories, the open Dependabot alerts in manifests no update entry of a matching "
+    "ecosystem covers (by directory), and the open Dependabot pull requests on one page of "
+    "open pull requests with the alerts whose package one of them bumps (matched by package "
+    "name). alert_age: oldest and median open-alert age per source and severity. A block the "
+    "token cannot read is unavailable with the reason, never guessed."
+)
+
+
+def _optional_read(
+    state: _Repository, fetch: Callable[[], Any], permission: str
+) -> tuple[Any, str | None]:
+    """(response, None), or (None, why it could not be read): a refusal, a stop, an error."""
+    try:
+        return fetch(), None
+    except _Stop:
+        return None, f"Not read; stopped by {state.session.stop_phrase()}."
+    except HostedHttpError as error:
+        if error.status in {401, 403, 404}:
+            return None, (
+                f"Not readable with this token: GitHub answered HTTP {error.status} "
+                f"(needs {permission})."
+            )
+        return None, str(error)
+    except HostedError as error:
+        return None, str(error)
+
+
+def _optional_get(
+    state: _Repository, path: str, permission: str
+) -> tuple[Mapping[str, Any] | None, str | None]:
+    """One request the group can do without; a stop or refusal is a reason, not an error."""
+    payload, reason = _optional_read(
+        state,
+        lambda: state.session.optional_get("advanced-security", f"{state.base}/{path}"),
+        permission,
+    )
+    if payload is None and reason is None:
+        reason = f"Not read; stopped by {state.session.stop_phrase()}."
+    return payload, reason
+
+
+def _enforcement(state: _Repository, code_scanning: str) -> dict[str, Any]:
+    group = "advanced-security"
+    branch, branch_reason = _optional_read(state, lambda: _branch(state, group), METADATA)
+    rules, rules_reason = _optional_read(state, lambda: _branch_rules(state, group), METADATA)
+    rows = None if rules is None or rules[1] else rules[0]
+    if rules is not None and rules[1]:
+        rules_reason = f"Not every ruleset rule was read; stopped by {rules[1]}."
+    protected = branch.get("protected") is True if branch is not None else None
+    protection, protection_reason = None, branch_reason
+    if protected:
+        protection, protection_reason = _optional_read(
+            state, lambda: _protection(state, group), ADMINISTRATION
+        )
+    status_check = alert_context.required_check_block(branch, protection, branch_reason)
+    if code_scanning in {"not_enabled", "not_configured"}:
+        setup: dict[str, Any] = {"status": "completed", "type": "none", "query_suite": None,
+                                 "schedule": None, "languages": []}  # fmt: skip
+    else:
+        payload, setup_reason = _optional_read(
+            state, lambda: state.session.get(group, f"{state.base}/code-scanning/default-setup"),
+            f"{ADMINISTRATION} or {CODE_SCANNING}",
+        )  # fmt: skip
+        setup = alert_context.setup_block(payload, setup_reason, code_scanning)
+    return alert_context.enforcement(
+        status_check,
+        alert_context.ruleset_block(rows, rules_reason),
+        alert_context.admin_block(protected, protection, protection_reason),
+        setup,
+    )
+
+
+def _automation(
+    state: _Repository, status: str, records: Sequence[Mapping[str, Any]] | None,
+    settings: Mapping[str, Any] | None,
+) -> dict[str, Any]:  # fmt: skip
+    setting = _feature(settings, "dependabot_security_updates")
+    config = alert_context.read_config(state.checkout)
+    if status != "enabled":
+        off = f"Dependabot alerts are {status.replace('_', ' ')}."
+        updates = alert_context.security_updates_block(None, off, setting)
+        return {"security_updates": updates, "version_updates": _public_config(config),
+                "coverage": alert_context.unavailable(off),
+                "open_pull_requests": alert_context.unavailable(off)}  # fmt: skip
+    payload, reason = _optional_get(state, "automated-security-fixes", ADMINISTRATION)
+    pulls_block = alert_context.unavailable("No open Dependabot alerts.")
+    if records:
+        pulls, pulls_reason = _optional_get(state, "pulls?state=open&per_page=100", PULLS)
+        rows = pulls.get("value") if pulls is not None else None
+        more = pulls is not None and isinstance(pulls.get(GITHUB_NEXT), str)
+        pulls_block = alert_context.pull_request_block(
+            [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else None,
+            more, pulls_reason, records,
+        )  # fmt: skip
+    return {
+        "security_updates": alert_context.security_updates_block(payload, reason, setting),
+        "version_updates": _public_config(config),
+        "coverage": alert_context.coverage_block(config, records),
+        "open_pull_requests": pulls_block,
+    }
+
+
+def _public_config(config: Mapping[str, Any]) -> dict[str, Any]:
+    return {key: value for key, value in config.items() if key != "updates"}
+
+
+def _alert_context(
+    state: _Repository, tools: Mapping[str, Mapping[str, Any]],
+    records: Mapping[str, list[Mapping[str, Any]] | None], settings: Mapping[str, Any] | None,
+) -> dict[str, Any]:  # fmt: skip
+    every = [record for rows in records.values() for record in rows or []]
+    complete = all(entry.get("complete", True) for entry in tools.values())
+    return {
+        "code_scanning_enforcement": _enforcement(state, tools["code_scanning"]["status"]),
+        "dependabot_automation": _automation(
+            state, tools["dependabot"]["status"], records.get("dependabot"), settings
+        ),
+        "alert_age": alert_context.age_block(every, complete),
+    }
 
 
 # --- projects --------------------------------------------------------------------------------
@@ -2250,7 +2535,10 @@ def _repository_facts(
     facts["pipelines"] = pipelines.get("per_repository") if pipelines else None
     security = usable("advanced-security")
     facts["advanced_security"] = (
-        {key: security.get(key) for key in ("state", "visibility", "features", "alerts")}
+        {
+            key: security.get(key)
+            for key in ("state", "visibility", "features", "alerts", "alert_context")
+        }
         if security
         else None
     )
@@ -2277,12 +2565,15 @@ def collect_github_signals(
     thresholds: Thresholds | None = None,
     max_requests: int = DEFAULT_MAX_REQUESTS,
     prior_requests: int = 0,
+    checkouts: Mapping[str, Path] | None = None,
 ) -> tuple[dict[str, Any], dict[str, dict[str, Any]]]:
     """Run the selected groups once per GitHub repository (scanned path -> owner, name).
 
     Returns the report section and per scanned path facts. Repositories are labelled
     "repository 1", "repository 2" in scan order and never pooled. All requests draw from
     one budget of `max_requests`, of which `prior_requests` were already used by the run.
+    `checkouts` (scanned path -> local directory) lets files such as the Dependabot
+    configuration be read as data from the scanned checkout.
     """
     selected = [group for group in GROUPS if group in set(groups)]
     session = _Session(token, transport, max_requests=max_requests, prior=prior_requests)
@@ -2301,7 +2592,8 @@ def collect_github_signals(
         if key in seen:
             per_path[path] = seen[key]  # one repository scanned at two paths is read once
             continue
-        state = _Repository(owner, name, f"repository {len(seen) + 1}", session, moment, t)
+        state = _Repository(owner, name, f"repository {len(seen) + 1}", session, moment, t,
+                            checkout=(checkouts or {}).get(path))  # fmt: skip
         session.listings = {}
         entry: dict[str, Any] = {"label": state.label}
         try:
@@ -2364,7 +2656,8 @@ def data_transfer(hosts: Iterable[str]) -> str:
         "For GitHub delivery evidence it also sent, with the same token, the owner/repository "
         "name, the default branch name, workflow ids and fixed REST and GraphQL read queries "
         "to api.github.com. Responses were reduced in memory to counts, shares, durations, "
-        "dates and enabled flags."
+        "dates and enabled flags, plus the rule, file path, line, package and age of up to "
+        f"{EXAMPLE_CAP} application-code critical and high security alerts per repository."
     )
 
 
@@ -2390,8 +2683,12 @@ def limitations() -> list[str]:
         ),
         (
             "Security scanners that are not enabled or not readable with the token are "
-            "reported as such, never as zero alerts. Secret, advisory and file details are "
-            "not stored."
+            "reported as such, never as zero alerts. Only application-code alerts (and, for "
+            "Dependabot, runtime dependencies) are graded; alerts in tests, scripts, generated "
+            "and vendored code are listed separately. Code-scanning alerts are unverified "
+            "static-analysis candidates. Secret values, advisory text and alert URLs are not "
+            "stored; up to ten application-code critical and high alerts keep their rule, file "
+            "path, line, package and age."
         ),
         (
             "Project boards were read live only for a public user-owned repository with one "

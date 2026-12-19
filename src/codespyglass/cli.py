@@ -7,6 +7,7 @@ import csv
 import getpass
 import io
 import json
+import re
 import sys
 from collections.abc import Sequence
 from datetime import UTC, date, datetime, time
@@ -15,8 +16,24 @@ from pathlib import Path
 from typing import Literal, cast
 
 from codespyglass import TAGLINE, __version__, program_name
+from codespyglass.agent_bundle import DEFAULT_MAX_BYTES as DEFAULT_BUNDLE_MAX_BYTES
+from codespyglass.agent_bundle import DEFAULT_MAX_EXAMPLES as DEFAULT_BUNDLE_MAX_EXAMPLES
+from codespyglass.agent_bundle import SECTIONS as BUNDLE_SECTIONS
 from codespyglass.agent_bundle import AgentBundleError, create_agent_bundle
 from codespyglass.agent_commentary import AgentCommentaryError, create_agent_commentary
+from codespyglass.analyzers.osv_scanner import (
+    DEFAULT_LOOKUP_TIMEOUT_SECONDS,
+    MAX_LOOKUP_TIMEOUT_SECONDS,
+)
+from codespyglass.analyzers.secret_scan import DEFAULT_HISTORY_COMMITS
+from codespyglass.composition_graph import (
+    MAX_CALL_SITES,
+    MAX_GRAPH_CALL_SITES_LIMIT,
+    MAX_GRAPH_FILES,
+    MAX_GRAPH_NODES_LIMIT,
+    MAX_TOTAL_BYTES,
+    MIN_GRAPH_NODES,
+)
 from codespyglass.contact_prompt import (
     ContactPromptCancelled,
     collect_run_contact,
@@ -51,6 +68,13 @@ from codespyglass.integrations.privacy import protect_integration_identities
 from codespyglass.integrations.youtrack import collect_youtrack
 from codespyglass.languages.registry import PACK_IDS, manifest
 from codespyglass.languages.validation import validate_packs
+from codespyglass.optional_tools import (
+    DEFAULT_TOOL_MAX_BYTES,
+    DEFAULT_TOOL_MAX_FILES,
+    TOOL_MAX_BYTES_RANGE,
+    TOOL_MAX_FILES_RANGE,
+    validate_tool_limits,
+)
 from codespyglass.project_preferences import (
     ActivityView,
     ProjectPreferences,
@@ -119,6 +143,82 @@ def _request_budget(value: str) -> int:
     return parsed
 
 
+def _tool_max_files(value: str) -> int:
+    try:
+        parsed = int(value.replace(",", "").replace("_", ""))
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("must be a whole number") from exc
+    try:
+        validate_tool_limits(parsed, DEFAULT_TOOL_MAX_BYTES)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc).removeprefix("tool max files ")) from exc
+    return parsed
+
+
+_SIZE_UNITS = {"": 1, "k": 1024, "m": 1024**2, "g": 1024**3}
+
+
+def _tool_max_bytes(value: str) -> int:
+    match = re.fullmatch(
+        r"\s*(\d+)\s*(?:([kmg])(?:i?b)?|b)?\s*", value.replace(",", ""), re.IGNORECASE
+    )
+    if match is None:
+        raise argparse.ArgumentTypeError(
+            "must be a byte count, optionally with a KiB, MiB or GiB suffix (for example 512MiB)"
+        )
+    parsed = int(match.group(1)) * _SIZE_UNITS[(match.group(2) or "").lower()]
+    try:
+        validate_tool_limits(DEFAULT_TOOL_MAX_FILES, parsed)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc).removeprefix("tool max bytes ")) from exc
+    return parsed
+
+
+def _lookup_timeout(value: str) -> int:
+    try:
+        parsed = int(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("must be a whole number of seconds") from exc
+    if not 1 <= parsed <= MAX_LOOKUP_TIMEOUT_SECONDS:
+        raise argparse.ArgumentTypeError(
+            f"must be between 1 and {MAX_LOOKUP_TIMEOUT_SECONDS} seconds"
+        )
+    return parsed
+
+
+def _graph_max_nodes(value: str) -> int:
+    from codespyglass.composition_graph import validate_graph_max_nodes
+
+    try:
+        return validate_graph_max_nodes(int(value))
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(
+            f"must be a whole number from {MIN_GRAPH_NODES} to {MAX_GRAPH_NODES_LIMIT:,}"
+        ) from exc
+
+
+def _graph_max_bytes(value: str) -> int:
+    from codespyglass.composition_graph import parse_byte_size, validate_graph_max_bytes
+
+    try:
+        return validate_graph_max_bytes(parse_byte_size(value))
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(
+            "must be a byte size from 1 byte to 16G, such as 1073741824, 512M or 2G"
+        ) from exc
+
+
+def _graph_max_call_sites(value: str) -> int:
+    from codespyglass.composition_graph import validate_graph_max_call_sites
+
+    try:
+        return validate_graph_max_call_sites(int(value))
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(
+            f"must be a whole number from 1 to {MAX_GRAPH_CALL_SITES_LIMIT:,}"
+        ) from exc
+
+
 def _iso_datetime(value: str) -> datetime:
     try:
         parsed = datetime.fromisoformat(value)
@@ -175,6 +275,26 @@ def build_parser() -> argparse.ArgumentParser:
         choices=("scc", "gitleaks", "ruff", "bandit", "hadolint", "osv"),
         help="run a prepared optional static tool; use guided setup or tools prepare to install it (repeatable)",
     )
+    scan.add_argument(
+        "--tool-max-files",
+        type=_tool_max_files,
+        default=DEFAULT_TOOL_MAX_FILES,
+        metavar="N",
+        help="most files copied into each --extra-tool's input snapshot (default "
+        f"{DEFAULT_TOOL_MAX_FILES:,}; {TOOL_MAX_FILES_RANGE[0]:,} to "
+        f"{TOOL_MAX_FILES_RANGE[1]:,}). First-party source and configuration are copied first, "
+        "then tests and documentation, then generated, then vendored and third-party files",
+    )
+    scan.add_argument(
+        "--tool-max-bytes",
+        type=_tool_max_bytes,
+        default=DEFAULT_TOOL_MAX_BYTES,
+        metavar="SIZE",
+        help="total size of each --extra-tool's input snapshot, in bytes or with a KiB, MiB or "
+        f"GiB suffix (default {DEFAULT_TOOL_MAX_BYTES // 1024**2} MiB; 1 MiB to "
+        f"{TOOL_MAX_BYTES_RANGE[1] // 1024**3} GiB). The copy is written to the system "
+        "temporary folder; files over 2 MiB each are never copied",
+    )
     scan.add_argument("--output", type=Path, help="directory for generated report artifacts")
     scan.add_argument(
         "--report-layout",
@@ -196,6 +316,17 @@ def build_parser() -> argparse.ArgumentParser:
         action="append",
         default=[],
         help="relative glob pattern to exclude; ** spans directories and backslashes are normalized (repeatable)",
+    )
+    scan.add_argument(
+        "--vendored",
+        action="append",
+        default=[],
+        metavar="GLOB",
+        help="relative glob for a vendored copy of an upstream project (same syntax as "
+        "--exclude; repeatable). Matching files count as third-party, not as the team's code, "
+        "in quality, security-pattern, contributor and Git-insight results; their dependency "
+        "manifests are still inventoried and checked for known advisories, which are reported "
+        "separately as in vendored code",
     )
     scan.add_argument(
         "--include-hidden", action="store_true", help="include files in hidden folders"
@@ -295,6 +426,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="run a minimized scan without online OSV/license lookups or developer activity tracking",
     )
     scan.add_argument(
+        "--secret-history-commits",
+        type=_non_negative_int,
+        default=DEFAULT_HISTORY_COMMITS,
+        metavar="N",
+        help="check lines added in the N most recent non-merge commits for secrets "
+        f"(default {DEFAULT_HISTORY_COMMITS}; 0 skips the history scan; local only)",
+    )
+    scan.add_argument(
         "--since", type=_iso_date, help="include Git activity on or after this date (YYYY-MM-DD)"
     )
     scan.add_argument(
@@ -347,6 +486,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="OSV-Scanner executable name or path (default: osv-scanner on PATH, otherwise the binary from `codespyglass tools prepare osv`)",
     )
     scan.add_argument(
+        "--lookup-timeout",
+        type=_lookup_timeout,
+        default=DEFAULT_LOOKUP_TIMEOUT_SECONDS,
+        metavar="SECONDS",
+        help="time limit for the OSV-Scanner run and each deps.dev license request "
+        f"(default: {DEFAULT_LOOKUP_TIMEOUT_SECONDS}; at most {MAX_LOOKUP_TIMEOUT_SECONDS})",
+    )
+    scan.add_argument(
         "--license-scan",
         dest="license_scan",
         action="store_true",
@@ -362,7 +509,8 @@ def build_parser() -> argparse.ArgumentParser:
     scan.add_argument(
         "--sql-dialect",
         choices=tuple(manifest("sql")["dialects"]),
-        help="explicit SQL dialect; .sql alone never selects a dialect",
+        help="explicit SQL dialect; wins over the dialect CodeSpyglass infers from drivers, "
+        "server images and dialect-only syntax (.sql alone never selects one)",
     )
     scan.add_argument(
         "--sql-dialect-for",
@@ -375,6 +523,38 @@ def build_parser() -> argparse.ArgumentParser:
         "--c-header-language",
         choices=("c", "cpp"),
         help="explicitly parse ambiguous .h headers as C or C++",
+    )
+    scan.add_argument(
+        "--graph-max-nodes",
+        type=_graph_max_nodes,
+        default=MAX_GRAPH_FILES,
+        metavar="N",
+        help=(
+            f"most source files in the composition graph (default {MAX_GRAPH_FILES:,}, "
+            f"{MIN_GRAPH_NODES}-{MAX_GRAPH_NODES_LIMIT:,}); generated and third-party files are "
+            "left out first, then tests"
+        ),
+    )
+    scan.add_argument(
+        "--graph-max-bytes",
+        type=_graph_max_bytes,
+        default=None,
+        metavar="SIZE",
+        help=(
+            "most source bytes the composition graph reads, e.g. 512M or 2G "
+            f"(default {MAX_TOTAL_BYTES // (1024 * 1024):,}M); files past it are graphed "
+            "without call links"
+        ),
+    )
+    scan.add_argument(
+        "--graph-max-call-sites",
+        type=_graph_max_call_sites,
+        default=None,
+        metavar="N",
+        help=(
+            f"most call sites the composition graph keeps (default {MAX_CALL_SITES:,}, "
+            f"1-{MAX_GRAPH_CALL_SITES_LIMIT:,}); files past it are graphed without call links"
+        ),
     )
     languages = commands.add_parser(
         "languages",
@@ -481,9 +661,27 @@ def build_parser() -> argparse.ArgumentParser:
     )
     bundle.add_argument(
         "--section",
-        choices=("findings", "analyzers"),
+        choices=BUNDLE_SECTIONS,
         action="append",
-        help="include a report section; repeat to include both (default: findings only)",
+        help="include only this section; repeat for several (default: all sections)",
+    )
+    bundle.add_argument(
+        "--max-bytes",
+        type=int,
+        default=DEFAULT_BUNDLE_MAX_BYTES,
+        help=(
+            "size budget for the bundle in bytes; examples are reduced to fit "
+            f"(default: {DEFAULT_BUNDLE_MAX_BYTES})"
+        ),
+    )
+    bundle.add_argument(
+        "--max-examples",
+        type=int,
+        default=DEFAULT_BUNDLE_MAX_EXAMPLES,
+        help=(
+            "examples kept per finding, priority and vulnerability package before budget "
+            f"reductions (default: {DEFAULT_BUNDLE_MAX_EXAMPLES})"
+        ),
     )
     bundle.add_argument(
         "--finding-id",
@@ -1250,6 +1448,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                 sql_dialect=args.sql_dialect,
                 sql_dialect_overrides=tuple(dialect_overrides),
                 c_header_language=args.c_header_language,
+                graph_max_nodes=args.graph_max_nodes,
+                graph_max_bytes=args.graph_max_bytes,
+                graph_max_call_sites=args.graph_max_call_sites,
                 report_layout=reporting.report_layout,
                 activity_view=reporting.activity_view,
                 subproject_discovery=subproject_discovery,
@@ -1258,8 +1459,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                 developer_handle_mapping_path=args.developer_handle_mapping,
                 resolve_github_handles=args.resolve_github_handles,
                 external_tools=tuple(dict.fromkeys(args.extra_tool)),
+                tool_max_files=args.tool_max_files,
+                tool_max_bytes=args.tool_max_bytes,
                 run_contact=contact,
                 report_sections=tuple(args.section) if args.section else None,
+                secret_history_commits=args.secret_history_commits,
                 insight_options=InsightOptions(
                     delivery=not (args.minimal or args.no_insights),
                     hosted=tuple(
@@ -1274,6 +1478,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                     thresholds=thresholds,
                     work_mix_exclude=tuple(args.work_mix_exclude),
                 ),
+                vendored=tuple(args.vendored),
+                lookup_timeout=args.lookup_timeout,
             )
         except FileExistsError as exc:
             print(f"codespyglass: {exc}", file=sys.stderr)
@@ -1366,8 +1572,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             bundle_text = create_agent_bundle(
                 source,
                 finding_ids=args.finding_id,
-                sections=args.section or ("findings",),
+                sections=args.section or BUNDLE_SECTIONS,
                 include_developer_ids=args.include_developer_ids,
+                max_bytes=args.max_bytes,
+                max_examples=args.max_examples,
             )
         except (OSError, AgentBundleError) as exc:
             print(f"codespyglass: unable to create agent bundle: {exc}", file=sys.stderr)
@@ -1380,6 +1588,13 @@ def main(argv: Sequence[str] | None = None) -> int:
                 f"codespyglass: unable to write agent bundle: {type(exc).__name__}", file=sys.stderr
             )
             return 1
+        budget = json.loads(bundle_text).get("budget", {})
+        if not budget.get("within_budget", True):
+            print(
+                f"codespyglass: warning: the agent bundle is larger than --max-bytes "
+                f"{args.max_bytes}; narrow it with --section or --finding-id",
+                file=sys.stderr,
+            )
         print(f"Redacted agent bundle written to {args.output}")
         return 0
     if args.command == "agent-commentary":

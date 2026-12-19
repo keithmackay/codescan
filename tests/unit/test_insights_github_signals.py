@@ -381,6 +381,14 @@ class FakeGitHub:
                     "pull_request_template": {"url": "x"}}}  # fmt: skip
         if path.startswith("/codeowners/errors"):
             return {"errors": []}
+        if path == "/automated-security-fixes":
+            return {"enabled": False, "paused": False}
+        if path.startswith("/pulls?state=open"):
+            return {"value": [{"title": PLANTED[2], "user": {"login": PLANTED[0]},
+                               "head": {"ref": PLANTED[3]}}]}  # fmt: skip
+        if path == "/code-scanning/default-setup":
+            return {"state": "not-configured", "languages": [], "query_suite": None,
+                    "schedule": None}  # fmt: skip
         raise AssertionError(f"unexpected path {path}")
 
 
@@ -495,9 +503,19 @@ def test_planted_names_never_reach_the_report_or_the_brief(tmp_path):
     report = _hosted(tmp_path, FakeGitHub())
     brief = build_brief([], hosted=report)
     rendered = render_brief({"brief": brief, "hosted": report})
-    for text in (json.dumps(report), json.dumps(brief), rendered):
+    # Application-code critical and high alerts keep their package and manifest path, and only
+    # in their examples (issue #17); everything else planted stays out.
+    kept = (PLANTED[10], PLANTED[13])
+    alerts = _group(report, "advanced-security")["alerts"]
+    assert {(e["package"], e["path"]) for e in alerts["examples"]} == {kept}
+    without = copy.deepcopy(report)
+    for entry in (_group(without, "advanced-security"), _facts(without)["advanced_security"]):
+        entry["alerts"].pop("examples", None)
+    for text in (json.dumps(without), json.dumps(brief), rendered):
         for secret in (*PLANTED, TOKEN, "ci/test", "staging", "release.yml"):
-            assert secret.casefold() not in text.casefold(), secret
+            if secret not in kept:
+                assert secret.casefold() not in text.casefold(), secret
+    assert not any(secret in json.dumps(without) for secret in kept)
 
 
 def test_feature_states_are_distinct_from_zero_alerts(tmp_path):
@@ -1275,6 +1293,530 @@ def test_request_budget_reaches_the_hosted_collector(tmp_path, monkeypatch):
     with pytest.raises(Captured):
         enrich.build_insights(tmp_path, {}, [], options)
     assert seen["max_requests"] == 77
+
+
+# --- alerts per source (issue #16) -----------------------------------------------------------
+
+
+def _code_alert(severity, days_ago, tool="CodeQL", rule="js/polynomial-redos", path="src/app.js"):
+    return {"number": 1, "state": "open", "created_at": _iso(days_ago),
+            "rule": {"id": rule, "security_severity_level": severity, "tags": ["security"]},
+            "tool": {"name": tool},
+            "most_recent_instance": {"location": {"path": path, "start_line": 7}}}  # fmt: skip
+
+
+def _per_source_report(tmp_path):
+    code = [_code_alert("critical", 50), *[_code_alert("high", 10) for _ in range(4)],
+            _code_alert("medium", 3), _code_alert("high", 2, tool="Semgrep", rule="py/x")]  # fmt: skip
+    return _hosted(tmp_path, FakeGitHub({"/code-scanning/alerts": {"value": code}}))
+
+
+def test_alerts_are_reported_per_source_and_code_scanning_per_tool(tmp_path):
+    report = _per_source_report(tmp_path)
+    alerts = _group(report, "advanced-security")["alerts"]
+    keys = ("source", "tool", "label", "open", "open_by_severity", "oldest_open_high_days",
+            "oldest_open_days")  # fmt: skip
+    by_source = [{k: entry[k] for k in keys if k in entry} for entry in alerts["open_by_source"]]
+    assert by_source == [
+        {"source": "dependabot", "label": "Dependabot (dependencies)", "open": 3,
+         "open_by_severity": {"critical": 1, "high": 1, "medium": 1},
+         "oldest_open_high_days": 40.0},
+        {"source": "code_scanning", "tool": "CodeQL", "label": "code scanning (CodeQL)",
+         "open": 6, "open_by_severity": {"critical": 1, "high": 4, "medium": 1},
+         "oldest_open_high_days": 50.0},
+        {"source": "code_scanning", "tool": "Semgrep", "label": "code scanning (Semgrep)",
+         "open": 1, "open_by_severity": {"high": 1}, "oldest_open_high_days": 2.0},
+        {"source": "secret_scanning", "label": "secret scanning", "open": 1,
+         "oldest_open_days": 3.0},
+    ]  # fmt: skip
+    # The combined figure stays, documented as the Dependabot plus code-scanning total.
+    assert alerts["open_by_severity"] == {"critical": 2, "high": 6, "medium": 2}
+    assert (
+        "combined Dependabot and code-scanning total"
+        in _group(report, "advanced-security")["basis"]
+    )
+    assert _facts(report)["advanced_security"]["alerts"]["open_by_source"][0]["open"] == 3
+
+
+def test_tile_and_recommendation_name_each_source_never_a_merged_total(tmp_path):
+    report = _per_source_report(tmp_path)
+    tile = next(t for t in pipeline_tiles(report) if t["id"] == "gh-security")
+    assert (
+        "Open alerts by source: Dependabot (dependencies) 3 open, 3 in application runtime "
+        "dependencies: 1 critical, 1 high, 1 medium; code scanning (CodeQL) 6 open, 6 in "
+        "application code: 1 critical, 4 high, 1 medium; code scanning (Semgrep) 1 open, 1 in "
+        "application code: 0 critical, 1 high; secret scanning 1 open." in tile["detail"]
+    )
+    assert "in all" not in tile["detail"]
+    signal = next(s for s in pipeline_signals(report) if s.title.startswith("Open critical"))
+    assert "code scanning (CodeQL) 6 open" in signal.detail and "in all" not in signal.detail
+    # The high alerts come mostly from CodeQL: the advice says so, before Dependabot's.
+    assert signal.action == (
+        "Resolve open security alerts from code scanning (CodeQL), Dependabot (dependencies), "
+        "code scanning (Semgrep) and secret scanning"
+    )
+    assert signal.how.startswith(
+        "The critical, high and secret alerts come from: 5 in code scanning (CodeQL), 2 in "
+        "Dependabot (dependencies), 1 in code scanning (Semgrep), 1 in secret scanning."
+    )
+    assert signal.how.index("fix the flagged code") < signal.how.index(
+        "Dependabot security updates"
+    )
+    brief = build_brief([], hosted=report)
+    action = next(a for a in brief["actions"] if a["title"] == signal.action)
+    assert "code scanning (CodeQL)" in action["why"] and "code scanning (CodeQL)" in action["how"]
+
+
+def test_only_dependabot_high_alerts_name_dependabot_alone(tmp_path):
+    code = [_code_alert("medium", 3)]
+    secrets = {"value": []}
+    fake = FakeGitHub(
+        {"/code-scanning/alerts": {"value": code}, "/secret-scanning/alerts": secrets}
+    )
+    signal = next(
+        s for s in pipeline_signals(_hosted(tmp_path, fake)) if s.title.startswith("Open critical")
+    )
+    assert signal.action == "Resolve open Dependabot (dependencies) alerts"
+    assert "fix the flagged code" not in signal.how and "merge the Dependabot" in signal.how
+
+
+def test_older_alert_facts_without_sources_keep_a_labelled_combined_total():
+    alerts = {"status": "completed", "open_by_severity": {"high": 2, "low": 1}, "open_secrets": 0,
+              "oldest_open_high_days": 3.0}  # fmt: skip
+    hosted = _github(alerts=alerts)
+    signal = next(s for s in pipeline_signals(hosted) if s.title.startswith("Open critical"))
+    assert "Dependabot and code-scanning alerts combined" in signal.detail
+    assert signal.action == "Resolve open security alerts"
+
+
+# --- triage by location (issue #17) ----------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("path", "location"),
+    [("src/app/server.js", "application"), ("tests/helpers/fixture.js", "test"),
+     ("web/src/thing.test.ts", "test"), ("scripts/release.sh", "script_tooling"),
+     ("tools/gen.py", "script_tooling"), (".github/workflows/ci.yml", "script_tooling"),
+     ("webpack.config.js", "script_tooling"), ("dist/bundle.min.js", "generated"),
+     ("node_modules/lodash/index.js", "vendored"), ("third_party/upstream/package.json", "vendored"),
+     ("", "unknown"), (None, "unknown")],
+)  # fmt: skip
+def test_alert_locations_reuse_the_scan_path_rules(path, location):
+    from codespyglass.insights.security_alerts import classify_location
+
+    assert classify_location(path) == location
+
+
+def _dep_alert(severity, days_ago, manifest, scope="runtime", number=1, package="left-pad"):
+    return {"number": number, "state": "open", "created_at": _iso(days_ago),
+            "html_url": f"https://github.com/{OWNER}/{NAME}/security/dependabot/{number}",
+            "security_advisory": {"severity": severity, "summary": PLANTED[11]},
+            "dependency": {"package": {"name": package, "ecosystem": "npm"},
+                           "manifest_path": manifest, "scope": scope}}  # fmt: skip
+
+
+def _triage_alert(severity, days_ago, path, rule, number):
+    row = _code_alert(severity, days_ago, rule=rule, path=path)
+    row["number"] = number
+    row["html_url"] = f"https://github.com/{OWNER}/{NAME}/security/code-scanning/{number}"
+    row["most_recent_instance"]["message"] = {"text": PLANTED[11]}
+    return row
+
+
+TRIAGE_CODE = [
+    _triage_alert("critical", 60, "src/api/handler.js", "js/sql-injection", 11),
+    _triage_alert("high", 20, "src/api/parse.js", "js/polynomial-redos", 12),
+    _triage_alert("high", 30, "tests/helpers/fake.js", "js/polynomial-redos", 13),
+    _triage_alert("high", 30, "scripts/build.js", "js/file-system-race", 14),
+    _triage_alert("critical", 5, "node_modules/x/index.js", "js/polynomial-redos", 15),
+    _triage_alert("medium", 2, "src/web/view.js", "js/incomplete-sanitization", 16),
+]
+TRIAGE_DEPENDABOT = [
+    _dep_alert("high", 10, "package-lock.json", number=1),
+    _dep_alert("critical", 9, "package-lock.json", scope="development", number=2),
+    _dep_alert("critical", 8, "third_party/upstream/package-lock.json", number=3),
+    _dep_alert("medium", 7, "package-lock.json", scope=None, number=4),
+]
+CLOSED = [
+    *[{"state": "dismissed", "dismissed_reason": "false positive",
+       "rule": {"id": "js/polynomial-redos"}} for _ in range(3)],
+    {"state": "fixed", "dismissed_reason": None, "rule": {"id": "js/polynomial-redos"}},
+    {"state": "fixed", "dismissed_reason": None, "rule": {"id": "js/sql-injection"}},
+    {"state": "dismissed", "dismissed_reason": "won't fix", "rule": {"id": "js/sql-injection"}},
+    {"state": "fixed", "dismissed_reason": None, "rule": {"id": "js/sql-injection"}},
+]  # fmt: skip
+
+
+def _triage_report(tmp_path, **kwargs):
+    fake = FakeGitHub({"code-scanning/alerts?state=closed": {"value": CLOSED},
+                       "/code-scanning/alerts": {"value": TRIAGE_CODE},
+                       "/dependabot/alerts": {"value": TRIAGE_DEPENDABOT}})  # fmt: skip
+    return _hosted(tmp_path, fake, **kwargs), fake
+
+
+def test_only_application_and_runtime_alerts_are_graded(tmp_path):
+    report, fake = _triage_report(tmp_path)
+    alerts = _group(report, "advanced-security")["alerts"]
+    # Graded: two code-scanning alerts in src/ (critical, high; the medium too) and the
+    # runtime and unknown-scope Dependabot alerts in the application lockfile.
+    assert alerts["graded_by_severity"] == {"critical": 1, "high": 2, "medium": 2}
+    assert alerts["oldest_graded_high_days"] == 60.0
+    assert alerts["not_graded"] == {
+        "open": 5, "critical_high": 5,
+        "by_reason": {"test": 1, "script_tooling": 1, "vendored": 2, "development_dependency": 1},
+    }  # fmt: skip
+    code = next(e for e in alerts["open_by_source"] if e["source"] == "code_scanning")
+    assert code["graded"]["open"] == 3 and code["not_graded"]["open"] == 3
+    redos = next(rule for rule in code["by_rule"] if rule["rule"] == "js/polynomial-redos")
+    assert (redos["open"], redos["critical_high"], redos["application"]) == (3, 3, 1)
+    assert redos["low_confidence"] is True and redos["prior_dismissed_share"] == 0.75
+    injection = next(rule for rule in code["by_rule"] if rule["rule"] == "js/sql-injection")
+    assert injection["low_confidence"] is False and injection["prior_closed"] == 3
+    assert alerts["prior_dismissals"] == {"status": "completed", "closed_read": 7}
+    # One extra request for the triage history, inside the group's budget accounting.
+    assert len(fake.hits("state=closed")) == 1
+    # Issue #31 adds three: the default setup, the security-update state and one page of open
+    # pull requests; the branch reads are shared with the branch-policies group.
+    assert report["github"]["requests"]["advanced-security"] == 7
+    dependabot = alerts["open_by_source"][0]
+    assert dependabot["graded"]["open_by_severity"] == {"high": 1, "medium": 1}
+
+
+def test_examples_list_application_critical_and_high_alerts_without_urls(tmp_path):
+    report, _ = _triage_report(tmp_path)
+    examples = _group(report, "advanced-security")["alerts"]["examples"]
+    assert [(e["source"], e["path"], e.get("line"), e["severity"]) for e in examples] == [
+        ("code_scanning", "src/api/handler.js", 7, "critical"),
+        ("code_scanning", "src/api/parse.js", 7, "high"),
+        ("dependabot", "package-lock.json", None, "high"),
+    ]
+    first = examples[0]
+    assert (first["rule"], first["tool"], first["age_days"], first["number"]) == (
+        "js/sql-injection",
+        "CodeQL",
+        60.0,
+        11,
+    )
+    assert "unverified static-analysis candidate" in first["detail"]
+    assert "repository 1" in first["detail"]
+    text = json.dumps(report)
+    assert "github.com/acme" not in text and PLANTED[11] not in text
+
+
+def test_grade_and_headline_ignore_alerts_outside_application_code(tmp_path):
+    report, _ = _triage_report(tmp_path)
+    signal = next(s for s in pipeline_signals(report) if s.title.startswith("Open critical"))
+    assert signal.level == 2  # the graded critical
+    assert "code scanning (CodeQL) 6 open, 3 in application code: 1 critical, 1 high" in (
+        signal.detail
+    )
+    assert (
+        "5 more in tests, scripts, generated, vendored code and development dependencies (5 "
+        in (signal.detail)
+    )
+    assert (
+        "1 in tests, 1 in scripts and tooling, 2 in vendored or third-party code" in signal.detail
+    )
+    assert "unverified static-analysis candidates" in signal.detail
+    assert "js/polynomial-redos 3 (1 in application code; usually dismissed here" in signal.detail
+    # The advice counts graded alerts: 2 graded critical/high from CodeQL, 1 from Dependabot.
+    assert "2 in code scanning (CodeQL), 1 in Dependabot (dependencies), 1 in secret" in signal.how
+    assert [e["path"] for e in signal.examples] == [
+        "src/api/handler.js",
+        "src/api/parse.js",
+        "package-lock.json",
+    ]
+    brief = build_brief([], hosted=report)
+    action = next(a for a in brief["actions"] if a["title"] == signal.action)
+    assert action["examples"][0]["rule"] == "js/sql-injection"
+    tile = next(t for t in pipeline_tiles(report) if t["id"] == "gh-security")
+    assert "5 more in tests, scripts" in tile["detail"]
+
+
+def test_high_alerts_only_in_tests_and_vendored_code_do_not_lower_the_grade(tmp_path):
+    code = [_triage_alert("critical", 90, "tests/x.test.js", "js/polynomial-redos", 1),
+            _triage_alert("high", 90, "vendor/lib/a.js", "js/file-system-race", 2)]  # fmt: skip
+    dependabot = [_dep_alert("critical", 90, "package-lock.json", scope="development")]
+    fake = FakeGitHub({"code-scanning/alerts?state=closed": {"value": []},
+                       "/code-scanning/alerts": {"value": code},
+                       "/dependabot/alerts": {"value": dependabot},
+                       "/secret-scanning/alerts": {"value": []}})  # fmt: skip
+    report = _hosted(tmp_path, fake)
+    signal = next(s for s in pipeline_signals(report) if "security alerts" in s.title)
+    assert signal.title == "No open high-severity security alerts" and signal.level == 4
+    assert "3 more in tests" in signal.detail and not signal.examples
+    assert _group(report, "advanced-security")["alerts"]["prior_dismissals"] == {
+        "status": "completed",
+        "closed_read": 0,
+    }
+
+
+def test_triage_history_is_skipped_when_the_budget_runs_out(tmp_path):
+    routes = {"code-scanning/alerts?state=closed": {"value": CLOSED},
+              "/code-scanning/alerts": {"value": TRIAGE_CODE},
+              "/dependabot/alerts": {"value": TRIAGE_DEPENDABOT}}  # fmt: skip
+    groups = ("advanced-security",)
+    full = _budgeted(tmp_path / "full", FakeGitHub(routes), groups=groups)
+    used = full["github"]["request_budget"]["used"]
+    fake = FakeGitHub(routes)
+    # The last request of a full run is the triage history; a budget one short skips it.
+    report = _budgeted(tmp_path / "short", fake, groups=groups, max_requests=used - 1)
+    security = _group(report, "advanced-security")
+    assert not fake.hits("state=closed")
+    assert security["alerts"]["prior_dismissals"] == {"status": "not_read"}
+    assert security["status"] == "partial"
+    code = next(e for e in security["alerts"]["open_by_source"] if e["source"] == "code_scanning")
+    assert all("low_confidence" not in rule for rule in code["by_rule"])
+
+
+# --- security-feature wording (issue #20) ----------------------------------------------------
+
+
+def _feature_detail(features, visibility):
+    signal = next(
+        s for s in pipeline_signals(_github(features=features, visibility=visibility))
+        if "security features" in s.title
+    )  # fmt: skip
+    return signal
+
+
+def test_private_repository_reports_adoption_apart_from_judging():
+    features = {"dependabot_alerts": "enabled", "secret_scanning": "enabled",
+                "code_scanning": "enabled"}  # fmt: skip
+    signal = _feature_detail(features, "private")
+    assert signal.title == "Free GitHub security features are on" and signal.level == 5
+    assert (
+        "where the setting is readable, Dependabot alerts are on in 1 of 1, secret scanning in "
+        "1 of 1 and code scanning in 1 of 1." in signal.detail
+    )
+    assert (
+        "Secret scanning is not graded here (private repositories need GitHub Secret "
+        "Protection); code scanning is not graded here" in signal.detail
+    )
+    assert " of 0" not in signal.detail
+
+
+def test_private_repository_with_paid_features_off_is_still_graded_on_dependabot_only():
+    features = {"dependabot_alerts": "enabled", "secret_scanning": "not_enabled",
+                "code_scanning": "not_enabled"}  # fmt: skip
+    signal = _feature_detail(features, "private")
+    assert signal.level == 5  # the grading rule is unchanged
+    assert "secret scanning in 0 of 1 and code scanning in 0 of 1." in signal.detail
+    assert " of 0" not in signal.detail
+
+
+def test_unreadable_features_never_print_a_ratio_over_zero():
+    features = {"dependabot_alerts": "enabled", "secret_scanning": "not_permitted",
+                "code_scanning": "enabled"}  # fmt: skip
+    signal = _feature_detail(features, "public")
+    assert "secret scanning is not readable with this token" in signal.detail
+    assert " of 0" not in signal.detail and "code scanning in 1 of 1." in signal.detail
+
+
+def test_mixed_visibility_says_where_paid_features_are_graded():
+    hosted = _github(features={"dependabot_alerts": "enabled", "secret_scanning": "enabled",
+                               "code_scanning": "not_configured"})  # fmt: skip
+    private = copy.deepcopy(hosted["repositories"][0])
+    private["path"] = "other"
+    private["pipeline_evidence"]["project"] = "repository 2"
+    security = private["pipeline_evidence"]["advanced_security"]
+    security["visibility"] = "private"
+    security["features"] = {"dependabot_alerts": "enabled", "secret_scanning": "enabled",
+                            "code_scanning": "enabled"}  # fmt: skip
+    hosted["repositories"].append(private)
+    signal = next(s for s in pipeline_signals(hosted) if "security features" in s.title)
+    assert signal.level == 3  # public code scanning not set up: unchanged rule
+    assert "secret scanning in 2 of 2 and code scanning in 1 of 2." in signal.detail
+    assert "secret scanning is graded in the 1 public repositories only, on in 1" in (
+        signal.detail.casefold()
+    )
+
+
+# --- the configuration behind open alerts (issue #31) ------------------------------------------
+
+DEFAULT_SETUP = {"state": "configured", "languages": ["javascript-typescript", "python"],
+                 "query_suite": "extended", "schedule": "weekly", "updated_at": _iso(30)}  # fmt: skip
+CODE_SCANNING_RULE = {"type": "code_scanning", "ruleset_id": 9, "parameters": {
+    "code_scanning_tools": [{"tool": "CodeQL", "security_alerts_threshold": "high_or_higher",
+                             "alerts_threshold": "errors"}]}}  # fmt: skip
+
+
+def _context_report(tmp_path, config=None, **routes):
+    if config is not None:
+        (tmp_path / "widget" / ".github").mkdir(parents=True)
+        (tmp_path / "widget" / ".github" / "dependabot.yml").write_text(config)
+    fake = FakeGitHub({"/code-scanning/default-setup": DEFAULT_SETUP,
+                       "/code-scanning/alerts": {"value": TRIAGE_CODE},
+                       "/dependabot/alerts": {"value": TRIAGE_DEPENDABOT}, **routes})  # fmt: skip
+    report = _hosted(tmp_path, fake)
+    return report, _group(report, "advanced-security")["alert_context"], fake
+
+
+def _security_text(report):
+    return next(s.detail for s in pipeline_signals(report) if s.area == "security"
+                and "alerts" in s.title)  # fmt: skip
+
+
+def test_code_scanning_that_runs_but_is_not_required_says_so(tmp_path):
+    report, context, fake = _context_report(tmp_path)
+    enforcement = context["code_scanning_enforcement"]
+    assert enforcement["required"] is False
+    assert enforcement["required_status_check"] == {
+        "status": "completed",
+        "required": False,
+        "analysis_checks": 0,
+        "required_checks": 1,
+    }
+    assert enforcement["ruleset"]["code_scanning_rule"] is False
+    assert enforcement["admin_bypass"] == {
+        "status": "completed",
+        "admins_enforced": False,
+        "admins_can_bypass": True,
+    }
+    assert enforcement["setup"] == {
+        "status": "completed", "type": "default", "query_suite": "extended",
+        "schedule": "weekly", "languages": ["javascript-typescript", "python"]}  # fmt: skip
+    # The branch reads are shared with the branch-policies group, never repeated.
+    assert len(fake.hits("/branches/main/protection")) == 1
+    assert len(fake.hits("/rules/branches/main")) == 1
+    text = _security_text(report)
+    assert ("Code scanning runs on every push and pull request to the default branch, but no "
+            "branch rule requires its results") in text  # fmt: skip
+    assert "Code scanning runs on every push" in _facts_tile(report)
+
+
+def _facts_tile(report):
+    return next(t["detail"] for t in pipeline_tiles(report) if t["id"] == "gh-security")
+
+
+def test_a_ruleset_code_scanning_rule_is_enforcement(tmp_path):
+    rules = {"value": [CODE_SCANNING_RULE, {"type": "non_fast_forward", "ruleset_id": 7}]}
+    report, context, _ = _context_report(tmp_path, **{"/rules/branches/main": rules})
+    enforcement = context["code_scanning_enforcement"]
+    assert enforcement["required"] is True
+    assert enforcement["ruleset"]["tools"] == [
+        {
+            "tool": "CodeQL",
+            "security_alerts_threshold": "high_or_higher",
+            "alerts_threshold": "errors",
+        }
+    ]
+    text = _security_text(report)
+    assert "A branch rule requires code-scanning results before merging" in text
+    assert "no branch rule requires" not in text
+
+
+def test_a_required_analysis_check_is_enforcement_but_admins_may_bypass(tmp_path):
+    branch = {"name": "main", "protected": True, "protection": {"enabled": True,
+              "required_status_checks": {"contexts": ["Analyze (python)"]}}}  # fmt: skip
+    protection = {"required_status_checks": {"contexts": [], "checks": [
+        {"context": "CodeQL", "app_id": 1}]}, "enforce_admins": {"enabled": False}}  # fmt: skip
+    report, context, _ = _context_report(
+        tmp_path, **{"/branches/main/protection": protection, "/branches/main": branch}
+    )
+    assert context["code_scanning_enforcement"]["required_status_check"]["required"] is True
+    assert "but administrators can bypass it" in _security_text(report)
+
+
+def test_refused_enforcement_reads_are_unavailable_never_guessed(tmp_path):
+    refused = HostedHttpError("refused", 403, None)
+    report, context, _ = _context_report(
+        tmp_path, **{"/branches/main/protection": refused, "/code-scanning/default-setup":
+                     HostedHttpError("refused", 404, None), "/rules/branches/main": refused},
+    )  # fmt: skip
+    enforcement = context["code_scanning_enforcement"]
+    assert enforcement["ruleset"]["status"] == "unavailable"
+    assert "HTTP 403" in enforcement["ruleset"]["reason"]
+    assert enforcement["admin_bypass"]["status"] == "unavailable"
+    assert "Administration (Read)" in enforcement["admin_bypass"]["reason"]
+    assert enforcement["setup"]["status"] == "unavailable"
+    assert "HTTP 404" in enforcement["setup"]["reason"]
+    # The branch object still names the required checks, but the rulesets are unknown.
+    assert enforcement["required_status_check"]["status"] == "completed"
+    assert enforcement["required"] is None
+    assert "not readable with this token" in _security_text(report)
+
+
+def test_security_updates_off_and_alerts_outside_the_update_configuration(tmp_path):
+    config = "version: 2\nupdates:\n  - package-ecosystem: npm\n    directory: /\n"
+    _, context, _ = _context_report(tmp_path, config=config)
+    automation = context["dependabot_automation"]
+    assert automation["security_updates"] == {
+        "status": "completed",
+        "enabled": False,
+        "paused": False,
+        "source": "api",
+    }
+    assert automation["version_updates"]["configured"] is True
+    assert automation["version_updates"]["directories"] == ["/"]
+    assert automation["coverage"] == {
+        "status": "completed", "open": 4, "covered": 3, "uncovered": 1,
+        "uncovered_by_directory": {"/third_party/upstream": 1}, "uncovered_directories_total": 1,
+    }  # fmt: skip
+
+
+def test_no_update_configuration_leaves_most_alerts_uncovered(tmp_path):
+    report, context, _ = _context_report(tmp_path)
+    automation = context["dependabot_automation"]
+    assert automation["version_updates"]["configured"] is False
+    assert automation["coverage"]["uncovered"] == 4
+    assert (
+        "Dependabot security updates are disabled; no Dependabot version-update configuration "
+        "is present; most open Dependabot alerts (4 of 4) are in manifests no update "
+        "configuration covers"
+    ) in _security_text(report)
+
+
+def test_security_updates_fall_back_to_settings_and_open_pulls_are_matched(tmp_path):
+    pulls = {"value": [
+        {"title": "Bump left-pad from 1.0.0 to 1.3.0", "user": {"login": "dependabot[bot]"},
+         "head": {"ref": "dependabot/npm_and_yarn/left-pad-1.3.0"}},
+        {"title": PLANTED[2], "user": {"login": PLANTED[0]}, "head": {"ref": PLANTED[3]}}]}  # fmt: skip
+    report, context, _ = _context_report(
+        tmp_path, **{"/automated-security-fixes": HostedHttpError("refused", 403, None),
+                     "/pulls?state=open": pulls},
+    )  # fmt: skip
+    automation = context["dependabot_automation"]
+    assert automation["security_updates"]["source"] == "settings"
+    assert automation["security_updates"]["enabled"] is False
+    assert automation["open_pull_requests"]["open"] == 1
+    assert automation["open_pull_requests"]["alerts_with_pull_request"] == 4
+    assert "Bump left-pad" not in json.dumps(report)
+
+
+def test_alert_age_per_source_and_severity(tmp_path):
+    report, context, _ = _context_report(tmp_path)
+    ages = {(row["source"], row["tool"]): row["by_severity"]
+            for row in context["alert_age"]["by_source"]}  # fmt: skip
+    assert ages[("code_scanning", "CodeQL")]["high"] == {
+        "open": 3,
+        "oldest_days": 30.0,
+        "median_days": 30.0,
+    }
+    assert ages[("dependabot", None)]["critical"] == {
+        "open": 2,
+        "oldest_days": 9.0,
+        "median_days": 8.5,
+    }
+    assert ages[("secret_scanning", None)]["secret"]["open"] == 1
+    assert "code scanning (CodeQL) critical oldest 60 days, median 32.5" in _security_text(report)
+    # The facts carry the same context for the brief.
+    assert _facts(report)["advanced_security"]["alert_context"] == context
+
+
+def test_alert_context_reads_stop_with_the_budget(tmp_path):
+    routes = {"/code-scanning/default-setup": DEFAULT_SETUP,
+              "/code-scanning/alerts": {"value": TRIAGE_CODE},
+              "/dependabot/alerts": {"value": TRIAGE_DEPENDABOT}}  # fmt: skip
+    groups = ("advanced-security",)
+    full = _budgeted(tmp_path / "full", FakeGitHub(routes), groups=groups)
+    used = full["github"]["request_budget"]["used"]
+    report = _budgeted(tmp_path / "short", FakeGitHub(routes), groups=groups,
+                       max_requests=used - 4)  # fmt: skip
+    context = _group(report, "advanced-security")["alert_context"]
+    reasons = json.dumps(context)
+    assert "stopped by the request budget" in reasons
+    assert context["dependabot_automation"]["open_pull_requests"]["status"] == "unavailable"
 
 
 # --- GitHub timeouts: smaller pages instead of a lost group (#15) ------------------------------

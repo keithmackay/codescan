@@ -59,12 +59,9 @@ def test_newer_python_keeps_chunked_input_and_cooperative_deadline(monkeypatch):
 
 
 @pytest.mark.parametrize("safe_callback", [False, True])
-@pytest.mark.parametrize(
-    "failed_tree", [None, SimpleNamespace(root_node=SimpleNamespace(has_error=True))]
-)
-def test_incomplete_and_error_recovered_trees_stay_unavailable(
-    monkeypatch, safe_callback, failed_tree
-):
+def test_error_recovered_tree_stays_unavailable_to_strict_parse(monkeypatch, safe_callback):
+    failed_tree = SimpleNamespace(root_node=SimpleNamespace(has_error=True))
+
     class Parser:
         def __init__(self, language, **kwargs):
             pass
@@ -77,6 +74,50 @@ def test_incomplete_and_error_recovered_trees_stay_unavailable(
     monkeypatch.setattr(treesitter, "Parser", Parser)
     with pytest.raises(ValueError, match="source syntax unavailable"):
         treesitter.parse_source("ruby", b"invalid")
+
+
+@pytest.mark.parametrize("safe_callback", [False, True])
+def test_cancelled_parse_reports_deadline_not_malformed(monkeypatch, safe_callback):
+    class Parser:
+        def __init__(self, language, **kwargs):
+            pass
+
+        def parse(self, source, **kwargs):
+            return None
+
+    monkeypatch.setattr(treesitter, "_SAFE_PROGRESS_CALLBACK", safe_callback)
+    monkeypatch.setattr(treesitter, "_language", lambda _: None)
+    monkeypatch.setattr(treesitter, "Parser", Parser)
+    for parse in (treesitter.parse_source, treesitter.parse_source_tolerant):
+        with pytest.raises(treesitter.ParseDeadlineExceeded) as raised:
+            parse("ruby", b"slow")
+        assert raised.value.seconds == treesitter._PARSE_TIMEOUT_SECONDS
+
+
+def test_deadline_scales_with_file_size_up_to_a_cap():
+    chunk = treesitter._PARSE_TIMEOUT_CHUNK_BYTES
+    assert treesitter.parse_deadline_seconds(0) == 2
+    assert treesitter.parse_deadline_seconds(chunk - 1) == 2
+    assert treesitter.parse_deadline_seconds(chunk) == 3
+    assert treesitter.parse_deadline_seconds(2 * 1024 * 1024) == 10
+    assert treesitter.parse_deadline_seconds(10**9) == treesitter._PARSE_TIMEOUT_MAX_SECONDS
+
+
+def test_large_source_gets_the_scaled_native_deadline(monkeypatch):
+    observed = {}
+
+    class Parser:
+        def __init__(self, language, *, timeout_micros):
+            observed["timeout"] = timeout_micros
+
+        def parse(self, source, **kwargs):
+            return SimpleNamespace(root_node=SimpleNamespace(has_error=False))
+
+    monkeypatch.setattr(treesitter, "_SAFE_PROGRESS_CALLBACK", False)
+    monkeypatch.setattr(treesitter, "_language", lambda _: None)
+    monkeypatch.setattr(treesitter, "Parser", Parser)
+    treesitter.parse_source("ruby", b" " * (512 * 1024))
+    assert observed["timeout"] == 4_000_000
 
 
 def test_native_language_profiles_validate_in_fresh_subprocess():

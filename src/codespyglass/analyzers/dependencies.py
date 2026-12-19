@@ -7,11 +7,14 @@ import re
 import tomllib
 import xml.etree.ElementTree as ET
 from collections.abc import Callable
-from dataclasses import asdict, dataclass
-from pathlib import Path
+from dataclasses import asdict, dataclass, replace
+from pathlib import Path, PurePosixPath
 from typing import Any
+from urllib.parse import unquote, urlsplit
 
 from codespyglass.analyzers.pnpm import parse_pnpm_lock
+from codespyglass.file_classification import counts_as_team_code
+from codespyglass.languages.source_origin import is_declared_vendored
 from codespyglass.scope import scoped_files
 
 MAX_MANIFEST_BYTES = 20 * 1024 * 1024
@@ -19,6 +22,9 @@ PYTHON_REQUIREMENT = re.compile(
     r"^\s*([A-Za-z0-9_.-]+)(?:\[[^]]+\])?\s*((?:===|==|~=|!=|<=|>=|<|>).+?)\s*$"
 )
 GO_REQUIRE = re.compile(r"^\s*([^\s]+)\s+(v[^\s]+)")
+GO_REPLACE = re.compile(r"^\s*([^\s]+)(?:\s+(v[^\s]+))?\s*=>\s*([^\s]+)(?:\s+(v[^\s]+))?\s*$")
+GO_ZERO_PSEUDO_VERSION = "v0.0.0-00010101000000-000000000000"
+NPM_PACKAGE_NAME = re.compile(r"(?:@[a-z0-9][a-z0-9._~-]*/)?[a-z0-9][a-z0-9._~-]*\Z", re.IGNORECASE)
 GEM_SPEC = re.compile(r"^    ([A-Za-z0-9_.-]+) \(([^)]+)\)$")
 
 
@@ -30,6 +36,11 @@ class Dependency:
     source_path: str
     version_kind: str = "resolved"
     source_paths: tuple[str, ...] = ()
+    # "vendored" when every source manifest is under a folder declared with --vendored.
+    origin: str = "first_party"
+    # Install names this registry package appears under when a lockfile aliases it
+    # (npm ``"x-cjs": "npm:x@1.0.0"``). ``name`` is the real registry package.
+    aliases: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -50,6 +61,56 @@ def _json_object(path: Path) -> dict[str, Any]:
     if not isinstance(data, dict):
         raise TypeError("expected a JSON object")
     return data
+
+
+def _npm_tarball_name(resolved: Any) -> str | None:
+    """Package name of a registry tarball URL (``.../<name>/-/<file>.tgz``)."""
+    if not isinstance(resolved, str):
+        return None
+    try:
+        url_path = urlsplit(resolved).path
+    except ValueError:
+        return None
+    if "/-/" not in url_path or not url_path.endswith(".tgz"):
+        return None
+    name = unquote(url_path.split("/-/", 1)[0]).lstrip("/")
+    parts = PurePosixPath(name).parts
+    name = (
+        "/".join(parts[-2:])
+        if len(parts) >= 2 and parts[-2].startswith("@")
+        else parts[-1]
+        if parts
+        else ""
+    )
+    return name if NPM_PACKAGE_NAME.match(name) else None
+
+
+def _npm_lock_dependency(
+    install_name: str, entry: dict[str, Any], relative: str
+) -> Dependency | None:
+    """Build a record under the real registry name, keeping an alias as evidence.
+
+    An aliased install (``"string-width-cjs": "npm:string-width@4.2.3"``) records
+    the real package in ``name`` (modern lockfiles) or in the ``npm:`` version
+    spelling (legacy lockfiles); the ``resolved`` tarball names it as well.
+    """
+    version = entry.get("version")
+    if not isinstance(version, str) or not install_name:
+        return None
+    real_name: str | None = None
+    if version.startswith("npm:"):
+        spec = version[4:]
+        separator = spec.rfind("@")
+        if separator > 0:
+            real_name, version = spec[:separator], spec[separator + 1 :]
+    declared_name = entry.get("name")
+    if real_name is None and isinstance(declared_name, str) and declared_name:
+        real_name = declared_name
+    if real_name is None:
+        real_name = _npm_tarball_name(entry.get("resolved"))
+    if real_name and real_name != install_name and NPM_PACKAGE_NAME.match(real_name):
+        return Dependency("npm", real_name, version, relative, aliases=(install_name,))
+    return Dependency("npm", install_name, version, relative)
 
 
 def _package_lock(path: Path, relative: str) -> list[Dependency]:
@@ -73,9 +134,9 @@ def _package_lock(path: Path, relative: str) -> list[Dependency]:
         marker = "node_modules/"
         if marker not in lock_path:
             continue
-        name = lock_path.rsplit(marker, 1)[-1]
-        if name:
-            found.append(Dependency("npm", name, entry["version"], relative))
+        record = _npm_lock_dependency(lock_path.rsplit(marker, 1)[-1], entry, relative)
+        if record is not None:
+            found.append(record)
     if not found:
         pending = [legacy_dependencies]
         while pending:
@@ -85,33 +146,67 @@ def _package_lock(path: Path, relative: str) -> list[Dependency]:
             for name, entry in dependencies.items():
                 if not isinstance(entry, dict):
                     continue
-                version = entry.get("version")
-                if isinstance(name, str) and isinstance(version, str):
-                    found.append(Dependency("npm", name, version, relative))
+                record = (
+                    _npm_lock_dependency(name, entry, relative) if isinstance(name, str) else None
+                )
+                if record is not None:
+                    found.append(record)
                 pending.append(entry.get("dependencies"))
     return found
 
 
+def _is_go_local_path(target: str) -> bool:
+    """A ``replace`` target that is a directory rather than a module path."""
+    return target.startswith(("./", "../", "/")) or target in {".", ".."}
+
+
 def _go_mod(path: Path, relative: str) -> list[Dependency]:
-    found = []
-    in_block = False
+    """Read ``require`` directives; local replacements are ``non_registry``.
+
+    A requirement satisfied by ``replace ... => ./dir`` (or ``../dir``), or
+    carrying the zero pseudo-version Go writes for such modules, names no
+    registry version and is never looked up.
+    """
+    requires: list[tuple[str, str]] = []
+    local_all: set[str] = set()
+    local_versions: set[tuple[str, str]] = set()
+    block: str | None = None
     for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
         stripped = line.split("//", 1)[0].strip()
-        if stripped.replace(" ", "") == "require(":
-            in_block = True
+        compact = stripped.replace(" ", "").replace("\t", "")
+        if compact in {"require(", "replace("}:
+            block = compact[:-1]
             continue
-        if in_block and stripped == ")":
-            in_block = False
+        if block and stripped == ")":
+            block = None
             continue
+        directive = block
         candidate = stripped
-        candidate = candidate.removeprefix("require ")
-        match = (
-            GO_REQUIRE.match(candidate)
-            if (in_block or line.strip().startswith("require "))
-            else None
+        for keyword in ("require", "replace"):
+            if block is None and re.match(rf"{keyword}\s", stripped):
+                directive = keyword
+                candidate = stripped[len(keyword) :].strip()
+        if directive == "require":
+            match = GO_REQUIRE.match(candidate)
+            if match:
+                requires.append((match.group(1), match.group(2)))
+        elif directive == "replace":
+            replacement = GO_REPLACE.match(candidate)
+            if replacement and _is_go_local_path(replacement.group(3)):
+                if replacement.group(2):
+                    local_versions.add((replacement.group(1), replacement.group(2)))
+                else:
+                    local_all.add(replacement.group(1))
+    found = []
+    for module, version in requires:
+        local = (
+            module in local_all
+            or (module, version) in local_versions
+            or version == GO_ZERO_PSEUDO_VERSION
         )
-        if match:
-            found.append(Dependency("go", match.group(1), match.group(2), relative))
+        found.append(
+            Dependency("go", module, version, relative, "non_registry" if local else "resolved")
+        )
     return found
 
 
@@ -413,6 +508,34 @@ PARSERS: dict[str, tuple[str, Callable[[Path, str], list[Dependency]]]] = {
 }
 
 
+def origin_for_paths(paths: tuple[str, ...] | list[str]) -> str:
+    """First-party when any source manifest is outside the declared vendored folders."""
+    if paths and all(is_declared_vendored(path) for path in paths):
+        return "vendored"
+    return "first_party"
+
+
+def team_dependencies(dependencies: list[Dependency]) -> tuple[list[Dependency], int]:
+    """Dependencies the team itself declares, for evidence that describes the team's stack.
+
+    A record declared only in generated or vendored manifests is left out (and
+    counted); a record also declared by the team cites the team's manifest. The
+    dependency inventory and advisory checks still use every record.
+    """
+    kept: list[Dependency] = []
+    left_out = 0
+    for dependency in dependencies:
+        paths = [path for path in (dependency.source_path, *dependency.source_paths) if path]
+        team_paths = [path for path in paths if counts_as_team_code(path)]
+        if paths and not team_paths:
+            left_out += 1
+        elif dependency.source_path and dependency.source_path not in team_paths:
+            kept.append(replace(dependency, source_path=team_paths[0]))
+        else:
+            kept.append(dependency)
+    return kept, left_out
+
+
 def is_supported_manifest(path: Path) -> bool:
     return path.name.lower() in PARSERS or path.suffix.lower() == ".csproj"
 
@@ -468,7 +591,7 @@ def discover_dependencies(
             tomllib.TOMLDecodeError,
         ) as exc:
             errors.append(f"{entry.relative_path}: unable to parse manifest ({type(exc).__name__})")
-    records_by_coordinate: dict[tuple[str, str, str, str], tuple[set[str], set[str]]] = {}
+    records_by_coordinate: dict[tuple[str, str, str, str], tuple[set[str], set[str], set[str]]] = {}
     for dependency in dependencies:
         coordinate = (
             dependency.ecosystem,
@@ -476,13 +599,17 @@ def discover_dependencies(
             dependency.version,
             dependency.version_kind,
         )
-        source_paths, display_names = records_by_coordinate.setdefault(coordinate, (set(), set()))
+        source_paths, display_names, aliases = records_by_coordinate.setdefault(
+            coordinate, (set(), set(), set())
+        )
         source_paths.add(dependency.source_path)
         display_names.add(dependency.name)
+        aliases.update(dependency.aliases)
     result: list[Dependency] = []
     for (ecosystem, _, version, version_kind), (
         source_paths,
         display_names,
+        aliases,
     ) in records_by_coordinate.items():
         sources = tuple(sorted(source_paths))
         name = min(display_names, key=lambda value: (value.casefold(), value))
@@ -494,6 +621,8 @@ def discover_dependencies(
                 source_path=sources[0],
                 version_kind=version_kind,
                 source_paths=sources,
+                origin=origin_for_paths(sources),
+                aliases=tuple(sorted(aliases)),
             )
         )
     result.sort(
