@@ -64,6 +64,12 @@ def test_direct_pushes_squashes_and_merge_commits(repo):
     }  # fmt: skip
 
 
+def test_the_newest_merge_counts_though_github_dates_it_after_its_commit(repo):
+    sha = _commit(repo, 5)
+    found = measure_change_path(repo, "main", [_pull(sha, 4.99)], SINCE, False)
+    assert (found["through_pull_requests"], found["mainline_commits"]) == (1, 1)
+
+
 def test_rebase_merges_count_all_their_commits_and_stop_at_direct_pushes():
     day = 86400
     commits = [

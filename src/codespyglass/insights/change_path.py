@@ -91,7 +91,7 @@ def summarize_change_path(
 ) -> dict[str, Any]:
     """Mainline commits that a merged pull request put there.
 
-    `pulls` are those merged into the branch no later than its newest local commit. A merge
+    `pulls` are those merged into the branch that the local history should hold. A merge
     commit or squash is one commit; a rebase merge is the run of commits written with it.
     """
     position = {commit.sha: index for index, commit in enumerate(commits)}
@@ -139,11 +139,16 @@ def measure_change_path(
     if isinstance(commits, str):
         return _unavailable(commits)
     newest = max(commit.committed for commit in commits)
+    known = {commit.sha for commit in commits}
     landed = [
         pull
         for pull in pulls
         if pull.get("baseRefName") == branch
         and isinstance(pull.get("mergedAt"), str)
-        and datetime.fromisoformat(pull["mergedAt"]).timestamp() <= newest
+        # GitHub's merge time is a moment after the commit's, so the newest one is found by id.
+        and (
+            (pull.get("mergeCommit") or {}).get("oid") in known
+            or datetime.fromisoformat(pull["mergedAt"]).timestamp() <= newest
+        )
     ]
     return summarize_change_path(commits, landed)
