@@ -160,7 +160,9 @@ def test_direct_renderers_compute_priorities_from_their_inputs(monkeypatch, rend
         "package_licenses",
         "declared_package_licenses",
         "language_analysis",
+        "secrets_crypto",
     }
+    assert calls[0]["secrets_crypto"] is None
     if renderer == "json":
         assert json.loads(result)["priority_assessments"] == [asdict(expected)]
     else:

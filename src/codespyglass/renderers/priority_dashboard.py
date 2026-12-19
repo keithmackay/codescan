@@ -122,6 +122,8 @@ def _evidence_shortcuts(item: PriorityAssessment) -> str:
         section, label = "findings", "Browse the supporting findings"
         searches = {
             "security.secret_files": "REPO-SECRETFILE-001",
+            "security.exposed_secrets": "SECRET-",
+            "security.cryptography": "CRYPTO-",
             "testing.coverage_evidence": "testing",
             "documentation.entry_points": "DOCS-DISCOVERED-001",
             "delivery.ci_evidence": "PROCESS-ARTIFACTS-001",

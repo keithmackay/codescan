@@ -59,6 +59,7 @@ def render_results(
     scan_timing: dict[str, Any] | None = None,
     run_contact: RunContact | None = None,
     package_license_missing: Sequence[MissingLicenseResponse] = (),
+    secrets_crypto: dict[str, Any] | None = None,
 ) -> str:
     if priority_assessments is None:
         priority_assessments = build_priority_assessments(
@@ -70,6 +71,7 @@ def render_results(
             package_licenses=package_licenses,
             declared_package_licenses=declared_package_licenses,
             language_analysis=language_analysis,
+            secrets_crypto=secrets_crypto,
         )
     if project_structure is None:
         project_structure = build_project_composition(
@@ -147,6 +149,11 @@ def render_results(
         payload["run_contact"] = run_contact_to_dict(run_contact)
     if scan_timing is not None:
         payload["scan_timing"] = scan_timing
+    if secrets_crypto is not None:
+        payload["secrets_crypto_review_contract_version"] = secrets_crypto.get(
+            "contract_version", "1.0"
+        )
+        payload["secrets_crypto_review"] = secrets_crypto
     if remediation := build_remediation_plan(payload):
         payload["remediation_plan_contract_version"] = "1.0"
         payload["remediation_plan"] = remediation

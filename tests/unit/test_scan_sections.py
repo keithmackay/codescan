@@ -46,6 +46,7 @@ def test_unselected_independent_collectors_are_never_invoked(tmp_path, monkeypat
         "analyze_repository": {"repository"},
         "analyze_python_complexity": {"quality"},
         "analyze_python_security": {"security"},
+        "review_secrets_and_crypto": {"security"},
         "analyze_license_files": {"licenses"},
         "analyze_tests_docs": {"tests", "documentation"},
         "analyze_git_history": {"repository"},

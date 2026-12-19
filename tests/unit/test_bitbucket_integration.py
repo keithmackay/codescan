@@ -155,7 +155,7 @@ def test_bitbucket_http_errors_are_sanitized_and_token_uses_bearer(monkeypatch):
         def read(self, _limit):
             return b'{"values": []}'
 
-    def success(request, timeout):
+    def success(request, timeout, context):
         captured["authorization"] = request.get_header("Authorization")
         captured["url"] = request.full_url
         captured["timeout"] = timeout

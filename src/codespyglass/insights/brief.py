@@ -70,6 +70,8 @@ _ACTION_TITLES = {
     "delivery.ci_evidence": "Make build and test automation complete and required",
     "frontend.accessibility": "Fix accessibility barriers in the flagged pages",
     "security.secret_files": "Review secret-like files and rotate anything exposed",
+    "security.exposed_secrets": "Rotate exposed credentials and purge them from Git history",
+    "security.cryptography": "Replace weak cryptography and plan the post-quantum migration",
     "security.source_patterns": "Review risky source patterns",
     "testing.coverage_evidence": "Measure test coverage and publish the result",
     "documentation.entry_points": "Fill the documentation entry-point gaps",

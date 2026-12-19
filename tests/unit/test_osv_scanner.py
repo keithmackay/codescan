@@ -48,7 +48,9 @@ def test_normalization_keeps_advisory_provenance_and_relative_paths(tmp_path):
     assert result.aliases == ["CVE-2025-0001"]
     assert result.fixed_versions == ["2.20.0"]
     assert result.affected_ranges == ["SEMVER: introduced=0; fixed=2.20.0"]
-    assert result.severity == "CVSS_V3: 8.1"
+    assert result.severity == "high"
+    assert result.cvss_score == 8.1
+    assert result.cvss_vector is None
     assert result.modified == "2026-10-01T12:00:00Z"
     assert result.source_path == "requirements.txt"
     assert str(tmp_path) not in json.dumps(result.to_dict())
