@@ -5,7 +5,7 @@ import { join, isAbsolute } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { isIP } from 'node:net';
 
-export const LIMITS = Object.freeze({ inputBytes: 16384, outputBytes: 512 * 1024, findings: 100, selectors: 5, text: 500, toolMs: 55000 });
+export const LIMITS = Object.freeze({ inputBytes: 16384, outputBytes: 512 * 1024, findings: 100, selectors: 5, text: 500, toolMs: 55000, checksPerElement: 8, detailItems: 5, detailUrl: 300, detailSelector: 300, detailHtml: 200, detailSummary: 400, displayValue: 80 });
 export const VERSIONS = Object.freeze({ playwright: '1.65.2', lighthouse: '13.7.0', axe: '4.14.1' });
 export const CHROMIUM = Object.freeze({ revision: '1255', version: '159.0.8154.6' });
 const TOOLS = new Set(['lighthouse', 'axe']);
@@ -30,7 +30,8 @@ export function resourceUrlAllowed(value, { initial = false } = {}) {
 }
 
 export function validateConfig(value) {
-  if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key => !['url','tools','device','proxy_server','browser_executable_path'].includes(key))) throw new ConfigError('Invalid website audit configuration.');
+  if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key => !['url','tools','device','proxy_server','browser_executable_path','finding_detail'].includes(key))) throw new ConfigError('Invalid website audit configuration.');
+  if (value.finding_detail !== undefined && typeof value.finding_detail !== 'boolean') throw new ConfigError('finding_detail must be true or false.');
   if (!resourceUrlAllowed(value.url, { initial: true })) throw new ConfigError('Use an HTTP(S) public-page URL without credentials, a query or a custom port.');
   if (!Array.isArray(value.tools) || !value.tools.length || value.tools.length > 2 || value.tools.some(tool => !TOOLS.has(tool)) || new Set(value.tools).size !== value.tools.length) throw new ConfigError('Choose lighthouse, axe, or both.');
   if (!['mobile','desktop'].includes(value.device)) throw new ConfigError('Choose mobile or desktop.');
@@ -39,7 +40,7 @@ export function validateConfig(value) {
   if (proxy.protocol !== 'http:' || proxy.hostname !== '127.0.0.1' || !proxy.port || proxy.username || proxy.password || proxy.pathname !== '/' || proxy.search || proxy.hash) throw new ConfigError('A CodeSpyglass loopback public-target proxy is required.');
   if (value.browser_executable_path !== undefined && (typeof value.browser_executable_path !== 'string' || !isAbsolute(value.browser_executable_path) || /[\u0000-\u001f\u007f]/.test(value.browser_executable_path))) throw new ConfigError('The optional browser executable must be an absolute local path.');
   const url = new URL(value.url); url.hash = '';
-  return { url: url.href, tools: [...value.tools], device: value.device, proxy_server: proxy.origin, ...(value.browser_executable_path ? { browser_executable_path: value.browser_executable_path } : {}) };
+  return { url: url.href, tools: [...value.tools], device: value.device, proxy_server: proxy.origin, finding_detail: value.finding_detail === true, ...(value.browser_executable_path ? { browser_executable_path: value.browser_executable_path } : {}) };
 }
 
 export function browserOptions(config) {
@@ -71,6 +72,249 @@ export function selectorHint(value) {
   return structural.replace(/[a-zA-Z_][\w-]*/g,word=>vocabulary.has(word.toLowerCase())?word.toLowerCase():'element').slice(0,160);
 }
 function safeCount(value) { return Number.isSafeInteger(value) && value >= 0 ? value : 0; }
+
+// "Why this was flagged" (default mode): numbers, fixed units, fixed thresholds and
+// fixed check vocabulary only. No page text, URLs or attribute values.
+
+// Lighthouse 13.7.0 metric scoring control points: a value at or below p10 scores 0.9
+// ("good"). Copied from lighthouse/core/audits/metrics/*.js (options.scoring.p10).
+export const LIGHTHOUSE_THRESHOLDS = Object.freeze({
+  'first-contentful-paint': Object.freeze({mobile:1800,desktop:934,unit:'ms'}),
+  'largest-contentful-paint': Object.freeze({mobile:2500,desktop:1200,unit:'ms'}),
+  'speed-index': Object.freeze({mobile:3387,desktop:1311,unit:'ms'}),
+  'total-blocking-time': Object.freeze({mobile:200,desktop:150,unit:'ms'}),
+  'cumulative-layout-shift': Object.freeze({mobile:0.1,desktop:0.1,unit:'unitless'}),
+});
+const THRESHOLD_SOURCE = 'Lighthouse 13.7.0 metric scoring: values at or below this point score 0.9 (good)';
+const THRESHOLD_URL = 'https://developer.chrome.com/docs/lighthouse/performance/performance-scoring';
+const NUMERIC_UNITS = Object.freeze({millisecond:'ms',unitless:'unitless',byte:'bytes',element:'elements'});
+const METRIC_SAVINGS = ['FCP','LCP','TBT','CLS','INP'];
+const NUM = '\\d{1,3}(?:,\\d{3})+(?:\\.\\d+)?|\\d{1,12}(?:\\.\\d+)?';
+const COUNTED = 'cookies?|errors?|failure reasons?|forms? missing annotations|insecure requests?|links?|user timings?|warnings?|animated elements?|long tasks?|elements?|layout shifts?|requests?|resources?';
+// Lighthouse en-US displayValue templates only; anything else is rebuilt from numbers.
+const DISPLAY_PATTERNS = [
+  new RegExp(`^(?:${NUM})(?: (?:ms|s|KiB|MiB|B|%))?$`),
+  new RegExp(`^(?:Est savings of|Total size was|Root document took) (?:${NUM}) (?:KiB|MiB|ms|s)$`),
+  new RegExp(`^(?:${NUM}) (?:${COUNTED})(?: found)?$`),
+  /^Failed with HTTP status \d{3}$/,
+];
+function finiteNumber(value) { return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= Number.MAX_SAFE_INTEGER ? value : null; }
+function roundTo(value, places) { const factor=10**places; return Math.round(value*factor)/factor; }
+function formatValue(value, unit) {
+  if (value === null) return null;
+  if (unit === 'ms') return value >= 1000 ? `${roundTo(value/1000,1).toFixed(1)} s` : `${Math.round(value).toLocaleString('en-US')} ms`;
+  if (unit === 'bytes') return `${Math.round(value/1024).toLocaleString('en-US')} KiB`;
+  if (unit === 'unitless') return String(roundTo(value,3));
+  if (unit === 'elements') return `${Math.round(value).toLocaleString('en-US')} elements`;
+  return null;
+}
+export function safeDisplayValue(value) {
+  if (typeof value !== 'string' || value.length > LIMITS.displayValue) return null;
+  const normalized=value.replace(/[\u00a0\u202f]/g,' ').trim();
+  return DISPLAY_PATTERNS.some(pattern=>pattern.test(normalized)) ? normalized : null;
+}
+/** Measured value, threshold and savings for one Lighthouse audit, or null. */
+export function lighthouseMeasurement(audit, device='mobile') {
+  if (!audit || typeof audit !== 'object') return null;
+  const unit=NUMERIC_UNITS[audit.numericUnit] ?? null, value=unit?finiteNumber(audit.numericValue):null;
+  const display=safeDisplayValue(audit.displayValue) ?? formatValue(value,unit);
+  const known=LIGHTHOUSE_THRESHOLDS[audit.id], profile=device==='desktop'?'desktop':'mobile';
+  const threshold=known && value!==null && known.unit===unit ? {good_at_most:known[profile],unit:known.unit,display:formatValue(known[profile],known.unit),device:profile,source:THRESHOLD_SOURCE,source_url:THRESHOLD_URL} : null;
+  const savingsMs=finiteNumber(audit.details?.overallSavingsMs), savingsBytes=finiteNumber(audit.details?.overallSavingsBytes);
+  const metricSavings={};
+  if (audit.metricSavings && typeof audit.metricSavings === 'object') for (const key of METRIC_SAVINGS) { const saved=finiteNumber(audit.metricSavings[key]); if (saved) metricSavings[key]=roundTo(saved,3); }
+  const result={value:value===null?null:roundTo(value,3),unit:value===null?null:unit,display_value:display,threshold,savings_ms:savingsMs&&roundTo(savingsMs,1),savings_bytes:savingsBytes&&Math.round(savingsBytes),...(Object.keys(metricSavings).length?{metric_savings:metricSavings}:{})};
+  return result.value===null && !display && !result.savings_ms && !result.savings_bytes && !result.metric_savings ? null : result;
+}
+
+// axe-core 4.14.1 check ids with short fixed explanations, based on the check failure
+// messages in axe-core/locales/_template.json with data placeholders removed (reviewed
+// 2026-12-19). Unknown check ids are reported by id only; axe's own messages are never
+// copied because they can interpolate page data (colors, text, attribute values).
+export const AXE_CHECKS = Object.freeze({
+  'abstractrole': "Abstract ARIA roles cannot be used directly.",
+  'aria-allowed-attr-elm': "An ARIA attribute is not allowed on this element.",
+  'aria-allowed-attr': "An ARIA attribute is not allowed on this element role.",
+  'aria-allowed-role': "The ARIA role is not allowed for this element.",
+  'aria-busy': "Element uses aria-busy=\"true\" while showing a loader.",
+  'aria-conditional-attr': "aria-checked does not match the real checkbox state.",
+  'aria-errormessage': "aria-errormessage must reference a message that is announced (for example with aria-live or aria-describedby).",
+  'aria-hidden-body': "aria-hidden=true should not be present on the document body.",
+  'aria-level': "aria-level is not valid here.",
+  'aria-no-deprecated-attr': "A deprecated ARIA attribute is used.",
+  'aria-prohibited-attr': "ARIA attributes are used that the element role prohibits.",
+  'aria-required-attr': "A required ARIA attribute is not present.",
+  'aria-required-children': "A required ARIA child role is not present.",
+  'aria-required-parent': "A required ARIA parent role is not present.",
+  'aria-roledescription': "Give the element a role that supports aria-roledescription.",
+  'aria-unsupported-attr': "An ARIA attribute is not widely supported by assistive technologies.",
+  'aria-valid-attr-value': "An ARIA attribute has an invalid value.",
+  'aria-valid-attr': "An ARIA attribute name is invalid.",
+  'braille-label-equivalent': "aria-braillelabel is used on an element with no accessible text.",
+  'braille-roledescription-equivalent': "aria-brailleroledescription is used on an element with no aria-roledescription.",
+  'deprecatedrole': "The role used is deprecated.",
+  'fallbackrole': "Use only one role value, since fallback roles are not supported in older browsers.",
+  'has-global-aria-attribute': "Element does not have global ARIA attribute.",
+  'has-widget-role': "Element does not have a widget role.",
+  'invalidrole': "The role is not one of the valid ARIA roles.",
+  'is-element-focusable': "Element is not focusable.",
+  'no-implicit-explicit-label': "The element has no implicit or explicit label.",
+  'unsupportedrole': "The role used is not widely supported by assistive technologies.",
+  'valid-scrollable-semantics': "Element has invalid semantics for an element in the focus order.",
+  'color-contrast-enhanced': "Text has insufficient color contrast against its background (enhanced level).",
+  'color-contrast': "Text has insufficient color contrast against its background.",
+  'link-in-text-block-style': "The link has no styling (such as underline) to distinguish it from the surrounding text.",
+  'link-in-text-block': "The link has insufficient color contrast with the surrounding text.",
+  'autocomplete-appropriate': "The autocomplete value is inappropriate for this type of input.",
+  'autocomplete-valid': "The autocomplete attribute is incorrectly formatted.",
+  'accesskeys': "Document has multiple elements with the same accesskey.",
+  'focusable-content': "Element should have focusable content.",
+  'focusable-disabled': "Focusable content should be disabled, be removed from the DOM, or not be hidden with aria-hidden.",
+  'focusable-element': "Element should be focusable.",
+  'focusable-modal-open': "Focusable content outside an open modal is not disabled.",
+  'focusable-no-name': "Element is in tab order and does not have accessible text.",
+  'focusable-not-tabbable': "Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden.",
+  'frame-focusable-content': "Element has focusable descendants.",
+  'landmark-is-top-level': "The landmark is contained in another landmark.",
+  'no-focusable-content': "Element has focusable descendants. Move them outside of the element, or remove them.",
+  'page-has-heading-one': "Page must have a level-one heading.",
+  'page-has-main': "Document does not have a main landmark.",
+  'page-no-duplicate-banner': "Document has more than one banner landmark.",
+  'page-no-duplicate-contentinfo': "Document has more than one contentinfo landmark.",
+  'page-no-duplicate-main': "Document has more than one main landmark.",
+  'tabindex': "Element has a tabindex greater than 0.",
+  'alt-space-value': "Element has an alt attribute containing only a space character, which is not ignored by all screen readers.",
+  'duplicate-img-label': "Element contains <img> element with alt text that duplicates existing text.",
+  'explicit-label': "Element does not have an explicit <label>.",
+  'help-same-as-label': "Help text (title or aria-describedby) text is the same as the label text.",
+  'hidden-explicit-label': "Form element has explicit <label> that is hidden.",
+  'implicit-label': "Element does not have an implicit (wrapped) <label>.",
+  'label-content-name-mismatch': "Text inside the element is not included in the accessible name.",
+  'multiple-label': "The form field has multiple label elements.",
+  'title-only': "Only title used to generate label for form element.",
+  'landmark-is-unique': "The landmark must have a unique aria-label, aria-labelledby, or title to make landmarks distinguishable.",
+  'has-lang': "The xml:lang attribute is not valid on HTML pages, use the lang attribute.",
+  'valid-lang': "Value of lang attribute not included in the list of valid languages.",
+  'xml-lang-mismatch': "Lang and xml:lang attributes do not have the same base language.",
+  'dlitem': "Description list item does not have a <dl> parent element.",
+  'listitem': "The list item does not have a ul or ol parent element.",
+  'only-dlitems': "The dl element has direct children that are not allowed.",
+  'only-listitems': "The list element has direct children that are not allowed.",
+  'structured-dlitems': "When not empty, element does not have at least one <dt> element followed by at least one <dd> element.",
+  'caption': "The media element has no captions track.",
+  'frame-tested': "The iframe could not be tested with axe-core.",
+  'no-autoplay-audio': "<video> or <audio> outputs audio for more than allowed duration and does not have a controls mechanism.",
+  'css-orientation-lock': "CSS Orientation lock is applied, and makes display inoperable.",
+  'meta-viewport-large': "<meta> tag limits zooming on mobile devices.",
+  'meta-viewport': "The viewport meta tag disables zooming on mobile devices.",
+  'target-offset': "The target has insufficient space to its closest neighbors.",
+  'target-size': "The target is smaller than the minimum size.",
+  'header-present': "Page does not have a heading.",
+  'heading-order': "Heading order invalid.",
+  'identical-links-same-purpose': "Links with the same accessible name may serve different purposes.",
+  'internal-link-present': "No valid skip link found.",
+  'landmark': "Page does not have a landmark region.",
+  'meta-refresh-no-exceptions': "<meta> tag forces timed refresh of page.",
+  'meta-refresh': "<meta> tag forces timed refresh of page (less than 20 hours).",
+  'p-as-heading': "Heading elements should be used instead of styled <p> elements.",
+  'region': "Some page content is not contained by landmarks.",
+  'skip-link': "No skip link target.",
+  'unique-frame-title': "Element's title attribute is not unique.",
+  'duplicate-id-active': "The document has active elements with the same id attribute.",
+  'duplicate-id-aria': "The document has multiple elements referenced by ARIA with the same id attribute.",
+  'duplicate-id': "The document has multiple static elements with the same id attribute.",
+  'aria-label': "aria-label attribute does not exist or is empty.",
+  'aria-labelledby': "aria-labelledby attribute does not exist, references elements that do not exist or references elements that are empty.",
+  'avoid-inline-spacing': "An inline style uses !important for text spacing, which users cannot override.",
+  'button-has-visible-text': "Element does not have inner text that is visible to screen readers.",
+  'doc-has-title': "Document does not have a non-empty <title> element.",
+  'error-occurred': "axe-core could not complete this check.",
+  'exists': "The element is present.",
+  'has-alt': "Element does not have an alt attribute.",
+  'has-visible-text': "Element does not have text that is visible to screen readers.",
+  'important-letter-spacing': "Inline letter-spacing uses !important or is below the minimum.",
+  'important-line-height': "Inline line-height uses !important or is below the minimum.",
+  'important-word-spacing': "Inline word-spacing uses !important or is below the minimum.",
+  'is-on-screen': "Element is visible.",
+  'non-empty-alt': "Element has no alt attribute.",
+  'non-empty-if-present': "Element has a value attribute and the value attribute is empty.",
+  'non-empty-placeholder': "Element has no placeholder attribute.",
+  'non-empty-title': "Element has no title attribute.",
+  'non-empty-value': "Element has no value attribute.",
+  'presentational-role': "Element's default semantics were not overridden with role=\"none\" or role=\"presentation\".",
+  'role-none': "Element's default semantics were not overridden with role=\"none\".",
+  'role-presentation': "Element's default semantics were not overridden with role=\"presentation\".",
+  'svg-non-empty-title': "Element has no child that is a title.",
+  'caption-faked': "The first child of the table should be a caption instead of a table cell.",
+  'html5-scope': "In HTML 5, scope attributes may only be used on table header elements (<th>).",
+  'same-caption-summary': "Content of summary attribute and <caption> element are identical.",
+  'scope-value': "The value of the scope attribute may only be 'row' or 'col'.",
+  'td-has-header': "Some non-empty data cells do not have table headers.",
+  'td-headers-attr': "The headers attribute is not exclusively used to refer to other header cells in the table.",
+  'th-has-data-cells': "A table header does not refer to any data cells.",
+  'hidden-content': "There were problems analyzing the content on this page.",
+});
+function checkId(value) { const id=typeof value==='string'?value:value?.id; return typeof id==='string' && /^[a-z0-9-]{1,80}$/.test(id) ? id : null; }
+function axeChecks(list) {
+  return [...new Set((Array.isArray(list)?list.slice(0,50):[]).map(checkId).filter(Boolean))].slice(0,LIMITS.checksPerElement);
+}
+/** One explanation per distinct check id in a finding (elements hold ids only). */
+function checkExplanations(elements) {
+  const ids=new Set(elements.flatMap(element=>[...element.fix_any,...element.fix_all]));
+  return Object.fromEntries([...ids].sort().map(id=>[id,Object.hasOwn(AXE_CHECKS,id)?AXE_CHECKS[id]:null]));
+}
+
+// Opt-in page-specific evidence (finding_detail). Bounded, control characters removed,
+// URL queries/fragments and credential-like values stripped.
+function looksLikeToken(word) { return word.length >= 24 && /[0-9]/.test(word) && /[A-Za-z]/.test(word); }
+export function detailText(value, limit) {
+  if (typeof value !== 'string') return null;
+  let text=value.slice(0,limit*8).replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g,' ');
+  text=text.replace(/\b(https?:\/\/)[^\s"'<>@/]*@/gi,'$1').replace(/(https?:\/\/[^\s"'<>?#]*)[?#][^\s"'<>]*/gi,'$1');
+  text=text.replace(/\b([\w:-]*(?:value|nonce|integrity|token|secret|key|session|csrf|xsrf|auth|password|passwd|signature|sig)[\w:-]*)\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi,'$1="[redacted]"');
+  text=text.replace(/[A-Za-z0-9+/_=-]{24,}/g,word=>looksLikeToken(word)?'[redacted]':word);
+  text=text.replace(/[\w.!#$%&'*+/=?^`{|}~-]+@[\w.-]+\.[a-z]{2,}/gi,'[email]').replace(/\s+/g,' ').trim();
+  return text ? (text.length>limit?text.slice(0,limit-1)+'…':text) : null;
+}
+export function detailUrl(value) {
+  if (typeof value !== 'string' || value.length > 4096 || /[\u0000- \u007f\\]/.test(value)) return null;
+  let url;
+  try { url=new URL(value); } catch { return null; }
+  if (!['https:','http:'].includes(url.protocol) || url.username || url.password) return null;
+  url.search='';url.hash='';
+  return url.href.length>LIMITS.detailUrl ? url.href.slice(0,LIMITS.detailUrl-1)+'…' : url.href;
+}
+function detailSelector(value) {
+  const joined=Array.isArray(value)?value.slice(0,4).filter(part=>typeof part==='string').join(' > '):value;
+  return detailText(joined,LIMITS.detailSelector);
+}
+const ITEM_NUMBERS = Object.freeze({score:'layout_shift_score',wastedBytes:'wasted_bytes',transferSize:'transfer_size',totalBytes:'total_bytes',resourceSize:'resource_size',wastedMs:'wasted_ms',duration:'duration_ms',startTime:'start_time_ms'});
+export function lighthouseEvidence(details) {
+  const items=Array.isArray(details?.items)?details.items:[];
+  const rows=[];
+  for (const item of items.slice(0,LIMITS.detailItems*4)) {
+    if (!item || typeof item !== 'object') continue;
+    const row={};
+    const url=detailUrl(item.url ?? item.source?.url);if(url)row.url=url;
+    const node=item.node && typeof item.node==='object'?item.node:null;
+    if(node){const selector=detailSelector(node.selector),html=detailText(node.snippet,LIMITS.detailHtml);if(selector)row.selector=selector;if(html)row.html=html;}
+    for(const [key,name] of Object.entries(ITEM_NUMBERS)){const number=finiteNumber(item[key]);if(number!==null)row[name]=roundTo(number,key==='score'?4:1);}
+    if(Object.keys(row).length)rows.push(row);
+    if(rows.length>=LIMITS.detailItems)break;
+  }
+  return {items:rows,items_total:Number.isSafeInteger(items.length)?items.length:0};
+}
+function axeEvidence(node) {
+  const evidence={},selector=detailSelector(node?.target),html=detailText(node?.html,LIMITS.detailHtml),summary=detailText(node?.failureSummary,LIMITS.detailSummary);
+  if(selector)evidence.selector=selector;if(html)evidence.html=html;if(summary)evidence.failure_summary=summary;
+  return Object.keys(evidence).length?evidence:null;
+}
+function axeElement(node, detail) {
+  if (!node || typeof node !== 'object') return null;
+  const element={selector:selectorHint(node.target) || null,fix_any:axeChecks(node.any),fix_all:[...new Set([...axeChecks(node.all),...axeChecks(node.none)])].slice(0,LIMITS.checksPerElement)};
+  if (detail) { const evidence=axeEvidence(node); if (evidence) element.evidence=evidence; }
+  return element.selector || element.fix_any.length || element.fix_all.length || element.evidence ? element : null;
+}
 
 // Only these fixed codes and explanations may cross the browser/tool boundary.
 // Browser exceptions and Lighthouse artifacts can contain URLs, paths and page text.
@@ -173,21 +417,32 @@ function lighthouseDiagnostic(raw,lhr,errors,hasScores) {
   return {...(code?diagnostic(code):{failure_reason_code:null,reason:null}),lighthouse_runtime_error_code:runtimeCode,lighthouse_page_load_error_code:pageCode};
 }
 
-export function normalizeAxe(raw) {
-  const violations=Array.isArray(raw?.violations)?raw.violations:[], incomplete=Array.isArray(raw?.incomplete)?raw.incomplete:[];
-  const normalize = rule => ({id:ruleId(rule.id),title:boundedText(rule.help),description:boundedText(rule.description),severity:['critical','serious','moderate','minor'].includes(rule.impact)?rule.impact:'unknown',help_url:helpUrl(rule.helpUrl),affected_elements:safeCount(rule.node_count ?? rule.nodes?.length),selectors:(rule.nodes || []).slice(0,LIMITS.selectors).map(node=>selectorHint(node.target)).filter(Boolean)});
+const DETAIL_NOTE_ON = 'Finding detail was requested: page-specific evidence (element selectors, short HTML excerpts, resource URLs without queries, axe failure summaries and Lighthouse detail items) is included and must be reviewed before sharing.';
+const DETAIL_NOTE_OFF = 'Page-specific finding evidence (HTML excerpts, full selectors, resource URLs) was not collected; rerun with finding detail to include it.';
+
+export function normalizeAxe(raw, {detail=false}={}) {
+  const violations=Array.isArray(raw?.violations)?raw.violations.filter(rule=>rule && typeof rule==='object'):[], incomplete=Array.isArray(raw?.incomplete)?raw.incomplete.filter(rule=>rule && typeof rule==='object'):[];
+  const normalize = rule => {
+    const nodes=Array.isArray(rule.nodes)?rule.nodes.slice(0,LIMITS.selectors):[];
+    const elements=nodes.map(node=>axeElement(node,detail)).filter(Boolean);
+    return {id:ruleId(rule.id),title:boundedText(rule.help),description:boundedText(rule.description),severity:['critical','serious','moderate','minor'].includes(rule.impact)?rule.impact:'unknown',help_url:helpUrl(rule.helpUrl),affected_elements:safeCount(rule.node_count ?? (Array.isArray(rule.nodes)?rule.nodes.length:0)),selectors:nodes.map(node=>selectorHint(node?.target)).filter(Boolean),elements,check_explanations:checkExplanations(elements)};
+  };
   const invalid=!Array.isArray(raw?.violations) || !Array.isArray(raw?.incomplete);
-  return {id:'axe',status:invalid?'failed':violations.length>LIMITS.findings || incomplete.length>LIMITS.findings?'partial':'completed',version:VERSIONS.axe,...(invalid?diagnostic('AXE_NO_MEASUREMENTS'):{failure_reason_code:null,reason:null}),scores:{},metrics:{},findings:violations.slice(0,LIMITS.findings).map(normalize),manual_checks:incomplete.slice(0,LIMITS.findings).map(normalize),coverage:{violation_rules:violations.length,incomplete_rules:incomplete.length,findings_omitted:Math.max(0,violations.length-LIMITS.findings),manual_checks_omitted:Math.max(0,incomplete.length-LIMITS.findings)},limitations:['axe-core incomplete results require human review. Passing automated rules does not establish WCAG conformance.','Selectors are structural hints; identifiers, class names, attribute values and HTML excerpts are omitted.']};
+  return {id:'axe',status:invalid?'failed':violations.length>LIMITS.findings || incomplete.length>LIMITS.findings?'partial':'completed',version:VERSIONS.axe,...(invalid?diagnostic('AXE_NO_MEASUREMENTS'):{failure_reason_code:null,reason:null}),finding_detail:Boolean(detail),scores:{},metrics:{},findings:violations.slice(0,LIMITS.findings).map(normalize),manual_checks:incomplete.slice(0,LIMITS.findings).map(normalize),coverage:{violation_rules:violations.length,incomplete_rules:incomplete.length,findings_omitted:Math.max(0,violations.length-LIMITS.findings),manual_checks_omitted:Math.max(0,incomplete.length-LIMITS.findings)},limitations:['axe-core incomplete results require human review. Passing automated rules does not establish WCAG conformance.',detail?'Structural selector hints omit identifiers, class names and attribute values; the separate opt-in evidence keeps bounded selectors and HTML excerpts.':'Selectors are structural hints; identifiers, class names, attribute values and HTML excerpts are omitted.',detail?DETAIL_NOTE_ON:DETAIL_NOTE_OFF]};
 }
 
-export function normalizeLighthouse(raw) {
-  const lhr=raw?.lhr || raw || {}, categories=lhr.categories || {}, audits=Object.values(lhr.audits || {}), scores={};
+export function normalizeLighthouse(raw, {device='mobile',detail=false}={}) {
+  const lhr=raw?.lhr || raw || {}, categories=lhr.categories || {}, audits=Object.values(lhr.audits || {}).filter(audit=>audit && typeof audit==='object'), scores={};
   for(const id of ['performance','accessibility','best-practices','seo']) if(Number.isFinite(categories[id]?.score) && categories[id].score>=0 && categories[id].score<=1)scores[id]=Math.round(categories[id].score*100);
-  const normalize=audit=>({id:ruleId(audit.id),title:boundedText(audit.title),description:boundedText(audit.description),severity:'unknown',audit_score:Number.isFinite(audit.score) && audit.score>=0 && audit.score<=1?audit.score:null,help_url:helpUrl(/\]\((https:\/\/[^)]+)\)/.exec(audit.description || '')?.[1]),affected_elements:null,selectors:[]});
+  const normalize=audit=>{
+    const row={id:ruleId(audit.id),title:boundedText(audit.title),description:boundedText(audit.description),severity:'unknown',audit_score:Number.isFinite(audit.score) && audit.score>=0 && audit.score<=1?audit.score:null,help_url:helpUrl(/\]\((https:\/\/[^)]+)\)/.exec(typeof audit.description==='string'?audit.description:'')?.[1]),affected_elements:null,selectors:[],measurement:lighthouseMeasurement(audit,device)};
+    if(detail){const evidence=lighthouseEvidence(audit.details);if(evidence.items.length)row.evidence=evidence;}
+    return row;
+  };
   const failures=audits.filter(audit=>Number.isFinite(audit.score) && audit.score<.9), manual=audits.filter(audit=>audit.scoreDisplayMode==='manual'), errors=audits.filter(audit=>audit.scoreDisplayMode==='error');
   const metrics={};for(const id of ['first-contentful-paint','largest-contentful-paint','speed-index','total-blocking-time','cumulative-layout-shift']){const audit=lhr.audits?.[id];if(Number.isFinite(audit?.numericValue) && audit.numericValue>=0)metrics[id]={value:audit.numericValue,unit:audit.numericUnit==='millisecond'?'ms':audit.numericUnit==='unitless'?'unitless':'tool-defined'};}
   const diagnosis=lighthouseDiagnostic(raw,lhr,errors,Boolean(Object.keys(scores).length));
-  return {id:'lighthouse',status:!Object.keys(scores).length?'failed':diagnosis.failure_reason_code || errors.length || failures.length>LIMITS.findings || manual.length>LIMITS.findings?'partial':'completed',version:VERSIONS.lighthouse,...diagnosis,scores,metrics,findings:failures.slice(0,LIMITS.findings).map(normalize),manual_checks:manual.slice(0,LIMITS.findings).map(normalize),coverage:{failed_audits:failures.length,manual_audits:manual.length,error_audits:errors.length,findings_omitted:Math.max(0,failures.length-LIMITS.findings),manual_checks_omitted:Math.max(0,manual.length-LIMITS.findings)},limitations:['Lighthouse scores are one simulated lab run; they are not real-user field data. Tool/device/version/network conditions affect comparisons.',...(diagnosis.failure_reason_code?['Lighthouse reported an incomplete page measurement.']:[])]};
+  return {id:'lighthouse',status:!Object.keys(scores).length?'failed':diagnosis.failure_reason_code || errors.length || failures.length>LIMITS.findings || manual.length>LIMITS.findings?'partial':'completed',version:VERSIONS.lighthouse,...diagnosis,finding_detail:Boolean(detail),scores,metrics,findings:failures.slice(0,LIMITS.findings).map(normalize),manual_checks:manual.slice(0,LIMITS.findings).map(normalize),coverage:{failed_audits:failures.length,manual_audits:manual.length,error_audits:errors.length,findings_omitted:Math.max(0,failures.length-LIMITS.findings),manual_checks_omitted:Math.max(0,manual.length-LIMITS.findings)},limitations:['Lighthouse scores are one simulated lab run; they are not real-user field data. Tool/device/version/network conditions affect comparisons.',...(diagnosis.failure_reason_code?['Lighthouse reported an incomplete page measurement.']:[]),detail?DETAIL_NOTE_ON:DETAIL_NOTE_OFF]};
 }
 
 async function dependencies() {
@@ -219,26 +474,47 @@ async function protectedContext(config, chromium, operation) {
 export async function runAudit(input, injected = null) {
   const config=validateConfig(input),results=[];
   let deps;
-  try{deps=injected || await dependencies();}catch{return {schema_version:'1.0',status:'failed',device:config.device,tools:config.tools.map(id=>failedResult(id,'TOOLS_NOT_PREPARED')),limitations:COMMON_LIMITATIONS};}
+  try{deps=injected || await dependencies();}catch{return {schema_version:'1.0',status:'failed',device:config.device,finding_detail:config.finding_detail,tools:config.tools.map(id=>failedResult(id,'TOOLS_NOT_PREPARED')),limitations:COMMON_LIMITATIONS};}
   for(const id of config.tools){
     try{
       const result=await protectedContext(config,deps.chromium,async(context,port)=>{
-        if(id==='lighthouse')return normalizeLighthouse(await deps.lighthouse(config.url,{port,hostname:'127.0.0.1',logLevel:'silent',output:'json',onlyCategories:['performance','accessibility','best-practices','seo'],formFactor:config.device,screenEmulation:config.device==='desktop'?{mobile:false,width:1365,height:900,deviceScaleFactor:1,disabled:false}:{mobile:true,width:390,height:844,deviceScaleFactor:1,disabled:false},maxWaitForLoad:25000}));
+        if(id==='lighthouse')return normalizeLighthouse(await deps.lighthouse(config.url,{port,hostname:'127.0.0.1',logLevel:'silent',output:'json',onlyCategories:['performance','accessibility','best-practices','seo'],formFactor:config.device,screenEmulation:config.device==='desktop'?{mobile:false,width:1365,height:900,deviceScaleFactor:1,disabled:false}:{mobile:true,width:390,height:844,deviceScaleFactor:1,disabled:false},maxWaitForLoad:25000}),{device:config.device,detail:config.finding_detail});
         const page=await context.newPage();
         try{await page.goto(config.url,{waitUntil:'domcontentloaded',timeout:25000});}
         catch(error){return {...failedResult(id,'PAGE_NAVIGATION_FAILED'),...diagnoseNavigationFailure(error)};}
         await page.evaluate(deps.axe.source);
-        const raw=await page.evaluate(async tags=>{const result=await globalThis.axe.run(document,{runOnly:{type:'tag',values:tags},resultTypes:['violations','incomplete']});const compact=rules=>rules.map(rule=>({id:rule.id,help:rule.help,description:rule.description,impact:rule.impact,helpUrl:rule.helpUrl,node_count:rule.nodes.length,nodes:rule.nodes.slice(0,5).map(node=>({target:node.target}))}));return {violations:compact(result.violations),incomplete:compact(result.incomplete)};},TAGS);
-        return normalizeAxe(raw);
+        // Browser-boundary compaction: by default only selector targets and axe check ids
+        // leave the page (check messages can interpolate page data). With finding_detail the
+        // node HTML and failure summary also leave, pre-truncated; normalizeAxe sanitizes both.
+        const raw=await page.evaluate(async ({tags,detail,nodes,checks})=>{const result=await globalThis.axe.run(document,{runOnly:{type:'tag',values:tags},resultTypes:['violations','incomplete']});const ids=list=>Array.isArray(list)?list.slice(0,checks).map(check=>check?.id):[];const text=value=>typeof value==='string'?value.slice(0,4000):null;const compact=rules=>rules.map(rule=>({id:rule.id,help:rule.help,description:rule.description,impact:rule.impact,helpUrl:rule.helpUrl,node_count:rule.nodes.length,nodes:rule.nodes.slice(0,nodes).map(node=>({target:node.target,any:ids(node.any),all:ids(node.all),none:ids(node.none),...(detail?{html:text(node.html),failureSummary:text(node.failureSummary)}:{})}))}));return {violations:compact(result.violations),incomplete:compact(result.incomplete)};},{tags:TAGS,detail:config.finding_detail,nodes:LIMITS.selectors,checks:LIMITS.checksPerElement*2});
+        return normalizeAxe(raw,{detail:config.finding_detail});
       });
       results.push(result);
     }catch(error){results.push(failedResult(id,error instanceof AuditFailure?error.failureReasonCode:'TOOL_EXECUTION_FAILED'));}
   }
-  return {schema_version:'1.0',status:results.every(result=>result.status==='completed')?'completed':results.some(result=>result.status!=='failed')?'partial':'failed',device:config.device,tools:results,limitations:COMMON_LIMITATIONS};
+  return {schema_version:'1.0',status:results.every(result=>result.status==='completed')?'completed':results.some(result=>result.status!=='failed')?'partial':'failed',device:config.device,finding_detail:config.finding_detail,tools:results,limitations:COMMON_LIMITATIONS};
 }
 
 export function serializeReport(report) {
   const bounded=structuredClone(report);let output=JSON.stringify(bounded);
+  // Opt-in evidence is dropped (largest first) before any finding is omitted.
+  if(Buffer.byteLength(output)+1>LIMITS.outputBytes){
+    const holders=[];
+    for(const tool of bounded.tools || [])for(const key of ['findings','manual_checks'])for(const row of tool[key] || []){
+      if(row?.evidence)holders.push({tool,holder:row});
+      for(const element of Array.isArray(row?.elements)?row.elements:[])if(element?.evidence)holders.push({tool,holder:element});
+    }
+    for(const entry of holders)entry.size=Buffer.byteLength(JSON.stringify(entry.holder.evidence));
+    holders.sort((a,b)=>b.size-a.size);
+    let excess=Buffer.byteLength(output)+1-LIMITS.outputBytes;
+    for(const {tool,holder,size} of holders){
+      if(excess<=0)break;
+      delete holder.evidence;excess-=size;
+      tool.coverage.evidence_omitted=safeCount(tool.coverage.evidence_omitted)+1;
+      const note='Some opt-in finding evidence was omitted to fit the report output limit.';if(!tool.limitations.includes(note))tool.limitations.push(note);
+    }
+    output=JSON.stringify(bounded);
+  }
   while(Buffer.byteLength(output)+1>LIMITS.outputBytes){
     const choices=bounded.tools.flatMap(tool=>['findings','manual_checks'].map(key=>({tool,key,rows:tool[key]}))).filter(choice=>choice.rows?.length).sort((a,b)=>b.rows.length-a.rows.length);
     if(!choices.length)throw new ConfigError('Normalized audit output exceeded its limit.');

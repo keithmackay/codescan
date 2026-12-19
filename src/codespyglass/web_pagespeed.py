@@ -22,6 +22,7 @@ from codespyglass.web_targets import (
     resolve_public_target,
     safe_url_label,
 )
+from codespyglass.web_why import lighthouse_measurement
 
 # Current service endpoint: https://developers.google.com/speed/docs/insights/rest
 _ENDPOINT = "https://pagespeedonline.googleapis.com/pagespeedonline/v5/runPagespeed"
@@ -211,6 +212,8 @@ def normalize_pagespeed(
             "help_url": None,
             "affected_elements": None,
             "selectors": [],
+            # Numbers and fixed templates only; hosted detail items are never kept.
+            "measurement": lighthouse_measurement(key, audit, device),
         }
         score = _number(audit.get("score"))
         if audit.get("scoreDisplayMode") == "manual":

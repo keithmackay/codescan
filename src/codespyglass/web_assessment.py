@@ -14,6 +14,7 @@ from codespyglass.report_links import SiblingReportLink
 from codespyglass.run_contact import RunContact, run_contact_to_dict
 from codespyglass.web_runtime import WebRuntimeError, run_browser_tools
 from codespyglass.web_targets import PublicWebProxy, normalize_public_url, resolve_public_target
+from codespyglass.web_why import finding_detail_statement, strip_evidence
 
 LABELS = {
     "lighthouse": "Local Lighthouse",
@@ -54,7 +55,10 @@ def assess_website(
     contact: RunContact | None = None,
     pagespeed_key: str | None = None,
     browser: Path | None = None,
+    finding_detail: bool = False,
 ) -> dict[str, Any]:
+    if type(finding_detail) is not bool:
+        raise ValueError("finding_detail must be true or false.")
     if not tools or any(tool not in LABELS for tool in tools) or len(set(tools)) != len(tools):
         raise ValueError("Choose lighthouse, axe and/or pagespeed once each.")
     if device not in {"mobile", "desktop"}:
@@ -67,7 +71,14 @@ def assess_website(
     if local:
         try:
             with PublicWebProxy() as proxy:
-                raw = run_browser_tools(url, local, device, proxy.url, browser=browser)
+                raw = run_browser_tools(
+                    url,
+                    local,
+                    device,
+                    proxy.url,
+                    browser=browser,
+                    finding_detail=finding_detail,
+                )
                 statistics = proxy.stats()
             for tool in local:
                 item = next(
@@ -83,6 +94,9 @@ def assess_website(
                     continue
                 row = dict(item)
                 row.pop("id", None)
+                row.pop("finding_detail", None)
+                if not finding_detail:
+                    strip_evidence(row)
                 row.update(
                     tool_id=tool,
                     label=LABELS[tool],
@@ -121,6 +135,7 @@ def assess_website(
         "run_contact": run_contact_to_dict(contact),
         "status": "completed" if completed == len(runs) else "partial" if usable else "unavailable",
         "device": device,
+        "finding_detail": finding_detail_statement(finding_detail),
         "runs": runs,
         "limitations": COMMON_LIMITATIONS,
     }
@@ -132,6 +147,7 @@ def write_website_report(
     sibling_links: Sequence[SiblingReportLink] = (),
 ) -> Path:
     from codespyglass.renderers.website import render_website_report
+    from codespyglass.renderers.website_markdown import render_website_markdown
 
     output = output.expanduser().absolute()
     if output.is_symlink():
@@ -140,6 +156,7 @@ def write_website_report(
     artifacts = {
         "results.json": json.dumps(payload, indent=2, ensure_ascii=False, allow_nan=False) + "\n",
         "report.html": render_website_report(payload, sibling_links),
+        "report.md": render_website_markdown(payload),
     }
     for name in artifacts:
         destination = output / name

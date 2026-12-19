@@ -359,10 +359,23 @@ Axe findings keep the engine's impact; Lighthouse findings retain an individual
 risk from audit scores. PageSpeed can retain separate scoped `field_data` and
 query time; missing field observations are unavailable, never zero.
 
+Each finding can also explain why it was flagged (published as
+[`schemas/website-results-v1.schema.json`](../schemas/website-results-v1.schema.json);
+all of these fields are optional, so older results remain valid). Lighthouse and
+PageSpeed findings carry `measurement` (`value`/`unit`, a template-checked
+`display_value`, a fixed `threshold` for the five lab metrics, `savings_ms`,
+`savings_bytes`, optional `metric_savings`). axe findings carry `elements`
+(structural `selector` hint, `fix_any`/`fix_all` check IDs) and
+`check_explanations` (fixed text per check ID, or null). The top-level
+`finding_detail` object records whether page-specific `evidence` was included
+(`--finding-detail`); `evidence` appears on Lighthouse findings and axe elements
+only in that case.
+
 `report.html` embeds that exact normalized JSON as inert data and provides a
 readable nested inspector and a relative sibling JSON download. Prepared tool
 metadata and public-proxy exclusions remain inspectable; reports do not include
-page source, screenshots, raw provider responses or API keys. See
+page source (beyond the bounded opt-in excerpts above), screenshots, raw provider
+responses or API keys. `report.md` lists the same fix order as text. See
 [Website assessment](WEBSITE_ASSESSMENT.md) for source/coverage and sharing limits.
 
 Website failures additionally retain stable `failure_reason_code` (local browser)

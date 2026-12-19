@@ -51,6 +51,13 @@ codespyglass-web https://example.com --pagespeed --output hosted-results
 codespyglass-web https://example.com --all --output all-checks --open
 ```
 
+Add `--finding-detail` to keep page-specific evidence for each local finding
+(see [Why each fix was flagged](#why-each-fix-was-flagged)):
+
+```shell
+codespyglass-web https://example.com --finding-detail --output detailed-results
+```
+
 `--pagespeed` alone runs only the hosted Google check. `--all` includes it as well
 as both local tools. These choices send the target URL to Google. API access and
 limits depend on Google's service; this is not an unlimited local FOSS check.
@@ -111,8 +118,8 @@ and best-practice checks. [Lighthouse accessibility scoring](https://developer.c
 
 ## Read the report
 
-The output folder contains **report.html** and **results.json**. Keep both files
-together. The report is offline HTML with no remotely loaded scripts, fonts or
+The output folder contains **report.html**, **report.md** (the same fix order as
+text) and **results.json**. Keep the files together. The report is offline HTML with no remotely loaded scripts, fonts or
 analytics; opening the assessed site or a rule-help link is an explicit external
 navigation.
 
@@ -129,6 +136,48 @@ requests** to inspect proxy/browser exclusions or incomplete audits. Missing
 resources can change both accessibility and performance observations. Review
 **What still needs human review** for keyboard, screen-reader, reflow/readability
 and representative-user tasks.
+
+### Why each fix was flagged
+
+Each fix, in the opening **Fix in this order** list, the full findings and
+report.md, has a **Why this was flagged for this site** block.
+
+By default it contains only numbers and fixed wording, so it is as private as
+the rest of the report:
+
+- **Lighthouse**: the measured value (for example LCP 4.8 s or CLS 0.31) and, for
+  the five lab metrics, the "good" threshold for the device: values at or below
+  Lighthouse 13.7.0's scoring control point score 0.9. Mobile: FCP 1.8 s, LCP 2.5 s,
+  Speed Index 3.4 s, TBT 200 ms, CLS 0.1. Desktop: FCP 0.9 s, LCP 1.2 s, Speed Index
+  1.3 s, TBT 150 ms, CLS 0.1 ([Lighthouse performance scoring](https://developer.chrome.com/docs/lighthouse/performance/performance-scoring)).
+  Other audits show a threshold only when Lighthouse has one; none is invented.
+  Potential savings (ms, KiB and per-metric) appear when the audit reports them
+  as numbers. Lighthouse's display text is kept only when it matches a fixed
+  numeric template; otherwise it is rebuilt from the numbers.
+- **axe-core**: for each of the first five affected elements, the structural
+  selector hint and the failing checks by axe check ID (for example
+  `button-has-visible-text` or `aria-label`), grouped as "fix at least one of" or
+  "fix all of", with a short explanation from a reviewed table of axe-core 4.14.1
+  checks. An unknown check shows its ID only.
+
+**Opt-in finding detail.** `--finding-detail` (or yes to the interactive
+question) also keeps page-specific evidence for local Lighthouse and axe-core
+findings: element selectors, HTML excerpts of up to 200 characters, resource URLs
+(HTTP(S) only, without query strings, fragments or credentials), axe failure
+summaries and up to five Lighthouse detail items per audit (which elements
+shifted and by how much, the heaviest resources with their sizes and savings,
+long tasks with durations). Values are bounded, control characters removed and
+likely tokens or credential-named attribute values replaced with `[redacted]`;
+if the runner output would exceed its size limit, evidence is dropped before any
+finding. The evidence is shown as text, never as live links. Hosted PageSpeed
+rows keep measurements only.
+
+The report and results.json (`finding_detail.included`) state whether detail
+was included, so a missing excerpt is never read as "nothing found". Detail can
+contain page text, names, internal identifiers or URLs that are not obvious from
+the public page: review the whole report before sharing it, as described in
+[Privacy](PRIVACY.md#website-reports-and-opt-in-finding-detail). The guided
+`codespyglass start` flow does not offer this option; use the website command.
 
 **Complete scan data** includes a readable nested inspector, the complete JSON
 inside the HTML, and a JSON download link. Unknown or unavailable measurements
@@ -173,12 +222,14 @@ are not retained in normalized results. These controls are **not an OS network
 sandbox**; HTTPS proxy tunnels are opaque, and untrusted page JavaScript runs in
 the browser. The browser and the target's public resources still use the network.
 
-Local reports retain bounded normalized rule descriptions, structural selector
-hints and measurements, without page HTML excerpts, screenshots, page text,
+By default, local reports retain bounded normalized rule descriptions, structural selector
+hints, failing axe check IDs and measurements, without page HTML excerpts, screenshots, page text,
 network bodies, headers, cookies or raw browser errors. Selector IDs, classes
 and attribute values are omitted; the hints may match several elements and need
 investigation in the live page. Complete target URLs and supplied contact are
-intentionally visible in the report. Review the artifacts before sharing.
+intentionally visible in the report. `--finding-detail` adds bounded page
+evidence (selectors, HTML excerpts, resource URLs without queries); it stays in
+the local report files and is not sent anywhere. Review the artifacts before sharing.
 
 PageSpeed sends the public URL/device choice to Google and runs on Google's
 infrastructure. This is a separate explicit choice from running local checks.
