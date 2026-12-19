@@ -110,11 +110,11 @@ BRIEF_STYLE = (
 .action>details{border:0;background:none;padding:0;margin:0;box-shadow:none}
 .more-actions>summary,.brief-more>summary{cursor:pointer;color:var(--blue);font-weight:600;margin:.6rem 0}
 .shop{display:grid;grid-template-columns:repeat(auto-fit,minmax(15rem,1fr));gap:.6rem}
-.shop details{background:var(--paper);border:1px solid var(--line);border-radius:10px;border-top:4px solid #9aa7b4}
-.shop details.t-good{border-top-color:#176b52}.shop details.t-ok{border-top-color:#4c8a3a}.shop details.t-warn{border-top-color:#c79a12}.shop details.t-bad{border-top-color:#8e2b24}
-.shop summary{padding:.6rem .8rem;cursor:pointer;list-style:none}.shop summary::-webkit-details-marker{display:none}
-.shop summary span{display:block;color:var(--muted);font-size:.78rem}.shop summary strong{display:block;font-size:1.08rem;margin-top:.1rem}
-.shop details p{margin:0;padding:0 .8rem .7rem;font-size:.85rem;color:var(--ink)}
+.shop-tile{background:var(--paper);border:1px solid var(--line);border-radius:10px;border-top:4px solid #9aa7b4}
+.shop-tile.t-good{border-top-color:#176b52}.shop-tile.t-ok{border-top-color:#4c8a3a}.shop-tile.t-warn{border-top-color:#c79a12}.shop-tile.t-bad{border-top-color:#8e2b24}
+.shop-head{padding:.6rem .8rem .3rem}
+.shop-head span{display:block;color:var(--muted);font-size:.78rem}.shop-head strong{display:block;font-size:1.08rem;margin-top:.1rem}
+.shop-tile p{margin:0;padding:0 .8rem .7rem;font-size:.85rem;color:var(--ink)}
 .module-map{background:var(--paper);border:1px solid var(--line);border-radius:12px;padding:.8rem}
 .module-map svg{width:100%;height:auto;display:block}
 .mm-layout{display:grid;grid-template-columns:minmax(0,3fr) minmax(15rem,1fr);gap:.8rem}
@@ -224,23 +224,73 @@ def _grade_class(grade: object) -> str:
     return f"g-{grade}" if grade in GRADE_ORDER else "g-none"
 
 
+def brief_lede(brief: Mapping[str, Any]) -> str:
+    """The rule-based one-line verdict shown when no AI narrative was written (plain text)."""
+    risks, strengths, actions = (brief.get(key) or [] for key in ("risks", "strengths", "actions"))
+    parts = []
+    if risks:
+        parts.append(f"Biggest risk: {str(risks[0]['title']).lower()}.")
+    if strengths:
+        parts.append(f"Strongest point: {str(strengths[0]['title']).lower()}.")
+    if actions:
+        parts.append(f"Start with: {str(actions[0]['title']).lower()}.")
+    return " ".join(parts) or "No graded evidence was available for this scan."
+
+
+def action_labels(action: Mapping[str, Any]) -> tuple[str, str, str]:
+    """Area title, severity words and effort words for one action (plain text)."""
+    level = action.get("level")
+    return (
+        str(AREA_TITLES.get(str(action.get("area")), action.get("area")) or ""),
+        _LEVEL_WORDS.get(level if isinstance(level, int) else 0, ""),
+        _EFFORT_WORDS.get(str(action.get("effort")), ""),
+    )
+
+
+def brief_limitations(insights: Mapping[str, Any]) -> list[str]:
+    """Hosted and AI evidence the brief could not use, with reasons (plain text)."""
+    model: Mapping[str, Any] = insights.get("llm") or {}
+    hosted: Mapping[str, Any] = insights.get("hosted") or {}
+    reasons: dict[str, int] = defaultdict(int)
+    for row in hosted.get("repositories") or []:
+        if row.get("status") == "unavailable":
+            reasons[str(row.get("reason"))] += 1
+    notes = [
+        f"Pull requests and issues, {count} repositor{'y' if count == 1 else 'ies'}: {reason}"
+        for reason, count in reasons.items()
+    ]
+    metric_names = {
+        "merged_size_lines": "Pull-request size",
+        "linked_issue_share": "Pull requests linked to issues",
+        "bot_authored": "Bot-authored pull requests",
+        "time_to_first_review_hours": "Time to first review",
+        "self_merged_without_review_share": "Self-merged pull requests",
+    }
+    gaps: dict[str, None] = {}
+    for row in hosted.get("repositories") or []:
+        for metric, reason in ((row.get("pull_requests") or {}).get("unavailable") or {}).items():
+            if metric in metric_names:
+                gaps[f"{metric_names[metric]} ({row.get('provider')}): {reason}"] = None
+    notes.extend(gaps)
+    if hosted.get("status") == "not_requested":
+        notes.append(
+            "Pull requests and issues were not requested "
+            "(use --hosted github or --hosted azure-devops)."
+        )
+    if model.get("status") in {None, "not_requested"}:
+        notes.append("AI review was not requested (use --llm claude-cli or --llm anthropic-api).")
+    return notes
+
+
 def _hero(brief: Mapping[str, Any], narrative: Mapping[str, Any] | None) -> str:
     overall = brief.get("overall") or {}
     grade = canonical_grade(overall.get("grade"))
-    risks, strengths, actions = (brief.get(key) or [] for key in ("risks", "strengths", "actions"))
     if narrative and narrative.get("summary"):
         headline = _e(narrative.get("headline") or overall.get("label"))
         lede = f'{_e(narrative["summary"])} <span class="tag tag-model">AI-written</span>'
     else:
         headline = _e(overall.get("label"))
-        parts = []
-        if risks:
-            parts.append(f"Biggest risk: {_e(risks[0]['title'].lower())}.")
-        if strengths:
-            parts.append(f"Strongest point: {_e(strengths[0]['title'].lower())}.")
-        if actions:
-            parts.append(f"Start with: {_e(actions[0]['title'].lower())}.")
-        lede = " ".join(parts) or "No graded evidence was available for this scan."
+        lede = _e(brief_lede(brief))
     return (
         '<div class="brief-hero">'
         f'<div class="grade-badge {_grade_class(grade)}" role="img" '
@@ -360,6 +410,7 @@ def _panel(kind: str, title: str, rows: Sequence[Mapping[str, Any]], empty: str)
 
 def _action(action: Mapping[str, Any]) -> str:
     level = action.get("level")
+    area_words, level_words, effort_words = action_labels(action)
     examples = "".join(
         f"<li><code>{_e(example.get('path'))}"
         f"{':' + _e(example['line']) if example.get('line') else ''}</code>"
@@ -372,9 +423,9 @@ def _action(action: Mapping[str, Any]) -> str:
         f'<span class="action-rank">{_e(action.get("rank"))}</span>'
         f'<span class="action-title">{_e(action.get("title"))}</span>'
         '<span class="action-tags">'
-        f'<span class="tag">{_e(AREA_TITLES.get(str(action.get("area")), action.get("area")))}</span>'
-        f'<span class="tag">{_e(_LEVEL_WORDS.get(level if isinstance(level, int) else 0, ""))}</span>'
-        f'<span class="tag">{_e(_EFFORT_WORDS.get(str(action.get("effort")), ""))}</span>'
+        f'<span class="tag">{_e(area_words)}</span>'
+        f'<span class="tag">{_e(level_words)}</span>'
+        f'<span class="tag">{_e(effort_words)}</span>'
         "</span></summary>"
         f'<div class="action-body"><p><strong>Why:</strong> {_e(action.get("why"))}'
         f"{_basis_tag(action.get('basis'))}</p>"
@@ -412,17 +463,17 @@ def _shop(brief: Mapping[str, Any], work_mix_section: bool = False) -> str:
         return ""
     more = ' <a href="#work-mix">Estimated work mix</a>' if work_mix_section else ""
     cards = "".join(
-        f'<details class="t-{_e(tile.get("tone"))}"><summary><span>{_e(tile.get("title"))}</span>'
-        f"<strong>{_e(tile.get('value'))}</strong></summary>"
+        f'<div class="shop-tile t-{_e(tile.get("tone"))}"><div class="shop-head">'
+        f"<span>{_e(tile.get('title'))}</span><strong>{_e(tile.get('value'))}</strong></div>"
         f"<p>{_e(tile.get('detail'))}{_basis_tag(tile.get('basis'))}"
-        f"{more if tile.get('id') == 'work-mix' else ''}</p></details>"
+        f"{more if tile.get('id') == 'work-mix' else ''}</p></div>"
         for tile in tiles
     )
     return (
         '<section id="shop-profile" aria-labelledby="shop-heading">'
         '<h3 id="shop-heading">How the team works</h3>'
         '<p class="brief-note">Read from Git history and, where selected, pull requests and '
-        "issues. Open a tile for the numbers behind it. These describe working patterns, not "
+        "issues. Each tile shows the numbers behind it. These describe working patterns, not "
         "individual performance.</p>"
         f'<div class="shop">{cards}</div></section>'
     )
@@ -593,6 +644,22 @@ def _module_map(graph: Mapping[str, Any]) -> str:
         )
     else:
         panel.append("<p>No dependency cycles between modules.</p>")
+    skipped = int((graph.get("non_production_edges") or {}).get("count") or 0)
+    if skipped:
+        panel.append(
+            f"<p>{skipped} further edge{'s' if skipped != 1 else ''} from tests, build "
+            "configuration and tooling scripts join these modules; not graded.</p>"
+        )
+    layering = graph.get("layering_notes") or []
+    if layering:
+        panel.append(
+            "<strong>Production code using a scripts or tools folder</strong><ul>"
+            + "".join(
+                f"<li>{_e(note['source'])} → {_e(note['target'])} ({_e(note['imports'])})</li>"
+                for note in layering[:5]
+            )
+            + "</ul>"
+        )
     if hubs and hubs[0].get("fan_in"):
         panel.append(
             "<strong>Most depended on</strong><ul>"
@@ -823,38 +890,8 @@ def render_brief(insights: Mapping[str, Any]) -> str:
     if not isinstance(brief, Mapping):
         return ""
     model: Mapping[str, Any] = insights.get("llm") or {}
-    hosted: Mapping[str, Any] = insights.get("hosted") or {}
     unmeasured = brief.get("unmeasured") or []
-    reasons: dict[str, int] = defaultdict(int)
-    for row in hosted.get("repositories") or []:
-        if row.get("status") == "unavailable":
-            reasons[str(row.get("reason"))] += 1
-    hosted_notes = [
-        f"Pull requests and issues, {count} repositor{'y' if count == 1 else 'ies'}: {reason}"
-        for reason, count in reasons.items()
-    ]
-    metric_names = {
-        "merged_size_lines": "Pull-request size",
-        "linked_issue_share": "Pull requests linked to issues",
-        "bot_authored": "Bot-authored pull requests",
-        "time_to_first_review_hours": "Time to first review",
-        "self_merged_without_review_share": "Self-merged pull requests",
-    }
-    gaps: dict[str, None] = {}
-    for row in hosted.get("repositories") or []:
-        for metric, reason in ((row.get("pull_requests") or {}).get("unavailable") or {}).items():
-            if metric in metric_names:
-                gaps[f"{metric_names[metric]} ({row.get('provider')}): {reason}"] = None
-    hosted_notes.extend(gaps)
-    if hosted.get("status") == "not_requested":
-        hosted_notes.append(
-            "Pull requests and issues were not requested "
-            "(use --hosted github or --hosted azure-devops)."
-        )
-    if model.get("status") in {None, "not_requested"}:
-        hosted_notes.append(
-            "AI review was not requested (use --llm claude-cli or --llm anthropic-api)."
-        )
+    hosted_notes = brief_limitations(insights)
     missing = "".join(f"<li>{_e(item)}</li>" for item in [*unmeasured, *hosted_notes])
     # The AI's commit-type donut replaces the rule-based one; the purpose estimate stays.
     ai_types = sum(clean_counts((model.get("work_mix") or {}).get("counts")).values()) > 0

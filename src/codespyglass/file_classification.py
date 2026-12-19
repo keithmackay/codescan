@@ -10,11 +10,16 @@ import re
 from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import PurePosixPath
-from typing import Any
+from typing import Any, Protocol, TypeVar
 
 from codespyglass.analyzers.inventory import FileInventory
-from codespyglass.languages.source_origin import DECLARED_VENDORED_REASON, classify_source_origin
+from codespyglass.languages.source_origin import (
+    DECLARED_VENDORED_REASON,
+    classify_source_origin,
+    declared_vendored_patterns,
+)
 
 CLASSIFIER_ID = "codespyglass.file-classification"
 CLASSIFIER_VERSION = "1.0"
@@ -385,16 +390,6 @@ TEST_PARTS = frozenset({"test", "tests", "spec", "specs", "__tests__"})
 TEST_FILENAME_MARKER = re.compile(r"(?:^|[._-])(?:test|spec)(?:[._-]|$)", re.IGNORECASE)
 
 
-def is_test_path(relative_path: str) -> bool:
-    """Conventional test location or test-file name; a path clue, not proof of contents."""
-    path = PurePosixPath(relative_path.replace("\\", "/"))
-    return bool(
-        TEST_PARTS.intersection(part.casefold() for part in path.parts[:-1])
-        or TEST_PARTS.intersection({path.name.casefold()})
-        or TEST_FILENAME_MARKER.search(path.stem)
-    )
-
-
 def _format_name(filename: str, language: str, binary: bool) -> str:
     suffix = PurePosixPath(filename).suffix
     if filename.endswith((".js.map", ".mjs.map", ".cjs.map", ".ts.map")):
@@ -437,6 +432,31 @@ def _format_name(filename: str, language: str, binary: bool) -> str:
     if filename.split(".")[0] in _DOCUMENT_NAMES:
         return "Plain text"
     return "Unrecognized"
+
+
+TEST_PATH = re.compile(
+    r"(^|/)(tests?|__tests__|specs?|e2e|testing)/|\.(test|spec)\.[A-Za-z]+$"
+    r"|_test\.(go|py|rs|rb)$|(^|/)test_[^/]*\.py$|Tests?\.(cs|java|kt)$",
+    re.IGNORECASE,
+)
+"""Paths that conventionally hold tests: test directories and test-file naming patterns."""
+
+
+def is_test_path(relative_path: str) -> bool:
+    """Conventional test location or test-file name; a path clue, not proof of contents.
+
+    True when either the ``TEST_PATH`` pattern or a test folder or file-name marker
+    (``TEST_PARTS``, ``TEST_FILENAME_MARKER``) matches.
+    """
+    normalized = relative_path.replace("\\", "/")
+    if TEST_PATH.search(normalized) is not None:
+        return True
+    path = PurePosixPath(normalized)
+    return bool(
+        TEST_PARTS.intersection(part.casefold() for part in path.parts[:-1])
+        or TEST_PARTS.intersection({path.name.casefold()})
+        or TEST_FILENAME_MARKER.search(path.stem)
+    )
 
 
 def classify_file(item: FileInventory) -> FileClassification:
@@ -543,6 +563,70 @@ def classify_file(item: FileInventory) -> FileClassification:
             "Recognized application source/markup/style extension or existing inventory language label; parser support is separate.",
         )
     return result("unknown", "No reviewed file-format or purpose rule matched this filename/path.")
+
+
+# Categories whose files are not the team's own code; see ``counts_as_team_code``.
+NOT_TEAM_CODE_CATEGORIES = frozenset({"generated_build", "third_party"})
+# Source origins that may be the team's code. ``unknown`` only marks a path outside the
+# bounded classification rules; it is kept rather than silently hiding findings.
+TEAM_CODE_ORIGINS = frozenset({"project", "unknown"})
+NOT_GRADED_NOTE = "in generated or vendored code (not graded)"
+
+
+@lru_cache(maxsize=65536)
+def _team_code_path(path: str, declared: tuple[str, ...]) -> bool:
+    # ``declared`` is part of the cache key: the declaration changes between scans.
+    probe = FileInventory(path, "", 0, 0, 0, 0)
+    return classify_file(probe).category not in NOT_TEAM_CODE_CATEGORIES
+
+
+def counts_as_team_code(path: str | None, source_origin: str | None = None) -> bool:
+    """The one rule for whether a file's code is judged as the team's own code.
+
+    Findings, examples, totals and grades that judge the team's code (complexity,
+    parse coverage, source security rules, data-shape and standards evidence) use
+    only files for which this is true. A file is excluded when its recorded
+    ``source_origin`` is ``generated`` or ``vendor``, when its path falls in the
+    generated/build or third-party category (conventional ``vendor/`` and
+    ``node_modules/`` folders, build output, minified files), or when it lies under
+    a folder declared with ``--vendored``. Raw per-file measurements are unaffected.
+    A missing path (repository-level evidence) counts.
+    """
+    if source_origin is not None and source_origin not in TEAM_CODE_ORIGINS:
+        return False
+    if not path:
+        return True
+    return _team_code_path(path.replace("\\", "/"), declared_vendored_patterns())
+
+
+class _HasRelativePath(Protocol):
+    @property
+    def relative_path(self) -> str: ...
+
+
+_Entry = TypeVar("_Entry", bound=_HasRelativePath)
+
+
+def team_code_entries(entries: Iterable[_Entry]) -> tuple[list[_Entry], int]:
+    """Split discovered files into the team's code and a count of the files left out."""
+    kept: list[_Entry] = []
+    left_out = 0
+    for entry in entries:
+        if counts_as_team_code(entry.relative_path):
+            kept.append(entry)
+        else:
+            left_out += 1
+    return kept, left_out
+
+
+def not_graded_line(count: int, noun: str) -> str:
+    """Informational text for excluded items; never used for severity or grades."""
+    return f"{count:,} more {noun} {NOT_GRADED_NOTE}."
+
+
+def not_graded_suffix(*counts: tuple[int, str]) -> str:
+    """`` N more <noun> ...`` sentences for nonzero counts, for analyzer status messages."""
+    return "".join(" " + not_graded_line(count, noun) for count, noun in counts if count)
 
 
 def classification_fields(item: FileInventory) -> dict[str, str]:

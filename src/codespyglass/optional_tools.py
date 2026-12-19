@@ -33,6 +33,7 @@ from urllib.parse import urlsplit
 from codespyglass.analyzers.inventory import FileInventory
 from codespyglass.discovery import DiscoveredFile, detect_language, discover_files
 from codespyglass.file_classification import classify_file, is_test_path
+from codespyglass.network_tls import https_handler
 from codespyglass.optional_tool_adapters import normalize_tool_output
 
 MiB = 1024 * 1024
@@ -399,7 +400,7 @@ def _download_urllib(url: str, path: Path) -> None:
     _validate_download_url(url)
     deadline = time.monotonic() + 90
     size = 0
-    opener = urllib.request.build_opener(_TrustedRedirect())
+    opener = urllib.request.build_opener(https_handler(), _TrustedRedirect())
     request = urllib.request.Request(
         url, headers={"User-Agent": "CodeSpyglass-native-tool-prepare"}
     )

@@ -71,6 +71,8 @@ _ACTION_TITLES = {
     "delivery.ci_evidence": "Make build and test automation complete and required",
     "frontend.accessibility": "Fix accessibility barriers in the flagged pages",
     "security.secret_files": "Review secret-like files and rotate anything exposed",
+    "security.exposed_secrets": "Rotate exposed credentials and purge them from Git history",
+    "security.cryptography": "Replace weak cryptography and plan the post-quantum migration",
     "security.source_patterns": "Review risky source patterns",
     "testing.coverage_evidence": "Measure test coverage and publish the result",
     "documentation.entry_points": "Fill the documentation entry-point gaps",
@@ -595,6 +597,24 @@ def delivery_signals(
     return signals
 
 
+def _module_graph_notes(non_production: int, layering: Sequence[Mapping[str, Any]]) -> str:
+    """Informational sentences about edges kept out of the cycle grade."""
+    notes = ""
+    if non_production:
+        notes += (
+            f" {non_production} further edge{'s' if non_production != 1 else ''} from tests, "
+            "build configuration and tooling scripts join these modules; not graded."
+        )
+    if layering:
+        first = layering[0]
+        notes += (
+            f" {len(layering)} production module dependenc{'ies' if len(layering) != 1 else 'y'}"
+            f" reach into a scripts or tools folder (for example {first['source']} → "
+            f"{first['target']}); a layering note, not graded."
+        )
+    return notes
+
+
 def structure_signals(
     graph: Mapping[str, Any] | None,
     hotspots: Sequence[Mapping[str, Any]],
@@ -607,7 +627,21 @@ def structure_signals(
     modules = (graph or {}).get("modules") or []
     edges = (graph or {}).get("edges") or []
     cycles = (graph or {}).get("cycles") or []
-    if edges:
+    non_production = int(((graph or {}).get("non_production_edges") or {}).get("count") or 0)
+    layering = (graph or {}).get("layering_notes") or []
+    notes = _module_graph_notes(non_production, layering)
+    layering_examples = [
+        {
+            "path": f"{note['source']} → {note['target']}",
+            "detail": f"layering note, not graded: {note['imports']} production import(s) of a "
+            "tooling folder"
+            + (f", e.g. {note['examples'][0]['from']}" if note.get("examples") else ""),
+        }
+        for note in layering[:2]
+    ]
+    # Graphs written before edges carried a role count every edge as production.
+    production_edges = [edge for edge in edges if edge.get("production", True)]
+    if production_edges:
         if cycles:
             largest = cycles[0]
             involved = sum(len(cycle) for cycle in cycles)
@@ -619,7 +653,7 @@ def structure_signals(
                     f"{involved} of {len(modules)} modules sit in {len(cycles)} dependency "
                     f"cycle(s); the largest links {len(largest)} modules "
                     f"({', '.join(largest[:4])}{'…' if len(largest) > 4 else ''}). Cyclic modules "
-                    "cannot be understood, tested or replaced on their own.",
+                    "cannot be understood, tested or replaced on their own." + notes,
                     action="Break the module dependency cycles",
                     how="Pick the weakest back-reference in the cycle (the edge with the fewest "
                     "imports), move the shared types into a lower-level module, and add a check "
@@ -641,7 +675,8 @@ def structure_signals(
                             (e for e in edges if e.get("feedback")),
                             key=lambda e: e["imports"] + e["calls"],
                         )[:4]
-                    ],
+                    ]
+                    + layering_examples,
                     target="Module dependencies flow one way, with no dependency cycles.",
                 )
             )
@@ -651,9 +686,10 @@ def structure_signals(
                     "architecture",
                     5,
                     "Module dependencies flow one way",
-                    f"{len(edges)} import relationships between {len(modules)} modules contain "
-                    "no cycles.",
+                    f"{len(production_edges)} import relationships between "
+                    f"{len(modules)} modules contain no cycles." + notes,
                     anchor="module-map",
+                    examples=layering_examples,
                 )
             )
     window = _window(t.integer("history.recent_days"))
@@ -1265,8 +1301,13 @@ def build_brief(
     hidden_coupling: Sequence[Mapping[str, Any]] = (),
     thresholds: Thresholds | None = None,
     external_tool_runs: Sequence[Mapping[str, Any]] = (),
+    coverage_gaps: Sequence[Mapping[str, Any]] = (),
 ) -> dict[str, Any]:
-    """Roll graded evidence up into areas, strengths, risks and ordered actions."""
+    """Roll graded evidence up into areas, strengths, risks and ordered actions.
+
+    ``coverage_gaps`` are checks that could not run (``area``, ``title``, ``current``,
+    ``target``); they appear under the area's path to A and in the unmeasured list.
+    """
     from codespyglass.insights.brief_pipelines import (
         annotate_ci_evidence,
         pipeline_signals,
@@ -1275,6 +1316,8 @@ def build_brief(
 
     t = thresholds or default_thresholds()
     metric_signals, unmeasured, unmeasured_by_area = _priority_signals(priorities)
+    unmeasured_by_area = [*unmeasured_by_area, *(dict(gap) for gap in coverage_gaps)]
+    unmeasured = [*unmeasured, *(f"{gap['title']}: {gap['current']}" for gap in coverage_gaps)]
     signals = [
         *metric_signals,
         *delivery_signals(delivery, hosted, t),

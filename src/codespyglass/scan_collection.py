@@ -15,6 +15,7 @@ from typing import Any
 
 from codespyglass.analyzers.inventory import FileInventory
 from codespyglass.discovery import is_excluded_path
+from codespyglass.path_globs import matches_glob_subtree
 from codespyglass.renderers.csv import render_inventory_csv
 from codespyglass.renderers.line_units import format_kloc
 from codespyglass.report_links import SiblingReportLink, render_sibling_links
@@ -34,6 +35,7 @@ _ARTIFACT_NAMES = (
     "report.html",
     "evidence.html",
     "report.md",
+    "findings.md",
     "files.csv",
     "results.json",
     "developer-identities.enc.json",
@@ -118,6 +120,19 @@ def _mapped_globs(pattern: str, plan: _Plan, *, sql: bool = False) -> tuple[str,
             # its subtree, without matching same-named entries deeper down.
             result.append(_literal_glob(entry.name) + "/**")
     return tuple(dict.fromkeys(result))
+
+
+def _mapped_vendored_globs(pattern: str, plan: _Plan) -> tuple[str, ...]:
+    """Re-root one ``--vendored`` glob for a child scan, keeping its subtree meaning.
+
+    A vendored folder covers its whole subtree, so a child project at or inside it
+    is vendored in full (``**``). Plain re-rooting would drop such a pattern, since
+    nothing is left of it below the child root, and the child report would grade
+    the upstream copy as the team's code.
+    """
+    if plan.project.path != "." and matches_glob_subtree(plan.project.path, (pattern,)):
+        return ("**",)
+    return _mapped_globs(pattern, plan)
 
 
 def _excluded_boundary(path: str, excludes: tuple[str, ...], include_hidden: bool) -> bool:
@@ -463,7 +478,7 @@ def write_scan_collection(
                     dict.fromkeys(
                         mapped
                         for pattern in scan_kwargs.get("vendored", ())
-                        for mapped in _mapped_globs(pattern, plan)
+                        for mapped in _mapped_vendored_globs(pattern, plan)
                     )
                 ),
                 sql_dialect_overrides=tuple(

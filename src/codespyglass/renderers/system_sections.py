@@ -7,6 +7,7 @@ import re
 from collections.abc import Callable, Sequence
 from typing import Any
 
+from codespyglass.file_classification import counts_as_team_code
 from codespyglass.languages.runner import SourceAnalysis
 from codespyglass.models import AnalyzerStatus
 from codespyglass.priorities import PRIORITY_LABELS, PriorityAssessment
@@ -591,7 +592,9 @@ def render_missing_evidence(
     callable_sources = [
         source
         for source in language_analysis
-        if source.source_origin == "project" and source.metric_profile == "syntax-decisions-v1"
+        if source.source_origin == "project"
+        and counts_as_team_code(source.path, source.source_origin)
+        and source.metric_profile == "syntax-decisions-v1"
     ]
     callable_scope = any(source.functions for source in callable_sources) or any(
         source.status != "completed" for source in callable_sources

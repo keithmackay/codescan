@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from codespyglass.advisories import AdvisoryOverview, advisory_url, cve_ids, cve_overviews
+from codespyglass.advisory_severity import advisory_severity
 from codespyglass.analyzers.dependencies import Dependency
 from codespyglass.languages.source_origin import is_declared_vendored
 
@@ -35,6 +36,9 @@ class Vulnerability:
     source: str = "OSV.dev via OSV-Scanner"
     # "vendored" when the source lockfile is under a folder declared with --vendored.
     origin: str = "first_party"
+    cvss_score: float | None = None
+    cvss_vector: str | None = None
+    severity_source: str | None = None
 
     @property
     def vendored(self) -> bool:
@@ -74,6 +78,47 @@ class OsvScanResult:
     executable_source: str | None = None
     out_of_scope_vulnerabilities: int = 0
     out_of_scope_licenses: int = 0
+    license_missing: list[MissingLicenseResponse] = field(default_factory=list)
+
+
+MissingCategory = Literal["not found in registry", "identity mismatch", "no response"]
+
+
+@dataclass(frozen=True)
+class MissingLicenseResponse:
+    """A queried exact package version whose license metadata was not recorded.
+
+    ``not found in registry``: deps.dev echoed the request without a version.
+    ``identity mismatch``: it returned a different package/version
+    (``returned_version`` holds what it returned). ``no response``: the request
+    was not answered.
+    """
+
+    ecosystem: str
+    package: str
+    version: str
+    category: MissingCategory
+    source_path: str | None = None
+    returned_version: str | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+MAX_NAMED_MISSING = 5
+
+
+def _missing_summary(missing: Sequence[MissingLicenseResponse]) -> str:
+    """Name up to ``MAX_NAMED_MISSING`` missing responses for the status message."""
+    if not missing:
+        return ""
+    named = "; ".join(
+        f"{item.ecosystem} {item.package} {item.version} ({item.category})"
+        for item in missing[:MAX_NAMED_MISSING]
+    )
+    more = len(missing) - MAX_NAMED_MISSING
+    suffix = f"; and {more:,} more" if more > 0 else ""
+    return f" Missing: {named}{suffix}. The full list is in package_license_missing."
 
 
 @dataclass(frozen=True)
@@ -110,15 +155,73 @@ _NUGET_VERSION = re.compile(
 )
 
 
+# Modelled on the PEP 440 canonical version pattern (the one ``packaging`` uses),
+# matched case-insensitively after surrounding whitespace is stripped.
+_PEP440_VERSION = re.compile(
+    r"""
+    v?
+    (?:(?P<epoch>[0-9]+)!)?
+    (?P<release>[0-9]+(?:\.[0-9]+)*)
+    (?:[-_.]?(?P<pre_l>alpha|beta|preview|pre|a|b|c|rc)[-_.]?(?P<pre_n>[0-9]+)?)?
+    (?:
+        -(?P<post_n1>[0-9]+)
+        |[-_.]?(?P<post_l>post|rev|r)[-_.]?(?P<post_n2>[0-9]+)?
+    )?
+    (?:[-_.]?(?P<dev_l>dev)[-_.]?(?P<dev_n>[0-9]+)?)?
+    (?:\+(?P<local>[a-z0-9]+(?:[-_.][a-z0-9]+)*))?
+    """,
+    re.VERBOSE | re.IGNORECASE,
+)
+_PEP440_PRE_LABELS = {"alpha": "a", "a": "a", "beta": "b", "b": "b"}
+
+
+def _pypi_version(version: str) -> str:
+    """Return the PEP 440 normal form, release zero-padded to three components.
+
+    deps.dev reports PyPI versions that way (``3.18`` as ``3.18.0``, ``0.66b2`` as
+    ``0.66.0b2``). Padding never removes components, so ``1.2.3`` and ``1.2.3.0``
+    stay distinct. A version that is not PEP 440 is compared verbatim.
+    """
+    parsed = _PEP440_VERSION.fullmatch(version.strip())
+    if parsed is None:
+        return version
+    release = [str(int(part)) for part in parsed["release"].split(".")]
+    release.extend(["0"] * (3 - len(release)))
+    normal = ".".join(release)
+    epoch = int(parsed["epoch"] or 0)
+    if epoch:
+        normal = f"{epoch}!{normal}"
+    if parsed["pre_l"]:
+        label = _PEP440_PRE_LABELS.get(parsed["pre_l"].lower(), "rc")
+        normal += f"{label}{int(parsed['pre_n'] or 0)}"
+    if parsed["post_n1"] is not None or parsed["post_l"]:
+        normal += f".post{int(parsed['post_n1'] or parsed['post_n2'] or 0)}"
+    if parsed["dev_l"]:
+        normal += f".dev{int(parsed['dev_n'] or 0)}"
+    if parsed["local"]:
+        normal += "+" + re.sub(r"[-_]", ".", parsed["local"].lower())
+    return normal
+
+
+DEFAULT_LOOKUP_TIMEOUT_SECONDS = 600
+"""Default limit for one OSV-Scanner run and each deps.dev HTTP license request."""
+
+MAX_LOOKUP_TIMEOUT_SECONDS = 86_400
+"""Upper bound accepted for ``--lookup-timeout`` (one day)."""
+
+
 def _deps_dev_identity(system: str, name: str, version: str) -> tuple[str, str, str]:
     """Apply only documented ecosystem aliases before verifying exact identity.
 
-    deps.dev lowercases NuGet names and PEP 503-normalizes PyPI names. NuGet
-    versions omit build metadata/zero revisions and compare prereleases without
-    case. Other ecosystem names and versions must still match verbatim.
+    deps.dev lowercases NuGet names and PEP 503-normalizes PyPI names. PyPI
+    versions use the PEP 440 normal form with the release zero-padded to three
+    components. NuGet versions omit build metadata/zero revisions and compare
+    prereleases without case. Other ecosystem names and versions must still
+    match verbatim.
     """
     if system == "PYPI":
         name = re.sub(r"[-_.]+", "-", name).lower()
+        version = _pypi_version(version)
     elif system == "NUGET":
         name = name.lower()
         parsed = _NUGET_VERSION.fullmatch(version)
@@ -134,15 +237,20 @@ def _deps_dev_identity(system: str, name: str, version: str) -> tuple[str, str, 
 def _deps_dev_http_batch_fallback(
     dependencies: Sequence[Dependency],
     *,
-    timeout_seconds: int = 120,
-) -> tuple[list[PackageLicense], ScanStatus, str]:
-    """Use deps.dev's HTTP batch API if OSV-Scanner's gRPC license lookup fails."""
+    timeout_seconds: int = DEFAULT_LOOKUP_TIMEOUT_SECONDS,
+) -> tuple[list[PackageLicense], ScanStatus, str, list[MissingLicenseResponse]]:
+    """Use deps.dev's HTTP batch API if OSV-Scanner's gRPC license lookup fails.
+
+    Returns the license records, the lookup status, a status message naming up to
+    ``MAX_NAMED_MISSING`` missing responses, and the full missing list.
+    """
     curl = shutil.which("curl")
     if curl is None:
         return (
             [],
             "partial",
             "deps.dev gRPC license lookup failed and the HTTP fallback requires curl, which was not found.",
+            [],
         )
 
     candidates: dict[tuple[str, str, str], Dependency] = {}
@@ -162,7 +270,12 @@ def _deps_dev_http_batch_fallback(
             # original declaration in evidence; only the lookup drops its operator.
             # Wildcards, ranges, URLs and arbitrary === equality still fail below.
             lookup_version = lookup_version[2:]
-        if dependency.version_kind != "resolved" and not _EXACT_VERSION.fullmatch(lookup_version):
+        exact = (
+            _PEP440_VERSION.fullmatch(lookup_version) is not None and "+" not in lookup_version
+            if system == "PYPI"
+            else _EXACT_VERSION.fullmatch(lookup_version) is not None
+        )
+        if dependency.version_kind != "resolved" and not exact:
             unresolved_count += 1
             continue
         key = _deps_dev_identity(system, dependency.name, lookup_version)
@@ -173,6 +286,7 @@ def _deps_dev_http_batch_fallback(
             [],
             "partial",
             "deps.dev gRPC license lookup failed and no exact supported dependency versions were available for HTTP fallback.",
+            [],
         )
 
     request_items = [
@@ -180,6 +294,8 @@ def _deps_dev_http_batch_fallback(
         for system, name, version in candidates
     ]
     records: dict[tuple[str, str, str], PackageLicense] = {}
+    # Why a request did not produce a record; absent means it was never answered.
+    failures: dict[tuple[str, str, str], tuple[MissingCategory, str | None]] = {}
     api_error: str | None = None
     request_chunks = [
         request_items[index : index + 5000] for index in range(0, len(request_items), 5000)
@@ -255,12 +371,13 @@ def _deps_dev_http_batch_fallback(
                     str(system), str(package_name), str(package_version)
                 )
                 matched_dependency = candidates.get(response_key)
+                if matched_dependency is None:
+                    continue
                 version_info = entry.get("version", {})
-                if (
-                    matched_dependency is None
-                    or not isinstance(version_info, dict)
-                    or not isinstance(version_info.get("versionKey"), dict)
+                if not isinstance(version_info, dict) or not isinstance(
+                    version_info.get("versionKey"), dict
                 ):
+                    failures.setdefault(response_key, ("not found in registry", None))
                     continue
                 returned_key = version_info["versionKey"]
                 returned_values = tuple(
@@ -271,6 +388,11 @@ def _deps_dev_http_batch_fallback(
                 ):
                     # Never attribute a different package/version's license to the
                     # dependency echoed by the batch request.
+                    returned = returned_key.get("version")
+                    failures[response_key] = (
+                        "identity mismatch",
+                        returned if isinstance(returned, str) else None,
+                    )
                     continue
                 values = version_info.get("licenses", [])
                 licenses = sorted(
@@ -304,7 +426,25 @@ def _deps_dev_http_batch_fallback(
         if api_error:
             break
 
-    missing_count = len(candidates) - len(records)
+    missing: list[MissingLicenseResponse] = []
+    for key, dependency in candidates.items():
+        if key in records:
+            continue
+        category, returned_version = failures.get(key, ("no response", None))
+        missing.append(
+            MissingLicenseResponse(
+                ecosystem=dependency.ecosystem,
+                package=dependency.name,
+                version=dependency.version,
+                category=category,
+                source_path=dependency.source_path,
+                returned_version=returned_version,
+            )
+        )
+    missing.sort(
+        key=lambda item: (item.ecosystem.casefold(), item.package.casefold(), item.version)
+    )
+    missing_count = len(missing)
     identifiers_count = sum(bool(record.licenses) for record in records.values())
     no_identifier_count = len(records) - identifiers_count
     status: ScanStatus = (
@@ -319,6 +459,7 @@ def _deps_dev_http_batch_fallback(
         "had no exact supported version, and "
         f"{missing_count:,} exact version response(s) were missing."
     )
+    source_note += _missing_summary(missing)
     if api_error:
         source_note += f" {api_error}"
     if no_identifier_count:
@@ -334,6 +475,7 @@ def _deps_dev_http_batch_fallback(
         ),
         status,
         source_note,
+        missing,
     )
 
 
@@ -421,20 +563,7 @@ def normalize_osv_results(payload: dict[str, Any], root: Path) -> list[Vulnerabi
                 aliases = sorted(
                     alias for alias in vulnerability.get("aliases", []) if isinstance(alias, str)
                 )
-                specific = vulnerability.get("database_specific") or {}
-                severity_value = specific.get("severity") if isinstance(specific, dict) else None
-                if not isinstance(severity_value, str):
-                    severity_entries = vulnerability.get("severity", [])
-                    if isinstance(severity_entries, list):
-                        for entry in severity_entries:
-                            if isinstance(entry, dict) and isinstance(entry.get("score"), str):
-                                severity_type = entry.get("type")
-                                severity_value = (
-                                    f"{severity_type}: {entry['score']}"
-                                    if isinstance(severity_type, str)
-                                    else entry["score"]
-                                )
-                                break
+                resolved = advisory_severity(vulnerability, package_group.get("groups"))
                 record = Vulnerability(
                     advisory_id=advisory_id,
                     aliases=aliases,
@@ -447,13 +576,16 @@ def normalize_osv_results(payload: dict[str, Any], root: Path) -> list[Vulnerabi
                     summary=vulnerability.get("summary")
                     if isinstance(vulnerability.get("summary"), str)
                     else None,
-                    severity=severity_value if isinstance(severity_value, str) else None,
+                    severity=resolved.level,
                     modified=(
                         vulnerability.get("modified")
                         if isinstance(vulnerability.get("modified"), str)
                         else None
                     ),
                     origin="vendored" if is_declared_vendored(source_path) else "first_party",
+                    cvss_score=resolved.cvss_score,
+                    cvss_vector=resolved.cvss_vector,
+                    severity_source=resolved.source,
                 )
                 key = (ecosystem, name, version, advisory_id)
                 previous = normalized.get(key)
@@ -559,7 +691,11 @@ def _osv_command(
 ) -> list[str]:
     flags = ["--no-ignore"] if no_ignore else []
     if major_version >= 2:
-        command = [executable, "scan", "source"]
+        # OSV-Scanner 2.x runs Go call analysis (govulncheck) by default, which loads and
+        # builds the scanned project's packages through the Go toolchain and may download
+        # modules. CodeSpyglass never builds or runs scanned code, so it is always disabled.
+        # 1.x only ran call analysis behind an opt-in experimental flag.
+        command = [executable, "scan", "source", "--no-call-analysis=all"]
         if mode == "offline":
             command.extend(["--offline", "--offline-vulnerabilities"])
         if include_licenses:
@@ -579,7 +715,7 @@ def run_osv_scanner(
     root: Path,
     executable: str | None = None,
     mode: Mode = "offline",
-    timeout_seconds: int = 120,
+    timeout_seconds: int = DEFAULT_LOOKUP_TIMEOUT_SECONDS,
     include_licenses: bool = False,
     dependencies: Sequence[Dependency] = (),
     include_vulnerabilities: bool = True,
@@ -600,8 +736,8 @@ def run_osv_scanner(
     if not include_vulnerabilities:
         if not include_licenses:
             return OsvScanResult("skipped", mode, message="No dependency lookups were requested.")
-        metadata_licenses, metadata_status, metadata_message = _deps_dev_http_batch_fallback(
-            dependencies, timeout_seconds=timeout_seconds
+        metadata_licenses, metadata_status, metadata_message, metadata_missing = (
+            _deps_dev_http_batch_fallback(dependencies, timeout_seconds=timeout_seconds)
         )
         return OsvScanResult(
             "skipped",
@@ -612,6 +748,7 @@ def run_osv_scanner(
             license_message=metadata_message.replace("gRPC license lookup failed and ", "")
             .replace("HTTP batch fallback", "HTTP license lookup")
             .replace("HTTP fallback", "HTTP license lookup"),
+            license_missing=metadata_missing,
         )
     try:
         version_result = subprocess.run(
@@ -660,7 +797,10 @@ def run_osv_scanner(
                 "partial",
                 mode,
                 scanner_version,
-                message="OSV-Scanner timed out.",
+                message=(
+                    f"OSV-Scanner did not finish within {timeout_seconds:,} seconds "
+                    "(set --lookup-timeout to allow longer)."
+                ),
                 executable_source=source,
             )
         except OSError:
@@ -731,6 +871,7 @@ def run_osv_scanner(
         )
     license_message = None
     license_status: ScanStatus | None = None
+    license_missing: list[MissingLicenseResponse] = []
     if include_licenses:
         for line in result.stderr.splitlines():
             lowered = line.casefold()
@@ -738,8 +879,8 @@ def run_osv_scanner(
                 marker in lowered
                 for marker in ("error", "failed", "unavailable", "timed out", "timeout")
             ):
-                licenses, license_status, license_message = _deps_dev_http_batch_fallback(
-                    dependencies
+                licenses, license_status, license_message, license_missing = (
+                    _deps_dev_http_batch_fallback(dependencies, timeout_seconds=timeout_seconds)
                 )
                 break
     notes = []
@@ -774,6 +915,7 @@ def run_osv_scanner(
             source,
             dropped_vulnerabilities,
             dropped_licenses,
+            license_missing,
         )
     return OsvScanResult(
         "completed",
@@ -787,4 +929,5 @@ def run_osv_scanner(
         executable_source=source,
         out_of_scope_vulnerabilities=dropped_vulnerabilities,
         out_of_scope_licenses=dropped_licenses,
+        license_missing=license_missing,
     )
