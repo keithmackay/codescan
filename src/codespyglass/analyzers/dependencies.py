@@ -13,8 +13,7 @@ from typing import Any
 from urllib.parse import unquote, urlsplit
 
 from codespyglass.analyzers.pnpm import parse_pnpm_lock
-from codespyglass.file_classification import counts_as_team_code
-from codespyglass.languages.source_origin import is_declared_vendored
+from codespyglass.file_classification import code_origin, counts_as_team_code
 from codespyglass.scope import scoped_files
 
 MAX_MANIFEST_BYTES = 20 * 1024 * 1024
@@ -36,7 +35,7 @@ class Dependency:
     source_path: str
     version_kind: str = "resolved"
     source_paths: tuple[str, ...] = ()
-    # "vendored" when every source manifest is under a folder declared with --vendored.
+    # "vendored" when every source manifest is in a vendored folder (--vendored or conventional).
     origin: str = "first_party"
     # Install names this registry package appears under when a lockfile aliases it
     # (npm ``"x-cjs": "npm:x@1.0.0"``). ``name`` is the real registry package.
@@ -509,8 +508,14 @@ PARSERS: dict[str, tuple[str, Callable[[Path, str], list[Dependency]]]] = {
 
 
 def origin_for_paths(paths: tuple[str, ...] | list[str]) -> str:
-    """First-party when any source manifest is outside the declared vendored folders."""
-    if paths and all(is_declared_vendored(path) for path in paths):
+    """First-party when any source manifest is in team (or unknown-origin) code.
+
+    Vendored means the shared classifier's ``vendored`` origin: a folder declared with
+    ``--vendored`` or a conventional third-party folder such as ``third_party/``.
+    """
+    origins = {code_origin(path)[0] for path in paths}
+    # Generated output inside a vendored copy (its build folder) does not make it the team's.
+    if "vendored" in origins and origins <= {"vendored", "generated"}:
         return "vendored"
     return "first_party"
 

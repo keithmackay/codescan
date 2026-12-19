@@ -707,7 +707,8 @@ def test_osv_scope_paths_honours_excludes_hidden_and_build_output(tmp_path):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("{}", encoding="utf-8")
     scope = osv_scope_paths(tmp_path, excludes=("!archive/**",), exclude_paths=(tmp_path / "out",))
-    assert scope == {"app/package-lock.json"}
+    # Build output is in scope with a generated label; excludes, ignored and hidden still apply.
+    assert scope == {"app/package-lock.json", "svc/bin/Release/net8.0/app.deps.json"}
     assert "app/package-lock.json" in osv_scope_paths(tmp_path, include_hidden=True) - {
         ".worktrees/x/package-lock.json"
     }

@@ -6,8 +6,20 @@ fingerprints; the review never stores matched values, so none can be rendered.
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
+
+from codespyglass.analyzers.secrets_crypto import balanced_rows
+from codespyglass.file_classification import CODE_ORIGINS
+from codespyglass.renderers.origin_labels import (
+    ORIGIN_STYLE,
+    origin_badge_html,
+    origin_count_text,
+    origin_label,
+    origin_text,
+    row_origin,
+)
 
 MAX_REPORT_ROWS = 50
 _CATEGORY_LABELS = {
@@ -22,7 +34,7 @@ SECRETS_CRYPTO_STYLE = (
     ".sc-table td{font-size:.92rem}.sc-flag{display:inline-block;border-radius:999px;"
     "padding:.1rem .5rem;font-size:.78rem;font-weight:700;background:#e9edf1;color:#34485b}"
     ".sc-flag--live{background:#fde8e6;color:#8e2b24}.sc-flag--weak{background:#fff4dc;"
-    "color:#8a4b08}"
+    "color:#8a4b08}" + ORIGIN_STYLE
 )
 
 
@@ -40,10 +52,49 @@ def _location(row: Mapping[str, Any]) -> str:
     return f"{row.get('path')}:{line}" if isinstance(line, int) else str(row.get("path"))
 
 
-def _secret_remedy(row: Mapping[str, Any], remediation: Mapping[str, Any]) -> str:
+def _secret_remedy(
+    row: Mapping[str, Any], remediation: Mapping[str, Any], by_origin: Mapping[str, Any]
+) -> str:
     if row.get("live_looking") is not True:
-        return str(remediation.get("placeholder", ""))
-    return str(remediation.get("history" if row.get("source") == "history" else "live", ""))
+        text = str(remediation.get("placeholder", ""))
+    else:
+        text = str(remediation.get("history" if row.get("source") == "history" else "live", ""))
+    return _with_origin_remedy(text, row, by_origin)
+
+
+def _with_origin_remedy(text: str, row: Mapping[str, Any], by_origin: Mapping[str, Any]) -> str:
+    extra = by_origin.get(str(row_origin(row)))
+    return f"{text} {extra}".strip() if isinstance(extra, str) and extra else text
+
+
+def _report_rows(rows: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
+    """At most MAX_REPORT_ROWS rows, keeping a few of every origin present."""
+    return balanced_rows(rows, MAX_REPORT_ROWS, lambda row: str(row_origin(row)))
+
+
+def _origin_lines(
+    counts: Mapping[str, Any], key: str, shown: Sequence[Mapping[str, Any]], total_rows: int
+) -> list[str]:
+    """The complete per-origin totals and, when the table is capped, what it shows."""
+    totals = counts.get(key)
+    if not isinstance(totals, Mapping):
+        return []
+    lines = ["By origin (all origins are scanned and counted): " + origin_count_text(totals) + "."]
+    complete = sum(int(totals.get(origin) or 0) for origin in CODE_ORIGINS)
+    if len(shown) < max(complete, total_rows):
+        present = Counter(str(row_origin(row)) for row in shown)
+        lines.append(
+            f"This table shows {len(shown):,} of {complete:,} row(s), keeping rows from every "
+            "origin: "
+            + ", ".join(
+                f"{present.get(origin, 0):,} of {int(totals.get(origin) or 0):,} "
+                f"{origin_label(origin).lower()}"
+                for origin in CODE_ORIGINS
+                if totals.get(origin)
+            )
+            + ". The rest are in results.json and the evidence page."
+        )
+    return lines
 
 
 def _secret_where(row: Mapping[str, Any]) -> str:
@@ -83,6 +134,9 @@ def _secret_state(part: Mapping[str, Any]) -> list[str]:
         f"Git history: {history.get('message', 'state unknown.')}",
         _catalogue_text(_mapping(part.get("catalogue"))),
     ]
+    ignored = _mapping(working.get("ignored_folders"))
+    if ignored.get("message"):
+        lines.insert(1, f"Default-ignored folders: {ignored.get('message')}")
     return lines
 
 
@@ -135,19 +189,29 @@ def _secrets_html(
             "it as clean.</p>"
         )
         return "".join(out)
+    by_origin_remedy = _mapping(part.get("remediation_by_origin"))
+    shown = _report_rows(rows)
     out.append(
         f"<p>{counts.get('total', len(rows))} candidate(s): {counts.get('live_looking', 0)} "
         f"live-looking, {counts.get('placeholder_or_test', 0)} marked test, example or "
         f"placeholder; {counts.get('confirmed_pattern', 0)} confirmed pattern, "
         f"{counts.get('heuristic', 0)} heuristic.</p>"
     )
+    out.extend(
+        f"<p>{escape(line)}</p>"
+        for line in _origin_lines(
+            counts, "by_origin", shown, len(rows) + int(part.get("findings_truncated") or 0)
+        )
+    )
+    out.append(_explorer_link("secrets", "secret candidates"))
     out.append(
         '<div class="table-wrap" role="group" aria-labelledby="secrets-table-heading" tabindex="0">'
-        '<table class="sc-table"><thead><tr><th scope="col">Location</th><th scope="col">Rule</th>'
+        '<table class="sc-table"><thead><tr><th scope="col">Location (starting line)</th>'
+        '<th scope="col">Origin</th><th scope="col">Rule</th>'
         '<th scope="col">Confidence</th><th scope="col">Assessment</th><th scope="col">Found in</th>'
         '<th scope="col">Fingerprint</th><th scope="col">What to do</th></tr></thead><tbody>'
     )
-    for row in rows[:MAX_REPORT_ROWS]:
+    for row in shown:
         live = row.get("live_looking") is True
         flag = (
             '<span class="sc-flag sc-flag--live">Live-looking</span>'
@@ -157,14 +221,15 @@ def _secrets_html(
         out.append(
             f'<tr><td><a class="path" href="{escape(href(str(row.get("rule_id"))))}">'
             f"{escape(_location(row))}</a></td>"
+            f"<td>{origin_badge_html(row_origin(row), row.get('origin_reason'), escape)}</td>"
             f"<td>{escape(row.get('title'))}<br><code>{escape(row.get('rule_id'))}</code></td>"
             f"<td>{escape(str(row.get('confidence', '')).replace('_', ' '))}</td>"
             f"<td>{flag}</td><td>{escape(_secret_where(row))}</td>"
             f"<td><code>{escape(row.get('fingerprint') or 'n/a')}</code></td>"
-            f"<td>{escape(_secret_remedy(row, remediation))}</td></tr>"
+            f"<td>{escape(_secret_remedy(row, remediation, by_origin_remedy))}</td></tr>"
         )
     out.append("</tbody></table></div>")
-    hidden = len(rows) - MAX_REPORT_ROWS + int(part.get("findings_truncated") or 0)
+    hidden = len(rows) - len(shown) + int(part.get("findings_truncated") or 0)
     if hidden > 0:
         out.append(
             f'<p class="muted">{hidden} more row(s) are listed in results.json '
@@ -206,13 +271,23 @@ def _crypto_html(
         "</ul>",
     ]
     if rows:
+        shown = _report_rows(rows)
+        by_origin_remedy = _mapping(part.get("remediation_by_origin"))
+        out.extend(
+            f"<p>{escape(line)}</p>"
+            for line in _origin_lines(
+                counts, "by_origin", shown, len(rows) + int(part.get("findings_truncated") or 0)
+            )
+        )
+        out.append(_explorer_link("crypto", "cryptography rows"))
         out.append(
             '<div class="table-wrap" role="group" aria-labelledby="crypto-table-heading" '
-            'tabindex="0"><table class="sc-table"><thead><tr><th scope="col">Location</th>'
+            'tabindex="0"><table class="sc-table"><thead><tr><th scope="col">Location (starting line)</th>'
+            '<th scope="col">Origin</th>'
             '<th scope="col">Algorithm or setting</th><th scope="col">Category</th>'
             '<th scope="col">Severity</th><th scope="col">Suggested replacement</th></tr></thead><tbody>'
         )
-        for row in rows[:MAX_REPORT_ROWS]:
+        for row in shown:
             rule = _mapping(rules.get(str(row.get("rule_id"))))
             category = str(row.get("category"))
             flag_class = "sc-flag sc-flag--weak" if category == "weak" else "sc-flag"
@@ -223,13 +298,15 @@ def _crypto_html(
                 algorithm += "; test or example path"
             out.append(
                 f'<tr><td><a class="path" href="{escape(href(str(row.get("rule_id"))))}">'
-                f"{escape(_location(row))}</a></td><td>{escape(algorithm)}</td>"
+                f"{escape(_location(row))}</a></td>"
+                f"<td>{origin_badge_html(row_origin(row), row.get('origin_reason'), escape)}</td>"
+                f"<td>{escape(algorithm)}</td>"
                 f'<td><span class="{flag_class}">{escape(_CATEGORY_LABELS.get(category, category))}</span></td>'
                 f"<td>{escape(row.get('severity'))}</td>"
-                f"<td>{escape(rule.get('replacement', ''))}</td></tr>"
+                f"<td>{escape(_with_origin_remedy(str(rule.get('replacement', '')), row, by_origin_remedy))}</td></tr>"
             )
         out.append("</tbody></table></div>")
-        hidden = len(rows) - MAX_REPORT_ROWS + int(part.get("findings_truncated") or 0)
+        hidden = len(rows) - len(shown) + int(part.get("findings_truncated") or 0)
         if hidden > 0:
             out.append(
                 f'<p class="muted">{hidden} more row(s) are listed in results.json '
@@ -285,12 +362,22 @@ def _crypto_html(
             "certificate file(s) by name</summary><ul>"
         )
         out.extend(
-            f'<li><span class="path">{escape(row.get("path"))}</span> ({escape(row.get("kind"))})</li>'
-            for row in key_files[:MAX_REPORT_ROWS]
+            f'<li><span class="path">{escape(row.get("path"))}</span> ({escape(row.get("kind"))}) '
+            f"{origin_badge_html(row_origin(row), row.get('origin_reason'), escape, show_team=False)}</li>"
+            for row in _report_rows(key_files)
         )
         out.append("</ul></details>")
     out.append(_limitations_html(part, escape))
     return "".join(out)
+
+
+def _explorer_link(section: str, noun: str) -> str:
+    return (
+        '<p><a href="#evidence-explorer" data-explorer-section="'
+        + section
+        + f'">Browse every {noun} with an origin filter</a> (the filter changes the view, '
+        "not the totals).</p>"
+    )
 
 
 def _limitations_html(part: Mapping[str, Any], escape: Callable[[object], str]) -> str:
@@ -333,20 +420,33 @@ def render_secrets_crypto_markdown(
     lines.extend(f"- {cell(item)}" for item in _secret_state(secrets))
     rows = _rows(secrets)
     remediation = _mapping(secrets.get("remediation"))
+    by_origin_remedy = _mapping(secrets.get("remediation_by_origin"))
     lines.append("")
     if rows:
+        shown = _report_rows(rows)
+        for line in _origin_lines(
+            _mapping(secrets.get("counts")),
+            "by_origin",
+            shown,
+            len(rows) + int(secrets.get("findings_truncated") or 0),
+        ):
+            lines.extend([cell(line), ""])
         lines.extend(
             [
-                "| Location | Rule | Confidence | Assessment | Found in | Fingerprint | What to do |",
-                "|---|---|---|---|---|---|---|",
+                (
+                    "| Location (starting line) | Origin | Rule | Confidence | Assessment "
+                    "| Found in | Fingerprint | What to do |"
+                ),
+                "|---|---|---|---|---|---|---|---|",
             ]
         )
-        for row in rows[:MAX_REPORT_ROWS]:
+        for row in shown:
             lines.append(
                 "| "
                 + " | ".join(
                     [
                         code(_location(row)),
+                        cell(origin_text(row_origin(row), row.get("origin_reason"))),
                         code(str(row.get("rule_id"))),
                         cell(str(row.get("confidence", "")).replace("_", " ")),
                         cell(
@@ -356,12 +456,12 @@ def render_secrets_crypto_markdown(
                         ),
                         cell(_secret_where(row)),
                         code(str(row.get("fingerprint") or "n/a")),
-                        cell(_secret_remedy(row, remediation)),
+                        cell(_secret_remedy(row, remediation, by_origin_remedy)),
                     ]
                 )
                 + " |"
             )
-        hidden = len(rows) - MAX_REPORT_ROWS + int(secrets.get("findings_truncated") or 0)
+        hidden = len(rows) - len(shown) + int(secrets.get("findings_truncated") or 0)
         if hidden > 0:
             lines.extend(["", f"{hidden} more row(s) are listed in results.json."])
     else:
@@ -392,25 +492,39 @@ def _crypto_markdown(
     ]
     lines.append("")
     if rows:
+        shown = _report_rows(rows)
+        by_origin_remedy = _mapping(part.get("remediation_by_origin"))
+        for line in _origin_lines(
+            _mapping(part.get("counts")),
+            "by_origin",
+            shown,
+            len(rows) + int(part.get("findings_truncated") or 0),
+        ):
+            lines.extend([cell(line), ""])
         lines.extend(
             [
-                "| Location | Algorithm or setting | Category | Severity | Suggested replacement |",
-                "|---|---|---|---|---|",
+                (
+                    "| Location (starting line) | Origin | Algorithm or setting | Category "
+                    "| Severity | Suggested replacement |"
+                ),
+                "|---|---|---|---|---|---|",
             ]
         )
-        for row in rows[:MAX_REPORT_ROWS]:
+        for row in shown:
             category = str(row.get("category"))
             algorithm = str(row.get("algorithm"))
             if row.get("key_bits"):
                 algorithm += f" ({row.get('key_bits')} bits)"
             if row.get("test_or_example") is True:
                 algorithm += "; test or example path"
+            replacement = str(_mapping(rules.get(str(row.get("rule_id")))).get("replacement", ""))
             lines.append(
-                f"| {code(_location(row))} | {cell(algorithm)} | "
+                f"| {code(_location(row))} | "
+                f"{cell(origin_text(row_origin(row), row.get('origin_reason')))} | {cell(algorithm)} | "
                 f"{cell(_CATEGORY_LABELS.get(category, category))} | {cell(str(row.get('severity')))} | "
-                f"{cell(str(_mapping(rules.get(str(row.get('rule_id')))).get('replacement', '')))} |"
+                f"{cell(_with_origin_remedy(replacement, row, by_origin_remedy))} |"
             )
-        hidden = len(rows) - MAX_REPORT_ROWS + int(part.get("findings_truncated") or 0)
+        hidden = len(rows) - len(shown) + int(part.get("findings_truncated") or 0)
         if hidden > 0:
             lines.extend(["", f"{hidden} more row(s) are listed in results.json."])
     else:

@@ -1,4 +1,4 @@
-"""Folders declared with --vendored are upstream code: out of the team's metrics, in advisory scope."""
+"""Vendored folders are upstream code: out of the team's metrics, in advisory scope and labelled."""
 
 import json
 import os
@@ -33,7 +33,7 @@ from codespyglass.path_globs import matches_glob_subtree
 from codespyglass.priorities import build_priority_assessments
 from codespyglass.renderers.advisory_details import render_advisory_preview
 from codespyglass.scan import write_scan
-from codespyglass.scope import in_scope_paths, is_scope_category
+from codespyglass.scope import in_scope_paths
 
 LOCK = "demo-package==1.2.3\n"
 
@@ -119,7 +119,7 @@ def test_declared_folder_is_third_party_with_its_own_basis():
         assert _classify("app/main.go").category == "source_code"
 
 
-def test_dependency_scope_keeps_declared_vendored_manifests_only(tmp_path):
+def test_dependency_scope_keeps_manifests_of_every_origin(tmp_path):
     for relative in (
         "app/requirements.txt",
         "upstream-sdk/requirements.txt",
@@ -130,17 +130,21 @@ def test_dependency_scope_keeps_declared_vendored_manifests_only(tmp_path):
         path = tmp_path / relative
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(LOCK, encoding="utf-8")
+    every = {
+        "app/requirements.txt",
+        "upstream-sdk/requirements.txt",
+        "upstream-sdk/third_party/requirements.txt",
+        "upstream-sdk/bin/Release/net8.0/requirements.txt",
+        "third_party/requirements.txt",
+    }
     without = {p for p in in_scope_paths(tmp_path) if p.endswith("requirements.txt")}
-    assert without == {"app/requirements.txt", "upstream-sdk/requirements.txt"}
+    # Origin is a label, never a scope rule: vendored and generated manifests stay in.
+    assert without == every
     with declared_vendored_paths(("upstream-sdk",)):
-        assert is_scope_category("upstream-sdk/requirements.txt")
-        assert not is_scope_category("upstream-sdk/third_party/requirements.txt")
         scope = in_scope_paths(tmp_path)
         assert {p for p in scope if p.endswith("requirements.txt")} == without
         dependencies = discover_dependencies(tmp_path, scope_paths=scope)
-    assert [(dep.source_paths, dep.origin) for dep in dependencies] == [
-        (("app/requirements.txt", "upstream-sdk/requirements.txt"), "first_party")
-    ]
+    assert [(set(dep.source_paths), dep.origin) for dep in dependencies] == [(every, "first_party")]
     (tmp_path / "app/requirements.txt").write_text("other==2.0\n", encoding="utf-8")
     with declared_vendored_paths(("upstream-sdk",)):
         origins = {dep.name: dep.origin for dep in discover_dependencies(tmp_path)}
@@ -174,26 +178,34 @@ def test_osv_results_from_vendored_lockfiles_are_kept_and_labelled(tmp_path, mon
     monkeypatch.setattr(subprocess, "run", fake_run)
     with declared_vendored_paths(("upstream-sdk",)):
         scope = in_scope_paths(tmp_path)
-        assert _restrict_to_scope(payload, tmp_path, scope)["results"] == payload["results"][:2] + [
-            payload["results"][3],
-            payload["results"][4],
-        ]
+        # The conventional third_party/ lockfile is a vendored copy too: kept and labelled.
+        assert _restrict_to_scope(payload, tmp_path, scope)["results"] == payload["results"]
         result = run_osv_scanner(
             tmp_path, executable="osv-scanner", mode="online", scope_paths=scope
         )
-    origins = {item.advisory_id: (item.origin, item.source_path) for item in result.vulnerabilities}
-    assert origins == {
-        "GHSA-first": ("first_party", "app/package-lock.json"),
-        "GHSA-vend": ("vendored", "upstream-sdk/web/package-lock.json"),
-        "GHSA-shared": ("first_party", "app/package-lock.json"),
+    origins = {
+        item.advisory_id: (item.origin, item.code_origin, item.source_path)
+        for item in result.vulnerabilities
     }
-    assert result.out_of_scope_vulnerabilities == 1
-    assert "1 advisory finding(s) come from lockfiles in folders declared vendored" in (
-        result.message or ""
-    )
+    assert origins == {
+        "GHSA-first": ("first_party", "team", "app/package-lock.json"),
+        "GHSA-vend": ("vendored", "vendored", "upstream-sdk/web/package-lock.json"),
+        "GHSA-conv": ("vendored", "vendored", "third_party/x/package-lock.json"),
+        "GHSA-shared": ("first_party", "team", "app/package-lock.json"),
+    }
+    reasons = {item.advisory_id: item.code_origin_reason for item in result.vulnerabilities}
+    assert reasons["GHSA-vend"] == DECLARED_VENDORED_REASON
+    assert reasons["GHSA-conv"] == "Conventional third-party dependency directory."
+    assert result.out_of_scope_vulnerabilities == 0
+    assert "2 advisory finding(s) come from lockfiles in vendored folders" in (result.message or "")
     assert result.vulnerabilities[0].to_dict()["origin"] in {"first_party", "vendored"}
-    # Outside a vendored declaration the same lockfile is plain first-party.
-    assert {item.origin for item in normalize_osv_results(payload, tmp_path)} == {"first_party"}
+    # Outside a vendored declaration only the conventional third_party/ copy is vendored.
+    assert {item.advisory_id: item.origin for item in normalize_osv_results(payload, tmp_path)} == {
+        "GHSA-first": "first_party",
+        "GHSA-vend": "first_party",
+        "GHSA-conv": "vendored",
+        "GHSA-shared": "first_party",
+    }
 
 
 def test_priority_and_advisory_preview_show_the_vendored_split():
@@ -219,7 +231,7 @@ def test_priority_and_advisory_preview_show_the_vendored_split():
     assert "update the vendored copy" in priority.action
     # First-party examples first; the vendored one is labelled.
     assert "In vendored code" not in priority.examples[0].detail
-    assert "In vendored code (--vendored)" in priority.examples[1].detail
+    assert "In vendored code." in priority.examples[1].detail
     html = render_advisory_preview(vulnerabilities, escape=str)
     assert "Known vulnerability results (1 first-party, 1 in vendored code)" in html
     assert html.index("GHSA-aaaa") < html.index("GHSA-bbbb")

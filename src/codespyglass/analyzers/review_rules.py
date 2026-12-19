@@ -170,8 +170,17 @@ def fingerprint(salt: bytes, rule_group: str, value: str) -> str:
 
 
 def bounded_lines(text: str) -> tuple[list[str], int]:
-    """Split text into lines, blanking overlong ones so line numbers stay correct."""
-    lines = text.splitlines()
+    """Split text into lines, blanking overlong ones so line numbers stay correct.
+
+    Only ``\\n`` (with an optional ``\\r`` before it) ends a line, as in Git,
+    so a reported line number matches the file and the Git-history scan. ``str.splitlines``
+    would also break on form feeds, vertical tabs and Unicode separators and shift every
+    later line number.
+    """
+    lines = text.split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
+    lines = [line.removesuffix("\r") for line in lines]
     truncated = 0
     for index, line in enumerate(lines):
         if len(line) > MAX_LINE_CHARS:

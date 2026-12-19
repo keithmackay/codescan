@@ -71,6 +71,7 @@ from codespyglass.discovery import (
     admitted_by_convention,
     count_excluded_conventional_ci_files,
     discover_files,
+    relative_exclusions,
 )
 from codespyglass.git_history_bounds import analyzer_window
 from codespyglass.identity_crypto import encrypt_identity_map
@@ -640,6 +641,7 @@ def write_scan(
             OUTPUT_FILES if output == root else (output.relative_to(root).as_posix(),)
         )
     excluded_scan_paths = [*excluded_output_paths, *_collection_exclude_paths]
+    mapping_scan_paths: tuple[Path, ...] = ()
     if identity_mapping_path is not None:
         resolved_mapping_path = identity_mapping_path.resolve(strict=True)
         try:
@@ -648,6 +650,7 @@ def write_scan(
             pass
         else:
             excluded_scan_paths.append(resolved_mapping_path)
+            mapping_scan_paths = (resolved_mapping_path,)
             identity_mapping_file_excluded = True
     analyzer_excluded_paths = tuple(excluded_scan_paths)
     discovered_projects = subproject_discovery or discover_subprojects(
@@ -789,7 +792,12 @@ def write_scan(
             history_commits=secret_history_commits,
             excludes=excludes,
             include_hidden=include_hidden,
-            excluded_relative=output_scope_paths,
+            excluded_relative=relative_exclusions(root, analyzer_excluded_paths),
+            history_excluded_relative=(
+                *output_scope_paths,
+                *relative_exclusions(root, mapping_scan_paths),
+            ),
+            root_is_git=discovered_projects.root_is_git,
         ),
         unavailable_review(
             "failed", "The secret and cryptography review failed; other checks continued."

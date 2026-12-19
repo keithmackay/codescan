@@ -275,6 +275,10 @@ _CONTROLLER = r"""
   /*NEARBY_HELPERS*/
   const severity = value => { const normalized = scalar(value || '').trim().toLowerCase(); return normalized === 'moderate' ? 'medium' : Object.hasOwn(severityRank, normalized) ? normalized : 'unknown'; };
   const origin = record => ['project','generated','vendor'].includes(record.source_origin) ? record.source_origin : 'unknown';
+  const findingOrigins = {team:'project',vendored:'vendor',generated:'generated',unknown:'unknown'};
+  const originNames = {project:'Team code',vendor:'Vendored',generated:'Generated',unknown:'Unknown origin'};
+  const withOrigin = (record,value,reason) => ({...record,source_origin:findingOrigins[value] || 'unknown',source_origin_reason:typeof reason === 'string' ? reason : 'Origin not recorded in this result.'});
+  const reviewRows = part => arr(data.secrets_crypto_review && obj(data.secrets_crypto_review[part]) ? data.secrets_crypto_review[part].findings : []).filter(obj);
   const licenseKnown = record => arr(record.licenses).some(value => typeof value === 'string' && !unavailableLicenses.has(value.trim().toLowerCase()));
   const cves = record => [...new Set([record.advisory_id, ...arr(record.aliases), ...arr(record.cve_ids)].filter(value => typeof value === 'string' && cvePattern.test(value)).map(value => value.toUpperCase()))].sort();
   const canonicalUrl = id => { if (typeof id !== 'string') return null; if (cvePattern.test(id)) return 'https://nvd.nist.gov/vuln/detail/' + id.toUpperCase(); if (/^(CVE|GHSA)-/i.test(id)) return ghsaPattern.test(id) ? 'https://github.com/advisories/' + id.toUpperCase().slice(0,4) + id.toLowerCase().slice(4) : null; return advisoryPattern.test(id) ? 'https://osv.dev/vulnerability/' + encodeURIComponent(id) : null; };
@@ -287,9 +291,9 @@ _CONTROLLER = r"""
     'maintainability.function_length': ['physical_lines',50],
     'maintainability.nesting': ['nested_levels',3]
   };
-  const sectionAliases = {language_analysis:'source',package_licenses:'licenses',priority_assessments:'priorities',files:'inventory',analyzer_statuses:'analyzers',security_patterns:'security',subprojects:'projects',project_structure:'projects',repository_activity:'repositories'};
+  const sectionAliases = {language_analysis:'source',package_licenses:'licenses',priority_assessments:'priorities',files:'inventory',analyzer_statuses:'analyzers',security_patterns:'security',subprojects:'projects',project_structure:'projects',repository_activity:'repositories',secrets_crypto_review:'secrets',cryptography:'crypto'};
   const sections = [
-    ['projects','Project / application composition'],['language_metrics','Overall metrics by language'],['repositories','Repository activity'],['vulnerabilities','Known dependency advisories'],['priorities','Metric ratings and actions'],['functions','Functions to review'],['security','Source security review candidates'],['findings','Findings and review evidence'],['licenses','Package license identifiers'],['declarations','Project license declarations'],['source','Source checks by file'],['inventory','Complete file inventory'],['dependencies','Dependency versions'],['analyzers','Analyzer results'],['layers','Application-layer clues'],['other','Scan metadata and other evidence']
+    ['projects','Project / application composition'],['language_metrics','Overall metrics by language'],['repositories','Repository activity'],['vulnerabilities','Known dependency advisories'],['secrets','Secrets in code and history'],['crypto','Cryptography at risk'],['priorities','Metric ratings and actions'],['functions','Functions to review'],['security','Source security review candidates'],['findings','Findings and review evidence'],['licenses','Package license identifiers'],['declarations','Project license declarations'],['source','Source checks by file'],['inventory','Complete file inventory'],['dependencies','Dependency versions'],['analyzers','Analyzer results'],['layers','Application-layer clues'],['other','Scan metadata and other evidence']
   ];
   const sectionTitle = key => (sections.find(item => item[0] === key) || [key,key])[1];
   const error = message => { const node = byId('evx-error'); node.textContent = message || ''; node.hidden = !message; };
@@ -325,7 +329,9 @@ _CONTROLLER = r"""
       case 'projects': records=projectRows(); break;
       case 'language_metrics': records=arr(data.project_structure && data.project_structure.language_metrics); break;
       case 'repositories': records=arr(data.repository_activity && data.repository_activity.repositories); break;
-      case 'vulnerabilities': records = arr(data.vulnerabilities).map(withPackagePaths).sort((a,b) => severityRank[severity(a.severity)] - severityRank[severity(b.severity)] || scalar(a.package).localeCompare(scalar(b.package)) || scalar(a.advisory_id).localeCompare(scalar(b.advisory_id))); break;
+      case 'secrets': records = reviewRows('secrets').map(row => withOrigin(row,row.origin,row.origin_reason)); break;
+      case 'crypto': records = reviewRows('cryptography').filter(row => ['weak','quantum_vulnerable'].includes(row.category)).map(row => withOrigin(row,row.origin,row.origin_reason)); break;
+      case 'vulnerabilities': records = arr(data.vulnerabilities).map(withPackagePaths).map(row => withOrigin(row,row.code_origin,row.code_origin_reason)).sort((a,b) => severityRank[severity(a.severity)] - severityRank[severity(b.severity)] || scalar(a.package).localeCompare(scalar(b.package)) || scalar(a.advisory_id).localeCompare(scalar(b.advisory_id))); break;
       case 'priorities': records = [...arr(data.priority_assessments)].sort((a,b) => (a.level || 6) - (b.level || 6) || scalar(a.title).localeCompare(scalar(b.title))); break;
       case 'source': records = sourceFiles(); break;
       case 'inventory': records = inventoryOrder(arr(data.files)); break;
@@ -415,7 +421,9 @@ _CONTROLLER = r"""
       case 'projects': return [['Project / scope',r => r.name || r.path],['Path / boundary',r => scalar(r.path) + ' · ' + scalar(r.detection)],['Files',r => r.files],['Nonblank lines',r => formatKloc(r.loc)],['Share of system lines',r => typeof r.percentage_of_system === 'number' ? r.percentage_of_system.toFixed(1) + '%' : 'Not supplied']];
       case 'language_metrics': return [['Language',r => r.name || r.language],['Project files complete / selected',r => scalar(r.project_files_completed) + '/' + scalar(r.project_files_total)],['Functions',r => r.project_functions],['Max branching / lines / nesting',r => [scalar(r.branching_max),formatKloc(r.function_length_max),scalar(r.nesting_max)].join(' / ')],['Source candidates',r => r.project_security_candidates]];
       case 'repositories': return [['Repository',r => r.path],['Result',r => r.status],['Observed commits',r => r.commits],['Author accounts',r => r.author_accounts],['Latest commit / coverage',r => scalar(r.last_commit_at) + (r.reason ? ' · ' + scalar(r.reason) : '')]];
-      case 'vulnerabilities': return [['Package / version',r => scalar(r.package) + ' @ ' + scalar(r.version)],['Severity',r => ({severity:severity(r.severity)})],['CVE / advisory',r => ({advisory:r})],['Published fixed versions',r => join(r.fixed_versions)],['Source manifest',r => join(r.source_paths && r.source_paths.length ? r.source_paths : r.source_path)]];
+      case 'vulnerabilities': return [['Package / version',r => scalar(r.package) + ' @ ' + scalar(r.version)],['Severity',r => ({severity:severity(r.severity)})],['CVE / advisory',r => ({advisory:r})],['Published fixed versions',r => join(r.fixed_versions)],['Source manifest',r => join(r.source_paths && r.source_paths.length ? r.source_paths : r.source_path)],['Origin',r => originNames[origin(r)]]];
+      case 'secrets': return [['Location (starting line)',r => scalar(r.path) + (Number.isInteger(r.line) ? ':' + r.line : '')],['Origin',r => originNames[origin(r)]],['Rule',r => scalar(r.title) + ' (' + scalar(r.rule_id) + ')'],['Assessment',r => (r.live_looking ? 'Live-looking' : 'Test, example or placeholder') + ' · ' + String(r.confidence || '').replace(/_/g,' ')],['Found in',r => r.source === 'history' ? 'Git history (commit ' + scalar(r.commit) + ')' : 'Working tree']];
+      case 'crypto': return [['Location (starting line)',r => scalar(r.path) + ':' + scalar(r.line)],['Origin',r => originNames[origin(r)]],['Algorithm or setting',r => scalar(r.algorithm) + (r.test_or_example ? '; test or example path' : '')],['Category',r => r.category === 'weak' ? 'Weak or deprecated' : 'Quantum-vulnerable (plan migration)'],['Severity',r => ({severity:severity(r.severity)})]];
       case 'priorities': return [['Metric',r => r.title],['Priority',r => r.level ? r.level + ' · ' + priorityNames[r.level] : 'Needs evidence / context'],['What was found',r => r.summary],['Recommended action',r => r.action]];
       case 'functions': return [['Location',r => scalar(r.path) + ':' + scalar(r.line)],['Language / origin',r => scalar(r.language) + ' · ' + origin(r)],['Length (lines)',r => formatKloc(r.physical_lines)],['Decision score',r => r.decision_score],['Nested levels',r => r.nested_levels]];
       case 'security': return [['Location',r => scalar(r.path) + ':' + scalar(r.line)],['Review candidate',r => r.title || r.rule_id],['Language / origin',r => scalar(r.language) + ' · ' + origin(r)],['Why review',r => r.summary]];
@@ -470,7 +478,7 @@ _CONTROLLER = r"""
   };
   const changeSection = () => {
     const key = controls.section.value;
-    const visible = {project:projectRows().length > 0 && !['priorities','analyzers','language_metrics','other'].includes(key),severity:['vulnerabilities','findings','security'].includes(key),status:['source','analyzers','repositories'].includes(key),language:['source','inventory','functions','security'].includes(key),category:key === 'inventory',origin:['source','functions','security'].includes(key),family:key === 'security',metric:key === 'functions',license:key === 'licenses',level:key === 'priorities'};
+    const visible = {project:projectRows().length > 0 && !['priorities','analyzers','language_metrics','other'].includes(key),severity:['vulnerabilities','findings','security','secrets','crypto'].includes(key),status:['source','analyzers','repositories'].includes(key),language:['source','inventory','functions','security'].includes(key),category:key === 'inventory',origin:['source','functions','security','secrets','crypto','vulnerabilities'].includes(key),family:key === 'security',metric:key === 'functions',license:key === 'licenses',level:key === 'priorities'};
     for (const [name,node] of Object.entries(labelNodes)) node.hidden = !visible[name];
     setProjectOptions();
     labelNodes.language.firstChild.textContent = key === 'inventory' ? 'Language / file format' : 'Language';

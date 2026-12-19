@@ -14,7 +14,7 @@ from typing import Any, Literal
 from codespyglass.advisories import AdvisoryOverview, advisory_url, cve_ids, cve_overviews
 from codespyglass.advisory_severity import advisory_severity
 from codespyglass.analyzers.dependencies import Dependency
-from codespyglass.languages.source_origin import is_declared_vendored
+from codespyglass.file_classification import code_origin
 
 Mode = Literal["offline", "online"]
 ScanStatus = Literal["completed", "partial", "skipped"]
@@ -34,11 +34,15 @@ class Vulnerability:
     severity: str | None
     modified: str | None = None
     source: str = "OSV.dev via OSV-Scanner"
-    # "vendored" when the source lockfile is under a folder declared with --vendored.
+    # "vendored" when the source lockfile is in a vendored folder (--vendored or conventional).
     origin: str = "first_party"
     cvss_score: float | None = None
     cvss_vector: str | None = None
     severity_source: str | None = None
+    # The shared classifier's label for the source lockfile: team, vendored, generated
+    # or unknown, with its reason. Metadata only; it never removes a match.
+    code_origin: str = "unknown"
+    code_origin_reason: str | None = None
 
     @property
     def vendored(self) -> bool:
@@ -535,6 +539,10 @@ def _affected_ranges(vulnerability: dict[str, Any]) -> list[str]:
     return sorted(ranges)
 
 
+# Which duplicate of one match is kept: the team's own lockfile first.
+_ORIGIN_RANK = {"team": 0, "unknown": 1, "generated": 2, "vendored": 3}
+
+
 def normalize_osv_results(payload: dict[str, Any], root: Path) -> list[Vulnerability]:
     """Extract stable, report-ready vulnerability records from OSV-Scanner JSON."""
     normalized: dict[tuple[str, str, str, str], Vulnerability] = {}
@@ -543,6 +551,7 @@ def normalize_osv_results(payload: dict[str, Any], root: Path) -> list[Vulnerabi
             continue
         source_info = result.get("source") or {}
         source_path = _relative_source(source_info.get("path"), root)
+        lock_origin, lock_reason = code_origin(source_path)
         for package_group in result.get("packages", []):
             if not isinstance(package_group, dict):
                 continue
@@ -582,16 +591,20 @@ def normalize_osv_results(payload: dict[str, Any], root: Path) -> list[Vulnerabi
                         if isinstance(vulnerability.get("modified"), str)
                         else None
                     ),
-                    origin="vendored" if is_declared_vendored(source_path) else "first_party",
+                    origin="vendored" if lock_origin == "vendored" else "first_party",
                     cvss_score=resolved.cvss_score,
                     cvss_vector=resolved.cvss_vector,
                     severity_source=resolved.source,
+                    code_origin=lock_origin,
+                    code_origin_reason=lock_reason,
                 )
                 key = (ecosystem, name, version, advisory_id)
                 previous = normalized.get(key)
-                if previous is not None and not previous.vendored and record.vendored:
-                    # A match in a first-party lockfile is the one the team must act on;
-                    # a vendored duplicate must not relabel it as vendored-only.
+                if previous is not None and _ORIGIN_RANK.get(
+                    previous.code_origin, 9
+                ) <= _ORIGIN_RANK.get(record.code_origin, 9):
+                    # A match in a team lockfile is the one the team must act on; a
+                    # vendored or generated duplicate must not relabel it.
                     continue
                 normalized[key] = record
     return sorted(
@@ -892,14 +905,15 @@ def run_osv_scanner(
     if dropped_vulnerabilities or dropped_licenses:
         notes.append(
             f"Dropped {dropped_vulnerabilities:,} advisory finding(s) and {dropped_licenses:,} "
-            "license record(s) from lockfiles outside the scan scope (excluded, ignored, hidden, "
-            "generated/build output or third-party paths)."
+            "license record(s) from lockfiles outside the scan scope (excluded, ignored or hidden "
+            "paths, or the scan's own output)."
         )
     vendored_matches = sum(item.vendored for item in vulnerabilities)
     if vendored_matches:
         notes.append(
-            f"{vendored_matches:,} advisory finding(s) come from lockfiles in folders declared "
-            "vendored (--vendored); they are reported separately as in vendored code."
+            f"{vendored_matches:,} advisory finding(s) come from lockfiles in vendored folders "
+            "(--vendored or conventional third-party folders); they stay in the totals and are "
+            "labelled as in vendored code."
         )
     note = " ".join(notes) or None
     if result.returncode not in {0, 1}:

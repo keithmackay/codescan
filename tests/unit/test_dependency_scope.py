@@ -56,12 +56,14 @@ def _sources(root: Path, **extra) -> set[str]:
 
 def test_inventory_honours_every_scope_rule(tmp_path):
     root = _project(tmp_path)
-    assert _sources(root) == {IN_SCOPE, NUGET_OBJ}
+    # Generated build output is labelled, not left out; excludes, ignored, hidden and the
+    # scan's own output still apply.
+    assert _sources(root) == {IN_SCOPE, NUGET_OBJ, GENERATED}
 
 
 def test_include_hidden_brings_hidden_folders_in_for_every_reader(tmp_path):
     root = _project(tmp_path)
-    expected = {IN_SCOPE, NUGET_OBJ, *HIDDEN}
+    expected = {IN_SCOPE, NUGET_OBJ, GENERATED, *HIDDEN}
     assert _sources(root, include_hidden=True) == expected
     scope = in_scope_paths(root, include_hidden=True, **_kwargs(root))
     assert {p for p in scope if p.endswith(("requirements.txt", "packages.lock.json"))} == expected
@@ -109,11 +111,12 @@ def test_analyzer_message_counts_scope_without_paths(tmp_path, hidden):
     status = next(a for a in data["analyzers"] if a["name"] == "dependency_inventory")
     message = status["message"]
     assert "manifest(s) in scope" in message
-    assert "skipped as out of scope" in message
+    # Only hidden folders are out of scope here; generated output is in scope.
+    assert ("skipped as out of scope" in message) is not hidden
     assert ".worktrees" not in message and "legacy" not in message
     paths = {p for d in data["dependencies"] for p in d["source_paths"]}
     assert (HIDDEN[0] in paths) is hidden
-    assert EXCLUDED not in paths and GENERATED not in paths
+    assert EXCLUDED not in paths and GENERATED in paths
     if hidden:
         assert "hidden folders" not in message
     else:
