@@ -471,7 +471,11 @@ def responsible_examples(usage: Mapping[str, Any] | None, limit: int = 3) -> lis
     examples = []
     for row in ((usage or {}).get("responsible") or [])[:limit]:
         matches = row["matches"]
-        parts = [f"{matches[name]} {name}" for name in SEVERITIES if matches.get(name)]
+        parts = [
+            f"{matches[name]} {'unrated' if name == 'unknown' else name}"
+            for name in SEVERITIES
+            if matches.get(name)
+        ]
         imports = row["imports"]
         examples.append(
             {

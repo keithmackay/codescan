@@ -13,6 +13,7 @@ from html import escape
 from typing import Any
 
 from codespyglass.advisories import vulnerability_sort_key
+from codespyglass.advisory_severity import display_bucket
 from codespyglass.analyzers.application_layers import (
     LayerClassification,
     application_layer_summary,
@@ -560,12 +561,13 @@ def render_html_report(
     vulnerability_facts = len(vulnerabilities)
     license_facts = len(package_licenses) + len(declared_package_licenses)
     vulnerability_severity = Counter(
-        (vulnerability.severity or "unknown").strip().casefold()
-        for vulnerability in vulnerabilities
+        display_bucket(vulnerability.severity) for vulnerability in vulnerabilities
     )
     critical_high_vulnerabilities = (
         vulnerability_severity["critical"] + vulnerability_severity["high"]
     )
+    unrated_vulnerabilities = vulnerability_severity["unknown"]
+    unrated_note = f", {unrated_vulnerabilities:,} unrated" if unrated_vulnerabilities else ""
     continuity_candidates = sum(
         finding.category
         in {
@@ -632,7 +634,7 @@ def render_html_report(
         vulnerability_summary = (
             f"{len(vulnerabilities):,} known advisory match(es) "
             f"({vulnerability_severity['critical']:,} critical, "
-            f"{vulnerability_severity['high']:,} high); Lookup status: completed."
+            f"{vulnerability_severity['high']:,} high{unrated_note}); Lookup status: completed."
             f"{vendored_note}"
         )
     elif vulnerability_lookup_state in {"partial", "failed"}:
@@ -648,7 +650,7 @@ def render_html_report(
         )
     if vulnerability_lookup_state == "completed":
         vulnerability_kpi_value = f"{critical_high_vulnerabilities:,}"
-        vulnerability_kpi_label = "Critical/high advisory matches"
+        vulnerability_kpi_label = f"Critical/high advisory matches{unrated_note}"
     elif vulnerability_lookup_state in {"partial", "failed"}:
         vulnerability_kpi_value = f"{critical_high_vulnerabilities:,}" if vulnerabilities else "—"
         vulnerability_kpi_label = f"Critical/high results · lookup {vulnerability_lookup_state}"

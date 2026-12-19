@@ -215,7 +215,7 @@ Assessment and Complete evidence, with a clickable email address. The header
 links use `report.html` and `evidence.html`, so keep both pages in the same folder.
 The date remains the source scan date when saved results are re-rendered.
 
-The Complete evidence page starts with every known dependency advisory, grouped into collapsed Critical, High, Medium, Low and Unclassified sections (click a severity to expand it). Nothing is truncated, and a skipped or failed advisory lookup is reported as such rather than as a clean result.
+The Complete evidence page starts with every known dependency advisory, grouped into collapsed Critical, High, Medium, Low and Unrated sections (click a severity to expand it). Nothing is truncated, and a skipped or failed advisory lookup is reported as such rather than as a clean result.
 
 The first interactive entry is saved on this computer. Later guided repository
 and website runs show the saved name, email and phone and ask whether to use
