@@ -223,23 +223,73 @@ def _grade_class(grade: object) -> str:
     return f"g-{grade}" if grade in GRADE_ORDER else "g-none"
 
 
+def brief_lede(brief: Mapping[str, Any]) -> str:
+    """The rule-based one-line verdict shown when no AI narrative was written (plain text)."""
+    risks, strengths, actions = (brief.get(key) or [] for key in ("risks", "strengths", "actions"))
+    parts = []
+    if risks:
+        parts.append(f"Biggest risk: {str(risks[0]['title']).lower()}.")
+    if strengths:
+        parts.append(f"Strongest point: {str(strengths[0]['title']).lower()}.")
+    if actions:
+        parts.append(f"Start with: {str(actions[0]['title']).lower()}.")
+    return " ".join(parts) or "No graded evidence was available for this scan."
+
+
+def action_labels(action: Mapping[str, Any]) -> tuple[str, str, str]:
+    """Area title, severity words and effort words for one action (plain text)."""
+    level = action.get("level")
+    return (
+        str(AREA_TITLES.get(str(action.get("area")), action.get("area")) or ""),
+        _LEVEL_WORDS.get(level if isinstance(level, int) else 0, ""),
+        _EFFORT_WORDS.get(str(action.get("effort")), ""),
+    )
+
+
+def brief_limitations(insights: Mapping[str, Any]) -> list[str]:
+    """Hosted and AI evidence the brief could not use, with reasons (plain text)."""
+    model: Mapping[str, Any] = insights.get("llm") or {}
+    hosted: Mapping[str, Any] = insights.get("hosted") or {}
+    reasons: dict[str, int] = defaultdict(int)
+    for row in hosted.get("repositories") or []:
+        if row.get("status") == "unavailable":
+            reasons[str(row.get("reason"))] += 1
+    notes = [
+        f"Pull requests and issues, {count} repositor{'y' if count == 1 else 'ies'}: {reason}"
+        for reason, count in reasons.items()
+    ]
+    metric_names = {
+        "merged_size_lines": "Pull-request size",
+        "linked_issue_share": "Pull requests linked to issues",
+        "bot_authored": "Bot-authored pull requests",
+        "time_to_first_review_hours": "Time to first review",
+        "self_merged_without_review_share": "Self-merged pull requests",
+    }
+    gaps: dict[str, None] = {}
+    for row in hosted.get("repositories") or []:
+        for metric, reason in ((row.get("pull_requests") or {}).get("unavailable") or {}).items():
+            if metric in metric_names:
+                gaps[f"{metric_names[metric]} ({row.get('provider')}): {reason}"] = None
+    notes.extend(gaps)
+    if hosted.get("status") == "not_requested":
+        notes.append(
+            "Pull requests and issues were not requested "
+            "(use --hosted github or --hosted azure-devops)."
+        )
+    if model.get("status") in {None, "not_requested"}:
+        notes.append("AI review was not requested (use --llm claude-cli or --llm anthropic-api).")
+    return notes
+
+
 def _hero(brief: Mapping[str, Any], narrative: Mapping[str, Any] | None) -> str:
     overall = brief.get("overall") or {}
     grade = canonical_grade(overall.get("grade"))
-    risks, strengths, actions = (brief.get(key) or [] for key in ("risks", "strengths", "actions"))
     if narrative and narrative.get("summary"):
         headline = _e(narrative.get("headline") or overall.get("label"))
         lede = f'{_e(narrative["summary"])} <span class="tag tag-model">AI-written</span>'
     else:
         headline = _e(overall.get("label"))
-        parts = []
-        if risks:
-            parts.append(f"Biggest risk: {_e(risks[0]['title'].lower())}.")
-        if strengths:
-            parts.append(f"Strongest point: {_e(strengths[0]['title'].lower())}.")
-        if actions:
-            parts.append(f"Start with: {_e(actions[0]['title'].lower())}.")
-        lede = " ".join(parts) or "No graded evidence was available for this scan."
+        lede = _e(brief_lede(brief))
     return (
         '<div class="brief-hero">'
         f'<div class="grade-badge {_grade_class(grade)}" role="img" '
@@ -355,6 +405,7 @@ def _panel(kind: str, title: str, rows: Sequence[Mapping[str, Any]], empty: str)
 
 def _action(action: Mapping[str, Any]) -> str:
     level = action.get("level")
+    area_words, level_words, effort_words = action_labels(action)
     examples = "".join(
         f"<li><code>{_e(example.get('path'))}"
         f"{':' + _e(example['line']) if example.get('line') else ''}</code>"
@@ -367,9 +418,9 @@ def _action(action: Mapping[str, Any]) -> str:
         f'<span class="action-rank">{_e(action.get("rank"))}</span>'
         f'<span class="action-title">{_e(action.get("title"))}</span>'
         '<span class="action-tags">'
-        f'<span class="tag">{_e(AREA_TITLES.get(str(action.get("area")), action.get("area")))}</span>'
-        f'<span class="tag">{_e(_LEVEL_WORDS.get(level if isinstance(level, int) else 0, ""))}</span>'
-        f'<span class="tag">{_e(_EFFORT_WORDS.get(str(action.get("effort")), ""))}</span>'
+        f'<span class="tag">{_e(area_words)}</span>'
+        f'<span class="tag">{_e(level_words)}</span>'
+        f'<span class="tag">{_e(effort_words)}</span>'
         "</span></summary>"
         f'<div class="action-body"><p><strong>Why:</strong> {_e(action.get("why"))}'
         f"{_basis_tag(action.get('basis'))}</p>"
@@ -818,38 +869,8 @@ def render_brief(insights: Mapping[str, Any]) -> str:
     if not isinstance(brief, Mapping):
         return ""
     model: Mapping[str, Any] = insights.get("llm") or {}
-    hosted: Mapping[str, Any] = insights.get("hosted") or {}
     unmeasured = brief.get("unmeasured") or []
-    reasons: dict[str, int] = defaultdict(int)
-    for row in hosted.get("repositories") or []:
-        if row.get("status") == "unavailable":
-            reasons[str(row.get("reason"))] += 1
-    hosted_notes = [
-        f"Pull requests and issues, {count} repositor{'y' if count == 1 else 'ies'}: {reason}"
-        for reason, count in reasons.items()
-    ]
-    metric_names = {
-        "merged_size_lines": "Pull-request size",
-        "linked_issue_share": "Pull requests linked to issues",
-        "bot_authored": "Bot-authored pull requests",
-        "time_to_first_review_hours": "Time to first review",
-        "self_merged_without_review_share": "Self-merged pull requests",
-    }
-    gaps: dict[str, None] = {}
-    for row in hosted.get("repositories") or []:
-        for metric, reason in ((row.get("pull_requests") or {}).get("unavailable") or {}).items():
-            if metric in metric_names:
-                gaps[f"{metric_names[metric]} ({row.get('provider')}): {reason}"] = None
-    hosted_notes.extend(gaps)
-    if hosted.get("status") == "not_requested":
-        hosted_notes.append(
-            "Pull requests and issues were not requested "
-            "(use --hosted github or --hosted azure-devops)."
-        )
-    if model.get("status") in {None, "not_requested"}:
-        hosted_notes.append(
-            "AI review was not requested (use --llm claude-cli or --llm anthropic-api)."
-        )
+    hosted_notes = brief_limitations(insights)
     missing = "".join(f"<li>{_e(item)}</li>" for item in [*unmeasured, *hosted_notes])
     # The AI's commit-type donut replaces the rule-based one; the purpose estimate stays.
     ai_types = sum(clean_counts((model.get("work_mix") or {}).get("counts")).values()) > 0

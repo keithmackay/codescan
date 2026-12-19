@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-import re
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from hashlib import sha256
-from html import escape
 from typing import Any
 
 from codespyglass.advisories import vulnerability_sort_key
@@ -33,6 +31,9 @@ from codespyglass.renderers.composition_formats import (
     group_composition_formats,
 )
 from codespyglass.renderers.line_units import LINE_UNITS_NOTE, format_kloc, format_line_prose
+from codespyglass.renderers.markdown_brief import render_markdown_brief
+from codespyglass.renderers.markdown_text import escape_markdown, inline_code
+from codespyglass.renderers.priority_dashboard import priority_anchor
 from codespyglass.renderers.work_estimate import work_estimate_markdown
 from codespyglass.run_contact import RunContact, mailto_href
 from codespyglass.subprojects import build_project_composition
@@ -46,18 +47,8 @@ def _prose(value: str) -> str:
     return _escape_markdown(value)
 
 
-def _escape_markdown(value: str) -> str:
-    normalized = escape(value.replace("\r", " ").replace("\n", " "), quote=False)
-    escaped = re.sub(r"([\\`*_{}\[\]()!|])", r"\\\1", normalized)
-    escaped = re.sub(r"^([ \t]{0,3})(#{1,6}|>|[-+*])(?=\s)", r"\1\\\2", escaped)
-    return re.sub(r"^([ \t]{0,3}\d+)([.)])(?=\s)", r"\1\\\2", escaped)
-
-
-def _inline_code(value: str) -> str:
-    normalized = value.replace("\r", " ").replace("\n", " ")
-    longest_run = max((len(run) for run in re.findall(r"`+", normalized)), default=0)
-    delimiter = "`" * (longest_run + 1)
-    return f"{delimiter}{normalized}{delimiter}"
+_escape_markdown = escape_markdown
+_inline_code = inline_code
 
 
 def _priority_anchor(metric_id: str) -> str:
@@ -499,6 +490,7 @@ def render_report(
     run_contact: RunContact | None = None,
     dependency_usage: Mapping[str, Any] | None = None,
     work_mix_estimate: Mapping[str, Any] | None = None,
+    insights: Mapping[str, Any] | None = None,
 ) -> str:
     if project_structure is None:
         project_structure = build_project_composition(
@@ -541,6 +533,13 @@ def render_report(
         _prose(LINE_UNITS_NOTE),
         "",
     ]
+    # The brief opens report.md as it opens report.html (#30); its priority anchors use the
+    # HTML scheme, so map them to this file's metric anchors.
+    local_anchors = {
+        priority_anchor(item.metric_id): _priority_anchor(item.metric_id)
+        for item in priority_assessments
+    }
+    lines.extend(render_markdown_brief(insights, local_anchors))
     lines.extend(_composition_sections(project_structure))
     if any(str(row.severity).upper() == "CRITICAL" for row in vulnerabilities):
         lines.extend(
