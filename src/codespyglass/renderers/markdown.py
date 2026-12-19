@@ -36,6 +36,7 @@ from codespyglass.renderers.line_units import LINE_UNITS_NOTE, format_kloc, form
 from codespyglass.renderers.secrets_crypto import render_secrets_crypto_markdown
 from codespyglass.renderers.work_estimate import work_estimate_markdown
 from codespyglass.run_contact import RunContact, mailto_href
+from codespyglass.sql_dialect_inference import scope_dialect_text
 from codespyglass.subprojects import build_project_composition
 
 
@@ -647,7 +648,14 @@ def render_report(
             f"- Include hidden files: {'yes' if scan_scope.include_hidden else 'no'}",
             f"- Follow symlinks: {'yes' if scan_scope.follow_symlinks else 'no'}",
             f"- Git history window: since={scan_scope.history_since or 'unbounded'}, until={scan_scope.history_until or 'unbounded'}",
-            f"- Explicit SQL dialect: {scan_scope.sql_dialect or 'unknown/unselected'}; per-path overrides: "
+            "- SQL dialect: "
+            + scope_dialect_text(
+                scan_scope.sql_dialect,
+                scan_scope.sql_dialect_basis,
+                scan_scope.sql_dialect_evidence,
+                scan_scope.sql_dialect_candidates,
+            )
+            + "; per-path overrides: "
             + (
                 ", ".join(
                     _inline_code(pattern + "=" + dialect)
