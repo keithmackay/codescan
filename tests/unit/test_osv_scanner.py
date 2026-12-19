@@ -112,7 +112,7 @@ def test_license_fallback_never_queries_non_registry_even_with_version_like_sele
         "run",
         lambda *_args, **_kwargs: pytest.fail("Non-registry dependencies must not be queried"),
     )
-    licenses, status, message = _deps_dev_http_batch_fallback(
+    licenses, status, message, *_ = _deps_dev_http_batch_fallback(
         [Dependency("npm", "local-package", "1.2.3", "pnpm-lock.yaml", "non_registry")]
     )
     assert licenses == []
@@ -268,7 +268,7 @@ def test_http_license_fallback_requires_an_identifier_for_complete_coverage(
 
     monkeypatch.setattr("codespyglass.analyzers.osv_scanner.shutil.which", lambda _: "curl")
     monkeypatch.setattr(subprocess, "run", fake_run)
-    licenses, status, message = _deps_dev_http_batch_fallback(
+    licenses, status, message, *_ = _deps_dev_http_batch_fallback(
         [Dependency("npm", "example", "1.0.0", "package-lock.json")]
     )
 
@@ -309,7 +309,7 @@ def test_http_license_fallback_queries_exact_requirements_pin_and_preserves_decl
 
     monkeypatch.setattr("codespyglass.analyzers.osv_scanner.shutil.which", lambda _: "curl")
     monkeypatch.setattr(subprocess, "run", fake_run)
-    licenses, status, _ = _deps_dev_http_batch_fallback(dependencies)
+    licenses, status, _, *_ = _deps_dev_http_batch_fallback(dependencies)
 
     assert status == "completed" and len(licenses) == 1
     assert licenses[0].licenses == ["Apache-2.0"]
@@ -344,7 +344,7 @@ def test_http_license_fallback_does_not_query_nonexact_or_nonregistry_equality(
     dependency = Dependency(
         ecosystem, "requests", version, "requirements.txt", version_kind=version_kind
     )
-    licenses, status, _ = _deps_dev_http_batch_fallback([dependency])
+    licenses, status, _, *_ = _deps_dev_http_batch_fallback([dependency])
     assert licenses == [] and status == "partial"
 
 
@@ -381,7 +381,7 @@ def test_http_license_fallback_rejects_missing_or_mismatched_version_identity(
     monkeypatch.setattr("codespyglass.analyzers.osv_scanner.shutil.which", lambda _: "curl")
     monkeypatch.setattr(subprocess, "run", fake_run)
 
-    licenses, status, message = _deps_dev_http_batch_fallback(
+    licenses, status, message, *_ = _deps_dev_http_batch_fallback(
         [Dependency("npm", "example", "1.0.0", "package-lock.json")]
     )
 
@@ -432,7 +432,7 @@ def test_http_license_fallback_accepts_only_documented_canonical_identities(
 
     monkeypatch.setattr("codespyglass.analyzers.osv_scanner.shutil.which", lambda _: "curl")
     monkeypatch.setattr(subprocess, "run", fake_run)
-    licenses, status, message = _deps_dev_http_batch_fallback(
+    licenses, status, message, *_ = _deps_dev_http_batch_fallback(
         [Dependency(ecosystem, name, version, "package-manifest")]
     )
 
@@ -491,7 +491,7 @@ def test_http_license_normalization_does_not_merge_other_packages_or_versions(
 
     monkeypatch.setattr("codespyglass.analyzers.osv_scanner.shutil.which", lambda _: "curl")
     monkeypatch.setattr(subprocess, "run", fake_run)
-    licenses, status, message = _deps_dev_http_batch_fallback(
+    licenses, status, message, *_ = _deps_dev_http_batch_fallback(
         [Dependency(ecosystem, name, version, "package-manifest")]
     )
     assert licenses == []

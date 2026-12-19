@@ -1365,6 +1365,7 @@ def write_scan(
         dependencies=dependencies,
         vulnerabilities=vulnerability_result.vulnerabilities,
         package_licenses=vulnerability_result.licenses,
+        package_license_missing=vulnerability_result.license_missing,
         declared_package_licenses=declared_package_licenses,
         scope=scan_scope,
         started_at=started_at,
