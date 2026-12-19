@@ -14,6 +14,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from codespyglass.advisory_severity import display_bucket
 from codespyglass.analyzers.lock_graph import LockGraph, build_lock_graph, ecosystem_key, name_key
 from codespyglass.composition_graph import _project
 from codespyglass.insights.delivery import _TEST_PATH
@@ -74,9 +75,7 @@ def package_key(ecosystem: str, name: str) -> str:
 
 
 def severity_bucket(value: object) -> str:
-    text = value.strip().casefold() if isinstance(value, str) else ""
-    text = "medium" if text == "moderate" else text
-    return text if text in SEVERITIES[:4] else "unknown"
+    return display_bucket(value)
 
 
 def _paths(row: Mapping[str, Any]) -> list[str]:

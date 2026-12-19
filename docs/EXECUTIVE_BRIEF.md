@@ -37,6 +37,16 @@ there, collapsed under **Show the full assessment**.
 7. **Where change and risk meet**: complex files that change often, single-author modules, and
    files that change together without an import link.
 
+The security tile includes the local secret and cryptography review: `security.exposed_secrets`
+(a live-looking private key or cloud credential is Must fix, the worst level, and the tile takes
+its worst signal)
+and `security.cryptography` (quantum-vulnerable public-key use alone stays at "Improve for best
+practice"). Their fix items read "Rotate exposed credentials and purge them from Git history" and
+"Replace weak cryptography and plan the post-quantum migration". The brief, like the rest of the
+report, shows file and line locations only, never a credential value. What is read and stored is
+listed in [PRIVACY.md](PRIVACY.md#secrets-and-cryptography-review); the rules and states are in
+[SECURITY_ANALYSIS.md](SECURITY_ANALYSIS.md#secrets-and-cryptography-review).
+
 The report ends, after the full assessment, with **Thresholds used in this report**.
 
 The website report (`codespyglass-web`) opens the same way: upstream scores as tiles, what is good,

@@ -70,6 +70,8 @@ _ACTION_TITLES = {
     "delivery.ci_evidence": "Make build and test automation complete and required",
     "frontend.accessibility": "Fix accessibility barriers in the flagged pages",
     "security.secret_files": "Review secret-like files and rotate anything exposed",
+    "security.exposed_secrets": "Rotate exposed credentials and purge them from Git history",
+    "security.cryptography": "Replace weak cryptography and plan the post-quantum migration",
     "security.source_patterns": "Review risky source patterns",
     "testing.coverage_evidence": "Measure test coverage and publish the result",
     "documentation.entry_points": "Fill the documentation entry-point gaps",
@@ -1273,8 +1275,13 @@ def build_brief(
     knowledge: Mapping[str, Any] | None = None,
     hidden_coupling: Sequence[Mapping[str, Any]] = (),
     thresholds: Thresholds | None = None,
+    coverage_gaps: Sequence[Mapping[str, Any]] = (),
 ) -> dict[str, Any]:
-    """Roll graded evidence up into areas, strengths, risks and ordered actions."""
+    """Roll graded evidence up into areas, strengths, risks and ordered actions.
+
+    ``coverage_gaps`` are checks that could not run (``area``, ``title``, ``current``,
+    ``target``); they appear under the area's path to A and in the unmeasured list.
+    """
     from codespyglass.insights.brief_pipelines import (
         annotate_ci_evidence,
         pipeline_signals,
@@ -1283,6 +1290,8 @@ def build_brief(
 
     t = thresholds or default_thresholds()
     metric_signals, unmeasured, unmeasured_by_area = _priority_signals(priorities)
+    unmeasured_by_area = [*unmeasured_by_area, *(dict(gap) for gap in coverage_gaps)]
+    unmeasured = [*unmeasured, *(f"{gap['title']}: {gap['current']}" for gap in coverage_gaps)]
     signals = [
         *metric_signals,
         *delivery_signals(delivery, hosted, t),

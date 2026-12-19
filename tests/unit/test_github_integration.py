@@ -174,7 +174,7 @@ def test_github_follows_link_pagination_until_no_next_header(monkeypatch):
         def read(self, _limit):
             return json.dumps([{"page": len(seen_urls)}] * 100).encode()
 
-    def urlopen(request, timeout):
+    def urlopen(request, timeout, context):
         seen_urls.append(request.full_url)
         return Response(len(seen_urls))
 
@@ -203,7 +203,7 @@ def test_github_request_does_not_log_token_and_output_errors_are_sanitized(
 
     captured = {}
 
-    def urlopen(request, timeout):
+    def urlopen(request, timeout, context):
         captured["authorization"] = request.get_header("Authorization")
         captured["timeout"] = timeout
         return Response()

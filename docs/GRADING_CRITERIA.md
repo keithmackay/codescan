@@ -84,6 +84,26 @@ These grade repository-level evidence (dependencies, tests, CI, documentation, s
 | D | A high-confidence high-severity credential-exposure finding is reported. |
 | F | A critical credential-exposure finding has explicit validated/confirmed evidence; filenames alone cannot trigger this level. |
 
+### Secrets in code and history (`security.exposed_secrets`)
+
+| Grade | Criterion |
+|---|---|
+| A | The working tree and all reachable Git history were scanned with no candidate; the named rules do not detect every credential format. |
+| B | Only test, example or placeholder candidates remain, or the working tree is clean but Git history was not fully scanned. |
+| C | Only heuristic candidates (secret-named literals or high-entropy values) or medium-severity confirmed formats remain outside test, example and placeholder use. |
+| D | A live-looking credential matches another confirmed token, URL-credential or connection-string format. |
+| F | A live-looking private key or cloud credential matches a confirmed key format in the working tree or scanned Git history; a match is not proof the credential is valid. |
+
+### Cryptography at risk (`security.cryptography`)
+
+| Grade | Criterion |
+|---|---|
+| A | Applicable source and configuration files were checked with no weak or quantum-vulnerable use found; this covers the catalogue's named rules only. |
+| B | Only quantum-vulnerable public-key use (RSA, ECDSA, ECDH, EdDSA, DH) that needs a migration plan, or weak use confined to tests and examples, remains. |
+| C | Outside tests and examples, other weak or deprecated cryptography is used: MD5, SHA-1, DES/3DES, RC4, ECB mode, small curves, DSA or a non-cryptographic random source near key material. |
+| D | Outside tests and examples, TLS or certificate verification is disabled, a protocol older than TLS 1.2 is configured, an RSA or DH key is below 2048 bits, or a key, IV or salt is hard-coded. |
+| F | A weak cryptographic use is confirmed to protect production data or connections; a pattern match alone cannot trigger this level. |
+
 ### Data types to review (`data.type_review`)
 
 | Grade | Criterion |
@@ -1047,7 +1067,7 @@ The overall grade is the average level of the graded areas, rounded to the neare
 
 | Area | Metric rubrics that feed it | Derived signals that feed it |
 |---|---|---|
-| Security | `security.source_patterns`, `security.secret_files`, `infrastructure.configuration` | Free GitHub security features are on; GitHub security features are off; No open high-severity security alerts; Open critical or high-severity security alerts; Some free GitHub security features are off |
+| Security | `security.source_patterns`, `security.secret_files`, `security.exposed_secrets`, `security.cryptography`, `infrastructure.configuration` | Free GitHub security features are on; GitHub security features are off; No open high-severity security alerts; Open critical or high-severity security alerts; Some free GitHub security features are off |
 | Testing | `testing.coverage_evidence` | Code changes rarely come with tests; Failing tests do not fail the pipeline; Published tests pass in successful pipeline runs; Tests accompany only some changes; Tests change alongside code |
 | Code health | `maintainability.branching`, `maintainability.function_length`, `maintainability.nesting`, `frontend.accessibility` | Complex files are also the most frequently changed |
 | Architecture | `data.type_review` | Files in separate modules always change together; Module dependencies flow one way; Modules depend on each other in a cycle |
