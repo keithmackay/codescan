@@ -84,6 +84,26 @@ These grade repository-level evidence (dependencies, tests, CI, documentation, s
 | D | A high-confidence high-severity credential-exposure finding is reported. |
 | F | A critical credential-exposure finding has explicit validated/confirmed evidence; filenames alone cannot trigger this level. |
 
+### Secrets in code and history (`security.exposed_secrets`)
+
+| Grade | Criterion |
+|---|---|
+| A | The working tree and all reachable Git history were scanned with no candidate; the named rules do not detect every credential format. |
+| B | Only test, example or placeholder candidates remain, or the working tree is clean but Git history was not fully scanned. |
+| C | Only heuristic candidates (secret-named literals or high-entropy values) or medium-severity confirmed formats remain outside test, example and placeholder use. |
+| D | A live-looking credential matches another confirmed token, URL-credential or connection-string format. |
+| F | A live-looking private key or cloud credential matches a confirmed key format in the working tree or scanned Git history; a match is not proof the credential is valid. |
+
+### Cryptography at risk (`security.cryptography`)
+
+| Grade | Criterion |
+|---|---|
+| A | Applicable source and configuration files were checked with no weak or quantum-vulnerable use found; this covers the catalogue's named rules only. |
+| B | Only quantum-vulnerable public-key use (RSA, ECDSA, ECDH, EdDSA, DH) that needs a migration plan, or weak use confined to tests and examples, remains. |
+| C | Outside tests and examples, other weak or deprecated cryptography is used: MD5, SHA-1, DES/3DES, RC4, ECB mode, small curves, DSA or a non-cryptographic random source near key material. |
+| D | Outside tests and examples, TLS or certificate verification is disabled, a protocol older than TLS 1.2 is configured, an RSA or DH key is below 2048 bits, or a key, IV or salt is hard-coded. |
+| F | A weak cryptographic use is confirmed to protect production data or connections; a pattern match alone cannot trigger this level. |
+
 ### Data types to review (`data.type_review`)
 
 | Grade | Criterion |
@@ -954,7 +974,7 @@ These signals come from Git history, hosted pull-request and issue data, Azure D
 
 | Signal | Grade | Condition | Notes |
 |---|---|---|---|
-| Open critical or high-severity security alerts | D | At least one open critical alert or open secret-scanning alert, or an open high-severity alert older than 30 days (GitHub only; Azure DevOps alert age is not read). | Azure DevOps Advanced Security (Read), or GitHub Dependabot, code scanning and secret scanning alerts (Read), only where the scanner is enabled; not enabled is never graded here. |
+| Open critical or high-severity security alerts | D | At least one open critical alert or open secret-scanning alert, or an open high-severity alert older than 30 days (GitHub only; Azure DevOps alert age is not read). | Azure DevOps Advanced Security (Read), or GitHub Dependabot, code scanning and secret scanning alerts (Read), only where the scanner is enabled; not enabled is never graded here. On GitHub only alerts in application code count (Dependabot: runtime or unknown scope); alerts in tests, scripts and tooling, generated and vendored or third-party code are reported separately and never graded. |
 | Open critical or high-severity security alerts | C | Open high-severity alerts, none critical, secret or older than the limit. | Only where a scanner is enabled. |
 | No open high-severity security alerts | B | A scanner is enabled and no critical, high or secret alert is open. | Only where a scanner is enabled. |
 | GitHub security features are off | D | Every judged feature is off or not set up in every judged repository. | GitHub only. Public repositories are judged on Dependabot alerts, secret scanning and code scanning (all free); private ones on Dependabot alerts only. A feature that the token cannot read is never judged. |
@@ -984,9 +1004,9 @@ These signals come from Git history, hosted pull-request and issue data, Azure D
 
 | Signal | Grade | Condition | Notes |
 |---|---|---|---|
-| Modules depend on each other in a cycle | C | A dependency cycle exists and the largest links fewer than 6 modules. | Needs at least one import relationship between modules. |
-| Modules depend on each other in a cycle | D | The largest dependency cycle links at least 6 modules. | Needs at least one import relationship between modules. |
-| Module dependencies flow one way | A | Import relationships exist between modules and contain no cycles. |  |
+| Modules depend on each other in a cycle | C | A dependency cycle exists and the largest links fewer than 6 modules. | Needs at least one production import relationship between modules; imports from tests, build configuration and scripts/ or tools/ folders never close a cycle. |
+| Modules depend on each other in a cycle | D | The largest dependency cycle links at least 6 modules. | Needs at least one production import relationship between modules; imports from tests, build configuration and scripts/ or tools/ folders never close a cycle. |
+| Module dependencies flow one way | A | Production import relationships exist between modules and contain no cycles. |  |
 | Files in separate modules always change together | C | At least 3 file pairs in different modules without an import link change together in at least 5 commits and 60% of the less-changed file's commits. | Heuristic, from Git history. |
 
 ### Delivery process
@@ -1017,10 +1037,10 @@ These signals come from Git history, hosted pull-request and issue data, Azure D
 | Some enabled pipelines no longer run | C | At least 25% of enabled pipelines have no run in 90 days or never ran. | Heuristic. Per Azure DevOps project or GitHub repository; a silent pipeline may be retired on purpose. GitHub-managed workflows are not counted. |
 | Some enabled pipelines no longer run | B | At least one enabled pipeline is silent, but fewer than 25% of them. | Heuristic. Per Azure DevOps project or GitHub repository; a silent pipeline may be retired on purpose. |
 | Every enabled pipeline has run recently | A | Every enabled pipeline ran within 90 days. | Per Azure DevOps project or GitHub repository. |
-| The default branch often fails its pipeline | C | More than 10% and at most 25% of default-branch runs failed. | Needs at least `ci_runs.min_runs` default-branch runs from Azure DevOps Analytics (Read) or GitHub Actions run history; not graded from the Build API's recent runs. |
-| The default branch often fails its pipeline | D | More than 25% of default-branch runs failed. | Needs at least `ci_runs.min_runs` default-branch runs from Azure DevOps Analytics (Read) or GitHub Actions run history; not graded from the Build API's recent runs. |
-| The default branch stays green | A | At most 10% of default-branch runs failed (canceled runs are not failures). | Needs at least `ci_runs.min_runs` default-branch runs from Azure DevOps Analytics (Read) or GitHub Actions run history; not graded from the Build API's recent runs. |
-| Broken default-branch builds stay broken | C | The median time from a failed default-branch run to the pipeline's next success is above 2 days, or a failure has gone unrecovered for longer. | Needs at least `ci_runs.min_runs` default-branch runs from Azure DevOps Analytics (Read) or GitHub Actions run history; not graded from the Build API's recent runs. |
+| The default branch often fails its pipeline | C | More than 10% and at most 25% of default-branch runs failed. | Needs at least `ci_runs.min_runs` default-branch runs from Azure DevOps Analytics (Read) or GitHub Actions run history; not graded from the Build API's recent runs, nor from a GitHub run window read in full for fewer than 90 days (a partial window of 90 days or more is graded and names the span it covers). |
+| The default branch often fails its pipeline | D | More than 25% of default-branch runs failed. | Needs at least `ci_runs.min_runs` default-branch runs from Azure DevOps Analytics (Read) or GitHub Actions run history; not graded from the Build API's recent runs, nor from a GitHub run window read in full for fewer than 90 days (a partial window of 90 days or more is graded and names the span it covers). |
+| The default branch stays green | A | At most 10% of default-branch runs failed (canceled runs are not failures). | Needs at least `ci_runs.min_runs` default-branch runs from Azure DevOps Analytics (Read) or GitHub Actions run history; not graded from the Build API's recent runs, nor from a GitHub run window read in full for fewer than 90 days (a partial window of 90 days or more is graded and names the span it covers). |
+| Broken default-branch builds stay broken | C | The median time from a failed default-branch run to the pipeline's next success is above 2 days, or a failure has gone unrecovered for longer. | Needs at least `ci_runs.min_runs` default-branch runs from Azure DevOps Analytics (Read) or GitHub Actions run history; not graded from the Build API's recent runs, nor from a GitHub run window read in full for fewer than 90 days (a partial window of 90 days or more is graded and names the span it covers). |
 | Deployment approvals hold releases for days | C | A pending approval is older than 3 days, or the median approval-gate wait in the sampled runs is above 24 hours. | Azure DevOps (Build Read): pending approvals and waits sampled from the latest run of up to 10 pipelines. GitHub (Actions Read): workflow runs waiting for an environment approval now; past waits are not read. |
 | Pull requests merge without passing checks | D | More than 30% of merged pull requests had failing, missing or unfinished checks at merge. | GitHub only (Pull requests, Checks and Commit statuses Read). Pull requests merged into the default branch within `pr_checks.window_days`, judged on their last commit's checks at the merge time; needs at least `pr_checks.min_merged` of them. |
 | Pull requests merge without passing checks | C | More than 10% and at most 30% of merged pull requests had failing, missing or unfinished checks at merge. | GitHub only (Pull requests, Checks and Commit statuses Read). Pull requests merged into the default branch within `pr_checks.window_days`, judged on their last commit's checks at the merge time; needs at least `pr_checks.min_merged` of them. |
@@ -1047,7 +1067,7 @@ The overall grade is the average level of the graded areas, rounded to the neare
 
 | Area | Metric rubrics that feed it | Derived signals that feed it |
 |---|---|---|
-| Security | `security.source_patterns`, `security.secret_files`, `infrastructure.configuration` | Free GitHub security features are on; GitHub security features are off; No open high-severity security alerts; Open critical or high-severity security alerts; Some free GitHub security features are off |
+| Security | `security.source_patterns`, `security.secret_files`, `security.exposed_secrets`, `security.cryptography`, `infrastructure.configuration` | Free GitHub security features are on; GitHub security features are off; No open high-severity security alerts; Open critical or high-severity security alerts; Some free GitHub security features are off |
 | Testing | `testing.coverage_evidence` | Code changes rarely come with tests; Failing tests do not fail the pipeline; Published tests pass in successful pipeline runs; Tests accompany only some changes; Tests change alongside code |
 | Code health | `maintainability.branching`, `maintainability.function_length`, `maintainability.nesting`, `frontend.accessibility` | Complex files are also the most frequently changed |
 | Architecture | `data.type_review` | Files in separate modules always change together; Module dependencies flow one way; Modules depend on each other in a cycle |

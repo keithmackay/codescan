@@ -47,6 +47,13 @@ from codespyglass.insights.hosted import (
 from codespyglass.insights.thresholds import ThresholdsError, merge_overrides
 from codespyglass.renderers.brief import render_brief
 
+
+@pytest.fixture(autouse=True)
+def _no_tls_retry_sleep(monkeypatch):
+    """Transport retries of transient TLS failures (network_tls) back off without waiting."""
+    monkeypatch.setattr("codespyglass.network_tls._sleep", lambda _seconds: None)
+
+
 NOW = datetime(2026, 12, 17, 12, tzinfo=UTC)
 TOKEN = "ghp-secret-token-123"
 OWNER, NAME = "acme", "widget"
@@ -381,6 +388,14 @@ class FakeGitHub:
                     "pull_request_template": {"url": "x"}}}  # fmt: skip
         if path.startswith("/codeowners/errors"):
             return {"errors": []}
+        if path == "/automated-security-fixes":
+            return {"enabled": False, "paused": False}
+        if path.startswith("/pulls?state=open"):
+            return {"value": [{"title": PLANTED[2], "user": {"login": PLANTED[0]},
+                               "head": {"ref": PLANTED[3]}}]}  # fmt: skip
+        if path == "/code-scanning/default-setup":
+            return {"state": "not-configured", "languages": [], "query_suite": None,
+                    "schedule": None}  # fmt: skip
         raise AssertionError(f"unexpected path {path}")
 
 
@@ -495,9 +510,19 @@ def test_planted_names_never_reach_the_report_or_the_brief(tmp_path):
     report = _hosted(tmp_path, FakeGitHub())
     brief = build_brief([], hosted=report)
     rendered = render_brief({"brief": brief, "hosted": report})
-    for text in (json.dumps(report), json.dumps(brief), rendered):
+    # Application-code critical and high alerts keep their package and manifest path, and only
+    # in their examples (issue #17); everything else planted stays out.
+    kept = (PLANTED[10], PLANTED[13])
+    alerts = _group(report, "advanced-security")["alerts"]
+    assert {(e["package"], e["path"]) for e in alerts["examples"]} == {kept}
+    without = copy.deepcopy(report)
+    for entry in (_group(without, "advanced-security"), _facts(without)["advanced_security"]):
+        entry["alerts"].pop("examples", None)
+    for text in (json.dumps(without), json.dumps(brief), rendered):
         for secret in (*PLANTED, TOKEN, "ci/test", "staging", "release.yml"):
-            assert secret.casefold() not in text.casefold(), secret
+            if secret not in kept:
+                assert secret.casefold() not in text.casefold(), secret
+    assert not any(secret in json.dumps(without) for secret in kept)
 
 
 def test_feature_states_are_distinct_from_zero_alerts(tmp_path):
@@ -1032,14 +1057,41 @@ def test_board_summary_counts_closed_items_not_marked_done_and_caps_nothing_sile
 # one request budget per run, a rate-limit reserve and a high safety bound.
 
 
+def _runs_page(url, runs):
+    """GitHub's filtered run list: `created=A..B` and `branch=` applied, newest first, with
+    the true total_count but at most 1,000 rows reachable by paging."""
+    query = {k: v[0] for k, v in urllib.parse.parse_qs(urllib.parse.urlsplit(url).query).items()}
+    low, _, high = query.get("created", "..").partition("..")
+    matched = [
+        run for run in runs
+        if (not low or low <= run["created_at"][:10] <= high)
+        and ("branch" not in query or run["head_branch"] == query["branch"])
+    ]  # fmt: skip
+    reachable = matched[:1000]
+    size, page = int(query.get("per_page", 30)), int(query.get("page", 1))
+    payload = {"total_count": len(matched),
+               "workflow_runs": reachable[(page - 1) * size:page * size]}  # fmt: skip
+    if page * size < len(reachable):
+        payload[GITHUB_NEXT] = url.split("&page=")[0] + f"&page={page + 1}"
+    return payload
+
+
 class BusyGitHub(FakeGitHub):
     """A busy repository: every list spans more pages than the old caps allowed."""
 
     def __init__(self, *, pull_pages=6, run_pages=12, commit_pages=5, quiet=25, limit=None,
-                 low_value=50, **kwargs):  # fmt: skip
+                 low_value=50, runs=None, **kwargs):  # fmt: skip
         super().__init__(**kwargs)
         self.pull_pages, self.run_pages, self.commit_pages = pull_pages, run_pages, commit_pages
         self.quiet, self.limit, self.low_value = quiet, limit, low_value
+        # Ten runs a day, newest first, unless a test gives its own.
+        self.all_runs = sorted(
+            runs if runs is not None else [
+                _run(1000 + k, 1, "push", "main", "success", 1 + k / 10)
+                for k in range(run_pages * 100)
+            ],
+            key=lambda run: run["created_at"], reverse=True,
+        )  # fmt: skip
 
     @property
     def remaining(self):
@@ -1080,15 +1132,7 @@ class BusyGitHub(FakeGitHub):
             return {"workflow_runs": [], **self._meta()}
         if path.startswith("/actions/runs?") and "status=waiting" not in path:
             self.calls.append((method, url))
-            page = int(
-                urllib.parse.parse_qs(urllib.parse.urlsplit(url).query).get("page", ["1"])[0]
-            )
-            runs = [_run(page * 1000 + i, 1, "push", "main", "success", 1 + (page * 100 + i) / 10)
-                    for i in range(100)]  # fmt: skip
-            payload = {"workflow_runs": runs, **self._meta()}
-            if page < self.run_pages:
-                payload[GITHUB_NEXT] = url.split("&page=")[0] + f"&page={page + 1}"
-            return payload
+            return {**_runs_page(url, self.all_runs), **self._meta()}
         return super().__call__(method, url, body, token)
 
     def _pull_page(self, page):
@@ -1184,25 +1228,30 @@ def test_safety_bound_stops_a_list_but_not_the_run(tmp_path, monkeypatch):
     report = _budgeted(tmp_path, fake, groups=("pipelines", "governance"))
     groups = report["github"]["repositories"][0]["groups"]
     pipelines = groups["pipelines"]
-    assert pipelines["status"] == "partial" and pipelines["runs"] == 300
-    assert pipelines["reason"].startswith("Workflow runs created from ")
-    assert pipelines["reason"].endswith("of the 365-day window were read; stopped by the "
-                                        "safety bound of 300 rows per list (3 pages of 100; "
-                                        "300 rows read in 3 pages).")  # fmt: skip
-    assert fake.hits("&branch=main")  # default-branch runs asked for directly
+    # 300 of 500 runs (ten a day, newest first) were read; the oldest day read is partial, so
+    # the span read in full starts the day after it and holds 296 runs.
+    assert pipelines["status"] == "partial" and pipelines["runs"] == 296
+    assert pipelines["window"]["from"] == "2026-11-17"
+    assert pipelines["reason"] == (
+        "Workflow runs created from 2026-11-17 to 2026-12-17 were read in full (31 of the "
+        "365-day window; 296 runs of the 500 GitHub reported for the window); stopped by the "
+        "safety bound of 300 rows per list (3 pages of 100; 300 rows read in 3 pages). Run "
+        "statistics and default-branch health cover 2026-11-17 to 2026-12-17 only."
+    )
     assert groups["governance"]["status"] == "completed"
     assert report["github"]["request_budget"]["stopped_by"] is None
 
 
 def test_quiet_workflow_lookups_draw_from_the_budget(tmp_path):
-    # Flow (2) + repository (1) + workflows (1) + 12 run pages + 4 lookups = 20.
+    # Flow (2) + repository (1) + workflows (1) + 16 run requests (the window and its newer
+    # half are each over 1,000 runs, one page apiece; then 9 + 4 + 1 pages) + 4 lookups = 24.
     fake = BusyGitHub(quiet=25)
-    report = _budgeted(tmp_path, fake, groups=("pipelines",), max_requests=20)
+    report = _budgeted(tmp_path, fake, groups=("pipelines",), max_requests=24)
     pipelines = report["github"]["repositories"][0]["groups"]["pipelines"]
     assert pipelines["status"] == "partial" and pipelines["runs"] == 1200
     assert pipelines["reason"] == (
         "The last run was looked up for 4 of 27 quiet workflows; stopped by the request "
-        "budget (20 requests, --hosted-max-requests)."
+        "budget (24 requests, --hosted-max-requests)."
     )
     assert pipelines["log_retention_days"] is None  # optional, not requested once stopped
 
@@ -1251,6 +1300,530 @@ def test_request_budget_reaches_the_hosted_collector(tmp_path, monkeypatch):
     with pytest.raises(Captured):
         enrich.build_insights(tmp_path, {}, [], options)
     assert seen["max_requests"] == 77
+
+
+# --- alerts per source (issue #16) -----------------------------------------------------------
+
+
+def _code_alert(severity, days_ago, tool="CodeQL", rule="js/polynomial-redos", path="src/app.js"):
+    return {"number": 1, "state": "open", "created_at": _iso(days_ago),
+            "rule": {"id": rule, "security_severity_level": severity, "tags": ["security"]},
+            "tool": {"name": tool},
+            "most_recent_instance": {"location": {"path": path, "start_line": 7}}}  # fmt: skip
+
+
+def _per_source_report(tmp_path):
+    code = [_code_alert("critical", 50), *[_code_alert("high", 10) for _ in range(4)],
+            _code_alert("medium", 3), _code_alert("high", 2, tool="Semgrep", rule="py/x")]  # fmt: skip
+    return _hosted(tmp_path, FakeGitHub({"/code-scanning/alerts": {"value": code}}))
+
+
+def test_alerts_are_reported_per_source_and_code_scanning_per_tool(tmp_path):
+    report = _per_source_report(tmp_path)
+    alerts = _group(report, "advanced-security")["alerts"]
+    keys = ("source", "tool", "label", "open", "open_by_severity", "oldest_open_high_days",
+            "oldest_open_days")  # fmt: skip
+    by_source = [{k: entry[k] for k in keys if k in entry} for entry in alerts["open_by_source"]]
+    assert by_source == [
+        {"source": "dependabot", "label": "Dependabot (dependencies)", "open": 3,
+         "open_by_severity": {"critical": 1, "high": 1, "medium": 1},
+         "oldest_open_high_days": 40.0},
+        {"source": "code_scanning", "tool": "CodeQL", "label": "code scanning (CodeQL)",
+         "open": 6, "open_by_severity": {"critical": 1, "high": 4, "medium": 1},
+         "oldest_open_high_days": 50.0},
+        {"source": "code_scanning", "tool": "Semgrep", "label": "code scanning (Semgrep)",
+         "open": 1, "open_by_severity": {"high": 1}, "oldest_open_high_days": 2.0},
+        {"source": "secret_scanning", "label": "secret scanning", "open": 1,
+         "oldest_open_days": 3.0},
+    ]  # fmt: skip
+    # The combined figure stays, documented as the Dependabot plus code-scanning total.
+    assert alerts["open_by_severity"] == {"critical": 2, "high": 6, "medium": 2}
+    assert (
+        "combined Dependabot and code-scanning total"
+        in _group(report, "advanced-security")["basis"]
+    )
+    assert _facts(report)["advanced_security"]["alerts"]["open_by_source"][0]["open"] == 3
+
+
+def test_tile_and_recommendation_name_each_source_never_a_merged_total(tmp_path):
+    report = _per_source_report(tmp_path)
+    tile = next(t for t in pipeline_tiles(report) if t["id"] == "gh-security")
+    assert (
+        "Open alerts by source: Dependabot (dependencies) 3 open, 3 in application runtime "
+        "dependencies: 1 critical, 1 high, 1 medium; code scanning (CodeQL) 6 open, 6 in "
+        "application code: 1 critical, 4 high, 1 medium; code scanning (Semgrep) 1 open, 1 in "
+        "application code: 0 critical, 1 high; secret scanning 1 open." in tile["detail"]
+    )
+    assert "in all" not in tile["detail"]
+    signal = next(s for s in pipeline_signals(report) if s.title.startswith("Open critical"))
+    assert "code scanning (CodeQL) 6 open" in signal.detail and "in all" not in signal.detail
+    # The high alerts come mostly from CodeQL: the advice says so, before Dependabot's.
+    assert signal.action == (
+        "Resolve open security alerts from code scanning (CodeQL), Dependabot (dependencies), "
+        "code scanning (Semgrep) and secret scanning"
+    )
+    assert signal.how.startswith(
+        "The critical, high and secret alerts come from: 5 in code scanning (CodeQL), 2 in "
+        "Dependabot (dependencies), 1 in code scanning (Semgrep), 1 in secret scanning."
+    )
+    assert signal.how.index("fix the flagged code") < signal.how.index(
+        "Dependabot security updates"
+    )
+    brief = build_brief([], hosted=report)
+    action = next(a for a in brief["actions"] if a["title"] == signal.action)
+    assert "code scanning (CodeQL)" in action["why"] and "code scanning (CodeQL)" in action["how"]
+
+
+def test_only_dependabot_high_alerts_name_dependabot_alone(tmp_path):
+    code = [_code_alert("medium", 3)]
+    secrets = {"value": []}
+    fake = FakeGitHub(
+        {"/code-scanning/alerts": {"value": code}, "/secret-scanning/alerts": secrets}
+    )
+    signal = next(
+        s for s in pipeline_signals(_hosted(tmp_path, fake)) if s.title.startswith("Open critical")
+    )
+    assert signal.action == "Resolve open Dependabot (dependencies) alerts"
+    assert "fix the flagged code" not in signal.how and "merge the Dependabot" in signal.how
+
+
+def test_older_alert_facts_without_sources_keep_a_labelled_combined_total():
+    alerts = {"status": "completed", "open_by_severity": {"high": 2, "low": 1}, "open_secrets": 0,
+              "oldest_open_high_days": 3.0}  # fmt: skip
+    hosted = _github(alerts=alerts)
+    signal = next(s for s in pipeline_signals(hosted) if s.title.startswith("Open critical"))
+    assert "Dependabot and code-scanning alerts combined" in signal.detail
+    assert signal.action == "Resolve open security alerts"
+
+
+# --- triage by location (issue #17) ----------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("path", "location"),
+    [("src/app/server.js", "application"), ("tests/helpers/fixture.js", "test"),
+     ("web/src/thing.test.ts", "test"), ("scripts/release.sh", "script_tooling"),
+     ("tools/gen.py", "script_tooling"), (".github/workflows/ci.yml", "script_tooling"),
+     ("webpack.config.js", "script_tooling"), ("dist/bundle.min.js", "generated"),
+     ("node_modules/lodash/index.js", "vendored"), ("third_party/upstream/package.json", "vendored"),
+     ("", "unknown"), (None, "unknown")],
+)  # fmt: skip
+def test_alert_locations_reuse_the_scan_path_rules(path, location):
+    from codespyglass.insights.security_alerts import classify_location
+
+    assert classify_location(path) == location
+
+
+def _dep_alert(severity, days_ago, manifest, scope="runtime", number=1, package="left-pad"):
+    return {"number": number, "state": "open", "created_at": _iso(days_ago),
+            "html_url": f"https://github.com/{OWNER}/{NAME}/security/dependabot/{number}",
+            "security_advisory": {"severity": severity, "summary": PLANTED[11]},
+            "dependency": {"package": {"name": package, "ecosystem": "npm"},
+                           "manifest_path": manifest, "scope": scope}}  # fmt: skip
+
+
+def _triage_alert(severity, days_ago, path, rule, number):
+    row = _code_alert(severity, days_ago, rule=rule, path=path)
+    row["number"] = number
+    row["html_url"] = f"https://github.com/{OWNER}/{NAME}/security/code-scanning/{number}"
+    row["most_recent_instance"]["message"] = {"text": PLANTED[11]}
+    return row
+
+
+TRIAGE_CODE = [
+    _triage_alert("critical", 60, "src/api/handler.js", "js/sql-injection", 11),
+    _triage_alert("high", 20, "src/api/parse.js", "js/polynomial-redos", 12),
+    _triage_alert("high", 30, "tests/helpers/fake.js", "js/polynomial-redos", 13),
+    _triage_alert("high", 30, "scripts/build.js", "js/file-system-race", 14),
+    _triage_alert("critical", 5, "node_modules/x/index.js", "js/polynomial-redos", 15),
+    _triage_alert("medium", 2, "src/web/view.js", "js/incomplete-sanitization", 16),
+]
+TRIAGE_DEPENDABOT = [
+    _dep_alert("high", 10, "package-lock.json", number=1),
+    _dep_alert("critical", 9, "package-lock.json", scope="development", number=2),
+    _dep_alert("critical", 8, "third_party/upstream/package-lock.json", number=3),
+    _dep_alert("medium", 7, "package-lock.json", scope=None, number=4),
+]
+CLOSED = [
+    *[{"state": "dismissed", "dismissed_reason": "false positive",
+       "rule": {"id": "js/polynomial-redos"}} for _ in range(3)],
+    {"state": "fixed", "dismissed_reason": None, "rule": {"id": "js/polynomial-redos"}},
+    {"state": "fixed", "dismissed_reason": None, "rule": {"id": "js/sql-injection"}},
+    {"state": "dismissed", "dismissed_reason": "won't fix", "rule": {"id": "js/sql-injection"}},
+    {"state": "fixed", "dismissed_reason": None, "rule": {"id": "js/sql-injection"}},
+]  # fmt: skip
+
+
+def _triage_report(tmp_path, **kwargs):
+    fake = FakeGitHub({"code-scanning/alerts?state=closed": {"value": CLOSED},
+                       "/code-scanning/alerts": {"value": TRIAGE_CODE},
+                       "/dependabot/alerts": {"value": TRIAGE_DEPENDABOT}})  # fmt: skip
+    return _hosted(tmp_path, fake, **kwargs), fake
+
+
+def test_only_application_and_runtime_alerts_are_graded(tmp_path):
+    report, fake = _triage_report(tmp_path)
+    alerts = _group(report, "advanced-security")["alerts"]
+    # Graded: two code-scanning alerts in src/ (critical, high; the medium too) and the
+    # runtime and unknown-scope Dependabot alerts in the application lockfile.
+    assert alerts["graded_by_severity"] == {"critical": 1, "high": 2, "medium": 2}
+    assert alerts["oldest_graded_high_days"] == 60.0
+    assert alerts["not_graded"] == {
+        "open": 5, "critical_high": 5,
+        "by_reason": {"test": 1, "script_tooling": 1, "vendored": 2, "development_dependency": 1},
+    }  # fmt: skip
+    code = next(e for e in alerts["open_by_source"] if e["source"] == "code_scanning")
+    assert code["graded"]["open"] == 3 and code["not_graded"]["open"] == 3
+    redos = next(rule for rule in code["by_rule"] if rule["rule"] == "js/polynomial-redos")
+    assert (redos["open"], redos["critical_high"], redos["application"]) == (3, 3, 1)
+    assert redos["low_confidence"] is True and redos["prior_dismissed_share"] == 0.75
+    injection = next(rule for rule in code["by_rule"] if rule["rule"] == "js/sql-injection")
+    assert injection["low_confidence"] is False and injection["prior_closed"] == 3
+    assert alerts["prior_dismissals"] == {"status": "completed", "closed_read": 7}
+    # One extra request for the triage history, inside the group's budget accounting.
+    assert len(fake.hits("state=closed")) == 1
+    # Issue #31 adds three: the default setup, the security-update state and one page of open
+    # pull requests; the branch reads are shared with the branch-policies group.
+    assert report["github"]["requests"]["advanced-security"] == 7
+    dependabot = alerts["open_by_source"][0]
+    assert dependabot["graded"]["open_by_severity"] == {"high": 1, "medium": 1}
+
+
+def test_examples_list_application_critical_and_high_alerts_without_urls(tmp_path):
+    report, _ = _triage_report(tmp_path)
+    examples = _group(report, "advanced-security")["alerts"]["examples"]
+    assert [(e["source"], e["path"], e.get("line"), e["severity"]) for e in examples] == [
+        ("code_scanning", "src/api/handler.js", 7, "critical"),
+        ("code_scanning", "src/api/parse.js", 7, "high"),
+        ("dependabot", "package-lock.json", None, "high"),
+    ]
+    first = examples[0]
+    assert (first["rule"], first["tool"], first["age_days"], first["number"]) == (
+        "js/sql-injection",
+        "CodeQL",
+        60.0,
+        11,
+    )
+    assert "unverified static-analysis candidate" in first["detail"]
+    assert "repository 1" in first["detail"]
+    text = json.dumps(report)
+    assert "github.com/acme" not in text and PLANTED[11] not in text
+
+
+def test_grade_and_headline_ignore_alerts_outside_application_code(tmp_path):
+    report, _ = _triage_report(tmp_path)
+    signal = next(s for s in pipeline_signals(report) if s.title.startswith("Open critical"))
+    assert signal.level == 2  # the graded critical
+    assert "code scanning (CodeQL) 6 open, 3 in application code: 1 critical, 1 high" in (
+        signal.detail
+    )
+    assert (
+        "5 more in tests, scripts, generated, vendored code and development dependencies (5 "
+        in (signal.detail)
+    )
+    assert (
+        "1 in tests, 1 in scripts and tooling, 2 in vendored or third-party code" in signal.detail
+    )
+    assert "unverified static-analysis candidates" in signal.detail
+    assert "js/polynomial-redos 3 (1 in application code; usually dismissed here" in signal.detail
+    # The advice counts graded alerts: 2 graded critical/high from CodeQL, 1 from Dependabot.
+    assert "2 in code scanning (CodeQL), 1 in Dependabot (dependencies), 1 in secret" in signal.how
+    assert [e["path"] for e in signal.examples] == [
+        "src/api/handler.js",
+        "src/api/parse.js",
+        "package-lock.json",
+    ]
+    brief = build_brief([], hosted=report)
+    action = next(a for a in brief["actions"] if a["title"] == signal.action)
+    assert action["examples"][0]["rule"] == "js/sql-injection"
+    tile = next(t for t in pipeline_tiles(report) if t["id"] == "gh-security")
+    assert "5 more in tests, scripts" in tile["detail"]
+
+
+def test_high_alerts_only_in_tests_and_vendored_code_do_not_lower_the_grade(tmp_path):
+    code = [_triage_alert("critical", 90, "tests/x.test.js", "js/polynomial-redos", 1),
+            _triage_alert("high", 90, "vendor/lib/a.js", "js/file-system-race", 2)]  # fmt: skip
+    dependabot = [_dep_alert("critical", 90, "package-lock.json", scope="development")]
+    fake = FakeGitHub({"code-scanning/alerts?state=closed": {"value": []},
+                       "/code-scanning/alerts": {"value": code},
+                       "/dependabot/alerts": {"value": dependabot},
+                       "/secret-scanning/alerts": {"value": []}})  # fmt: skip
+    report = _hosted(tmp_path, fake)
+    signal = next(s for s in pipeline_signals(report) if "security alerts" in s.title)
+    assert signal.title == "No open high-severity security alerts" and signal.level == 4
+    assert "3 more in tests" in signal.detail and not signal.examples
+    assert _group(report, "advanced-security")["alerts"]["prior_dismissals"] == {
+        "status": "completed",
+        "closed_read": 0,
+    }
+
+
+def test_triage_history_is_skipped_when_the_budget_runs_out(tmp_path):
+    routes = {"code-scanning/alerts?state=closed": {"value": CLOSED},
+              "/code-scanning/alerts": {"value": TRIAGE_CODE},
+              "/dependabot/alerts": {"value": TRIAGE_DEPENDABOT}}  # fmt: skip
+    groups = ("advanced-security",)
+    full = _budgeted(tmp_path / "full", FakeGitHub(routes), groups=groups)
+    used = full["github"]["request_budget"]["used"]
+    fake = FakeGitHub(routes)
+    # The last request of a full run is the triage history; a budget one short skips it.
+    report = _budgeted(tmp_path / "short", fake, groups=groups, max_requests=used - 1)
+    security = _group(report, "advanced-security")
+    assert not fake.hits("state=closed")
+    assert security["alerts"]["prior_dismissals"] == {"status": "not_read"}
+    assert security["status"] == "partial"
+    code = next(e for e in security["alerts"]["open_by_source"] if e["source"] == "code_scanning")
+    assert all("low_confidence" not in rule for rule in code["by_rule"])
+
+
+# --- security-feature wording (issue #20) ----------------------------------------------------
+
+
+def _feature_detail(features, visibility):
+    signal = next(
+        s for s in pipeline_signals(_github(features=features, visibility=visibility))
+        if "security features" in s.title
+    )  # fmt: skip
+    return signal
+
+
+def test_private_repository_reports_adoption_apart_from_judging():
+    features = {"dependabot_alerts": "enabled", "secret_scanning": "enabled",
+                "code_scanning": "enabled"}  # fmt: skip
+    signal = _feature_detail(features, "private")
+    assert signal.title == "Free GitHub security features are on" and signal.level == 5
+    assert (
+        "where the setting is readable, Dependabot alerts are on in 1 of 1, secret scanning in "
+        "1 of 1 and code scanning in 1 of 1." in signal.detail
+    )
+    assert (
+        "Secret scanning is not graded here (private repositories need GitHub Secret "
+        "Protection); code scanning is not graded here" in signal.detail
+    )
+    assert " of 0" not in signal.detail
+
+
+def test_private_repository_with_paid_features_off_is_still_graded_on_dependabot_only():
+    features = {"dependabot_alerts": "enabled", "secret_scanning": "not_enabled",
+                "code_scanning": "not_enabled"}  # fmt: skip
+    signal = _feature_detail(features, "private")
+    assert signal.level == 5  # the grading rule is unchanged
+    assert "secret scanning in 0 of 1 and code scanning in 0 of 1." in signal.detail
+    assert " of 0" not in signal.detail
+
+
+def test_unreadable_features_never_print_a_ratio_over_zero():
+    features = {"dependabot_alerts": "enabled", "secret_scanning": "not_permitted",
+                "code_scanning": "enabled"}  # fmt: skip
+    signal = _feature_detail(features, "public")
+    assert "secret scanning is not readable with this token" in signal.detail
+    assert " of 0" not in signal.detail and "code scanning in 1 of 1." in signal.detail
+
+
+def test_mixed_visibility_says_where_paid_features_are_graded():
+    hosted = _github(features={"dependabot_alerts": "enabled", "secret_scanning": "enabled",
+                               "code_scanning": "not_configured"})  # fmt: skip
+    private = copy.deepcopy(hosted["repositories"][0])
+    private["path"] = "other"
+    private["pipeline_evidence"]["project"] = "repository 2"
+    security = private["pipeline_evidence"]["advanced_security"]
+    security["visibility"] = "private"
+    security["features"] = {"dependabot_alerts": "enabled", "secret_scanning": "enabled",
+                            "code_scanning": "enabled"}  # fmt: skip
+    hosted["repositories"].append(private)
+    signal = next(s for s in pipeline_signals(hosted) if "security features" in s.title)
+    assert signal.level == 3  # public code scanning not set up: unchanged rule
+    assert "secret scanning in 2 of 2 and code scanning in 1 of 2." in signal.detail
+    assert "secret scanning is graded in the 1 public repositories only, on in 1" in (
+        signal.detail.casefold()
+    )
+
+
+# --- the configuration behind open alerts (issue #31) ------------------------------------------
+
+DEFAULT_SETUP = {"state": "configured", "languages": ["javascript-typescript", "python"],
+                 "query_suite": "extended", "schedule": "weekly", "updated_at": _iso(30)}  # fmt: skip
+CODE_SCANNING_RULE = {"type": "code_scanning", "ruleset_id": 9, "parameters": {
+    "code_scanning_tools": [{"tool": "CodeQL", "security_alerts_threshold": "high_or_higher",
+                             "alerts_threshold": "errors"}]}}  # fmt: skip
+
+
+def _context_report(tmp_path, config=None, **routes):
+    if config is not None:
+        (tmp_path / "widget" / ".github").mkdir(parents=True)
+        (tmp_path / "widget" / ".github" / "dependabot.yml").write_text(config)
+    fake = FakeGitHub({"/code-scanning/default-setup": DEFAULT_SETUP,
+                       "/code-scanning/alerts": {"value": TRIAGE_CODE},
+                       "/dependabot/alerts": {"value": TRIAGE_DEPENDABOT}, **routes})  # fmt: skip
+    report = _hosted(tmp_path, fake)
+    return report, _group(report, "advanced-security")["alert_context"], fake
+
+
+def _security_text(report):
+    return next(s.detail for s in pipeline_signals(report) if s.area == "security"
+                and "alerts" in s.title)  # fmt: skip
+
+
+def test_code_scanning_that_runs_but_is_not_required_says_so(tmp_path):
+    report, context, fake = _context_report(tmp_path)
+    enforcement = context["code_scanning_enforcement"]
+    assert enforcement["required"] is False
+    assert enforcement["required_status_check"] == {
+        "status": "completed",
+        "required": False,
+        "analysis_checks": 0,
+        "required_checks": 1,
+    }
+    assert enforcement["ruleset"]["code_scanning_rule"] is False
+    assert enforcement["admin_bypass"] == {
+        "status": "completed",
+        "admins_enforced": False,
+        "admins_can_bypass": True,
+    }
+    assert enforcement["setup"] == {
+        "status": "completed", "type": "default", "query_suite": "extended",
+        "schedule": "weekly", "languages": ["javascript-typescript", "python"]}  # fmt: skip
+    # The branch reads are shared with the branch-policies group, never repeated.
+    assert len(fake.hits("/branches/main/protection")) == 1
+    assert len(fake.hits("/rules/branches/main")) == 1
+    text = _security_text(report)
+    assert ("Code scanning runs on every push and pull request to the default branch, but no "
+            "branch rule requires its results") in text  # fmt: skip
+    assert "Code scanning runs on every push" in _facts_tile(report)
+
+
+def _facts_tile(report):
+    return next(t["detail"] for t in pipeline_tiles(report) if t["id"] == "gh-security")
+
+
+def test_a_ruleset_code_scanning_rule_is_enforcement(tmp_path):
+    rules = {"value": [CODE_SCANNING_RULE, {"type": "non_fast_forward", "ruleset_id": 7}]}
+    report, context, _ = _context_report(tmp_path, **{"/rules/branches/main": rules})
+    enforcement = context["code_scanning_enforcement"]
+    assert enforcement["required"] is True
+    assert enforcement["ruleset"]["tools"] == [
+        {
+            "tool": "CodeQL",
+            "security_alerts_threshold": "high_or_higher",
+            "alerts_threshold": "errors",
+        }
+    ]
+    text = _security_text(report)
+    assert "A branch rule requires code-scanning results before merging" in text
+    assert "no branch rule requires" not in text
+
+
+def test_a_required_analysis_check_is_enforcement_but_admins_may_bypass(tmp_path):
+    branch = {"name": "main", "protected": True, "protection": {"enabled": True,
+              "required_status_checks": {"contexts": ["Analyze (python)"]}}}  # fmt: skip
+    protection = {"required_status_checks": {"contexts": [], "checks": [
+        {"context": "CodeQL", "app_id": 1}]}, "enforce_admins": {"enabled": False}}  # fmt: skip
+    report, context, _ = _context_report(
+        tmp_path, **{"/branches/main/protection": protection, "/branches/main": branch}
+    )
+    assert context["code_scanning_enforcement"]["required_status_check"]["required"] is True
+    assert "but administrators can bypass it" in _security_text(report)
+
+
+def test_refused_enforcement_reads_are_unavailable_never_guessed(tmp_path):
+    refused = HostedHttpError("refused", 403, None)
+    report, context, _ = _context_report(
+        tmp_path, **{"/branches/main/protection": refused, "/code-scanning/default-setup":
+                     HostedHttpError("refused", 404, None), "/rules/branches/main": refused},
+    )  # fmt: skip
+    enforcement = context["code_scanning_enforcement"]
+    assert enforcement["ruleset"]["status"] == "unavailable"
+    assert "HTTP 403" in enforcement["ruleset"]["reason"]
+    assert enforcement["admin_bypass"]["status"] == "unavailable"
+    assert "Administration (Read)" in enforcement["admin_bypass"]["reason"]
+    assert enforcement["setup"]["status"] == "unavailable"
+    assert "HTTP 404" in enforcement["setup"]["reason"]
+    # The branch object still names the required checks, but the rulesets are unknown.
+    assert enforcement["required_status_check"]["status"] == "completed"
+    assert enforcement["required"] is None
+    assert "not readable with this token" in _security_text(report)
+
+
+def test_security_updates_off_and_alerts_outside_the_update_configuration(tmp_path):
+    config = "version: 2\nupdates:\n  - package-ecosystem: npm\n    directory: /\n"
+    _, context, _ = _context_report(tmp_path, config=config)
+    automation = context["dependabot_automation"]
+    assert automation["security_updates"] == {
+        "status": "completed",
+        "enabled": False,
+        "paused": False,
+        "source": "api",
+    }
+    assert automation["version_updates"]["configured"] is True
+    assert automation["version_updates"]["directories"] == ["/"]
+    assert automation["coverage"] == {
+        "status": "completed", "open": 4, "covered": 3, "uncovered": 1,
+        "uncovered_by_directory": {"/third_party/upstream": 1}, "uncovered_directories_total": 1,
+    }  # fmt: skip
+
+
+def test_no_update_configuration_leaves_most_alerts_uncovered(tmp_path):
+    report, context, _ = _context_report(tmp_path)
+    automation = context["dependabot_automation"]
+    assert automation["version_updates"]["configured"] is False
+    assert automation["coverage"]["uncovered"] == 4
+    assert (
+        "Dependabot security updates are disabled; no Dependabot version-update configuration "
+        "is present; most open Dependabot alerts (4 of 4) are in manifests no update "
+        "configuration covers"
+    ) in _security_text(report)
+
+
+def test_security_updates_fall_back_to_settings_and_open_pulls_are_matched(tmp_path):
+    pulls = {"value": [
+        {"title": "Bump left-pad from 1.0.0 to 1.3.0", "user": {"login": "dependabot[bot]"},
+         "head": {"ref": "dependabot/npm_and_yarn/left-pad-1.3.0"}},
+        {"title": PLANTED[2], "user": {"login": PLANTED[0]}, "head": {"ref": PLANTED[3]}}]}  # fmt: skip
+    report, context, _ = _context_report(
+        tmp_path, **{"/automated-security-fixes": HostedHttpError("refused", 403, None),
+                     "/pulls?state=open": pulls},
+    )  # fmt: skip
+    automation = context["dependabot_automation"]
+    assert automation["security_updates"]["source"] == "settings"
+    assert automation["security_updates"]["enabled"] is False
+    assert automation["open_pull_requests"]["open"] == 1
+    assert automation["open_pull_requests"]["alerts_with_pull_request"] == 4
+    assert "Bump left-pad" not in json.dumps(report)
+
+
+def test_alert_age_per_source_and_severity(tmp_path):
+    report, context, _ = _context_report(tmp_path)
+    ages = {(row["source"], row["tool"]): row["by_severity"]
+            for row in context["alert_age"]["by_source"]}  # fmt: skip
+    assert ages[("code_scanning", "CodeQL")]["high"] == {
+        "open": 3,
+        "oldest_days": 30.0,
+        "median_days": 30.0,
+    }
+    assert ages[("dependabot", None)]["critical"] == {
+        "open": 2,
+        "oldest_days": 9.0,
+        "median_days": 8.5,
+    }
+    assert ages[("secret_scanning", None)]["secret"]["open"] == 1
+    assert "code scanning (CodeQL) critical oldest 60 days, median 32.5" in _security_text(report)
+    # The facts carry the same context for the brief.
+    assert _facts(report)["advanced_security"]["alert_context"] == context
+
+
+def test_alert_context_reads_stop_with_the_budget(tmp_path):
+    routes = {"/code-scanning/default-setup": DEFAULT_SETUP,
+              "/code-scanning/alerts": {"value": TRIAGE_CODE},
+              "/dependabot/alerts": {"value": TRIAGE_DEPENDABOT}}  # fmt: skip
+    groups = ("advanced-security",)
+    full = _budgeted(tmp_path / "full", FakeGitHub(routes), groups=groups)
+    used = full["github"]["request_budget"]["used"]
+    report = _budgeted(tmp_path / "short", FakeGitHub(routes), groups=groups,
+                       max_requests=used - 4)  # fmt: skip
+    context = _group(report, "advanced-security")["alert_context"]
+    reasons = json.dumps(context)
+    assert "stopped by the request budget" in reasons
+    assert context["dependabot_automation"]["open_pull_requests"]["status"] == "unavailable"
 
 
 # --- GitHub timeouts: smaller pages instead of a lost group (#15) ------------------------------
@@ -1618,7 +2191,14 @@ def test_network_failures_a_smaller_page_cannot_help_fail_once(tmp_path, failure
     checks = report["github"]["repositories"][0]["groups"]["pr-checks"]
     assert fake.sizes == [50]
     assert checks["status"] == "unavailable"
-    assert checks["reason"] == "GitHub API request failed or timed out."
+    # A refused certificate carries the trust-store explanation from network_tls (#4).
+    assert checks["reason"] == (
+        "GitHub API request failed or timed out."
+        if failure != "certificate"
+        else "GitHub API request failed: the server's TLS certificate could not be verified "
+        "against this computer's trusted roots (a TLS-inspection proxy may need its root "
+        "certificate installed in the system trust store)."
+    )
     assert "page_size_reductions" not in checks
 
 
@@ -1663,3 +2243,166 @@ def test_network_failure_classification(failure, kind):
     from codespyglass.insights.hosted import network_failure
 
     assert network_failure(_NETWORK_FAILURES[failure]) == kind
+
+
+# --- GitHub's 1,000-result limit on filtered workflow-run queries (#29) ----------------------
+
+
+def _spread(count, first_days_ago, per_day, *, failed_every=10, pr_every=4):
+    """`count` runs newest first, `per_day` a day from `first_days_ago` back; every
+    `pr_every`-th is a pull-request run on a feature branch, every `failed_every`-th failed."""
+    return [
+        _run(5000 + k, 1, "pull_request" if k % pr_every == 0 else "push",
+             PLANTED[3] if k % pr_every == 0 else "main",
+             "failure" if k % failed_every == 0 else "success", first_days_ago + k / per_day)
+        for k in range(count)
+    ]  # fmt: skip
+
+
+def _created_ranges(fake):
+    ranges = []
+    for url in fake.hits("/actions/runs?per_page"):
+        query = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
+        ranges.append(query["created"][0])
+    return ranges
+
+
+def test_a_window_over_the_result_limit_is_read_in_date_slices(tmp_path):
+    # 2,500 runs over about 250 days: GitHub would return only the newest 1,000 of them.
+    fake = BusyGitHub(quiet=0, runs=_spread(2500, 1, 10))
+    report = _budgeted(tmp_path, fake, groups=("pipelines",))
+    pipelines = report["github"]["repositories"][0]["groups"]["pipelines"]
+    assert pipelines["status"] == "completed" and pipelines["reason"] is None
+    assert pipelines["runs"] == 2500
+    assert pipelines["window"] == {
+        "from": "2026-04-10", "to": "2026-12-17", "requested_days": 365, "covered_days": 365,
+        "long_window": True, "complete": True, "runs_total": 2500, "runs_read": 2500,
+        "truncated_days": [],
+    }  # fmt: skip
+    assert sum(pipelines["events"].values()) == 2500  # each run counted once
+    ranges = list(dict.fromkeys(_created_ranges(fake)))
+    # The whole window first, then halves, newest first; no slice is over the limit.
+    assert ranges == ["2025-12-17..2026-12-17", "2026-06-18..2026-12-17",
+                      "2026-09-18..2026-12-17", "2026-06-18..2026-09-17",
+                      "2025-12-17..2026-06-17"]  # fmt: skip
+    assert not fake.hits("&branch=")  # nothing was hidden, so no default-branch query
+
+
+def test_a_day_over_the_result_limit_is_reported_truncated(tmp_path):
+    # 1,300 pull-request runs on 2026-12-15 hide 30 older default-branch runs of the same day
+    # from the all-runs query; the default-branch query reads them.
+    busy_day = [_run(9000 + i, 1, "pull_request", PLANTED[3], "success", 2 + i * 0.0003)
+                for i in range(1300)]  # fmt: skip
+    main_runs = [_run(8000 + i, 1, "push", "main", "failure" if i < 3 else "success",
+                      2.42 + i * 0.001) for i in range(30)]  # fmt: skip
+    others = [_run(7000 + i, 1, "push", "main", "success", 5 + i) for i in range(20)]
+    fake = BusyGitHub(quiet=0, runs=[*busy_day, *main_runs, *others])
+    report = _budgeted(tmp_path, fake, groups=("pipelines",))
+    pipelines = report["github"]["repositories"][0]["groups"]["pipelines"]
+    window = pipelines["window"]
+    assert window["truncated_days"] == [
+        {"day": "2026-12-15", "runs_read": 1000, "runs_total": 1330}
+    ]
+    assert window["complete"] is False and window["covered_days"] == 365
+    assert window["long_window"] is True and window["runs_total"] == 1350
+    assert pipelines["status"] == "partial"
+    assert pipelines["reason"] == (
+        "GitHub returns at most 1,000 workflow runs for one filtered query, and 1 day(s) had "
+        "more, so only the newest 1,000 of each were read: 2026-12-15 (1,000 of 1,330)."
+    )
+    assert fake.hits("&branch=main&created=")
+    assert pipelines["default_branch"]["runs"] == 50  # the 30 hidden runs are counted
+    assert pipelines["default_branch"]["failed"] == 3
+
+
+def test_budget_stop_keeps_the_newest_span_read_in_full(tmp_path):
+    # Flow (2) + repository (1) + workflows (1) + two probes over the limit + 3 pages of the
+    # newest slice = 9: 300 of its runs were read, ten a day.
+    fake = BusyGitHub(quiet=0, runs=_spread(2500, 1, 10))
+    report = _budgeted(tmp_path, fake, groups=("pipelines",), max_requests=9)
+    pipelines = report["github"]["repositories"][0]["groups"]["pipelines"]
+    assert pipelines["status"] == "partial"
+    # The oldest day read (2026-11-16) is incomplete, so the span starts the day after it.
+    assert pipelines["reason"].startswith(
+        "Workflow runs created from 2026-11-17 to 2026-12-17 were read in full (31 of the "
+        "365-day window; 296 runs of the 2,500 GitHub reported for the window); stopped by the "
+        "request budget (9 requests, --hosted-max-requests). Run statistics and default-branch "
+        "health cover 2026-11-17 to 2026-12-17 only."
+    )
+    window = pipelines["window"]
+    assert window["from"] == "2026-11-17" and window["covered_days"] == 31
+    assert window["long_window"] is False and window["complete"] is False
+    assert (window["runs_total"], window["runs_read"], pipelines["runs"]) == (2500, 296, 296)
+    # Every statistic is computed on the 296 runs of the span, not the 300 read.
+    assert pipelines["events"] == {"pull_request": 74, "push": 222}
+    assert pipelines["queue_seconds"]["count"] == 296
+    assert pipelines["default_branch"]["runs"] == 222
+    assert min(month["month"] for month in pipelines["default_branch"]["months"]) == "2026-11"
+
+
+def test_brief_does_not_grade_a_year_from_a_one_day_span(tmp_path):
+    # Two hundred runs a day from early today: after six probes over the limit the budget
+    # (11 requests) stops after one page of the newest slice, so only today (40 runs, half of
+    # them failed) was read in full.
+    runs = _spread(2500, 0.3, 200, failed_every=2, pr_every=1000)
+    fake = BusyGitHub(quiet=0, runs=runs)
+    report = _budgeted(tmp_path, fake, groups=("pipelines",), max_requests=11)
+    pipelines = report["github"]["repositories"][0]["groups"]["pipelines"]
+    window = pipelines["window"]
+    assert (window["from"], window["covered_days"], window["long_window"]) == (
+        "2026-12-17",
+        1,
+        False,
+    )
+    assert pipelines["default_branch"]["runs"] >= 10
+    assert pipelines["default_branch"]["failed_share"] > 0.25
+    assert not [s for s in pipeline_signals(report) if "default branch" in s.title.casefold()]
+    tile = next(t for t in pipeline_tiles(report) if t["id"] == "gh-default-branch")
+    assert tile["value"] == "Not graded (short span)" and tile["tone"] == "neutral"
+    assert (
+        "read in full only from 2026-12-17 to 2026-12-17 (1 of the 365 requested days)"
+        in (tile["detail"])
+    )
+    assert "A span shorter than 90 days is not graded" in tile["detail"]
+
+
+def test_brief_names_the_covered_span_of_a_long_partial_window():
+    hosted = _github(failed_share=0.3)
+    result = hosted["github"]["repositories"][0]["groups"]["pipelines"]
+    result["status"] = "partial"
+    result["window"].update(
+        {"from": "2026-08-10", "requested_days": 365, "covered_days": 130, "complete": False}
+    )
+    signal = next(s for s in pipeline_signals(hosted) if "often fails" in s.title)
+    assert signal.detail.endswith(
+        "Partial: these figures cover 2026-08-10 to 2026-12-17 (130 of the 365 requested days "
+        "read in full)."
+    )
+    tile = next(t for t in pipeline_tiles(hosted) if t["id"] == "gh-default-branch")
+    assert "Partial: these figures cover 2026-08-10 to 2026-12-17" in tile["detail"]
+
+
+def test_total_count_above_the_rows_read_is_detected(tmp_path):
+    fragment = "actions/runs?per_page=100&created="
+    fake = FakeGitHub({fragment: {"total_count": 30, "workflow_runs": RUNS}})
+    report = _hosted(tmp_path, fake, groups=("pipelines",))
+    pipelines = report["github"]["repositories"][0]["groups"]["pipelines"]
+    assert pipelines["status"] == "partial"
+    assert pipelines["reason"] == (
+        f"GitHub reported 30 workflow runs for the 365-day window but returned {len(RUNS)}."
+    )
+    assert pipelines["window"]["complete"] is False
+    assert (pipelines["window"]["runs_total"], pipelines["window"]["runs_read"]) == (30, len(RUNS))
+
+
+def test_waiting_runs_over_the_result_limit_are_counted_from_total_count(tmp_path):
+    waiting = [_run(300 + i, 2, "push", "main", None, 5) for i in range(3)]
+    fake = FakeGitHub({"status=waiting": {"total_count": 1500, "workflow_runs": waiting}})
+    report = _hosted(tmp_path, fake, groups=("approvals",))
+    approvals = report["github"]["repositories"][0]["groups"]["approvals"]
+    assert approvals["status"] == "partial" and approvals["pending"] == 1500
+    assert approvals["reason"] == (
+        "3 of the 1,500 runs waiting now were read: GitHub returns at most 1,000 runs for a "
+        "status-filtered query. The pending count is GitHub's total; the pending ages cover "
+        "the newest runs read."
+    )

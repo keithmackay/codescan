@@ -46,3 +46,93 @@ def test_report_compacts_line_counts_without_changing_coordinates_or_file_names(
     assert "12k lines at line 42" in report
     assert "src/release 123 lines.py" in report
     assert item.loc == 12_345
+
+
+REPORT_BUDGET_BYTES = 1_000_000
+
+
+def test_large_result_keeps_report_md_under_budget_and_findings_md_complete():
+    from codespyglass.renderers.markdown import (
+        MAX_MARKDOWN_EXAMPLES,
+        render_findings_report,
+    )
+
+    findings = [
+        Finding(
+            id=f"QUALITY-{index:03d}",
+            category=f"category-{index % 5}",
+            title=f"Finding {index}",
+            summary="Many files are affected.",
+            evidence=[
+                Evidence(
+                    kind="file",
+                    path=f"src/module_{index}/deep/directory/file_{row:05d}.py",
+                    detail=f"value {row}",
+                )
+                for row in range(4_000)
+            ],
+            limitations=["Heuristic."],
+        )
+        for index in range(1, 50)
+    ]
+    report = render_report("sample", [], findings=findings)
+    complete = render_findings_report("sample", findings)
+
+    assert len(report.encode("utf-8")) < REPORT_BUDGET_BYTES
+    assert report.count("- Evidence: ") == 49 * MAX_MARKDOWN_EXAMPLES
+    assert report.count("more evidence record(s) of 4,000") == 49
+    assert "(findings.md#finding-" in report
+    assert "[Every finding with its complete evidence list](findings.md)" in report
+    assert complete.count("- Evidence: ") == 49 * 4_000
+    for finding in findings:
+        assert f"(`{finding.id}`)" in complete
+        for evidence in (finding.evidence[0], finding.evidence[-1]):
+            assert f"`{evidence.path}`" in complete
+    assert "- Evidence records: 196,000" in complete
+
+
+def test_report_lists_every_record_when_under_the_example_limit():
+    finding = Finding(
+        id="TEST-002",
+        category="test",
+        title="Small",
+        summary="Two files.",
+        evidence=[Evidence(kind="file", path="a.py"), Evidence(kind="file", path="b.py")],
+    )
+    report = render_report("sample", [], findings=[finding])
+    assert report.count("- Evidence: ") == 2
+    assert "more evidence record(s)" not in report
+
+
+def test_report_caps_advisory_and_license_tables_and_points_to_full_records():
+    from codespyglass.analyzers.osv_scanner import Vulnerability
+    from codespyglass.analyzers.package_licenses import DeclaredPackageLicense
+    from codespyglass.renderers.markdown import MAX_MARKDOWN_TABLE_ROWS
+
+    vulnerabilities = [
+        Vulnerability(
+            advisory_id=f"PYSEC-2026-{index}",
+            aliases=[],
+            package=f"pkg{index:04d}",
+            ecosystem="PyPI",
+            version="1.0",
+            fixed_versions=["1.1"],
+            affected_ranges=[],
+            source_path="requirements.txt",
+            summary="Issue",
+            severity="CRITICAL" if index == 299 else "LOW",
+        )
+        for index in range(300)
+    ]
+    declared = [
+        DeclaredPackageLicense("npm", f"lib{index:04d}", "1.0", "MIT", "package.json", "high")
+        for index in range(250)
+    ]
+    report = render_report(
+        "sample", [], vulnerabilities=vulnerabilities, declared_package_licenses=declared
+    )
+    assert report.count("| PyPI:pkg") == MAX_MARKDOWN_TABLE_ROWS
+    assert "PyPI:pkg0299" in report  # the critical match sorts first and is kept
+    assert f"The {MAX_MARKDOWN_TABLE_ROWS} most severe of 300 advisory matches" in report
+    assert report.count("| npm | lib") == MAX_MARKDOWN_TABLE_ROWS
+    assert f"The first {MAX_MARKDOWN_TABLE_ROWS} of 250 manifest declarations" in report

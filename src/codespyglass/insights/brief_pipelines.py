@@ -16,7 +16,19 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Any
 
+from codespyglass.insights.alert_context import context_sentences
 from codespyglass.insights.brief import Signal, _days, _num, _pct, _share
+from codespyglass.insights.github_signals import LONG_WINDOW_DAYS
+from codespyglass.insights.security_alerts import (
+    action_title,
+    alert_how,
+    describe_sources,
+    merge_sources,
+    not_graded_text,
+    rules_text,
+    severity_text,
+    top_examples,
+)
 from codespyglass.insights.thresholds import Thresholds, default_thresholds
 
 ANCHOR = "shop-profile"
@@ -374,6 +386,7 @@ def _health_signals(hosted: Mapping[str, Any] | None, t: Thresholds) -> list[Sig
             f"{runs} runs on default branches across {health.get('pipelines')} {pipelines} since "
             f"{since}: {health.get('failed')} failed ({_pct(failed)}) and "
             f"{health.get('canceled')} were canceled. {_HEALTH_SOURCE[found.provider]}"
+            + _partial_span(result)
         )
         target = f"No more than {_share(warn)} of default-branch runs fail."
         if failed > warn:
@@ -422,9 +435,32 @@ def _health_signals(hosted: Mapping[str, Any] | None, t: Thresholds) -> list[Sig
 
 
 def _long_window(result: Mapping[str, Any]) -> bool:
-    """Runs over a long window (Analytics or Actions history), not short Build API retention."""
+    """Runs over a long window (Analytics or Actions history), not short Build API retention.
+
+    GitHub sets `window.long_window` only when the span read in full is at least
+    LONG_WINDOW_DAYS long, so a read that the request budget cut to a few days is not graded
+    as the year's default-branch health.
+    """
     return (
         bool((result.get("window") or {}).get("long_window")) or result.get("source") == "analytics"
+    )
+
+
+def _partial_span(result: Mapping[str, Any]) -> str:
+    """The " Partial: ..." suffix naming the span a GitHub run window covers, or "" if whole."""
+    window = result.get("window") or {}
+    if window.get("complete") is not False:
+        return ""
+    truncated = window.get("truncated_days") or []
+    hidden = (
+        f"; on {len(truncated)} day(s) GitHub returned only the newest 1,000 runs"
+        if truncated
+        else ""
+    )
+    return (
+        f" Partial: these figures cover {window.get('from') or 'no day'} to {window.get('to')} "
+        f"({window.get('covered_days')} of the {window.get('requested_days')} requested days "
+        f"read in full{hidden})."
     )
 
 
@@ -572,33 +608,63 @@ def _security_signals(hosted: Mapping[str, Any] | None, t: Thresholds) -> list[S
     return _worst(signals)
 
 
+def _context_text(enabled: Sequence[tuple[Mapping[str, Any], Mapping[str, Any]]]) -> str:
+    """Why the alerts stay open: enforcement, Dependabot automation and age (issue #31)."""
+    parts = []
+    for row, evidence in enabled:
+        sentences = context_sentences(evidence.get("alert_context"), evidence.get("features") or {})
+        if sentences:
+            label = str(row["pipeline_evidence"].get("project") or "a repository")
+            parts.append(_prefix(label, len(enabled) > 1) + ". ".join(sentences) + ".")
+    return "".join(" " + part for part in parts)
+
+
 def _alert_signal(
     provider: str, enabled: Sequence[tuple[Mapping[str, Any], Mapping[str, Any]]], t: Thresholds
 ) -> Signal:
     severity: dict[str, int] = {}
     secrets = 0
     ages: list[float] = []
+    examples: list[dict[str, Any]] = []
     for _, evidence in enabled:
         alerts = evidence["alerts"]
-        for name, count in (alerts.get("open_by_severity") or {}).items():
+        # Triaged facts grade application code only; older facts grade every open alert.
+        triaged = isinstance(alerts.get("graded_by_severity"), dict)
+        counted = alerts.get("graded_by_severity" if triaged else "open_by_severity") or {}
+        for name, count in counted.items():
             severity[name] = severity.get(name, 0) + int(count)
         secrets += int(alerts.get("open_secrets") or 0)
-        if isinstance(alerts.get("oldest_open_high_days"), (int, float)):
-            ages.append(float(alerts["oldest_open_high_days"]))
+        age = alerts.get("oldest_graded_high_days" if triaged else "oldest_open_high_days")
+        if isinstance(age, (int, float)):
+            ages.append(float(age))
+        examples.extend(alerts.get("examples") or [])
     critical, high = severity.get("critical", 0), severity.get("high", 0)
     age_warn = t.number("security_alerts.open_age_days_warn")
     oldest = max(ages) if ages else None
+    sources = merge_sources(
+        evidence["alerts"].get("open_by_source") or [] for _, evidence in enabled
+    )
     if provider == "github":
+        counts = (
+            f"open alerts by source: {describe_sources(sources)}"
+            if sources
+            else f"{critical} open critical and {high} open high-severity Dependabot and "
+            f"code-scanning alerts combined ({sum(severity.values())} open in all) and "
+            f"{secrets} open secret-scanning alerts"
+        )
+        rest, rules = not_graded_text(sources), rules_text(sources)
         detail = (
             f"Dependabot, code scanning or secret scanning is enabled on {len(enabled)} scanned "
-            f"GitHub repositories with code; they have {critical} open critical and {high} open "
-            f"high-severity alerts ({sum(severity.values())} open in all) and {secrets} open "
-            "secret-scanning alerts"
+            f"GitHub repositories with code; {counts}"
             + (
-                f"; the oldest open high-severity or secret-scanning alert is {_days(oldest)} old."
+                f". The oldest graded high-severity or secret-scanning alert is {_days(oldest)} "
+                "old."
                 if oldest is not None
                 else "."
             )
+            + (f" {rest}." if rest else "")
+            + (f" {rules}." if rules else "")
+            + _context_text(enabled)
         )
     else:
         detail = (
@@ -618,12 +684,56 @@ def _alert_signal(
         2 if critical or secrets or stale else 3,
         "Open critical or high-severity security alerts",
         detail,
-        action="Resolve open security alerts",
-        how=_ALERT_HOW[provider],
+        action=action_title(sources) if sources else "Resolve open security alerts",
+        how=alert_how(sources) if sources else _ALERT_HOW[provider],
         effort="M",
         anchor=ANCHOR,
         target=target,
+        examples=top_examples(examples)[:4],
     )
+
+
+_FEATURE_LABELS = {
+    "dependabot_alerts": "Dependabot alerts",
+    "secret_scanning": "secret scanning",
+    "code_scanning": "code scanning",
+}
+
+
+def _feature_adoption_text(
+    adoption: Mapping[str, Sequence[int]], judged: Mapping[str, Sequence[int]]
+) -> str:
+    """Where each feature is on (every readable repository), apart from where it is graded.
+
+    Never an "N of 0": a feature no repository is judged on is said to be not graded, and why;
+    one no repository could read is said to be not readable.
+    """
+    on_text = []
+    for index, (name, label) in enumerate(_FEATURE_LABELS.items()):
+        on, readable = adoption[name]
+        verb = "are" if name == "dependabot_alerts" else "is"
+        if not readable:
+            on_text.append(f"{label} {verb} not readable with this token")
+        else:
+            on_text.append(f"{label} {verb + ' on ' if index == 0 else ''}in {on} of {readable}")
+    notes = []
+    for name, label in _FEATURE_LABELS.items():
+        on, count = judged[name]
+        readable = adoption[name][1]
+        if not readable or count == readable:
+            continue
+        notes.append(
+            f"{label} is not graded here (private repositories need GitHub "
+            f"{'Secret Protection' if name == 'secret_scanning' else 'Code Security'})"
+            if count == 0
+            else f"{label} is graded in the {count} public repositories only, on in {on}"
+        )
+    text = "where the setting is readable, " + ", ".join(on_text[:-1]) + " and " + on_text[-1] + "."
+    return text + (" " + _sentence_case("; ".join(notes)) + "." if notes else "")
+
+
+def _sentence_case(text: str) -> str:
+    return text[:1].upper() + text[1:]
 
 
 def _github_feature_signal(hosted: Mapping[str, Any] | None) -> list[Signal]:
@@ -634,7 +744,9 @@ def _github_feature_signal(hosted: Mapping[str, Any] | None) -> list[Signal]:
         if isinstance(evidence.get("features"), dict)
     ]
     judged = on = 0
-    counts = {"dependabot_alerts": [0, 0], "secret_scanning": [0, 0], "code_scanning": [0, 0]}
+    # Per feature: [on, readable] over every repository (adoption) and over the judged ones.
+    adoption = {name: [0, 0] for name in _FEATURE_LABELS}
+    counts = {name: [0, 0] for name in _FEATURE_LABELS}
     examples = []
     for row, evidence in rows:
         features = evidence["features"]
@@ -644,10 +756,14 @@ def _github_feature_signal(hosted: Mapping[str, Any] | None) -> list[Signal]:
             else ("dependabot_alerts", "secret_scanning", "code_scanning")
         )
         off_here = []
-        for name in names:
+        for name in _FEATURE_LABELS:
             status = features.get(name)
             if status not in {"enabled", "not_enabled", "not_configured"}:
-                continue  # not permitted or unknown: never judged
+                continue  # not permitted or unknown: never judged, adoption not known
+            adoption[name][1] += 1
+            adoption[name][0] += status == "enabled"
+            if name not in names:
+                continue  # private repositories are not judged on the paid features
             judged += 1
             counts[name][1] += 1
             if status == "enabled":
@@ -660,11 +776,9 @@ def _github_feature_signal(hosted: Mapping[str, Any] | None) -> list[Signal]:
     if not judged:
         return []
     detail = (
-        f"Across {len(rows)} scanned GitHub repositories with code, Dependabot alerts are on in "
-        f"{counts['dependabot_alerts'][0]} of {counts['dependabot_alerts'][1]}, secret scanning "
-        f"in {counts['secret_scanning'][0]} of {counts['secret_scanning'][1]} and code scanning "
-        f"in {counts['code_scanning'][0]} of {counts['code_scanning'][1]} judged repositories. "
-        "All three are free for public repositories; private repositories are judged on "
+        f"Across {len(rows)} scanned GitHub repositories with code, "
+        + _feature_adoption_text(adoption, counts)
+        + " All three are free for public repositories; private repositories are judged on "
         "Dependabot alerts only, because the other two need GitHub Secret Protection or Code "
         "Security. Off means GitHub reports the feature disabled or not set up, which is not "
         "the same as zero alerts."
@@ -1102,6 +1216,23 @@ def _health_tile(found: Found, many: bool, t: Thresholds) -> dict[str, Any]:
     runs = health.get("runs") or 0
     failed = health.get("failed_share")
     counts = f"{health.get('failed', 0)} failed, {health.get('canceled', 0)} canceled"
+    if not _long_window(result) and found.provider == "github":
+        # Collection stopped after a short span: a share over a few days is not the year's
+        # default-branch health, so it is reported without a grade.
+        window = result.get("window") or {}
+        return {
+            "id": identifier,
+            "title": "Default branch health",
+            "value": "Not graded (short span)",
+            "detail": _prefix(label, many)
+            + f"Workflow runs were read in full only from {window.get('from') or 'no day'} to "
+            f"{window.get('to')} ({window.get('covered_days', 0)} of the "
+            f"{window.get('requested_days')} requested days) before collection stopped: {runs} "
+            f"default-branch runs, {counts}. A span shorter than {LONG_WINDOW_DAYS} days is not "
+            "graded as default-branch health; rerun with a larger --hosted-max-requests.",
+            "tone": "neutral",
+            "basis": "measured",
+        }
     if not _long_window(result):
         # The Build API deletes most runs after 10 to 30 days but keeps a few per branch for
         # longer, so neither a window start nor a share would mean anything.
@@ -1137,7 +1268,8 @@ def _health_tile(found: Found, many: bool, t: Thresholds) -> dict[str, Any]:
             if recovery is not None
             else ""
         )
-        + f". {source}",
+        + f". {source}"
+        + _partial_span(result),
         "tone": "neutral"
         if not runs
         else "warn"
@@ -1344,22 +1476,32 @@ def _github_security_tile(found: Found, many: bool) -> dict[str, Any]:
         f"{name.replace('_', ' ')} {_FEATURE_WORDS.get(str(state), str(state))}"
         for name, state in features.items()
     )
-    severity = alerts.get("open_by_severity") or {}
     return _tile(
         "gh-security",
         "GitHub security features",
         f"{len(on)} of {len(features)} on" if features else "Unknown",
         _prefix(found.label, many)
         + f"{text}."
-        + (
-            f" Open alerts: {severity.get('critical', 0)} critical, {severity.get('high', 0)} "
-            f"high, {sum(severity.values())} in all, and {alerts.get('open_secrets') or 0} "
-            "secret-scanning alerts."
-            if alerts
-            else " Off is not the same as zero alerts."
-        ),
+        + (_open_alerts_text(alerts) if alerts else " Off is not the same as zero alerts.")
+        + "".join(f" {text}." for text in context_sentences(result.get("alert_context"), features)),
         "neutral",
         "measured",
+    )
+
+
+def _open_alerts_text(alerts: Mapping[str, Any]) -> str:
+    """Open alerts per source; a combined count is only ever given as a labelled total."""
+    sources = alerts.get("open_by_source")
+    if isinstance(sources, list) and sources:
+        rest = not_graded_text(sources)
+        return f" Open alerts by source: {describe_sources(sources)}." + (
+            f" {rest}." if rest else ""
+        )
+    severity = alerts.get("open_by_severity") or {}
+    return (
+        f" Open Dependabot and code-scanning alerts combined: {severity_text(severity)} "
+        f"({sum(severity.values())} in all); {alerts.get('open_secrets') or 0} open "
+        "secret-scanning alerts."
     )
 
 

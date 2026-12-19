@@ -378,7 +378,7 @@
           "status": "partial",
           "value": null,
           "unit": "count",
-          "reason": "Source syntax or required dialect/context is unavailable.",
+          "reason": "Helm template: templates are not rendered, so this file is not measured (it is not malformed).",
           "line": null
         },
         {
@@ -386,7 +386,7 @@
           "status": "partial",
           "value": null,
           "unit": "count",
-          "reason": "Source syntax or required dialect/context is unavailable.",
+          "reason": "Helm template: templates are not rendered, so this file is not measured (it is not malformed).",
           "line": null
         },
         {
@@ -410,7 +410,7 @@
           "status": "partial",
           "value": null,
           "unit": "count",
-          "reason": "Source syntax or required dialect/context is unavailable.",
+          "reason": "Helm template: templates are not rendered, so this file is not measured (it is not malformed).",
           "line": null
         }
       ]

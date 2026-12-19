@@ -34,8 +34,10 @@ from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
+from codespyglass.insights import alert_context
 from codespyglass.insights.ado_pipelines import GROUPS as AZURE_GROUPS
 from codespyglass.insights.ado_pipelines import (
     _days_between,
@@ -58,6 +60,18 @@ from codespyglass.insights.hosted import (
     HostedRateLimited,
     _time,
 )
+from codespyglass.insights.security_alerts import (
+    EXAMPLE_CAP,
+    NOT_GRADED_WORDS,
+    alert_record,
+    apply_prior,
+    prior_dismissals,
+    source_entries,
+    tool_name,
+    top_examples,
+    triage,
+)
+from codespyglass.insights.security_alerts import examples as alert_examples
 from codespyglass.insights.thresholds import Thresholds, default_thresholds
 
 CONTRACT_VERSION = "1.0"
@@ -67,6 +81,13 @@ WINDOW_DAYS = 365
 # stops a pathological list from paging forever.
 MAX_LISTING_PAGES = 200
 MAX_RUN_SECONDS = 35 * 86400  # GitHub's workflow run time limit
+# GitHub returns at most 1,000 workflow runs for a query filtered by actor, branch,
+# check_suite_id, created, event, head_sha or status; paging just ends there. The response's
+# total_count still says how many matched, so a window is read in `created` date slices.
+RESULT_CAP = 1000
+# A covered span this long or longer is a long window for default-branch health; a shorter one
+# (a partial read) is reported but not graded as the year's picture.
+LONG_WINDOW_DAYS = 90
 PULL_PAGE = 50
 COMMIT_PAGE = 100
 ITEM_PAGE = 100
@@ -526,18 +547,26 @@ class _Session:
         key: str | None = None,
         *,
         since: tuple[str, datetime] | None = None,
+        listing: str | None = None,
+        meta: dict[str, Any] | None = None,
+        split_over: int | None = None,
     ) -> tuple[list[Mapping[str, Any]], str | None]:
         """REST pages linked by the Link header's rel="next", read to the end of the list.
 
         `since` (field, start) ends a newest-first list once a page reaches back before the
         start of its window. Returns the rows and None when the list (or its window) was read
         completely, else what stopped it ("stopped by <this>"). A page GitHub times out on is
-        asked for again with half the `per_page`, from the same row.
+        asked for again with half the `per_page`, from the same row; `listing` keys that page
+        size when one list is read as several queries (default: `path`).
+
+        `meta` receives the first page's `total_count`. With `split_over`, the list ends after
+        its first page when that `total_count` is above `split_over` (GitHub would stop
+        returning rows there): the caller reads it in smaller parts.
         """
         rows: list[Mapping[str, Any]] = []
         url: str | None = path
         initial = _per_page(path)
-        sizes = self.page_size(path, _rest_label(path), initial) if initial else None
+        sizes = self.page_size(listing or path, _rest_label(path), initial) if initial else None
         bound = _Bound(initial)
         while not bound.reached:
             assert url is not None
@@ -555,6 +584,11 @@ class _Session:
             page = [row for row in block if isinstance(row, dict)][skip:]
             rows.extend(page)
             bound.add(sizes.size if sizes else None, len(page))
+            total = payload.get("total_count")
+            if meta is not None and bound.pages == 1 and isinstance(total, int):
+                meta["total_count"] = total
+                if split_over is not None and total > split_over:
+                    return rows, None
             url = payload.get(GITHUB_NEXT) if isinstance(payload.get(GITHUB_NEXT), str) else None
             if url is None or (since is not None and _reaches_before(page, *since)):
                 return rows, None
@@ -592,6 +626,20 @@ class _Repository:
     pulls_cut: str | None = None  # what stopped the merged pull-request list, if anything
     pulls_oldest: date | None = None
     pulls_group: str = ""
+    checkout: Path | None = None  # the scanned checkout, for files read as data only
+    memo: dict[str, tuple[bool, Any]] = field(default_factory=dict)
+
+    def once(self, key: str, fetch: Callable[[], Any]) -> Any:
+        """A response (or HTTP refusal) shared by the groups that need it; read once."""
+        if key not in self.memo:
+            try:
+                self.memo[key] = (True, fetch())
+            except HostedHttpError as error:
+                self.memo[key] = (False, error)
+        ok, value = self.memo[key]
+        if not ok:
+            raise value
+        return value
 
     @property
     def base(self) -> str:
@@ -723,13 +771,30 @@ def _merge(rules: Mapping[str, Any], classic: Mapping[str, Any] | None) -> dict[
     return gates
 
 
-def _branch_policies(state: _Repository) -> tuple[dict[str, Any], str | None]:
-    branch = _q(state.default_branch)
-    info = state.session.get("branch-policies", f"{state.base}/branches/{branch}")
-    protected = info.get("protected") is True
-    rule_rows, rules_cut = state.session.pages(
-        "branch-policies", f"{state.base}/rules/branches/{branch}?per_page=100"
+def _branch(state: _Repository, group: str) -> Mapping[str, Any]:
+    path = f"{state.base}/branches/{_q(state.default_branch)}"
+    payload: Mapping[str, Any] = state.once(path, lambda: state.session.get(group, path))
+    return payload
+
+
+def _branch_rules(state: _Repository, group: str) -> tuple[list[Mapping[str, Any]], str | None]:
+    path = f"{state.base}/rules/branches/{_q(state.default_branch)}?per_page=100"
+    found: tuple[list[Mapping[str, Any]], str | None] = state.once(
+        path, lambda: state.session.pages(group, path)
     )
+    return found
+
+
+def _protection(state: _Repository, group: str) -> Mapping[str, Any]:
+    path = f"{state.base}/branches/{_q(state.default_branch)}/protection"
+    payload: Mapping[str, Any] = state.once(path, lambda: state.session.get(group, path))
+    return payload
+
+
+def _branch_policies(state: _Repository) -> tuple[dict[str, Any], str | None]:
+    info = _branch(state, "branch-policies")
+    protected = info.get("protected") is True
+    rule_rows, rules_cut = _branch_rules(state, "branch-policies")
     rules = summarize_rules(rule_rows)
     classic: dict[str, Any] | None = None
     classic_state = "not_protected"
@@ -738,7 +803,7 @@ def _branch_policies(state: _Repository) -> tuple[dict[str, Any], str | None]:
     )
     if protected:
         try:
-            raw = state.session.get("branch-policies", f"{state.base}/branches/{branch}/protection")
+            raw = _protection(state, "branch-policies")
             classic, classic_state = summarize_protection(raw), "protected"
         except HostedHttpError as error:
             if error.type_key == "not_protected":
@@ -820,6 +885,123 @@ def _run_rows(runs: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
     return rows
 
 
+@dataclass
+class _RunWindow:
+    """Workflow runs of one filtered query, read in `created` date slices, newest first.
+
+    `runs` holds the runs of the newest contiguous span read in full (`covered_from` to the
+    window's end), deduplicated by id; `seen` every run read, for last-run dates. `total` is
+    GitHub's `total_count` for the whole window. `truncated` lists the days that alone held
+    more runs than GitHub returns for one query. `cut` is what stopped the reading, if anything.
+    """
+
+    runs: list[Mapping[str, Any]]
+    seen: list[Mapping[str, Any]]
+    covered_from: date | None
+    total: int | None
+    truncated: list[dict[str, Any]]
+    cut: str | None
+
+
+def _run_day(run: Mapping[str, Any]) -> date | None:
+    stamp = _github_time(run.get("created_at"))
+    return stamp.date() if stamp else None
+
+
+def _read_runs(state: _Repository, query: str, since: date, today: date) -> _RunWindow:
+    """The runs created from `since` to `today` (both whole days) that match `query`.
+
+    The whole window is asked for first; a slice whose total_count is above RESULT_CAP is
+    halved, the newer half read first, down to one day. A day still above it keeps the
+    newest RESULT_CAP runs and is recorded as truncated. When the request budget, the
+    rate-limit reserve, a timeout or the safety bound stops a slice, the days after the oldest
+    run it returned were read in full (the list is newest first) and the reading ends there.
+    """
+    listing = f"{state.base}/actions/runs{query}"
+    stack = [(since, today)]
+    kept: dict[int, Mapping[str, Any]] = {}
+    seen: dict[int, Mapping[str, Any]] = {}
+    covered: date | None = None
+    total: int | None = None
+    truncated: list[dict[str, Any]] = []
+    cut: str | None = None
+    first = True
+    while stack:
+        start, end = stack.pop()
+        meta: dict[str, Any] = {}
+        url = f"{state.base}/actions/runs?per_page=100{query}&created={_iso(start)}..{_iso(end)}"
+        try:
+            rows, cut = state.session.pages(
+                "pipelines", url, "workflow_runs", listing=listing, meta=meta,
+                split_over=RESULT_CAP if start < end else None,
+            )  # fmt: skip
+        except _Stop:
+            cut = state.session.stop_phrase()
+            break
+        identified = {row["id"]: row for row in rows if isinstance(row.get("id"), int)}
+        seen.update(identified)
+        if first:
+            total = meta.get("total_count")
+            first = False
+        if cut is not None:
+            days = [day for row in identified.values() if (day := _run_day(row))]
+            oldest = min(days, default=None)
+            if oldest is not None and oldest < end:
+                # Newest first: every day after the oldest run returned was read in full.
+                kept.update(
+                    (key, row) for key, row in identified.items()
+                    if (day := _run_day(row)) is not None and day > oldest
+                )  # fmt: skip
+                covered = oldest + timedelta(days=1)
+            break
+        count = meta.get("total_count")
+        # Without a total_count, a list that ends at exactly the limit is taken as cut there.
+        capped = count > RESULT_CAP if isinstance(count, int) else len(rows) >= RESULT_CAP
+        if capped and start < end:
+            middle = start + (end - start) // 2
+            stack.extend([(start, middle), (middle + timedelta(days=1), end)])
+            continue
+        if capped:
+            truncated.append({"day": _iso(start), "runs_read": len(rows), "runs_total": count})
+        kept.update(identified)
+        covered = start
+    truncated.sort(key=lambda row: str(row["day"]), reverse=True)
+    return _RunWindow(list(kept.values()), list(seen.values()), covered, total, truncated, cut)
+
+
+def _truncated_note(what: str, days: Sequence[Mapping[str, Any]]) -> str:
+    """Names the days on which GitHub's per-query limit hid runs."""
+    shown = [
+        f"{row['day']} ({row['runs_read']:,} of "
+        + (f"{row['runs_total']:,}" if isinstance(row["runs_total"], int) else "more")
+        + ")"
+        for row in days[:5]
+    ]
+    more = f" and {len(days) - 5} more" if len(days) > 5 else ""
+    return (
+        f"GitHub returns at most {RESULT_CAP:,} {what} for one filtered query, and "
+        f"{len(days)} day(s) had more, so only the newest {RESULT_CAP:,} of each were read: "
+        f"{', '.join(shown)}{more}."
+    )
+
+
+def _span_note(read: _RunWindow, today: date, covered_days: int) -> str:
+    """The partial reason when a stop ended the reading of the workflow-run window."""
+    total = f" of the {read.total:,} GitHub reported" if isinstance(read.total, int) else ""
+    if read.covered_from is None:
+        return (
+            f"No part of the {WINDOW_DAYS}-day window of workflow runs was read in full "
+            f"({len(read.seen):,} runs read{total}); stopped by {read.cut}. Run statistics and "
+            "default-branch health are not given."
+        )
+    span = f"{read.covered_from.isoformat()} to {today.isoformat()}"
+    return (
+        f"Workflow runs created from {span} were read in full ({covered_days} of the "
+        f"{WINDOW_DAYS}-day window; {len(read.runs):,} runs{total} for the window); stopped by "
+        f"{read.cut}. Run statistics and default-branch health cover {span} only."
+    )
+
+
 def _pipelines(state: _Repository) -> tuple[dict[str, Any], str | None]:
     t = state.thresholds
     silent_days = t.integer("ci_runs.silent_days")
@@ -836,32 +1018,36 @@ def _pipelines(state: _Repository) -> tuple[dict[str, Any], str | None]:
     managed = [
         row for row in workflows if isinstance(row.get("id"), int) and row["id"] not in files
     ]
-    # The created filter makes GitHub return the window only, so paging to the end reads all
-    # of it.
-    runs, runs_cut = state.session.pages(
-        "pipelines",
-        f"{state.base}/actions/runs?per_page=100&created=%3E%3D{_iso(since)}",
-        "workflow_runs",
-    )
+    read = _read_runs(state, "", since, today)
+    runs = read.runs  # statistics use the span read in full only
     full_name = f"{state.owner}/{state.name}"
     default = state.default_branch
     default_runs = [run for run in runs if _is_default_run(run, default, full_name, files)]
-    if runs_cut is not None and not state.session.stopped:
-        # Only the safety bound stopped the list: ask for default-branch runs directly.
-        fetched, _ = state.session.pages(
-            "pipelines",
-            f"{state.base}/actions/runs?per_page=100&branch={_q(default)}"
-            f"&created=%3E%3D{_iso(since)}",
-            "workflow_runs",
-        )
-        default_runs = [run for run in fetched if _is_default_run(run, default, full_name, files)]
+    notes = []
+    seen = list(read.seen)
+    if read.truncated and read.covered_from is not None and not state.session.stopped:
+        # Days above GitHub's per-query limit lost runs: read the default branch's own runs
+        # for the covered span, which are fewer, so its health is complete where possible.
+        branch = _read_runs(state, f"&branch={_q(default)}", read.covered_from, today)
+        seen.extend(branch.seen)
+        merged = {run["id"]: run for run in [*default_runs, *branch.runs]}
+        default_runs = [
+            run for run in merged.values() if _is_default_run(run, default, full_name, files)
+        ]
+        if branch.cut is not None:
+            begun = branch.covered_from.isoformat() if branch.covered_from else "(none)"
+            notes.append(
+                f"Default-branch runs were also read separately from {begun} to "
+                f"{today.isoformat()}; stopped by {branch.cut}."
+            )
+        if branch.truncated:
+            notes.append(_truncated_note("default-branch workflow runs", branch.truncated))
     last: dict[int, date] = {}
-    for run in runs:
+    for run in seen:
         stamp = _github_time(run.get("created_at"))
         workflow = run.get("workflow_id")
         if stamp is not None and isinstance(workflow, int):
             last[workflow] = max(last.get(workflow, stamp.date()), stamp.date())
-    notes = []
     missing = [w for w, active in files.items() if active and w not in last]
     for looked, workflow in enumerate(missing):
         payload = state.session.optional_get(
@@ -901,14 +1087,28 @@ def _pipelines(state: _Repository) -> tuple[dict[str, Any], str | None]:
         _run_rows(default_runs), {row["pipeline"]: "default" for row in _run_rows(default_runs)}
     )
     oldest = min((d for run in runs if (d := _github_time(run.get("created_at")))), default=None)
+    span_start = since if read.cut is None else read.covered_from
+    covered_days = min(WINDOW_DAYS, (today - span_start).days + 1) if span_start else 0
+    if read.cut is None:
+        window_from = oldest.date().isoformat() if oldest else None
+    else:
+        window_from = read.covered_from.isoformat() if read.covered_from else None
+    complete = (
+        read.cut is None and not read.truncated and (read.total is None or len(runs) >= read.total)
+    )
     liveness = summarize_liveness(files, last, today, silent_days)
     data: dict[str, Any] = {
         "source": "actions",
         "window": {
-            "from": oldest.date().isoformat() if oldest else None,
+            "from": window_from,
             "to": today.isoformat(),
             "requested_days": WINDOW_DAYS,
-            "long_window": True,
+            "covered_days": covered_days,
+            "long_window": covered_days >= LONG_WINDOW_DAYS,
+            "complete": complete,
+            "runs_total": read.total,
+            "runs_read": len(runs),
+            "truncated_days": read.truncated,
         },
         "liveness": liveness,
         "process_types": None,
@@ -933,7 +1133,10 @@ def _pipelines(state: _Repository) -> tuple[dict[str, Any], str | None]:
             ),
             "never_ran": sum(1 for w, on in files.items() if on and w not in last),
         },
-        "basis": f"GitHub Actions workflow runs created in the last {WINDOW_DAYS} days. A "
+        "basis": f"GitHub Actions workflow runs created in the last {WINDOW_DAYS} days, read "
+        f"in created-date slices because GitHub returns at most {RESULT_CAP:,} runs for one "
+        "filtered query; window.from is the start of the span read in full and every run "
+        "statistic covers that span only. A "
         "workflow is a file under .github/workflows; GitHub-managed dynamic workflows (for "
         "example Copilot code review or Dependabot updates) are counted separately and not "
         "judged for liveness. A workflow's last run is its newest run in the window, else its "
@@ -946,14 +1149,16 @@ def _pipelines(state: _Repository) -> tuple[dict[str, Any], str | None]:
     }
     if workflows_cut is not None:
         notes.insert(0, f"Not every workflow was read; stopped by {workflows_cut}.")
-    if runs_cut is not None:
+    if read.truncated:
+        notes.insert(0, _truncated_note("workflow runs", read.truncated))
+    if read.cut is not None:
+        notes.insert(0, _span_note(read, today, covered_days))
+    elif not read.truncated and not complete and isinstance(read.total, int):
         notes.insert(
             0,
-            _covered(
-                "Workflow runs created", oldest.date() if oldest else None, today, WINDOW_DAYS,
-                runs_cut,
-            ),
-        )  # fmt: skip
+            f"GitHub reported {read.total:,} workflow runs for the {WINDOW_DAYS}-day window "
+            f"but returned {len(runs):,}.",
+        )
     return data, " ".join(notes) or None
 
 
@@ -1448,9 +1653,11 @@ def _approvals(state: _Repository) -> tuple[dict[str, Any], str | None]:
         }
         rules.update(kinds)
         production += bool(_PRODUCTION.search(str(row.get("name") or "")))
+    counted: dict[str, Any] = {}
     waiting, waiting_cut = state.session.pages(
-        "approvals", f"{state.base}/actions/runs?status=waiting&per_page=100", "workflow_runs"
-    )
+        "approvals", f"{state.base}/actions/runs?status=waiting&per_page=100", "workflow_runs",
+        meta=counted,
+    )  # fmt: skip
     ages = [
         age
         for run in waiting
@@ -1474,6 +1681,16 @@ def _approvals(state: _Repository) -> tuple[dict[str, Any], str | None]:
         "waits are not read.",
     }
     note = f"Not every waiting run was read; stopped by {waiting_cut}." if waiting_cut else None
+    total = counted.get("total_count")
+    if note is None and isinstance(total, int) and total > len(waiting):
+        # The status filter caps the list at RESULT_CAP; waiting runs have no date to slice by
+        # that would be cheaper than the count GitHub already gives.
+        data["pending"] = total
+        note = (
+            f"{len(waiting):,} of the {total:,} runs waiting now were read: GitHub returns at "
+            f"most {RESULT_CAP:,} runs for a status-filtered query. The pending count is "
+            "GitHub's total; the pending ages cover the newest runs read."
+        )
     return data, note
 
 
@@ -1584,6 +1801,22 @@ def _alert_tool(
         if error.status in {403, 404}:
             return {"status": "not_permitted"}, permission
         raise
+    summary = _alert_counts(state, tool, rows)
+    if tool == "code_scanning":  # one summary per code-scanning tool (CodeQL or another)
+        by_tool: dict[str, list[Mapping[str, Any]]] = {}
+        for row in rows:
+            by_tool.setdefault(tool_name(row) or "", []).append(row)
+        summary["by_tool"] = {
+            name: _without_records(_alert_counts(state, tool, group))
+            for name, group in by_tool.items()
+            if name
+        }
+    return {"status": "enabled", "complete": cut is None, "cut": cut, **summary}, None
+
+
+def _alert_counts(
+    state: _Repository, tool: str, rows: Sequence[Mapping[str, Any]]
+) -> dict[str, Any]:
     severity: Counter[str] = Counter()
     ages: list[float] = []
     for row in rows:
@@ -1592,14 +1825,53 @@ def _alert_tool(
         age = _days_between(_github_time(row.get("created_at")), state.now)
         if age is not None and label in {"critical", "high", "secret"}:
             ages.append(age)
-    return {
-        "status": "enabled",
-        "complete": cut is None,
-        "cut": cut,
+    summary: dict[str, Any] = {
         "open": len(rows),
         "open_by_severity": dict(sorted(severity.items())),
         "oldest_open_high_days": round(max(ages), 1) if ages else None,
-    }, None
+    }
+    if tool != "secret_scanning":  # classify each alert by where it lives (issue #17)
+        records = [
+            alert_record(tool, row, _alert_severity(tool, row),
+                         _days_between(_github_time(row.get("created_at")), state.now))
+            for row in rows
+        ]  # fmt: skip
+        summary.update(triage(records))
+        summary["examples"] = alert_examples(records, state.label)
+    else:
+        records = [
+            {"source": tool, "severity": "secret",
+             "age_days": _days_between(_github_time(row.get("created_at")), state.now)}
+            for row in rows
+        ]  # fmt: skip
+    summary["records"] = records  # in memory only: popped before the facts are written
+    return summary
+
+
+def _without_records(summary: dict[str, Any]) -> dict[str, Any]:
+    summary.pop("records", None)
+    return summary
+
+
+def _prior_dismissals(state: _Repository) -> tuple[dict[str, dict[str, int]], dict[str, Any]]:
+    """One page of closed code-scanning alerts: how often each rule was dismissed as noise.
+
+    A single optional request; a budget stop, a refusal or an odd response skips it.
+    """
+    path = f"{state.base}/code-scanning/alerts?state=closed&per_page=100"
+    try:
+        payload = state.session.optional_get("advanced-security", path)
+    except (_Stop, HostedError):
+        payload = None
+    rows = payload.get("value") if payload is not None else None
+    if not isinstance(rows, list):
+        return {}, {"status": "not_read"}
+    closed = [row for row in rows if isinstance(row, dict)]
+    more = isinstance(payload.get(GITHUB_NEXT), str) if payload is not None else False
+    return prior_dismissals(closed), {
+        "status": "sampled" if more else "completed",
+        "closed_read": len(closed),
+    }
 
 
 def _feature(settings: Mapping[str, Any] | None, key: str) -> str:
@@ -1640,6 +1912,31 @@ def _advanced_security(state: _Repository) -> tuple[dict[str, Any], str | None]:
     for tool, entry in tools.items():
         if tool != "secret_scanning":
             severity.update(entry.get("open_by_severity") or {})
+    records = {tool: entry.pop("records", None) for tool, entry in tools.items()}
+    context = _alert_context(state, tools, records, settings)
+    sources = source_entries(tools, tools["code_scanning"].pop("by_tool", None) or {})
+    graded: Counter[str] = Counter()
+    not_graded = {"open": 0, "critical_high": 0}
+    reasons: Counter[str] = Counter()
+    graded_ages: list[float] = []
+    found_examples: list[dict[str, Any]] = []
+    for tool in ("dependabot", "code_scanning"):
+        entry = tools[tool]
+        found_examples.extend(entry.pop("examples", None) or [])
+        if "graded" not in entry:
+            continue
+        graded.update(entry["graded"]["open_by_severity"])
+        if entry["graded"]["oldest_open_high_days"] is not None:
+            graded_ages.append(entry["graded"]["oldest_open_high_days"])
+        not_graded["open"] += entry["not_graded"]["open"]
+        not_graded["critical_high"] += entry["not_graded"]["critical_high"]
+        reasons.update(entry["not_graded"]["by_reason"])
+    if tools["secret_scanning"].get("oldest_open_high_days") is not None:
+        graded_ages.append(tools["secret_scanning"]["oldest_open_high_days"])
+    prior: dict[str, Any] = {"status": "not_requested"}
+    if tools["code_scanning"].get("open"):
+        prior_rules, prior = _prior_dismissals(state)
+        apply_prior(sources, prior_rules)
     enabled = "enabled" in statuses
     facts = {
         "state": "enabled"
@@ -1659,13 +1956,30 @@ def _advanced_security(state: _Repository) -> tuple[dict[str, Any], str | None]:
             "status": "completed"
             if all(entry.get("complete", True) for entry in tools.values())
             else "partial",
+            # Labelled total of Dependabot and code scanning; each source is in open_by_source.
             "open_by_severity": dict(sorted(severity.items())),
+            "open_by_source": sources,
+            # Graded: Dependabot and code-scanning alerts in application code (Dependabot:
+            # runtime or unknown scope); secret-scanning alerts always count.
+            "graded_by_severity": {
+                name: graded[name] for name in (*_SEVERITIES, "unknown") if graded.get(name)
+            },
+            "oldest_graded_high_days": max(graded_ages) if graded_ages else None,
+            "not_graded": {
+                **not_graded,
+                "by_reason": {
+                    name: reasons[name] for name in NOT_GRADED_WORDS if reasons.get(name)
+                },
+            },
+            "examples": top_examples(found_examples),
+            "prior_dismissals": prior,
             "open_secrets": tools["secret_scanning"].get("open"),
             "open_by_tool": {tool: entry.get("open") for tool, entry in tools.items()},
             "oldest_open_high_days": max(oldest) if oldest else None,
         }
         if enabled
         else None,
+        "alert_context": context,
     }
     data = {
         **facts,
@@ -1673,10 +1987,22 @@ def _advanced_security(state: _Repository) -> tuple[dict[str, Any], str | None]:
         "basis": "Each scanner's state comes from its own alert list: GitHub answers 'disabled' "
         "(Dependabot, secret scanning), 'no analysis found' (code scanning not configured) or "
         "refuses the request (not permitted). Not enabled and not permitted are their own "
-        "states, never zero alerts. Open alerts are counted by severity and age; secret-scanning alerts "
-        "have no severity and are counted on their own. Push protection and Dependabot security "
+        "states, never zero alerts. Open alerts are counted by severity and age per source "
+        "(Dependabot; code scanning per tool, such as CodeQL; secret scanning), never as one "
+        "merged count: open_by_severity is the combined Dependabot and code-scanning total, and "
+        "open_by_source has each source's own counts. Secret-scanning alerts have no severity "
+        "and are counted on their own. Each Dependabot and code-scanning alert is classified "
+        "by where its file (or manifest) lives, with the scan's own path rules: application, "
+        "test, script or tooling, generated, or vendored and third-party; only application "
+        "code (and, for Dependabot, runtime or unknown scope) is graded, and the rest is "
+        "counted separately. Code-scanning alerts are unverified static-analysis candidates, "
+        "counted per rule; one page of closed alerts shows how often this repository "
+        "dismissed each rule as a false positive, won't fix or used in tests. The rule id, "
+        "file path, line, package, scope and age of up to "
+        f"{EXAMPLE_CAP} application-code critical and high alerts are kept as examples. Push protection and Dependabot security "
         "updates come from the repository's security settings, which only admins can see. "
-        "Advisory, rule, secret and file details are not stored.",
+        "Advisory text, alert messages, code, secret values and alert URLs are not stored. "
+        + ALERT_CONTEXT_BASIS,
     }
     notes = ["Not readable with this token: " + ", ".join(missing) + "."] if missing else []
     for tool, entry in tools.items():
@@ -1689,6 +2015,137 @@ def _advanced_security(state: _Repository) -> tuple[dict[str, Any], str | None]:
     if missing:
         data["missing_scope"] = ", ".join(missing)
     return data, note
+
+
+ALERT_CONTEXT_BASIS = (
+    "alert_context explains why alerts stay open. code_scanning_enforcement: whether a "
+    "required status check whose name reads as a code-scanning analysis (classic protection "
+    "or a ruleset) or a ruleset code_scanning rule (its tools and thresholds) makes analysis "
+    "results a merge requirement, whether administrators are held to classic protection "
+    "(ruleset bypass lists are not read), and the default setup's state, query suite and "
+    "schedule (GET /code-scanning/default-setup; advanced setup when code scanning has "
+    "analyses but default setup is not configured). dependabot_automation: whether "
+    "security updates are on (GET /automated-security-fixes, else the security settings), "
+    "the checkout's .github/dependabot.yml read as YAML data (never executed) with its update "
+    "directories, the open Dependabot alerts in manifests no update entry of a matching "
+    "ecosystem covers (by directory), and the open Dependabot pull requests on one page of "
+    "open pull requests with the alerts whose package one of them bumps (matched by package "
+    "name). alert_age: oldest and median open-alert age per source and severity. A block the "
+    "token cannot read is unavailable with the reason, never guessed."
+)
+
+
+def _optional_read(
+    state: _Repository, fetch: Callable[[], Any], permission: str
+) -> tuple[Any, str | None]:
+    """(response, None), or (None, why it could not be read): a refusal, a stop, an error."""
+    try:
+        return fetch(), None
+    except _Stop:
+        return None, f"Not read; stopped by {state.session.stop_phrase()}."
+    except HostedHttpError as error:
+        if error.status in {401, 403, 404}:
+            return None, (
+                f"Not readable with this token: GitHub answered HTTP {error.status} "
+                f"(needs {permission})."
+            )
+        return None, str(error)
+    except HostedError as error:
+        return None, str(error)
+
+
+def _optional_get(
+    state: _Repository, path: str, permission: str
+) -> tuple[Mapping[str, Any] | None, str | None]:
+    """One request the group can do without; a stop or refusal is a reason, not an error."""
+    payload, reason = _optional_read(
+        state,
+        lambda: state.session.optional_get("advanced-security", f"{state.base}/{path}"),
+        permission,
+    )
+    if payload is None and reason is None:
+        reason = f"Not read; stopped by {state.session.stop_phrase()}."
+    return payload, reason
+
+
+def _enforcement(state: _Repository, code_scanning: str) -> dict[str, Any]:
+    group = "advanced-security"
+    branch, branch_reason = _optional_read(state, lambda: _branch(state, group), METADATA)
+    rules, rules_reason = _optional_read(state, lambda: _branch_rules(state, group), METADATA)
+    rows = None if rules is None or rules[1] else rules[0]
+    if rules is not None and rules[1]:
+        rules_reason = f"Not every ruleset rule was read; stopped by {rules[1]}."
+    protected = branch.get("protected") is True if branch is not None else None
+    protection, protection_reason = None, branch_reason
+    if protected:
+        protection, protection_reason = _optional_read(
+            state, lambda: _protection(state, group), ADMINISTRATION
+        )
+    status_check = alert_context.required_check_block(branch, protection, branch_reason)
+    if code_scanning in {"not_enabled", "not_configured"}:
+        setup: dict[str, Any] = {"status": "completed", "type": "none", "query_suite": None,
+                                 "schedule": None, "languages": []}  # fmt: skip
+    else:
+        payload, setup_reason = _optional_read(
+            state, lambda: state.session.get(group, f"{state.base}/code-scanning/default-setup"),
+            f"{ADMINISTRATION} or {CODE_SCANNING}",
+        )  # fmt: skip
+        setup = alert_context.setup_block(payload, setup_reason, code_scanning)
+    return alert_context.enforcement(
+        status_check,
+        alert_context.ruleset_block(rows, rules_reason),
+        alert_context.admin_block(protected, protection, protection_reason),
+        setup,
+    )
+
+
+def _automation(
+    state: _Repository, status: str, records: Sequence[Mapping[str, Any]] | None,
+    settings: Mapping[str, Any] | None,
+) -> dict[str, Any]:  # fmt: skip
+    setting = _feature(settings, "dependabot_security_updates")
+    config = alert_context.read_config(state.checkout)
+    if status != "enabled":
+        off = f"Dependabot alerts are {status.replace('_', ' ')}."
+        updates = alert_context.security_updates_block(None, off, setting)
+        return {"security_updates": updates, "version_updates": _public_config(config),
+                "coverage": alert_context.unavailable(off),
+                "open_pull_requests": alert_context.unavailable(off)}  # fmt: skip
+    payload, reason = _optional_get(state, "automated-security-fixes", ADMINISTRATION)
+    pulls_block = alert_context.unavailable("No open Dependabot alerts.")
+    if records:
+        pulls, pulls_reason = _optional_get(state, "pulls?state=open&per_page=100", PULLS)
+        rows = pulls.get("value") if pulls is not None else None
+        more = pulls is not None and isinstance(pulls.get(GITHUB_NEXT), str)
+        pulls_block = alert_context.pull_request_block(
+            [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else None,
+            more, pulls_reason, records,
+        )  # fmt: skip
+    return {
+        "security_updates": alert_context.security_updates_block(payload, reason, setting),
+        "version_updates": _public_config(config),
+        "coverage": alert_context.coverage_block(config, records),
+        "open_pull_requests": pulls_block,
+    }
+
+
+def _public_config(config: Mapping[str, Any]) -> dict[str, Any]:
+    return {key: value for key, value in config.items() if key != "updates"}
+
+
+def _alert_context(
+    state: _Repository, tools: Mapping[str, Mapping[str, Any]],
+    records: Mapping[str, list[Mapping[str, Any]] | None], settings: Mapping[str, Any] | None,
+) -> dict[str, Any]:  # fmt: skip
+    every = [record for rows in records.values() for record in rows or []]
+    complete = all(entry.get("complete", True) for entry in tools.values())
+    return {
+        "code_scanning_enforcement": _enforcement(state, tools["code_scanning"]["status"]),
+        "dependabot_automation": _automation(
+            state, tools["dependabot"]["status"], records.get("dependabot"), settings
+        ),
+        "alert_age": alert_context.age_block(every, complete),
+    }
 
 
 # --- projects --------------------------------------------------------------------------------
@@ -2098,7 +2555,10 @@ def _repository_facts(
     facts["pipelines"] = pipelines.get("per_repository") if pipelines else None
     security = usable("advanced-security")
     facts["advanced_security"] = (
-        {key: security.get(key) for key in ("state", "visibility", "features", "alerts")}
+        {
+            key: security.get(key)
+            for key in ("state", "visibility", "features", "alerts", "alert_context")
+        }
         if security
         else None
     )
@@ -2125,12 +2585,15 @@ def collect_github_signals(
     thresholds: Thresholds | None = None,
     max_requests: int = DEFAULT_MAX_REQUESTS,
     prior_requests: int = 0,
+    checkouts: Mapping[str, Path] | None = None,
 ) -> tuple[dict[str, Any], dict[str, dict[str, Any]]]:
     """Run the selected groups once per GitHub repository (scanned path -> owner, name).
 
     Returns the report section and per scanned path facts. Repositories are labelled
     "repository 1", "repository 2" in scan order and never pooled. All requests draw from
     one budget of `max_requests`, of which `prior_requests` were already used by the run.
+    `checkouts` (scanned path -> local directory) lets files such as the Dependabot
+    configuration be read as data from the scanned checkout.
     """
     selected = [group for group in GROUPS if group in set(groups)]
     session = _Session(token, transport, max_requests=max_requests, prior=prior_requests)
@@ -2149,7 +2612,8 @@ def collect_github_signals(
         if key in seen:
             per_path[path] = seen[key]  # one repository scanned at two paths is read once
             continue
-        state = _Repository(owner, name, f"repository {len(seen) + 1}", session, moment, t)
+        state = _Repository(owner, name, f"repository {len(seen) + 1}", session, moment, t,
+                            checkout=(checkouts or {}).get(path))  # fmt: skip
         session.listings = {}
         entry: dict[str, Any] = {"label": state.label}
         try:
@@ -2212,7 +2676,8 @@ def data_transfer(hosts: Iterable[str]) -> str:
         "For GitHub delivery evidence it also sent, with the same token, the owner/repository "
         "name, the default branch name, workflow ids and fixed REST and GraphQL read queries "
         "to api.github.com. Responses were reduced in memory to counts, shares, durations, "
-        "dates and enabled flags."
+        "dates and enabled flags, plus the rule, file path, line, package and age of up to "
+        f"{EXAMPLE_CAP} application-code critical and high security alerts per repository."
     )
 
 
@@ -2238,8 +2703,12 @@ def limitations() -> list[str]:
         ),
         (
             "Security scanners that are not enabled or not readable with the token are "
-            "reported as such, never as zero alerts. Secret, advisory and file details are "
-            "not stored."
+            "reported as such, never as zero alerts. Only application-code alerts (and, for "
+            "Dependabot, runtime dependencies) are graded; alerts in tests, scripts, generated "
+            "and vendored code are listed separately. Code-scanning alerts are unverified "
+            "static-analysis candidates. Secret values, advisory text and alert URLs are not "
+            "stored; up to ten application-code critical and high alerts keep their rule, file "
+            "path, line, package and age."
         ),
         (
             "Project boards were read live only for a public user-owned repository with one "
@@ -2253,6 +2722,14 @@ def limitations() -> list[str]:
             "A group that the budget, the reserve or the safety bound of "
             f"{MAX_LISTING_PAGES} pages per list (counted in rows at the list's first page "
             "size) stopped is partial and says what it covered."
+        ),
+        (
+            f"GitHub returns at most {RESULT_CAP:,} workflow runs for a filtered query; the "
+            "run window is read in created-date slices, halved down to one day, within the "
+            "request budget. A day with more runs keeps its newest "
+            f"{RESULT_CAP:,} and is listed as truncated; when the budget stops the reading, "
+            "run statistics cover only the newest span read in full, and default-branch health "
+            f"from a span shorter than {LONG_WINDOW_DAYS} days is not graded."
         ),
         (
             "When GitHub times out on a page (HTTP 502, 503 or 504, a GraphQL timeout error, "

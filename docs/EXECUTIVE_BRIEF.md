@@ -11,6 +11,14 @@ thresholds is pending. Recorded as the interstitial Drop-in phase P37 in
 `report.html` now opens with a one-screen brief. Everything the report showed before is still
 there, collapsed under **Show the full assessment**.
 
+`report.md` starts with the same brief, right after its header, built from the same data: the
+overall grade and verdict, the unmeasured-areas caveat, the scorecard as a table, What is good,
+Biggest risks, Fix in this order (why, how, at most five start-here examples and a link to the
+evidence, which is the metric's own section of `report.md` when it has one and `report.html`
+otherwise), each area's **To reach A** steps with Now and A-level lines, and what the scan did not
+measure, including the hosted evidence not collected and why. The interactive parts (team tiles,
+module map, hotspots) stay in `report.html`. When no brief could be built, `report.md` says so.
+
 1. **Overall grade and one-line verdict**, A (healthy) to F (critical). The scale is A, B, C, D, F; there is no E. Results written before 2026-12-18 used E for the lowest grade, and a report re-rendered from such a `results.json` shows it as F.
 2. **Scorecard** for eight areas: security, testing, code health, architecture, delivery process,
    team and knowledge, dependencies, documentation. An area with no evidence shows `?` and is left
@@ -36,6 +44,16 @@ there, collapsed under **Show the full assessment**.
 6. **How the modules connect**: a module dependency map.
 7. **Where change and risk meet**: complex files that change often, single-author modules, and
    files that change together without an import link.
+
+The security tile includes the local secret and cryptography review: `security.exposed_secrets`
+(a live-looking private key or cloud credential is Must fix, the worst level, and the tile takes
+its worst signal)
+and `security.cryptography` (quantum-vulnerable public-key use alone stays at "Improve for best
+practice"). Their fix items read "Rotate exposed credentials and purge them from Git history" and
+"Replace weak cryptography and plan the post-quantum migration". The brief, like the rest of the
+report, shows file and line locations only, never a credential value. What is read and stored is
+listed in [PRIVACY.md](PRIVACY.md#secrets-and-cryptography-review); the rules and states are in
+[SECURITY_ANALYSIS.md](SECURITY_ANALYSIS.md#secrets-and-cryptography-review).
 
 The report ends, after the full assessment, with **Thresholds used in this report**.
 
@@ -443,6 +461,40 @@ A group the stop reached before its first request is `unavailable` with the same
 partial because of the budget, rerun with a larger `--hosted-max-requests`; when the reserve
 stopped it, rerun after GitHub's hourly window resets.
 
+**GitHub's 1,000-result limit.** `GET /actions/runs` (and `/actions/workflows/{id}/runs`) returns at
+most 1,000 runs when the query is filtered by `actor`, `branch`, `check_suite_id`, `created`,
+`event`, `head_sha` or `status`; paging ends there without an error, while `total_count` still
+gives the number that matched. A real scan of a busy repository once read exactly 1,000 runs, one
+day of a 365-day window, and reported it as the year. The pipelines group therefore reads the run
+window in `created=A..B` date slices: the whole window first (one request for most repositories),
+and any slice whose `total_count` is above 1,000 is halved after its first page, the newer half
+first, down to one day. Runs are deduplicated by id. A day that alone has more than 1,000 runs keeps
+its newest 1,000 and is listed in `window.truncated_days` (`day`, `runs_read`, `runs_total`); the
+group is `partial` with a reason naming those days, and the default branch's own runs
+(`branch=<default>`, sliced the same way) are read for the covered span so default-branch health
+counts the runs the busy day hid. A list without a `total_count` that ends at exactly 1,000 rows is
+treated as cut there. Every slice draws from the request budget. When the budget, the reserve, a
+timeout or the safety bound stops the reading, the days after the oldest run of the interrupted
+slice were read in full (the list is newest first); every statistic (default-branch health, events,
+queue and run seconds, reruns) is computed on that newest contiguous span only, and the reason says
+so, for example "Workflow runs created from 2026-11-17 to 2026-12-17 were read in full (31 of the
+365-day window; 296 runs of the 2,500 GitHub reported for the window); stopped by the request
+budget (9 requests, --hosted-max-requests). Run statistics and default-branch health cover
+2026-11-17 to 2026-12-17 only." The `window` block records `from` (the start of the span read in
+full; the oldest run when the whole window was read), `to`, `requested_days`, `covered_days`,
+`complete` (false when a stop, a truncated day or a `total_count` above the runs read left runs
+out), `runs_total` (GitHub's `total_count` for the window), `runs_read` (the runs the statistics
+use), `truncated_days` and `long_window`, which is true only when `covered_days` is at least 90.
+The brief grades default-branch health only on a long window: a partial window of 90 days or more
+is graded with "Partial: these figures cover A to B (N of the 365 requested days read in full)"
+added to the signal and tile, and a shorter one is shown as "Not graded (short span)" with the
+dates and counts, because a few days of runs are not the year's pass rate and naming the span
+would still invite reading it as one. The approvals group's `status=waiting` list has the same
+limit; it has no date to slice by, so `pending` is GitHub's `total_count` and the group is partial
+with a reason saying how many waiting runs were read for the ages. The other GitHub lists CodeSpyglass
+reads (workflows, deployments, releases, environments, rulesets, artifacts and the alert lists)
+are not filtered queries under this rule, and CodeSpyglass uses no search API.
+
 **GitHub timeouts.** GitHub ends a query that runs past its time limit with HTTP 502, 503 or 504,
 or with a GraphQL error reporting a timeout ("Something went wrong while executing your query"); a
 gateway in front of it may instead return a body that is not valid JSON (an HTML page or a
@@ -473,13 +525,13 @@ retried, since a smaller page cannot help. Other errors (any 4xx, and 500) are n
 | Group (`--hosted-signals`) | Permission (fine-grained) | Calls | Stored | In the brief |
 |---|---|---|---|---|
 | `branch-policies` | Metadata (Read); Administration (Read) adds classic details | `GET /branches/{default}`, `GET /rules/branches/{default}`, `GET /branches/{default}/protection` only when the branch is protected | required status checks, required approving reviews and count, code-owner review, conversation resolution, signed commits, linear history, force pushes, admin enforcement (classic only), active rule count | Merge-gate signal (shared); Merge gates tile |
-| `pipelines` | Actions (Read) | `GET /actions/workflows`, `GET /actions/runs?created>=` (Link pages to the end of the 365-day window), the default-branch runs by `branch=` only when the safety bound stopped the list, `GET /actions/workflows/{id}/runs?per_page=1` for every quiet workflow, log retention (admin, optional) | workflows active, disabled, GitHub-managed; last-run buckets; runs by event; default-branch runs, failed and canceled shares, failure-to-next-success time; queue and run time median and p90 | CI coverage, silent pipelines, default-branch health and recovery (shared); CI workflows and Default branch health tiles |
+| `pipelines` | Actions (Read) | `GET /actions/workflows`, `GET /actions/runs?created=A..B` in date slices (the whole 365-day window, then halves of any slice over GitHub's 1,000-result limit, down to one day; Link pages within each slice), the default-branch runs by `branch=` (sliced the same way) only when a day was over the limit, `GET /actions/workflows/{id}/runs?per_page=1` for every quiet workflow, log retention (admin, optional) | workflows active, disabled, GitHub-managed; last-run buckets; runs by event; default-branch runs, failed and canceled shares, failure-to-next-success time; queue and run time median and p90 | CI coverage, silent pipelines, default-branch health and recovery (shared); CI workflows and Default branch health tiles |
 | `pr-checks` | Pull requests, Checks and Commit statuses (Read) | one GraphQL query of merged pull requests (50 per page, newest first, paged back to the start of the `pr_checks.window_days` window) with `commits(last:1){statusCheckRollup}`, reviews and review threads | per merged pull request into the default branch: passed, failing, no checks or not finished at merge; fork count; check-app slugs that are product names | "Pull requests merge without passing checks"; Checks at merge tile |
 | `reviews` | Pull requests (Read) | the same query | changes requested at merge, unresolved threads, approval-to-merge time, first-time contributor share | "Pull requests merge with open review concerns" |
 | `tests` | Checks (Read), Actions (Read) | GraphQL default-branch history of the window (all commits, 100 per page) with check rollups; `GET /actions/artifacts` (newest 100) | test-like checks from non-pull-request runs and their failures; merged pull requests that passed a test-like check before merge; coverage apps; report-like artifact count | Test evidence tile only (heuristic) |
-| `approvals` | Actions (Read) | `GET /environments`, `GET /actions/runs?status=waiting` (all pages) | environments by protection rule type; runs waiting for approval and their age | "Deployment approvals hold releases for days" (shared); Deployment approvals tile when environments exist |
+| `approvals` | Actions (Read) | `GET /environments`, `GET /actions/runs?status=waiting` (all pages, at most 1,000 rows; `total_count` gives the count beyond) | environments by protection rule type; runs waiting for approval and their age | "Deployment approvals hold releases for days" (shared); Deployment approvals tile when environments exist |
 | `deploys` | Deployments (Read), Contents (Read) | `GET /deployments` and `GET /releases`, newest first, paged back to the start of the 365-day window | deployment records and days in 30/90/365 days, environment count, production-like share; published releases | Deploy and release cadence tile only |
-| `advanced-security` | Dependabot, Code scanning and Secret scanning alerts (Read) | `GET /dependabot/alerts?state=open`, `GET /code-scanning/alerts?state=open`, `GET /secret-scanning/alerts?state=open` (all pages); push protection and security updates from the repository object (admin only) | each scanner's state (enabled, not enabled, not set up, not permitted); open alerts by severity; open secret-scanning alerts; oldest open high or secret alert | Security-alert signal (shared, only where enabled); "Free GitHub security features are on/off"; GitHub security features tile |
+| `advanced-security` | Dependabot, Code scanning and Secret scanning alerts (Read) | `GET /dependabot/alerts?state=open`, `GET /code-scanning/alerts?state=open`, `GET /secret-scanning/alerts?state=open` (all pages); one page of `GET /code-scanning/alerts?state=closed` (newest 100, optional: skipped when the budget or reserve stops collection) for each rule's dismissal history; push protection and security updates from the repository object (admin only); for the configuration behind the alerts (see below) `GET /code-scanning/default-setup` (only when code scanning has analyses), `GET /automated-security-fixes` and one page of `GET /pulls?state=open` (only when Dependabot is on and has open alerts), with the default branch, its ruleset rules and its protection shared with `branch-policies`; `.github/dependabot.yml` read from the scanned checkout | each scanner's state (enabled, not enabled, not set up, not permitted); open alerts by severity per source (`alerts.open_by_source`: Dependabot, code scanning per tool name such as CodeQL, secret scanning), never merged into one count in a sentence; `alerts.open_by_severity` is the labelled combined Dependabot and code-scanning total; oldest open high or secret alert; per alert triage by location (see below): `alerts.graded_by_severity`, `alerts.oldest_graded_high_days`, `alerts.not_graded` (open, critical and high, and counts `by_reason`: test, script_tooling, generated, vendored, development_dependency), per source `graded`, `not_graded` and, for code scanning, `by_rule` (open, critical and high, in application code, and from the dismissal history `prior_closed`, `prior_dismissed_share`, `low_confidence`), `alerts.prior_dismissals` and `alerts.examples`; `alert_context` (code-scanning enforcement, Dependabot automation and coverage, open-alert age; see below) | Security-alert signal (shared, only where enabled; graded on application-code alerts only; its action and advice name the sources the critical, high and secret alerts come from; its action lists up to four application-code critical and high alerts; its detail says whether code-scanning results are required to merge, whether Dependabot security updates are on and how many open Dependabot alerts no update configuration covers, and the open-alert age); "Free GitHub security features are on/off"; GitHub security features tile (open alerts by source) |
 | `projects` | Issues (Read); `read:project` for boards | GraphQL: milestones and the newest 100 issues' (and newest 100 open issues') project membership; up to 10 linked projects, all of their items (paged by cursor), with Status value, item type, dates and content state | issues and open issues in a project, issues with a milestone; milestones open, overdue and closed on time; board items by status group (to do, in progress, done, other, none) and type, share without a status, oldest not-done item, done in the last 90 days, stale not-done items | Projects and milestones tile only |
 | `governance` | Metadata (Read) | `GET /community/profile`, `GET /codeowners/errors`, GraphQL `isSecurityPolicyEnabled` | merge methods, auto-merge, branch deletion, discussions, community files present, CODEOWNERS present, security policy | Repository governance tile only |
 
@@ -495,6 +547,58 @@ set up; no environments or deployment records; 2 releases; all 92 issues in a pr
 milestones. The groups made 23 requests in about 14 seconds (plus 4 for the flow), and the lowest
 remaining REST budget seen was above 3,000. Grep of the outputs for the repository's logins, pull
 request titles, branch, workflow and label names found none introduced by this evidence.
+
+**Security-alert triage.** Each open Dependabot and code-scanning alert is classified by where its
+file lives (code scanning: `most_recent_instance.location.path`; Dependabot:
+`dependency.manifest_path`) with the scan's own path rules: generated and third-party conventions
+from the file classification (paths the scan treats as vendored included), the test-path rule of
+the Git insights, and the build and tooling rules of the work-mix estimate plus `scripts/`,
+`tools/`, `tooling/`, `hack/` and CI folders. Locations are `application`, `test`,
+`script_tooling`, `generated`, `vendored` and `unknown` (no path; counted as application so
+nothing is hidden). Dependabot alerts with `dependency.scope` `development` are not graded either.
+The grade, the headline counts and the action use only the graded alerts; the rest are reported on
+a separate line ("N more in tests, scripts, generated, vendored code and development
+dependencies"). Secret-scanning alerts are always graded. Code-scanning alerts are labelled
+unverified static-analysis candidates, with the ten rules with the most open alerts per tool; a
+rule this repository dismissed as false positive, won't fix or used in tests in at least half of
+at least 3 closed alerts (in the newest 100 closed) is marked low confidence. Up to ten
+application-code critical and high alerts per repository are kept in `alerts.examples` (source,
+tool, rule, package, ecosystem, scope, severity, age in days, alert number, path, line,
+repository label); alert URLs are not kept because they name the owner and repository, which the
+report labels "repository 1". Alert paths are relative to the repository root, so a scan of a
+subfolder classifies them by the repository's layout.
+
+**The configuration behind open alerts (`alert_context`).** Each block is either read
+(`status: completed`) or `unavailable` with a `reason` (a refusal names the HTTP status and the
+permission, a budget or reserve stop says what stopped it); nothing is guessed.
+
+- `code_scanning_enforcement`: `required` (true when a branch rule makes analysis results a merge
+  requirement, false when both the status checks and the rulesets were read and neither does,
+  null otherwise); `required_status_check` (classic protection, or the branch object's summary
+  without Administration: `required`, `analysis_checks`, `required_checks`; a check counts as an
+  analysis when its name reads as one, such as CodeQL, code scanning, Analyze, SAST or Semgrep;
+  names are not stored); `ruleset` (active rules for the default branch: `code_scanning_rule`,
+  `tools` with each tool's `security_alerts_threshold` and `alerts_threshold`, `analysis_checks`
+  among ruleset required checks, `required`); `admin_bypass` (classic protection's
+  `admins_enforced` and `admins_can_bypass`; `not_applicable` without classic protection;
+  ruleset bypass lists are not read); `setup` (`type` default, advanced or none, and for default
+  setup its `query_suite`, `schedule` and `languages`).
+- `dependabot_automation`: `security_updates` (`enabled`, `paused`, `source` api or settings);
+  `version_updates` (`configured`, `entries`, `directories` up to 20 with `directories_total`,
+  `ecosystems`), from `.github/dependabot.yml` or `.yaml` in the scanned checkout, parsed as YAML
+  data and never executed; `coverage` (`open`, `covered`, `uncovered`, `uncovered_by_directory`
+  for up to 10 manifest directories, `uncovered_directories_total`): an alert is covered when an
+  update entry of a matching ecosystem names its manifest's directory (globs allowed; entries do
+  not recurse); `open_pull_requests` (`open` Dependabot pull requests on the newest page of open
+  pull requests, `alerts_with_pull_request` matched by package name, `sampled` when more pages
+  exist). Pull-request titles and branch names are read in memory only.
+- `alert_age`: per source (Dependabot, code scanning per tool, secret scanning) and severity, the
+  `open` count, `oldest_days` and `median_days` of the open alerts read.
+
+The brief connects them in generic wording, for example "Code scanning runs on every push and pull
+request to the default branch, but no branch rule requires its results" or "Dependabot security
+updates are disabled; most open Dependabot alerts (12 of 15) are in manifests no update
+configuration covers".
 
 **Quirks that shaped the design.**
 
@@ -614,7 +718,8 @@ mix that `codespyglass delivery` produces (see
 [DELIVERY_WORK_CLASSIFICATION.md](DELIVERY_WORK_CLASSIFICATION.md)), which never infers anything.
 
 It reads the same single, bounded `git log` call as the other Git signals (newest 20,000 commits
-per repository, 96 MiB of output, 120 seconds), now with `--summary` so the call also reports
+per repository, 120 seconds, streamed so output size never limits it, at most 10,000 changed-file
+entries kept per commit), now with `--summary` so the call also reports
 which files a commit created. Merge commits and commits that change no file are left out and
 counted.
 
@@ -694,7 +799,9 @@ new file. Subject-word rules are English-only.
 
 Source files are grouped into directory modules. The largest module is split into its child
 folders repeatedly until about 40 modules exist, so detail goes where the code is. Modules are
-connected when a file in one imports a file in another. Imports are resolved for Rust (`use`,
+connected when a file in one imports a file in another. Files kept with the repository root
+still take their top-level folder's name (a file under `scripts/` is in module `scripts`);
+`(root)` holds only files directly at the root. Imports are resolved for Rust (`use`,
 `crate::`, `super::`, workspace crates), Python, JavaScript/TypeScript (relative, `@/`, workspace
 packages), C#, Java/Kotlin/Scala, PHP and Go. Resolved call sites from the existing code map are
 added where available.
@@ -703,6 +810,20 @@ The map is layered: modules nothing depends on are at the top and shared foundat
 bottom. Modules in a dependency cycle have a red outline. Red arrows are the lightest set of
 dependencies that run against the main direction; removing them would break the cycles. This is a
 greedy suggestion, not a proven minimum. Select a module to see what it uses and what uses it.
+
+Cycles, and the architecture grade they drive, are computed over production code only. Each
+import is classified by its importing file: test (test folders and `*.test.*`/`*.spec.*` names),
+build configuration (`vite.config.*`, `vitest.config.*`, `webpack.config.*`, `rollup.config.*`,
+`jest.config.*`, `eslint.config.*`, `next.config.*` and similar), tooling (any file under a
+`scripts/` or `tools/` folder, at any depth) or production. An edge closes a cycle only when at
+least one production file carries it. Edges carried only by tests, build configuration and
+tooling stay on the map and in `module_graph.edges` (each with a `roles` count and examples
+marked by `role`), are counted under `module_graph.non_production_edges`, and add one line to
+the finding: "N further edges from tests, build configuration and tooling scripts join these
+modules; not graded." Production code that imports a file in a `scripts/` or `tools/` folder is
+listed under `module_graph.layering_notes` with examples, as a layering note that is not graded
+and does not form a cycle by itself. The role is judged from the path alone, so a production
+package that happens to live in a folder named `tools/` is treated as tooling.
 
 Dynamic imports, dependency injection, reflection and network calls are not visible, so a missing
 edge does not prove independence.
