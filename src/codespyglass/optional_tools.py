@@ -24,19 +24,28 @@ import urllib.request
 import zipfile
 from collections.abc import Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from importlib import resources
 from pathlib import Path, PurePosixPath
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
-from codespyglass.discovery import DiscoveredFile, discover_files
-from codespyglass.file_classification import is_dockerfile_name
+from codespyglass.analyzers.inventory import FileInventory
+from codespyglass.discovery import DiscoveredFile, detect_language, discover_files
+from codespyglass.file_classification import classify_file, is_dockerfile_name, is_test_path
+from codespyglass.network_tls import https_handler
 from codespyglass.optional_tool_adapters import normalize_tool_output
 
-MAX_FILES = 10_000
-MAX_FILE_BYTES = 2 * 1024 * 1024
-MAX_SNAPSHOT_BYTES = 64 * 1024 * 1024
+MiB = 1024 * 1024
+MAX_FILE_BYTES = 2 * MiB
+# Snapshot caps. The defaults fit a large monorepo's first-party code; --tool-max-files
+# and --tool-max-bytes change them within the bounds below, which keep the owned copy
+# (written to the system temporary folder) to a size a workstation can hold.
+DEFAULT_TOOL_MAX_FILES = 50_000
+DEFAULT_TOOL_MAX_BYTES = 512 * MiB
+TOOL_MAX_FILES_RANGE = (1, 1_000_000)
+TOOL_MAX_BYTES_RANGE = (1 * MiB, 16 * 1024 * MiB)
+SECRET_SCANNING_TOOLS = frozenset({"gitleaks"})
 MAX_DOWNLOAD_BYTES = 160 * 1024 * 1024
 MAX_OUTPUT_BYTES = 16 * 1024 * 1024
 TOOL_TIMEOUT = 120.0
@@ -391,7 +400,7 @@ def _download_urllib(url: str, path: Path) -> None:
     _validate_download_url(url)
     deadline = time.monotonic() + 90
     size = 0
-    opener = urllib.request.build_opener(_TrustedRedirect())
+    opener = urllib.request.build_opener(https_handler(), _TrustedRedirect())
     request = urllib.request.Request(
         url, headers={"User-Agent": "CodeSpyglass-native-tool-prepare"}
     )
@@ -869,6 +878,64 @@ def _read_file(root: Path, relative: str) -> bytes:
     raise OSError("Safe snapshot reads are unavailable on this platform")
 
 
+def validate_tool_limits(max_files: int, max_bytes: int) -> None:
+    """Reject snapshot caps outside the reviewed bounds, naming the bound that failed."""
+    low, high = TOOL_MAX_FILES_RANGE
+    if (
+        isinstance(max_files, bool)
+        or not isinstance(max_files, int)
+        or not low <= max_files <= high
+    ):
+        raise ValueError(f"tool max files must be a whole number from {low:,} to {high:,}")
+    low, high = TOOL_MAX_BYTES_RANGE
+    if (
+        isinstance(max_bytes, bool)
+        or not isinstance(max_bytes, int)
+        or not low <= max_bytes <= high
+    ):
+        raise ValueError(
+            f"tool max bytes must be from {_size(low)} to {_size(high)} ({low:,} to {high:,} bytes)"
+        )
+
+
+def _size(value: int) -> str:
+    for unit, scale in (("GiB", 1024 * MiB), ("MiB", MiB), ("KiB", 1024)):
+        if value >= scale and value % scale == 0:
+            return f"{value // scale:,} {unit}"
+    return f"{value:,} bytes"
+
+
+# Snapshot priority tiers, lowest first. Within a tier discovery order is kept.
+SNAPSHOT_TIERS = ("first_party", "first_party_supporting", "generated", "third_party")
+_SUPPORTING_CATEGORIES = {"documentation", "assets_binary"}
+
+
+def _snapshot_tier(relative_path: str) -> int:
+    """Rank a path with the shared file classifier (inventory clues only, no reads).
+
+    First-party source, configuration and metadata come first; then first-party tests,
+    documentation and assets; then generated output; then declared-vendored and
+    conventional third-party files, so they never use the budget before the team's code.
+    """
+    category = classify_file(
+        FileInventory(
+            path=relative_path,
+            language=detect_language(PurePosixPath(relative_path).name),
+            loc=0,
+            blank_lines=0,
+            total_lines=0,
+            bytes=0,
+        )
+    ).category
+    if category == "third_party":
+        return 3
+    if category == "generated_build":
+        return 2
+    if category in _SUPPORTING_CATEGORIES or is_test_path(relative_path):
+        return 1
+    return 0
+
+
 @dataclass
 class _Snapshot:
     directory: Path
@@ -876,42 +943,177 @@ class _Snapshot:
     matched: int
     omitted: int
     binary_files: int = 0
+    max_files: int = DEFAULT_TOOL_MAX_FILES
+    max_bytes: int = DEFAULT_TOOL_MAX_BYTES
+    copied_bytes: int = 0
+    omitted_by_limit: dict[str, int] = field(
+        default_factory=lambda: {"files": 0, "file_bytes": 0, "snapshot_bytes": 0}
+    )
+    omitted_by_policy: int = 0
+    unreadable: int = 0
+    first_party_matched: int = 0
+    first_party_scanned: int = 0
+    first_party_binary: int = 0
+    first_party_policy: int = 0
+    first_party_omitted_by_limit: int = 0
+    tiers: dict[str, dict[str, int]] = field(default_factory=dict)
+
+    @property
+    def eligible(self) -> int:
+        """Matched text inputs CodeSpyglass meant to supply (binary and policy-omitted excluded)."""
+        return self.matched - self.binary_files - self.omitted_by_policy
+
+    @property
+    def first_party_eligible(self) -> int:
+        return self.first_party_matched - self.first_party_binary - self.first_party_policy
+
+    @property
+    def first_party_omitted(self) -> int:
+        return self.first_party_eligible - self.first_party_scanned
+
+    @property
+    def first_party_coverage_percent(self) -> float | None:
+        if self.first_party_eligible <= 0:
+            return None
+        return round(100 * self.first_party_scanned / self.first_party_eligible, 1)
+
+    @property
+    def limited(self) -> int:
+        return sum(self.omitted_by_limit.values())
+
+    def limit(self, cause: str, first_party: bool) -> None:
+        """Record one file a snapshot cap left out."""
+        self.omitted_by_limit[cause] += 1
+        self.omitted += 1
+        self.first_party_omitted_by_limit += first_party
 
 
-def _snapshot(root: Path, tool: str, workspace: Path, files: list[DiscoveredFile]) -> _Snapshot:
+def _snapshot(
+    root: Path,
+    tool: str,
+    workspace: Path,
+    files: list[DiscoveredFile],
+    *,
+    max_files: int = DEFAULT_TOOL_MAX_FILES,
+    max_bytes: int = DEFAULT_TOOL_MAX_BYTES,
+) -> _Snapshot:
+    """Copy matched inputs in priority order until a cap is reached.
+
+    Files are copied, never hard-linked: the copy is made read-only with chmod, which
+    on a hard link would change the scanned file's own mode, and a native tool could
+    write through a link into the target.
+    """
     directory = workspace / "source"
     directory.mkdir(mode=0o700)
-    copied: set[str] = set()
-    matched, omitted, total, binary_files = 0, 0, 0, 0
-    for item in files:
-        if not _matches(tool, item.relative_path):
+    result = _Snapshot(directory, set(), 0, 0, max_files=max_files, max_bytes=max_bytes)
+    result.tiers = {name: {"matched": 0, "scanned": 0} for name in SNAPSHOT_TIERS}
+    candidates = sorted(
+        (
+            (_snapshot_tier(item.relative_path), index, item)
+            for index, item in enumerate(files)
+            if _matches(tool, item.relative_path)
+        ),
+        key=lambda row: row[:2],
+    )
+    for tier, _, item in candidates:
+        first_party = tier <= 1
+        tier_counts = result.tiers[SNAPSHOT_TIERS[tier]]
+        result.matched += 1
+        tier_counts["matched"] += 1
+        result.first_party_matched += first_party
+
+        if PurePosixPath(item.relative_path).name.lower() in _OMIT_NAMES:
+            result.omitted += 1
+            result.omitted_by_policy += 1
+            result.first_party_policy += first_party
             continue
-        matched += 1
-        if (
-            PurePosixPath(item.relative_path).name.lower() in _OMIT_NAMES
-            or len(copied) >= MAX_FILES
-        ):
-            omitted += 1
+        if len(result.files) >= max_files:
+            result.limit("files", first_party)
             continue
         try:
             data = _read_file(root, item.relative_path)
-            if len(data) > MAX_FILE_BYTES or total + len(data) > MAX_SNAPSHOT_BYTES:
-                omitted += 1
-                continue
-            if b"\0" in data:
-                binary_files += 1
-                continue
+        except OSError:
+            result.omitted += 1
+            result.unreadable += 1
+            continue
+        if len(data) > MAX_FILE_BYTES:
+            result.limit("file_bytes", first_party)
+            continue
+        if b"\0" in data:
+            result.binary_files += 1
+            result.first_party_binary += first_party
+            continue
+        if result.copied_bytes + len(data) > max_bytes:
+            result.limit("snapshot_bytes", first_party)
+            continue
+        try:
             destination = directory / item.relative_path
             destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
             destination.write_bytes(data)
             os.chmod(destination, 0o400)
-            copied.add(item.relative_path)
-            total += len(data)
         except OSError:
-            omitted += 1
+            result.omitted += 1
+            result.unreadable += 1
+            continue
+        result.files.add(item.relative_path)
+        result.copied_bytes += len(data)
+        result.first_party_scanned += first_party
+        tier_counts["scanned"] += 1
     for current, _, _ in os.walk(directory, topdown=False):
         os.chmod(current, 0o500)
-    return _Snapshot(directory, copied, matched, omitted, binary_files)
+    return result
+
+
+def _omission_reason(snapshot: _Snapshot, analyzer_omitted: bool) -> str | None:
+    """A specific reason naming each limit that was hit, with counts."""
+    parts: list[str] = []
+    if snapshot.limited:
+        causes = []
+        by_limit = snapshot.omitted_by_limit
+        if by_limit["files"]:
+            causes.append(
+                f"{by_limit['files']:,} over the {snapshot.max_files:,}-file snapshot limit "
+                "(--tool-max-files)"
+            )
+        if by_limit["file_bytes"]:
+            causes.append(
+                f"{by_limit['file_bytes']:,} larger than the {_size(MAX_FILE_BYTES)} per-file limit"
+            )
+        if by_limit["snapshot_bytes"]:
+            causes.append(
+                f"{by_limit['snapshot_bytes']:,} over the {_size(snapshot.max_bytes)} snapshot "
+                "size limit (--tool-max-bytes)"
+            )
+        coverage = snapshot.first_party_coverage_percent
+        parts.append(
+            f"Snapshot limits omitted {snapshot.limited:,} of {snapshot.eligible:,} eligible "
+            f"files: {'; '.join(causes)}. {snapshot.first_party_omitted_by_limit:,} of the "
+            "omitted files are first-party"
+            + (f"; first-party coverage {coverage:.1f}%." if coverage is not None else ".")
+        )
+    if snapshot.omitted_by_policy:
+        parts.append(
+            f"{snapshot.omitted_by_policy:,} files were left out by CodeSpyglass's fixed input "
+            "policy (ignore files, private key files and identity maps)."
+        )
+    if snapshot.unreadable:
+        parts.append(f"{snapshot.unreadable:,} files could not be read safely and were omitted.")
+    if analyzer_omitted:
+        parts.append("Some analyzer records were omitted or unavailable.")
+    return " ".join(parts) or None
+
+
+def _secret_scan_limitation(tool: str, snapshot: _Snapshot) -> str | None:
+    if tool not in SECRET_SCANNING_TOOLS or not snapshot.first_party_omitted_by_limit:
+        return None
+    coverage = snapshot.first_party_coverage_percent
+    return (
+        f"Secret scanning covered {len(snapshot.files):,} of {snapshot.eligible:,} files; "
+        f"first-party coverage {coverage if coverage is not None else 0:.1f}% "
+        f"({snapshot.first_party_omitted_by_limit:,} first-party files omitted by snapshot "
+        "limits). Credentials in omitted files were not looked for; rerun with a higher "
+        "--tool-max-files or --tool-max-bytes."
+    )
 
 
 @contextmanager
@@ -1065,8 +1267,11 @@ def run_optional_tools(
     exclude_paths: Sequence[Path] = (),
     cache_dir: Path | None = None,
     include_hidden: bool = False,
+    max_files: int = DEFAULT_TOOL_MAX_FILES,
+    max_bytes: int = DEFAULT_TOOL_MAX_BYTES,
 ) -> list[dict[str, Any]]:
     """Run selected prepared tools; never install or fetch an unavailable analyzer."""
+    validate_tool_limits(max_files, max_bytes)
     root = root.resolve(strict=True)
     try:
         cache = _cache_root(cache_dir, root)
@@ -1151,13 +1356,36 @@ def run_optional_tools(
         started = time.monotonic()
         try:
             with _workspace() as workspace:
-                snapshot = _snapshot(root, tool, workspace, files)
+                snapshot = _snapshot(
+                    root, tool, workspace, files, max_files=max_files, max_bytes=max_bytes
+                )
                 run.update(
                     matched_files=snapshot.matched,
                     scanned_files=len(snapshot.files),
                     omitted_files=snapshot.omitted,
                     excluded_binary_files=snapshot.binary_files,
+                    snapshot_limits={
+                        "max_files": max_files,
+                        "max_file_bytes": MAX_FILE_BYTES,
+                        "max_snapshot_bytes": max_bytes,
+                    },
+                    snapshot_bytes=snapshot.copied_bytes,
+                    omitted_by_limit=dict(snapshot.omitted_by_limit),
+                    omitted_by_policy=snapshot.omitted_by_policy,
+                    unreadable_files=snapshot.unreadable,
+                    first_party_eligible_files=snapshot.first_party_eligible,
+                    first_party_scanned_files=snapshot.first_party_scanned,
+                    first_party_omitted_files=snapshot.first_party_omitted,
+                    first_party_omitted_by_limit=snapshot.first_party_omitted_by_limit,
+                    first_party_coverage_percent=snapshot.first_party_coverage_percent,
+                    snapshot_priority={
+                        "order": list(SNAPSHOT_TIERS),
+                        "tiers": snapshot.tiers,
+                    },
                 )
+                if limitation := _secret_scan_limitation(tool, snapshot):
+                    run["coverage_limitation"] = limitation
+                    run["limitations"].insert(0, limitation)
                 if not snapshot.files:
                     run["reason"] = (
                         "No eligible regular text inputs were available for this analyzer."
@@ -1177,13 +1405,12 @@ def run_optional_tools(
                 findings, metrics, omitted = normalize_tool_output(
                     tool, output, snapshot.directory, snapshot.files
                 )
+                incomplete = bool(snapshot.omitted or omitted)
                 run.update(
                     findings=findings,
                     metrics=metrics,
-                    status="partial" if snapshot.omitted or omitted else "completed",
-                    reason="Some inputs or analyzer records were omitted or unavailable."
-                    if snapshot.omitted or omitted
-                    else None,
+                    status="partial" if incomplete else "completed",
+                    reason=_omission_reason(snapshot, bool(omitted)),
                 )
         except (
             OSError,

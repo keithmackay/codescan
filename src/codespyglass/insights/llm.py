@@ -11,6 +11,7 @@ limited, and always labelled as model-generated in reports.
 
 from __future__ import annotations
 
+import contextvars
 import hashlib
 import http.client
 import json
@@ -30,7 +31,8 @@ from typing import Any, NoReturn, Protocol
 
 from codespyglass.composition_graph import _read_source
 from codespyglass.env_file import credential
-from codespyglass.network_tls import client_tls_context
+from codespyglass.file_classification import counts_as_team_code
+from codespyglass.network_tls import client_tls_context, tls_failure_message
 
 CONTRACT_VERSION = "1.0"
 PROVIDERS = ("claude-cli", "anthropic-api")
@@ -270,8 +272,11 @@ class AnthropicApiProvider:
                 raw = response.read(API_MAX_RESPONSE_BYTES + 1)
         except urllib.error.HTTPError as exc:
             self._raise_for_status(exc)
-        except (OSError, TimeoutError, http.client.HTTPException, ValueError):
-            raise LlmError("The Anthropic API request failed or timed out.") from None
+        except (OSError, TimeoutError, http.client.HTTPException, ValueError) as exc:
+            raise LlmError(
+                tls_failure_message("The Anthropic API", exc)
+                or "The Anthropic API request failed or timed out."
+            ) from None
         if len(raw) > API_MAX_RESPONSE_BYTES:
             raise LlmError("The Anthropic API response exceeded the size limit.")
         try:
@@ -518,8 +523,13 @@ def _modules(
     if not batches:
         session.status["modules"] = "no_input"
     answered = 0
+    # Worker threads do not inherit context variables (such as the scan's --vendored
+    # declaration); each task runs in its own copy of the caller's context.
+    contexts = [contextvars.copy_context() for _ in batches]
     with ThreadPoolExecutor(max_workers=4) as pool:
-        for payload in pool.map(describe, batches):
+        for payload in pool.map(
+            lambda context, batch: context.run(describe, batch), contexts, batches
+        ):
             answered += payload is not None
             for row in _rows(payload, "modules"):
                 identifier = row.get("id")
@@ -538,11 +548,18 @@ def _modules(
     return summaries
 
 
+def _team_row(row: Mapping[str, Any]) -> bool:
+    """A saved source record of the team's own code (project origin, not generated/vendored)."""
+    return row.get("source_origin") == "project" and counts_as_team_code(
+        str(row.get("path") or ""), "project"
+    )
+
+
 def _hotspots(session: _Session, analysis: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
     functions = [
         (int(function.get("cyclomatic") or 0), str(row["path"]), function)
         for row in analysis
-        if row.get("source_origin") == "project"
+        if _team_row(row)
         for function in row.get("functions") or []
         if isinstance(function, dict) and isinstance(function.get("line"), int)
     ]
@@ -609,7 +626,7 @@ def _triage(session: _Session, analysis: Sequence[Mapping[str, Any]]) -> list[di
     per_rule: dict[str, int] = {}
     candidates: list[tuple[str, int, str]] = []
     for row in analysis:
-        if row.get("source_origin") != "project":
+        if not _team_row(row):
             continue
         # At most two per file and five per rule, so one noisy file cannot fill the sample.
         for item in (row.get("security") or [])[:2]:

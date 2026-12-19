@@ -57,7 +57,7 @@ codespyglass scan PROJECT --minimal --sql-dialect postgres
 codespyglass scan PROJECT --minimal --sql-dialect postgres --sql-dialect-for 'legacy/**=tsql'
 ```
 
-Infrastructure uses explicit filename/path or recognized schema context. Generic YAML/JSON is not automatically Kubernetes, CI or CloudFormation. Helm chart context comes from inventoried `Chart.yaml`; raw templates remain partial and are never rendered. Hidden inputs follow scan scope: use `--include-hidden` to include `.github/workflows` and hidden CI files. No target-provided plugin, configuration script or template is loaded as executable code.
+Infrastructure uses explicit filename/path or recognized schema context. Generic YAML/JSON is not automatically Kubernetes, CI or CloudFormation. Helm chart context comes from inventoried `Chart.yaml`; raw templates remain partial and are never rendered. Hidden inputs follow scan scope: conventional CI configuration (`.github/workflows`, `.gitlab-ci.yml`, `.circleci` and the other paths listed in [CLI](CLI.md)) is included by default; use `--include-hidden` for other hidden inputs. No target-provided plugin, configuration script or template is loaded as executable code.
 
 ## Contributor validation
 

@@ -178,7 +178,7 @@ def test_gitlab_token_is_sent_only_in_private_token_header(monkeypatch):
         def read(self, _limit):
             return b"[]"
 
-    def success(request, timeout):
+    def success(request, timeout, context):
         captured["token_header"] = request.get_header("Private-token")
         captured["url"] = request.full_url
         captured["timeout"] = timeout
