@@ -184,3 +184,24 @@ def test_scan_report_opens_with_the_brief_and_keeps_full_detail_collapsed(tmp_pa
     assert results["insights"]["hosted"]["status"] == "not_requested"
     assert results["insights"]["llm"]["status"] == "not_requested"
     assert results["insights"]["delivery"]["status"] == "not_requested"  # minimal profile
+
+
+def test_team_tiles_are_always_open_with_no_toggle():
+    tiles = [
+        {"id": "a", "title": "Review flow", "value": "2 days", "detail": "Median.", "tone": "good"},
+        {
+            "id": "b",
+            "title": "Hotspots",
+            "value": "3 files",
+            "detail": "Most changed.",
+            "tone": "warn",
+        },
+    ]
+    rendered = render_brief({"brief": {"status": "ok", "shop_profile": tiles}})
+    start = rendered.index('id="shop-profile"')
+    section = rendered[start : rendered.index("</section>", start)]
+    assert "<details" not in section and "<summary" not in section
+    assert section.count('class="shop-tile') == 2
+    for text in ("Review flow", "2 days", "Median.", "Hotspots", "3 files", "Most changed."):
+        assert text in section
+    assert "Open a tile" not in section
