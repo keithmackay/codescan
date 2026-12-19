@@ -56,6 +56,12 @@ DEFAULT_REVIEW_THREAD_LIMIT = 50
 # One shared budget of GitHub API requests per hosted run (--hosted-max-requests).
 DEFAULT_MAX_REQUESTS = 2000
 MAX_REQUESTS_CEILING = 50000
+# The newest workflow runs read for pipeline statistics (--hosted-max-runs).
+DEFAULT_MAX_RUNS = 5000
+MAX_RUNS_CEILING = 1_000_000
+# Wall-clock budget of the hosted stage, in seconds (--hosted-max-seconds).
+DEFAULT_MAX_SECONDS = 900
+MAX_SECONDS_CEILING = 86400
 AZURE_MAX_THREAD_FAILURES = 3
 
 _REMOTE = re.compile(
@@ -1320,6 +1326,33 @@ def _azure_limitations(review_limit: int) -> list[str]:
     ]
 
 
+@dataclass(frozen=True)
+class HostedLimits:
+    """The GitHub limits of one hosted run: requests, workflow runs read and seconds.
+
+    `started` is the clock reading when the hosted stage began (default: when the groups
+    start); `progress` receives a console line at most every 30 seconds of a long read.
+    """
+
+    max_requests: int = DEFAULT_MAX_REQUESTS
+    max_runs: int = DEFAULT_MAX_RUNS
+    max_seconds: int = DEFAULT_MAX_SECONDS
+    clock: Callable[[], float] = time.monotonic
+    started: float | None = None
+    progress: Callable[[str], None] | None = None
+
+
+def _check_limits(max_requests: int, max_runs: int, max_seconds: int) -> None:
+    """Raise ValueError when a hosted limit is outside its accepted range."""
+    for what, value, ceiling in (
+        ("request budget", max_requests, MAX_REQUESTS_CEILING),
+        ("run cap", max_runs, MAX_RUNS_CEILING),
+        ("time budget (seconds)", max_seconds, MAX_SECONDS_CEILING),
+    ):
+        if not 1 <= value <= ceiling:
+            raise ValueError(f"The hosted {what} must be between 1 and {ceiling:,}; got {value}.")
+
+
 _SIGNALS_NOT_REQUESTED = (
     "Delivery evidence groups were not requested (--hosted-signals none); this is not a gap "
     "in the repository's setup."
@@ -1335,14 +1368,16 @@ def _github_pipeline_evidence(
     now: datetime,
     thresholds: Thresholds | None,
     flow_requests: int,
-    max_requests: int = DEFAULT_MAX_REQUESTS,
+    limits: HostedLimits | None = None,
     root: Path | None = None,
 ) -> dict[str, Any]:
     """Run the GitHub delivery-evidence groups once per repository and attach the facts.
 
     The groups draw from what is left of the run's request budget after the pull-request
-    and issue flow (`flow_requests`).
+    and issue flow (`flow_requests`), and from what is left of its time budget.
     """
+    limits = limits or HostedLimits()
+    max_requests = limits.max_requests
     from codespyglass.insights.github_signals import (
         GROUPS as GITHUB_GROUPS,
     )
@@ -1362,6 +1397,8 @@ def _github_pipeline_evidence(
             "max_requests": max_requests,
             "used": flow_requests,
             "stopped_by": "budget" if flow_requests >= max_requests else None,
+            "max_seconds": limits.max_seconds,
+            "max_runs": limits.max_runs,
             "rate_limit_reserve": None,
             "lowest_rate_limit_remaining": None,
         }
@@ -1369,7 +1406,9 @@ def _github_pipeline_evidence(
     else:
         section, facts = collect_github_signals(
             targets, token, transport, groups=selected, now=now, thresholds=thresholds,
-            max_requests=max_requests, prior_requests=flow_requests,
+            max_requests=max_requests, prior_requests=flow_requests, max_runs=limits.max_runs,
+            max_seconds=limits.max_seconds, clock=limits.clock, started=limits.started,
+            progress=limits.progress,
             checkouts={path: root if path == "." else root / path for path in targets}
             if root is not None
             else None,
@@ -1454,6 +1493,10 @@ def collect_hosted_activity(
     github_signals: Collection[str] = (),
     github_transport: AzureTransport = _github_request,
     max_requests: int = DEFAULT_MAX_REQUESTS,
+    max_runs: int = DEFAULT_MAX_RUNS,
+    max_seconds: int = DEFAULT_MAX_SECONDS,
+    clock: Callable[[], float] = time.monotonic,
+    progress: Callable[[str], None] | None = None,
 ) -> dict[str, Any]:
     """Collect pull-request and issue flow for each repository on a selected provider.
 
@@ -1464,13 +1507,13 @@ def collect_hosted_activity(
     `github_signals` does the same for GitHub (`codespyglass.insights.github_signals.GROUPS`),
     once per repository, through `github_transport` (REST and GraphQL). Every GitHub
     request of the run, flow and delivery evidence alike, draws from one budget of
-    `max_requests` (`--hosted-max-requests`).
+    `max_requests` (`--hosted-max-requests`). Pipeline statistics read at most the newest
+    `max_runs` workflow runs (`--hosted-max-runs`), and the GitHub requests stop once
+    `max_seconds` (`--hosted-max-seconds`) have passed on `clock` since this stage began;
+    `progress` receives a console line at most every 30 seconds of a long read.
     """
-    if not 1 <= max_requests <= MAX_REQUESTS_CEILING:
-        raise ValueError(
-            f"The hosted request budget must be between 1 and {MAX_REQUESTS_CEILING:,}; "
-            f"got {max_requests}."
-        )
+    _check_limits(max_requests, max_runs, max_seconds)
+    limits = HostedLimits(max_requests, max_runs, max_seconds, clock, clock(), progress)
     selected = set(providers) if providers is not None else ({"github"} if enabled else set())
     unknown = selected - set(PROVIDERS)
     if unknown:
@@ -1515,6 +1558,11 @@ def collect_hosted_activity(
                 f"Not read: the request budget ({max_requests:,} requests, "
                 "--hosted-max-requests) was used up before this repository's pull requests "
                 "and issues were read."
+            )
+        if clock() - (limits.started or 0.0) >= max_seconds:
+            raise HostedError(
+                f"Not read: the time budget ({max_seconds:,} seconds, --hosted-max-seconds) "
+                "ran out before this repository's pull requests and issues were read."
             )
         calls["github"] += 1
         return transport(query, variables, github_token)
@@ -1614,7 +1662,7 @@ def collect_hosted_activity(
     if "github" in selected:
         report["github"] = _github_pipeline_evidence(
             report, github_targets, credentials.get("github"), github_transport,
-            github_signals, moment, thresholds, calls["github"], max_requests, root,
+            github_signals, moment, thresholds, calls["github"], limits, root,
         )  # fmt: skip
     report["elapsed_seconds"] = round(time.monotonic() - started, 1)
     combined = _combined(pools, moment, thresholds)

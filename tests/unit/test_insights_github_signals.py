@@ -2277,7 +2277,8 @@ def test_a_window_over_the_result_limit_is_read_in_date_slices(tmp_path):
     assert pipelines["window"] == {
         "from": "2026-04-10", "to": "2026-12-17", "requested_days": 365, "covered_days": 365,
         "long_window": True, "complete": True, "runs_total": 2500, "runs_read": 2500,
-        "truncated_days": [],
+        "truncated_days": [], "run_cap": 5000, "run_cap_reached": False,
+        "incomplete_reason": None,
     }  # fmt: skip
     assert sum(pipelines["events"].values()) == 2500  # each run counted once
     ranges = list(dict.fromkeys(_created_ranges(fake)))
@@ -2406,3 +2407,211 @@ def test_waiting_runs_over_the_result_limit_are_counted_from_total_count(tmp_pat
         "status-filtered query. The pending count is GitHub's total; the pending ages cover "
         "the newest runs read."
     )
+
+
+# --- run cap, time budget and progress for long hosted reads (#34) ---------------------------
+
+
+class _Clock:
+    """A fake monotonic clock that moves only when the transport is called."""
+
+    def __init__(self, step=0.0):
+        self.now, self.step = 1000.0, step
+
+    def __call__(self):
+        return self.now
+
+
+def _ticking(fake, clock):
+    def transport(method, url, body, token):
+        clock.now += clock.step
+        return fake(method, url, body, token)
+
+    return transport
+
+
+def _limited(tmp_path, fake, *, groups=DELIVERY, clock=None, lines=None, **limits):
+    _git(tmp_path / "widget", f"git@github.com:{OWNER}/{NAME}.git")
+    clock = clock or _Clock()
+    return collect_hosted_activity(
+        tmp_path, ["widget"], providers=["github"], token=TOKEN, transport=_flow,
+        github_transport=_ticking(fake, clock), now=NOW, github_signals=groups, clock=clock,
+        progress=None if lines is None else lines.append, **limits,
+    )  # fmt: skip
+
+
+def test_run_cap_stops_at_the_newest_runs_and_reports_the_covered_span(tmp_path):
+    # 12,000 runs, forty a day: far past the cap of 500, which the newest 13 days hold.
+    fake = BusyGitHub(quiet=0, runs=_spread(12000, 1, 40))
+    report = _limited(tmp_path, fake, groups=("pipelines",), max_runs=500)
+    pipelines = report["github"]["repositories"][0]["groups"]["pipelines"]
+    window = pipelines["window"]
+    assert pipelines["status"] == "partial"
+    assert window["run_cap"] == 500 and window["run_cap_reached"] is True
+    assert window["complete"] is False and window["runs_total"] == 12000
+    # The oldest day read is incomplete, so the span ends the day after it.
+    assert window["runs_read"] == pipelines["runs"] == 461
+    assert (window["from"], window["to"], window["covered_days"]) == (
+        "2026-12-05", "2026-12-17", 13,
+    )  # fmt: skip
+    assert (
+        pipelines["reason"]
+        == window["incomplete_reason"]
+        == (
+            "Run statistics and default-branch health cover the newest 461 workflow runs over 13 "
+            "days (2026-12-05 to 2026-12-17) of the 12,000 GitHub reported for the 365-day window; "
+            "stopped by the run cap (500 runs, --hosted-max-runs)."
+        )
+    )
+    # Four probes over the result limit, then five pages of the newest slice (500 runs):
+    # paging stopped at the cap and no older slice was asked for.
+    assert _created_ranges(fake) == [
+        "2025-12-17..2026-12-17", "2026-06-18..2026-12-17", "2026-09-18..2026-12-17",
+        "2026-11-03..2026-12-17", *["2026-11-26..2026-12-17"] * 5,
+    ]  # fmt: skip
+    assert sum(pipelines["events"].values()) == 461
+    signal_text = _partial_span_text(report)
+    assert "the newest 461 runs over 13 days (2026-12-05 to 2026-12-17; run cap 500" in (
+        signal_text
+    )
+    assert report["github"]["request_budget"]["stopped_by"] is None
+
+
+def _partial_span_text(report):
+    from codespyglass.insights.brief_pipelines import _partial_span
+
+    return _partial_span(report["github"]["repositories"][0]["groups"]["pipelines"])
+
+
+def test_run_cap_below_the_total_is_not_reached_when_the_window_fits(tmp_path):
+    fake = BusyGitHub(quiet=0, runs=_spread(2500, 1, 10))
+    report = _limited(tmp_path, fake, groups=("pipelines",), max_runs=2500)
+    window = report["github"]["repositories"][0]["groups"]["pipelines"]["window"]
+    assert window["complete"] is True and window["run_cap_reached"] is False
+    assert window["runs_read"] == 2500
+
+
+def test_time_budget_keeps_read_groups_and_skips_the_rest_with_reasons(tmp_path):
+    # Every GitHub request takes 10 seconds; the budget of 200 seconds runs out while the
+    # workflow runs are read.
+    clock = _Clock(step=10.0)
+    lines = []
+    fake = BusyGitHub(quiet=0)
+    report = _limited(
+        tmp_path, fake, groups=("branch-policies", "pipelines", "pr-checks", "governance"),
+        clock=clock, lines=lines, max_seconds=200,
+    )  # fmt: skip
+    repository = report["github"]["repositories"][0]
+    groups = repository["groups"]
+    assert groups["branch-policies"]["status"] == "completed"
+    pipelines = groups["pipelines"]
+    assert pipelines["status"] == "partial"
+    assert pipelines["reason"].startswith(
+        "Workflow runs created from 2026-06-18 to 2026-12-17 were read in full (183 of the "
+        "365-day window; 1,200 runs of the 1,200 GitHub reported for the window); stopped by "
+        "the time budget (200 seconds, --hosted-max-seconds)."
+    )
+    assert pipelines["runs"] == 1200  # the group in progress keeps what it read
+    skipped = (
+        "Not collected: stopped by the time budget (200 seconds, --hosted-max-seconds) before "
+        "this group was started."
+    )
+    for name in ("pr-checks", "governance"):
+        assert groups[name]["status"] == "skipped" and groups[name]["reason"] == skipped
+    assert repository["status"] == "partial"
+    budget = report["github"]["request_budget"]
+    assert budget["stopped_by"] == "time" and budget["max_seconds"] == 200
+    # Progress: at most one line per 30 seconds, naming the group and the requests used.
+    assert 1 <= len(lines) <= 200 // 30
+    assert all("requests used" in line for line in lines)
+    assert any("repository 1, pipelines;" in line for line in lines)
+    notes = unmeasured_notes(report)
+    assert any(
+        note.startswith("Checks on merged pull requests (GitHub) was skipped:") for note in notes
+    )
+
+
+def test_time_budget_spent_before_a_repository_skips_all_its_groups(tmp_path):
+    clock = _Clock()
+    fake = BusyGitHub(quiet=0)
+
+    def slow_flow(query, variables, token):
+        clock.now += 500
+        return _flow(query, variables, token)
+
+    _git(tmp_path / "widget", f"git@github.com:{OWNER}/{NAME}.git")
+    report = collect_hosted_activity(
+        tmp_path, ["widget"], providers=["github"], token=TOKEN, transport=slow_flow,
+        github_transport=fake, now=NOW, github_signals=("pipelines", "governance"),
+        clock=clock, max_seconds=400,
+    )  # fmt: skip
+    repository = report["github"]["repositories"][0]
+    assert repository["status"] == "skipped"
+    assert {group["status"] for group in repository["groups"].values()} == {"skipped"}
+    assert not fake.calls  # no delivery-evidence request was made
+    assert report["repositories"][0]["status"] == "unavailable"  # flow stopped too
+    assert "time budget (400 seconds" in report["repositories"][0]["reason"]
+
+
+def test_defaults_leave_a_small_repository_report_unchanged(tmp_path):
+    def stripped(report):
+        report = copy.deepcopy(report)
+        report.pop("elapsed_seconds", None)
+        report["github"].pop("elapsed_seconds", None)
+        return report
+
+    baseline = _hosted(tmp_path / "a", FakeGitHub())
+    lines = []
+    frozen = _limited(tmp_path / "b", FakeGitHub(), groups=GROUPS, lines=lines)
+    for row in frozen["repositories"]:
+        row["local"] = baseline["repositories"][0]["local"]
+    assert stripped(frozen) == stripped(baseline)
+    assert not lines  # a fast read prints no progress
+    budget = baseline["github"]["request_budget"]
+    assert (budget["max_runs"], budget["max_seconds"], budget["stopped_by"]) == (5000, 900, None)
+    statuses = {g["status"] for g in baseline["github"]["repositories"][0]["groups"].values()}
+    assert "skipped" not in statuses
+    window = _group(baseline, "pipelines")["window"]
+    assert window["run_cap_reached"] is False and window["incomplete_reason"] is None
+
+
+@pytest.mark.parametrize(
+    ("flag", "value"),
+    [("--hosted-max-runs", "0"), ("--hosted-max-runs", "x"), ("--hosted-max-seconds", "0"),
+     ("--hosted-max-seconds", "86401")],
+)  # fmt: skip
+def test_cli_run_cap_and_time_budget_reject_bad_values(flag, value, capsys):
+    with pytest.raises(SystemExit):
+        build_parser().parse_args(["scan", ".", flag, value])
+    assert flag in capsys.readouterr().err
+
+
+def test_cli_run_cap_and_time_budget_defaults_reach_the_collector(tmp_path, monkeypatch):
+    from codespyglass.insights import enrich
+
+    parse = build_parser().parse_args
+    args = parse(["scan", "."])
+    assert (args.hosted_max_runs, args.hosted_max_seconds) == (5000, 900)
+    args = parse(["scan", ".", "--hosted-max-runs", "800", "--hosted-max-seconds", "60"])
+    assert (args.hosted_max_runs, args.hosted_max_seconds) == (800, 60)
+    with pytest.raises(ValueError, match="run cap must be between 1"):
+        collect_hosted_activity(tmp_path, [], max_runs=0)
+    with pytest.raises(ValueError, match="time budget"):
+        collect_hosted_activity(tmp_path, [], max_seconds=0)
+    seen = {}
+
+    class Captured(Exception):
+        pass
+
+    def capture(*args, **kwargs):
+        seen.update(kwargs)
+        raise Captured
+
+    monkeypatch.setattr(enrich, "collect_hosted_activity", capture)
+    options = enrich.InsightOptions(
+        delivery=False, hosted=("github",), hosted_max_runs=800, hosted_max_seconds=60
+    )
+    with pytest.raises(Captured):
+        enrich.build_insights(tmp_path, {}, [], options)
+    assert (seen["max_runs"], seen["max_seconds"]) == (800, 60)
+    assert callable(seen["progress"])

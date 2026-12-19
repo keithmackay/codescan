@@ -109,6 +109,17 @@ the newest span read in full, `window.from` is its start, and the reason names t
 read against GitHub's total and the cause; default-branch health from a span shorter than 90 days
 is shown but not graded.
 
+Two more limits keep a busy repository from holding up the scan. `--hosted-max-runs N` (default
+5,000) caps the workflow runs read for pipeline statistics, newest first: once reached, no older
+slice or page is read, the statistics cover the newest runs and the days they span, and the brief
+says so ("these figures cover the newest 4,980 runs over 21 days"); the `window` block records
+`run_cap`, `run_cap_reached`, `runs_read`, `runs_total`, `covered_days`, `complete: false` and
+`incomplete_reason`. `--hosted-max-seconds N` (default 900) is a wall-clock budget for the hosted
+stage: when it runs out, groups already read are kept, the group in progress keeps what it read and
+is `partial` with the reason, and groups not started are `skipped` with the reason
+(`github.request_budget.stopped_by` is `time`). During a long hosted read CodeSpyglass prints the
+repository label, the group and the requests used to standard error, at most every 30 seconds.
+
 The GitHub CLI's default token covers everything except project boards. To add those, run
 `gh auth refresh -s read:project` (optional; verified live: with it CodeSpyglass reads the repository's
 linked Projects boards, counting items by status group; without it the report says project boards

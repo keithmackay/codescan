@@ -456,10 +456,20 @@ what was covered, for example "Merged pull requests created from 2026-10-02 to 2
 90-day window were read; stopped by the request budget (2,000 requests, --hosted-max-requests)."
 A group the stop reached before its first request is `unavailable` with the same wording. The
 `github.request_budget` block records `max_requests`, `used` (flow and groups), `stopped_by`
-(`budget`, `reserve`, `rate_limited` or `null`), `rate_limit_reserve` and
-`lowest_rate_limit_remaining`; `github.requests` keeps the per-group counts. When a group is
-partial because of the budget, rerun with a larger `--hosted-max-requests`; when the reserve
-stopped it, rerun after GitHub's hourly window resets.
+(`budget`, `time`, `reserve`, `rate_limited` or `null`), `max_seconds`, `max_runs`,
+`rate_limit_reserve` and `lowest_rate_limit_remaining`; `github.requests` keeps the per-group
+counts. When a group is partial because of the budget, rerun with a larger `--hosted-max-requests`;
+when the reserve stopped it, rerun after GitHub's hourly window resets.
+
+**Time budget and progress.** `--hosted-max-seconds N` (default 900, at most 86,400) bounds the
+hosted stage by wall-clock time, counted from the start of the stage (pull requests and issues
+included). When it runs out, no further GitHub request is made: groups already read keep their
+results, the group in progress keeps what it read and is `partial` with a reason naming "the time
+budget (900 seconds, --hosted-max-seconds)", and groups not yet started (or a group whose first
+request the budget stopped) are `skipped` with "Not collected: stopped by the time budget (...)
+before this group was started."; a repository reached after the budget ran out is `skipped` with
+all its groups. During a long read CodeSpyglass prints a line to standard error at most every 30
+seconds with the repository label, the group and the requests and seconds used.
 
 **GitHub's 1,000-result limit.** `GET /actions/runs` (and `/actions/workflows/{id}/runs`) returns at
 most 1,000 runs when the query is filtered by `actor`, `branch`, `check_suite_id`, `created`,
@@ -485,6 +495,16 @@ full; the oldest run when the whole window was read), `to`, `requested_days`, `c
 `complete` (false when a stop, a truncated day or a `total_count` above the runs read left runs
 out), `runs_total` (GitHub's `total_count` for the window), `runs_read` (the runs the statistics
 use), `truncated_days` and `long_window`, which is true only when `covered_days` is at least 90.
+
+**Run cap.** `--hosted-max-runs N` (default 5,000, at most 1,000,000) caps the workflow runs read
+for pipeline statistics. Slices and pages are read newest first, so once N runs are kept no older
+slice is asked for and the slice in progress stops paging; the span ends at the oldest whole day
+read, like any other stop. The `window` block then has `run_cap_reached: true`, `complete: false`
+and `incomplete_reason`, for example "Run statistics and default-branch health cover the newest
+461 workflow runs over 13 days (2026-12-05 to 2026-12-17) of the 12,000 GitHub reported for the
+365-day window; stopped by the run cap (500 runs, --hosted-max-runs).", and the brief adds
+"Partial: these figures cover the newest N runs over D days (A to B; run cap N, --hosted-max-runs)."
+`window.run_cap` records the cap and `window.incomplete_reason` is `null` for a complete window.
 The brief grades default-branch health only on a long window: a partial window of 90 days or more
 is graded with "Partial: these figures cover A to B (N of the 365 requested days read in full)"
 added to the signal and tile, and a shorter one is shown as "Not graded (short span)" with the
