@@ -93,7 +93,7 @@ Ask: *"Which folder holds the code? Please give the full path."* Do not look ins
 1. Confirm it exists and is a directory. Print the resolved absolute path back and get a yes. Quote paths with spaces.
 2. Check it is not the tool folder, unless they really mean it.
 3. Look for repositories with a read-only listing, for example `find TARGET -maxdepth 3 -name .git`. If there are **two or more repositories or package roots** (the tool calls them nested projects), tell the person and ask step 3. The scan prints "Detected N nested project(s)" and, unattended, **refuses to start** without the step 3 flags.
-4. Hidden folders (names starting with `.`) are skipped by default, including lockfiles inside them. If the person says important files are in one, ask whether to add `--include-hidden`.
+4. Hidden folders (names starting with `.`) are skipped by default, including lockfiles inside them. Conventional CI configuration is always included without the flag (`.github/workflows`, `.github/actions`, `.github/dependabot.yml`, `.gitlab-ci.yml`, `.gitlab/ci`, `.circleci`, `.buildkite`, `.azure-pipelines`, `.drone.yml`, `.travis.yml`, `.woodpecker`); other hidden files such as `.env` stay out, and `--exclude` still removes CI files. If the person says other important files are in a hidden folder, ask whether to add `--include-hidden`.
 
 ### Step 3. Layout and activity view (only for nested projects)
 
@@ -161,7 +161,7 @@ Tool ids: `scc`, `gitleaks`, `ruff`, `bandit`, `hadolint`, `osv`. Add `--extra-t
 
 - **Date range**: `--since YYYY-MM-DD`, `--until YYYY-MM-DD` limit Git activity.
 - **Exclusions**: `--exclude 'GLOB'`, repeatable, `**` spans folders. OSV-Scanner applies its own ignore rules and does not use these.
-- **Hidden folders**: `--include-hidden`.
+- **Hidden folders**: `--include-hidden` (conventional CI configuration is always included).
 - **Thresholds**: *"Do you have a thresholds file that changes how grades are decided?"* `--thresholds FILE`, a JSON object of threshold id to value. An unknown id stops the run before any analysis. See [Thresholds](docs/EXECUTIVE_BRIEF.md#thresholds).
 - **SQL dialect** (ask when the target has `.sql` files and no dialect is set): *"The project has SQL files. Which database do they target: PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, SQLite, BigQuery, Snowflake, Redshift, Databricks, Spark SQL, Db2 or Teradata?"* Pass `--sql-dialect NAME` (`postgres`, `mysql`, `mariadb`, `tsql`, `oracle`, `sqlite`, `bigquery`, `snowflake`, `redshift`, `databricks`, `sparksql`, `db2`, `teradata`), or `--sql-dialect-for 'GLOB=NAME'` per folder when several are mixed. If the person does not know, leave it out: CodeSpyglass infers a dialect only when drivers, database images or dialect-only syntax clearly point to one, labels it `inferred` with the evidence, and otherwise leaves SQL unparsed and names the candidates and the flag in the report. `.sql` alone never selects a dialect.
 - **Git insights**: `--no-insights` omits the Git working-practice insights.

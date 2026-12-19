@@ -546,21 +546,41 @@ def summaries(results: Sequence[SourceAnalysis]) -> list[PackSummary]:
     return rows
 
 
+def _status_message(row: PackSummary, excluded_ci_files: int, sql_note: str | None) -> str:
+    if row["files_total"] == 0:
+        message = (
+            f"No files for the {row['name']} pack were found in the scan scope; nothing to parse."
+        )
+        if row["language"] == "ci" and excluded_ci_files:
+            message = (
+                f"No files for the {row['name']} pack were analysed: {excluded_ci_files} "
+                "conventional CI configuration file(s) exist but were excluded by --exclude "
+                "pattern(s); remove the matching pattern to analyse them."
+            )
+        return message
+    return (
+        f"Parsed {row['files_analyzed']}/{row['files_total']} file(s); "
+        f"{row['metric_profile']}; per-metric applicability and coverage are reported separately."
+        + (f" {sql_note}" if sql_note and row["language"] == "sql" else "")
+    )
+
+
 def analyzer_statuses(
-    results: Sequence[SourceAnalysis], *, sql_note: str | None = None
+    results: Sequence[SourceAnalysis],
+    *,
+    excluded_ci_files: int = 0,
+    sql_note: str | None = None,
 ) -> list[AnalyzerStatus]:
-    """``sql_note`` (how the SQL dialect was chosen) is appended to the SQL pack's message."""
+    """Per-pack statuses.
+
+    ``excluded_ci_files`` explains an empty CI pack; ``sql_note`` (how the SQL dialect
+    was chosen) is appended to the SQL pack's message.
+    """
     return [
         AnalyzerStatus(
             f"language.{row['language']}",
             row["status"],
-            f"Parsed {row['files_analyzed']}/{row['files_total']} file(s); "
-            f"{row['metric_profile']}; per-metric applicability and coverage are reported separately."
-            + (
-                f" {sql_note}"
-                if sql_note and row["language"] == "sql" and row["files_total"]
-                else ""
-            ),
+            _status_message(row, excluded_ci_files, sql_note),
         )
         for row in summaries(results)
     ]

@@ -126,6 +126,11 @@ class ScanScope:
     report_layout: str = "overall"
     activity_view: str = "separate"
     subproject_boundaries: tuple[str, ...] = ()
+    # Hidden CI configuration admitted by convention without include_hidden
+    # (codespyglass.discovery.CONVENTIONAL_CI_PATTERNS); empty when hidden files are included.
+    conventional_ci_paths: tuple[str, ...] = ()
+    conventional_ci_files_admitted: int = 0
+    conventional_ci_files_excluded: int = 0
     # How ``sql_dialect`` was chosen: explicit, inferred, ambiguous, unselected or
     # not_applicable (no SQL files). Inferred dialects carry the signals they rest on.
     sql_dialect_basis: str = "not_applicable"
