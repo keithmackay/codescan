@@ -120,8 +120,8 @@ class _GitResult:
     reason: str | None = None
 
 
-def _git(root: Path, *args: str, timeout: float, max_output_bytes: int) -> _GitResult:
-    """Bound wall time and captured output without keeping an unbounded pipe in RAM."""
+def git_environment() -> dict[str, str]:
+    """Read-only, prompt-free Git environment that never inherits a caller's repository."""
     environment = os.environ.copy()
     environment.update(
         {
@@ -144,7 +144,12 @@ def _git(root: Path, *args: str, timeout: float, max_output_bytes: int) -> _GitR
         "GIT_SHALLOW_FILE",
     ):
         environment.pop(name, None)
-    command = [
+    return environment
+
+
+def git_command(root: Path, *args: str) -> list[str]:
+    """Argument array for a read-only Git call with hooks-free, stable output settings."""
+    return [
         "git",
         "--no-pager",
         "-c",
@@ -159,6 +164,12 @@ def _git(root: Path, *args: str, timeout: float, max_output_bytes: int) -> _GitR
         str(root),
         *args,
     ]
+
+
+def _git(root: Path, *args: str, timeout: float, max_output_bytes: int) -> _GitResult:
+    """Bound wall time and captured output without keeping an unbounded pipe in RAM."""
+    environment = git_environment()
+    command = git_command(root, *args)
     started = time.monotonic()
     try:
         with (
