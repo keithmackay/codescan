@@ -425,6 +425,19 @@ def _format_name(filename: str, language: str, binary: bool) -> str:
     return "Unrecognized"
 
 
+TEST_PATH = re.compile(
+    r"(^|/)(tests?|__tests__|specs?|e2e|testing)/|\.(test|spec)\.[A-Za-z]+$"
+    r"|_test\.(go|py|rs|rb)$|(^|/)test_[^/]*\.py$|Tests?\.(cs|java|kt)$",
+    re.IGNORECASE,
+)
+"""Paths that conventionally hold tests: test directories and test-file naming patterns."""
+
+
+def is_test_path(path: str) -> bool:
+    """True when a repository-relative path follows a common test directory or file pattern."""
+    return TEST_PATH.search(path) is not None
+
+
 def classify_file(item: FileInventory) -> FileClassification:
     """Classify a measured inventory item using bounded name/path clues only."""
     path = item.path.replace("\\", "/")

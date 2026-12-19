@@ -7,7 +7,7 @@ import re
 from datetime import UTC, datetime
 from typing import Any
 
-from codespyglass.agent_bundle import BUNDLE_VERSION, redact_agent_text
+from codespyglass.agent_bundle import SUPPORTED_BUNDLE_VERSIONS, redact_agent_text
 
 COMMENTARY_VERSION = "1.0"
 _FINDING_CITATION = re.compile(r"\[(?!CVE-\d{4}-)([A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*-\d{3})\]")
@@ -50,7 +50,7 @@ def create_agent_commentary(
         raise AgentCommentaryError("input is not valid UTF-8 JSON") from exc
     if not isinstance(bundle, dict) or not isinstance(bundle.get("source"), dict):
         raise AgentCommentaryError("input must be a CodeSpyglass agent bundle")
-    if bundle.get("bundle_version") != BUNDLE_VERSION:
+    if bundle.get("bundle_version") not in SUPPORTED_BUNDLE_VERSIONS:
         raise AgentCommentaryError("agent bundle has no supported bundle version")
     if not isinstance(response, str) or not response.strip():
         raise AgentCommentaryError("commentary response must not be empty")

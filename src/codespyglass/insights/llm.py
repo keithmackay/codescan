@@ -30,7 +30,7 @@ from typing import Any, NoReturn, Protocol
 
 from codespyglass.composition_graph import _read_source
 from codespyglass.env_file import credential
-from codespyglass.network_tls import client_tls_context
+from codespyglass.network_tls import client_tls_context, tls_failure_message
 
 CONTRACT_VERSION = "1.0"
 PROVIDERS = ("claude-cli", "anthropic-api")
@@ -270,8 +270,11 @@ class AnthropicApiProvider:
                 raw = response.read(API_MAX_RESPONSE_BYTES + 1)
         except urllib.error.HTTPError as exc:
             self._raise_for_status(exc)
-        except (OSError, TimeoutError, http.client.HTTPException, ValueError):
-            raise LlmError("The Anthropic API request failed or timed out.") from None
+        except (OSError, TimeoutError, http.client.HTTPException, ValueError) as exc:
+            raise LlmError(
+                tls_failure_message("The Anthropic API", exc)
+                or "The Anthropic API request failed or timed out."
+            ) from None
         if len(raw) > API_MAX_RESPONSE_BYTES:
             raise LlmError("The Anthropic API response exceeded the size limit.")
         try:
