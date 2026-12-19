@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Literal
 
 from codespyglass.discovery import discover_files
+from codespyglass.file_classification import team_code_entries
 from codespyglass.models import Evidence, Finding
 
 TEST_DIRECTORY_NAMES = {"test", "tests", "spec", "specs"}
@@ -53,8 +54,9 @@ def analyze_tests_docs(
     include_documentation: bool = True,
 ) -> tuple[list[Finding], Literal["completed", "partial"]]:
     findings: list[Finding] = []
-    entries = discover_files(
-        root, excludes=excludes, include_hidden=True, exclude_paths=exclude_paths
+    # Tests, documents and coverage reports inside generated or vendored folders are not the team's.
+    entries, _ = team_code_entries(
+        discover_files(root, excludes=excludes, include_hidden=True, exclude_paths=exclude_paths)
     )
     test_evidence: list[Evidence] = []
     doc_evidence: list[Evidence] = []
@@ -183,3 +185,21 @@ def analyze_tests_docs(
             )
         )
     return findings, "partial" if coverage_errors else "completed"
+
+
+def tests_docs_message(findings: list[Finding]) -> str | None:
+    """Why test/documentation discovery is partial: coverage artifacts it could not read."""
+    artifacts = [
+        evidence
+        for finding in findings
+        for evidence in finding.evidence
+        if evidence.kind == "coverage_artifact"
+    ]
+    unreadable = [e for e in artifacts if e.detail == "line percentage unavailable"]
+    if not unreadable:
+        return None
+    return (
+        f"Line coverage could not be read from {len(unreadable)} of {len(artifacts)} coverage "
+        f"artifact(s) (unsupported format, no line totals, or larger than "
+        f"{MAX_COVERAGE_ARTIFACT_BYTES // (1024 * 1024)} MiB), for example {unreadable[0].path}."
+    )

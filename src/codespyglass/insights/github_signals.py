@@ -54,6 +54,7 @@ from codespyglass.insights.hosted import (
     AzureTransport,
     HostedError,
     HostedHttpError,
+    HostedMalformedResponse,
     HostedRateLimited,
     _time,
 )
@@ -79,6 +80,19 @@ WINDOW_DAYS = 365
 MAX_LISTING_PAGES = 200
 MAX_RUN_SECONDS = 35 * 86400  # GitHub's workflow run time limit
 PULL_PAGE = 50
+COMMIT_PAGE = 100
+ITEM_PAGE = 100
+# GitHub ends a query that runs past its time limit with HTTP 502/503/504, or with a GraphQL
+# error that reports a timeout; a gateway in front of it may instead return a body that is not
+# valid JSON (HTML or truncated, with any status). The page is asked for again at half the size, down to MIN_PAGE;
+# the smaller size is kept for the rest of that list. Nested counts (checks, reviews and threads
+# per pull request) stay as they are: they decide what each row shows, not how the list pages.
+TIMEOUT_STATUSES = frozenset({502, 503, 504})
+MIN_PAGE = 5
+MALFORMED = "a malformed response"
+_GRAPHQL_TIMEOUT = re.compile(
+    r"timeout|timed out|something went wrong while executing your query", re.IGNORECASE
+)
 # Stop when GitHub reports fewer requests or GraphQL points left than the reserve: 10% of the
 # hourly limit, and never fewer than RATE_FLOOR, so other tools sharing the token keep room.
 RATE_FLOOR = 100
@@ -175,6 +189,40 @@ def _safety_bound() -> str:
     return f"the safety bound of {MAX_LISTING_PAGES} pages per list"
 
 
+@dataclass
+class _Bound:
+    """The per-list safety bound, in rows at the list's initial page size.
+
+    The bound is MAX_LISTING_PAGES pages of `initial` rows; a page read at a size reduced
+    after a timeout counts in proportion, so a smaller page size never shortens the list.
+    A list with no page size (`initial` None) counts pages.
+    """
+
+    initial: int | None
+    asked: int = 0  # rows asked for (pages, without a page size)
+    pages: int = 0
+    rows: int = 0
+
+    def add(self, size: int | None, rows: int) -> None:
+        self.asked += size if self.initial is not None and size else 1
+        self.pages += 1
+        self.rows += rows
+
+    @property
+    def reached(self) -> bool:
+        return self.asked >= MAX_LISTING_PAGES * (self.initial or 1)
+
+    def phrase(self) -> str:
+        """What stopped the list, for a reason: "stopped by <this>"."""
+        if self.initial is None:
+            return _safety_bound()
+        return (
+            f"the safety bound of {MAX_LISTING_PAGES * self.initial:,} rows per list "
+            f"({MAX_LISTING_PAGES} pages of {self.initial}; {self.rows:,} rows read in "
+            f"{self.pages:,} pages)"
+        )
+
+
 def rate_reserve(limit: object) -> int:
     """Requests (or GraphQL points) CodeSpyglass leaves unused out of an hourly `limit`."""
     if isinstance(limit, int) and limit > 0:
@@ -192,6 +240,119 @@ class _MissingScope(HostedError):
     def __init__(self, scope: str):
         super().__init__(f"GitHub requires the {scope} scope for this data.")
         self.scope = scope
+
+
+class _GitHubTimeout(HostedError):
+    """GitHub ran out of time on one request; `cause` names how it said so."""
+
+    def __init__(self, cause: str):
+        super().__init__(f"GitHub timed out ({cause}).")
+        self.cause = cause
+
+
+@dataclass
+class _PageSize:
+    """One list's page size: halved on each GitHub timeout down to a floor, then kept."""
+
+    label: str
+    initial: int
+    size: int = 0
+    timeouts: int = 0
+    reductions: int = 0
+    cause: str | None = None
+    floor_reached: bool = False
+
+    def __post_init__(self) -> None:
+        self.size = self.size or self.initial
+
+    @property
+    def floor(self) -> int:
+        return min(MIN_PAGE, self.initial)
+
+    def shrink(self, cause: str) -> bool:
+        """Record a timeout; halve the size and return True, or False at the floor."""
+        self.timeouts += 1
+        self.cause = cause
+        if self.size <= self.floor:
+            self.floor_reached = True
+            return False
+        self.size = max(self.floor, self.size // 2)
+        self.reductions += 1
+        return True
+
+    def phrase(self) -> str:
+        """What stopped the list, for a reason: "stopped by <this>"."""
+        if self.cause == MALFORMED:
+            return (
+                f"malformed responses: GitHub returned a malformed response (not valid JSON) "
+                f"even at {self.size} per page (reduced from {self.initial}; a gateway answers "
+                "that way when a query runs past GitHub's time limit)"
+            )
+        return (
+            f"GitHub timing out ({self.cause}) even at {self.size} per page (reduced from "
+            f"{self.initial}; GitHub ends queries that run past its time limit)"
+        )
+
+    def record(self) -> dict[str, Any]:
+        return {
+            "listing": self.label,
+            "initial_page_size": self.initial,
+            "final_page_size": self.size,
+            "page_size_reductions": self.reductions,
+            "timeouts": self.timeouts,
+            "floor_reached": self.floor_reached,
+            "last_cause": self.cause,
+        }
+
+
+class _ListTimedOut(HostedError):
+    """A list timed out at its smallest page size; pages read before it are kept."""
+
+    def __init__(self, pages: _PageSize):
+        super().__init__(f"Not collected: stopped by {pages.phrase()}.")
+        self.pages = pages
+
+
+def _timeout_cause(error: HostedError) -> str | None:
+    """How GitHub reported running out of time, or None for any other failure."""
+    if isinstance(error, _GitHubTimeout):
+        return error.cause
+    if isinstance(error, HostedMalformedResponse):
+        return MALFORMED
+    if isinstance(error, HostedHttpError) and error.status in TIMEOUT_STATUSES:
+        return f"HTTP {error.status}"
+    return None
+
+
+def _resize(url: str, size: int) -> tuple[str, int]:
+    """`url` with `per_page=size`, starting at the same row; returns it and the rows to skip.
+
+    A numbered page is renumbered for the new size; a row offset that the new size does not
+    divide starts one page earlier and skips the rows already read.
+    """
+    parts = urllib.parse.urlsplit(url)
+    query = urllib.parse.parse_qsl(parts.query, keep_blank_values=True)
+    values = dict(query)  # keeps the order of the first appearance of each key
+    old = int(values.get("per_page") or size)
+    skip = 0
+    if "page" in values and values["page"].isdigit():
+        offset = (int(values["page"]) - 1) * old
+        page = offset // size + 1
+        skip = offset - (page - 1) * size
+        values["page"] = str(page)
+    values["per_page"] = str(size)
+    return urllib.parse.urlunsplit(parts._replace(query=urllib.parse.urlencode(values))), skip
+
+
+def _per_page(path: str) -> int | None:
+    value = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(path).query)).get("per_page")
+    return int(value) if value and value.isdigit() else None
+
+
+def _rest_label(path: str) -> str:
+    """The list's path below the repository, e.g. "actions/runs"."""
+    parts = urllib.parse.urlsplit(path).path.split("/")
+    return "/".join(parts[4:]) if len(parts) > 4 and parts[1] == "repos" else parts[-1]
 
 
 GitHubTransport = AzureTransport  # (method, url, JSON body or None, token) -> JSON object
@@ -217,6 +378,8 @@ class _Session:
     cuts: int = 0
     lowest_remaining: int | None = None
     reserve: int | None = None
+    listings: dict[str, _PageSize] = field(default_factory=dict)  # this repository's lists
+    touched: set[str] = field(default_factory=set)  # the lists the current group read
 
     @property
     def total(self) -> int:
@@ -299,6 +462,9 @@ class _Session:
                 self.stop = "rate_limited"
                 self.cuts += 1
                 raise _Stop
+        for error in errors if isinstance(errors, list) else []:
+            if isinstance(error, dict) and _GRAPHQL_TIMEOUT.search(str(error.get("message"))):
+                raise _GitHubTimeout("a GraphQL timeout error")
         data = payload.get("data")
         if not isinstance(data, dict):
             raise HostedError("GitHub returned an unexpected GraphQL response.")
@@ -306,6 +472,44 @@ class _Session:
         if isinstance(limit, dict):
             self._observe(limit.get("remaining"), limit.get("limit"))
         return data
+
+    def page_size(self, key: str, label: str, initial: int) -> _PageSize:
+        """The page size of one of this repository's lists, which the current group reads."""
+        self.touched.add(key)
+        return self.listings.setdefault(key, _PageSize(label, initial))
+
+    def touch(self, key: str) -> None:
+        self.touched.add(key)
+
+    def reduced_pages(self) -> list[dict[str, Any]]:
+        """The lists the current group read with a smaller page size after a timeout."""
+        found = [self.listings[key] for key in sorted(self.touched) if key in self.listings]
+        return [pages.record() for pages in found if pages.timeouts]
+
+    def _retrying(self, pages: _PageSize, attempt: Callable[[int], Any]) -> Any:
+        """`attempt(size)`, asked again at half the size while GitHub times out.
+
+        Every attempt is a request against the budget. Raises _ListTimedOut at the floor, and
+        _Stop when the budget or the reserve ends the retries.
+        """
+        while True:
+            try:
+                return attempt(pages.size)
+            except HostedError as error:
+                cause = _timeout_cause(error)
+                if cause is None:
+                    raise
+            if not pages.shrink(cause):
+                raise _ListTimedOut(pages)
+
+    def graphql_page(
+        self, group: str, pages: _PageSize, query: str, variables: Mapping[str, Any]
+    ) -> Mapping[str, Any]:
+        """One page of a GraphQL list; `__PAGE__` in `query` is the current page size."""
+        result: Mapping[str, Any] = self._retrying(
+            pages, lambda size: self.graphql(group, query.replace("__PAGE__", str(size)), variables)
+        )
+        return result
 
     def pages(
         self,
@@ -319,24 +523,50 @@ class _Session:
 
         `since` (field, start) ends a newest-first list once a page reaches back before the
         start of its window. Returns the rows and None when the list (or its window) was read
-        completely, else what stopped it ("stopped by <this>").
+        completely, else what stopped it ("stopped by <this>"). A page GitHub times out on is
+        asked for again with half the `per_page`, from the same row.
         """
         rows: list[Mapping[str, Any]] = []
         url: str | None = path
-        for _ in range(MAX_LISTING_PAGES):
+        initial = _per_page(path)
+        sizes = self.page_size(path, _rest_label(path), initial) if initial else None
+        bound = _Bound(initial)
+        while not bound.reached:
             assert url is not None
-            payload = self.get(group, url)
+            try:
+                payload, skip = self._rest_page(group, url, sizes)
+            except _ListTimedOut as timed_out:
+                return rows, timed_out.pages.phrase()
+            except _Stop:
+                if sizes is None or not sizes.timeouts:
+                    raise
+                return rows, self.stop_phrase()
             block = payload.get(key) if key else payload.get("value")
             if not isinstance(block, list):
                 raise HostedError("GitHub returned an unexpected list response.")
-            page = [row for row in block if isinstance(row, dict)]
+            page = [row for row in block if isinstance(row, dict)][skip:]
             rows.extend(page)
+            bound.add(sizes.size if sizes else None, len(page))
             url = payload.get(GITHUB_NEXT) if isinstance(payload.get(GITHUB_NEXT), str) else None
             if url is None or (since is not None and _reaches_before(page, *since)):
                 return rows, None
             if self.stopped:
                 return rows, self.cut()
-        return rows, _safety_bound()
+        return rows, bound.phrase()
+
+    def _rest_page(
+        self, group: str, url: str, sizes: _PageSize | None
+    ) -> tuple[Mapping[str, Any], int]:
+        """One REST page and the rows at its start that an earlier, larger page already held."""
+        if sizes is None:
+            return self.get(group, url), 0
+
+        def attempt(size: int) -> tuple[Mapping[str, Any], int]:
+            target, skip = (url, 0) if _per_page(url) == size else _resize(url, size)
+            return self.get(group, target), skip
+
+        result: tuple[Mapping[str, Any], int] = self._retrying(sizes, attempt)
+        return result
 
 
 @dataclass
@@ -369,6 +599,7 @@ class _Repository:
 
     def merged_pulls(self, group: str) -> list[Mapping[str, Any]]:
         """Merged pull requests in the window, newest created first; fetched once."""
+        self.session.touch(PULLS_LISTING)
         if self._pulls is None:
             self._pulls, self.pulls_cut, self.pulls_oldest = _fetch_merged_pulls(self, group)
             self.pulls_group = group
@@ -762,7 +993,8 @@ commits(last:1){nodes{commit{statusCheckRollup{contexts(first:50){nodes{__typena
 ... on StatusContext{context state createdAt}}}}}}}
 reviews(first:50){nodes{state submittedAt author{login}}}
 reviewThreads(first:50){totalCount nodes{isResolved}} }}}}
-""".replace("__PAGE__", str(PULL_PAGE))
+"""
+PULLS_LISTING = "merged pull requests"
 
 
 def _fetch_merged_pulls(
@@ -778,16 +1010,27 @@ def _fetch_merged_pulls(
     def done(cut: str | None) -> tuple[list[Mapping[str, Any]], str | None, date | None]:
         return _in_window(nodes, start), cut, oldest.date() if oldest else None
 
-    for _ in range(MAX_LISTING_PAGES):
-        data = state.session.graphql(
-            group, _PULLS_QUERY, {"owner": state.owner, "name": state.name, "cursor": cursor}
-        )
+    pages = state.session.page_size(PULLS_LISTING, PULLS_LISTING, PULL_PAGE)
+    bound = _Bound(pages.initial)
+    while not bound.reached:
+        try:
+            data = state.session.graphql_page(
+                group, pages, _PULLS_QUERY,
+                {"owner": state.owner, "name": state.name, "cursor": cursor},
+            )  # fmt: skip
+        except _ListTimedOut:
+            return done(pages.phrase())
+        except _Stop:
+            if not pages.timeouts:
+                raise
+            return done(state.session.stop_phrase())
         repository = data.get("repository")
         block = repository.get("pullRequests") if isinstance(repository, dict) else None
         if not isinstance(block, dict) or not isinstance(block.get("nodes"), list):
             raise HostedError("GitHub returned an unexpected pull-request response.")
         page = [node for node in block["nodes"] if isinstance(node, dict)]
         nodes.extend(page)
+        bound.add(pages.size, len(page))
         info = block.get("pageInfo")
         created = [stamp for node in page if (stamp := _github_time(node.get("createdAt")))]
         if created:
@@ -801,7 +1044,7 @@ def _fetch_merged_pulls(
             return done(None)
         if state.session.stopped:
             return done(state.session.cut())
-    return done(_safety_bound())
+    return done(bound.phrase())
 
 
 def _in_window(nodes: Sequence[Mapping[str, Any]], start: datetime) -> list[Mapping[str, Any]]:
@@ -1028,11 +1271,12 @@ _DEFAULT_COMMITS_QUERY = """
 query($owner:String!,$name:String!,$ref:String!,$since:GitTimestamp,$cursor:String){
 rateLimit{cost remaining limit}
 repository(owner:$owner,name:$name){ ref(qualifiedName:$ref){ target{ ... on Commit{
-history(first:100,since:$since,after:$cursor){ totalCount pageInfo{hasNextPage endCursor}
+history(first:__PAGE__,since:$since,after:$cursor){ totalCount pageInfo{hasNextPage endCursor}
 nodes{ committedDate statusCheckRollup{ contexts(first:50){
 nodes{ __typename ... on CheckRun{name status conclusion checkSuite{app{slug} workflowRun{event}}}
 ... on StatusContext{context state} }}}}}}}}}}
 """
+COMMITS_LISTING = "default-branch commits"
 
 
 def summarize_test_checks(commits: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
@@ -1093,13 +1337,21 @@ def _default_commits(state: _Repository, since: str) -> tuple[list[Mapping[str, 
     """Default-branch commits since `since` (GitHub filters the window); None when all read."""
     commits: list[Mapping[str, Any]] = []
     cursor: str | None = None
-    for _ in range(MAX_LISTING_PAGES):
-        data = state.session.graphql(
-            "tests",
-            _DEFAULT_COMMITS_QUERY,
-            {"owner": state.owner, "name": state.name, "cursor": cursor,
-             "ref": f"refs/heads/{state.default_branch}", "since": since},
-        )  # fmt: skip
+    pages = state.session.page_size(COMMITS_LISTING, COMMITS_LISTING, COMMIT_PAGE)
+    bound = _Bound(pages.initial)
+    while not bound.reached:
+        try:
+            data = state.session.graphql_page(
+                "tests", pages, _DEFAULT_COMMITS_QUERY,
+                {"owner": state.owner, "name": state.name, "cursor": cursor,
+                 "ref": f"refs/heads/{state.default_branch}", "since": since},
+            )  # fmt: skip
+        except _ListTimedOut:
+            return commits, pages.phrase()
+        except _Stop:
+            if not pages.timeouts:
+                raise
+            return commits, state.session.stop_phrase()
         repository = data.get("repository")
         ref = repository.get("ref") if isinstance(repository, dict) else None
         target = ref.get("target") if isinstance(ref, dict) else None
@@ -1107,8 +1359,9 @@ def _default_commits(state: _Repository, since: str) -> tuple[list[Mapping[str, 
         if not isinstance(history, dict):
             raise HostedError("GitHub returned an unexpected commit-history response.")
         nodes = history.get("nodes")
-        if isinstance(nodes, list):
-            commits.extend(n for n in nodes if isinstance(n, dict))
+        rows = [n for n in nodes if isinstance(n, dict)] if isinstance(nodes, list) else []
+        commits.extend(rows)
+        bound.add(pages.size, len(rows))
         info = history.get("pageInfo")
         cursor = (
             info.get("endCursor") if isinstance(info, dict) and info.get("hasNextPage") else None
@@ -1117,7 +1370,7 @@ def _default_commits(state: _Repository, since: str) -> tuple[list[Mapping[str, 
             return commits, None
         if state.session.stopped:
             return commits, state.session.cut()
-    return commits, _safety_bound()
+    return commits, bound.phrase()
 
 
 def _tests(state: _Repository) -> tuple[dict[str, Any], str | None]:
@@ -1539,7 +1792,7 @@ _BOARDS_QUERY = (
     """
 query($owner:String!,$name:String!){ rateLimit{cost remaining limit}
 repository(owner:$owner,name:$name){ projectsV2(first:10){ totalCount nodes{ id closed
-items(first:100){ totalCount pageInfo{hasNextPage endCursor} nodes{ """
+items(first:__PAGE__){ totalCount pageInfo{hasNextPage endCursor} nodes{ """
     + _ITEM_FIELDS
     + """ }}}}}}
 """
@@ -1547,12 +1800,13 @@ items(first:100){ totalCount pageInfo{hasNextPage endCursor} nodes{ """
 _ITEMS_PAGE_QUERY = (
     """
 query($board:ID!,$after:String){ rateLimit{cost remaining limit}
-node(id:$board){ ... on ProjectV2{ items(first:100,after:$after){
+node(id:$board){ ... on ProjectV2{ items(first:__PAGE__,after:$after){
 pageInfo{hasNextPage endCursor} nodes{ """
     + _ITEM_FIELDS
     + """ }}}}}
 """
 )
+ITEMS_LISTING = "project board items"
 _ITEM_TYPES = {"ISSUE": "issue", "PULL_REQUEST": "pull_request", "DRAFT_ISSUE": "draft"}
 
 
@@ -1650,10 +1904,13 @@ def _more_items(
     Returns what stopped a board's items short of the end (the first stop), else None.
     """
     cut: str | None = None
+    sizes = state.session.page_size(ITEMS_LISTING, ITEMS_LISTING, ITEM_PAGE)
     for project in projects:
         block = project.get("items")
         info = block.get("pageInfo") if isinstance(block, dict) else None
-        pages = 1
+        bound = _Bound(sizes.initial)
+        first = block.get("nodes") if isinstance(block, dict) else None
+        bound.add(sizes.size, len(first) if isinstance(first, list) else 0)
         while (
             isinstance(block, dict)
             and isinstance(info, dict)
@@ -1661,17 +1918,21 @@ def _more_items(
             and isinstance(info.get("endCursor"), str)
             and isinstance(project.get("id"), str)
         ):
-            if pages >= MAX_LISTING_PAGES:
-                cut = cut or _safety_bound()
+            if bound.reached:
+                cut = cut or bound.phrase()
                 break
             if state.session.stopped:
                 cut = cut or state.session.cut()
                 break
-            raw = state.session.graphql(
-                "projects",
-                _ITEMS_PAGE_QUERY,
-                {"board": project["id"], "after": info["endCursor"]},
-            )
+            try:
+                raw = state.session.graphql_page(
+                    "projects", sizes, _ITEMS_PAGE_QUERY,
+                    {"board": project["id"], "after": info["endCursor"]},
+                )  # fmt: skip
+            except _ListTimedOut:
+                return cut or sizes.phrase()
+            except _Stop:
+                return cut or state.session.stop_phrase()
             node = raw.get("node")
             more = node.get("items") if isinstance(node, dict) else None
             rows = more.get("nodes") if isinstance(more, dict) else None
@@ -1680,7 +1941,7 @@ def _more_items(
             block["nodes"] = [*(block.get("nodes") or []), *rows]
             info = more.get("pageInfo") if isinstance(more, dict) else None
             block["pageInfo"] = info
-            pages += 1
+            bound.add(sizes.size, len(rows))
     return cut
 
 
@@ -1717,7 +1978,12 @@ def _projects(state: _Repository) -> tuple[dict[str, Any], str | None]:
         boards = {"status": "not_enabled"}
     else:
         try:
-            raw = state.session.graphql("projects", _BOARDS_QUERY, variables)
+            raw = state.session.graphql_page(
+                "projects",
+                state.session.page_size(ITEMS_LISTING, ITEMS_LISTING, ITEM_PAGE),
+                _BOARDS_QUERY,
+                variables,
+            )
             block = (raw.get("repository") or {}).get("projectsV2")
             nodes = block.get("nodes") if isinstance(block, dict) else None
             projects = [n for n in nodes if isinstance(n, dict)] if isinstance(nodes, list) else []
@@ -1728,6 +1994,12 @@ def _projects(state: _Repository) -> tuple[dict[str, Any], str | None]:
                 note = f"Not every project board item was read; stopped by {items_cut}."
             if isinstance(block, dict) and isinstance(block.get("totalCount"), int):
                 boards["linked_total"] = block["totalCount"]
+        except _ListTimedOut as timed_out:
+            boards = {"status": "unavailable"}
+            note = (
+                f"Project boards were not read; stopped by {timed_out.pages.phrase()}. Issue "
+                "membership in projects and milestones were still read."
+            )
         except _MissingScope as missing:
             boards = {"status": "unavailable", "missing_scope": PROJECTS}
             note = (
@@ -1836,6 +2108,16 @@ _COLLECTORS: dict[str, _Collector] = {
 
 
 def _run_group(state: _Repository, group: str) -> dict[str, Any]:
+    """One group's result; lists read with a smaller page size after a timeout are named."""
+    state.session.touched = set()
+    result = _collect_group(state, group)
+    reduced = state.session.reduced_pages()
+    if reduced:
+        result["page_size_reductions"] = reduced
+    return result
+
+
+def _collect_group(state: _Repository, group: str) -> dict[str, Any]:
     spec = GROUP_SPECS[group]
     entry: dict[str, Any] = {"title": spec.title, "permissions": list(spec.permissions)}
     cuts = state.session.cuts
@@ -1951,6 +2233,7 @@ def collect_github_signals(
             per_path[path] = seen[key]  # one repository scanned at two paths is read once
             continue
         state = _Repository(owner, name, f"repository {len(seen) + 1}", session, moment, t)
+        session.listings = {}
         entry: dict[str, Any] = {"label": state.label}
         try:
             _repository_info(state)
@@ -2056,6 +2339,15 @@ def limitations() -> list[str]:
             "API requests per run (--hosted-max-requests, pull requests and issues included) "
             f"and a rate-limit reserve (10% of GitHub's hourly limit, at least {RATE_FLOOR}). "
             "A group that the budget, the reserve or the safety bound of "
-            f"{MAX_LISTING_PAGES} pages per list stopped is partial and says what it covered."
+            f"{MAX_LISTING_PAGES} pages per list (counted in rows at the list's first page "
+            "size) stopped is partial and says what it covered."
+        ),
+        (
+            "When GitHub times out on a page (HTTP 502, 503 or 504, a GraphQL timeout error, "
+            f"or a body that is not valid JSON), the page is asked for again at half the size, down to {MIN_PAGE} per "
+            "page, and the smaller size is kept for the rest of that list; each retry counts "
+            "against the request budget. A group read that way lists it under "
+            "page_size_reductions; a list that still timed out at the smallest size keeps the "
+            "pages already read and makes its group partial."
         ),
     ]

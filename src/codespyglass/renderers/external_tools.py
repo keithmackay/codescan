@@ -144,6 +144,27 @@ def _evidence_link() -> str:
     return '<a href="#evidence-explorer" data-explorer-section="other" data-explorer-search="external_tool_runs">Browse complete tool evidence</a>'
 
 
+def _limit_summary(run: Mapping[str, Any]) -> str:
+    """Omissions by snapshot limit and first-party coverage, when the run recorded them."""
+    limits = run.get("omitted_by_limit")
+    if not isinstance(limits, Mapping):
+        return ""
+    labels = (
+        ("files", "file-count limit"),
+        ("file_bytes", "per-file size limit"),
+        ("snapshot_bytes", "snapshot size limit"),
+    )
+    parts = [
+        f"{_number(limits[key])} over the {label}"
+        for key, label in labels
+        if isinstance(limits.get(key), int) and limits[key]
+    ]
+    coverage = run.get("first_party_coverage_percent")
+    if isinstance(coverage, (int, float)) and not isinstance(coverage, bool):
+        parts.append(f"first-party coverage {coverage:.1f}%")
+    return "; " + "; ".join(parts) if parts else ""
+
+
 def render_external_tool_results(
     runs: Sequence[dict[str, Any]] | None, *, escape: Callable[[object], str]
 ) -> str:
@@ -196,7 +217,8 @@ def render_external_tool_results(
                     f"; {_number(run['excluded_binary_files'])} binary files excluded"
                     if "excluded_binary_files" in run
                     else ""
-                ),
+                )
+                + _limit_summary(run),
             ),
             ("Elapsed time", _number(run.get("elapsed_seconds")) + " seconds"),
             (
@@ -216,6 +238,12 @@ def render_external_tool_results(
         ]
         out.extend(f"<dt>{escape(key)}</dt><dd>{escape(value)}</dd>" for key, value in metadata)
         out.append("</dl>")
+        if run.get("coverage_limitation"):
+            out.append(
+                '<p class="ext-status ext-status-incomplete" role="note">'
+                + escape(_text(run["coverage_limitation"]))
+                + "</p>"
+            )
         if run.get("reason"):
             out.append('<p class="ext-note">' + escape(_text(run["reason"])) + "</p>")
         out.append(

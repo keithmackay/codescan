@@ -5,8 +5,9 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
-from codespyglass.analyzers.dependencies import Dependency
+from codespyglass.analyzers.dependencies import Dependency, team_dependencies
 from codespyglass.discovery import discover_files
+from codespyglass.file_classification import not_graded_suffix, team_code_entries
 from codespyglass.models import AnalyzerState, Evidence, Finding
 
 MAX_SOURCE_BYTES = 10 * 1024 * 1024
@@ -183,6 +184,7 @@ def analyze_observability_standards(
     excludes: tuple[str, ...] = (),
     exclude_paths: tuple[Path, ...] = (),
 ) -> tuple[list[Finding], AnalyzerState, str]:
+    dependencies, dependencies_left_out = team_dependencies(dependencies)
     observability: list[Evidence] = []
     standards: list[Evidence] = []
     dependency_categories = {
@@ -240,9 +242,11 @@ def analyze_observability_standards(
 
     parse_errors: list[str] = []
     source_count = 0
-    for entry in discover_files(
-        root, excludes=excludes, include_hidden=True, exclude_paths=exclude_paths
-    ):
+    # Generated and vendored files are not the team's code; they are counted, not graded.
+    team_files, files_left_out = team_code_entries(
+        discover_files(root, excludes=excludes, include_hidden=True, exclude_paths=exclude_paths)
+    )
+    for entry in team_files:
         name = entry.path.name.casefold()
         relative = entry.relative_path.casefold()
         if name in {"logging.conf", "logging.yaml", "logging.yml", "logging.json"}:
@@ -347,5 +351,8 @@ def analyze_observability_standards(
             f"Inspected {len(dependencies)} dependency record(s), {source_count} Python source file(s), and repository artifact names; "
             f"found {len(observability)} observability and {len(standards)} standards evidence item(s); "
             f"{len(parse_errors)} Python file(s) could not be parsed or read."
+        )
+        + not_graded_suffix(
+            (files_left_out, "file(s)"), (dependencies_left_out, "dependency record(s)")
         ),
     )

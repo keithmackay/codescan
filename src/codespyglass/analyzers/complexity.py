@@ -6,6 +6,7 @@ import ast
 from pathlib import Path
 
 from codespyglass.discovery import discover_files
+from codespyglass.file_classification import counts_as_team_code, not_graded_line
 from codespyglass.models import AnalyzerState, Evidence, Finding
 
 MAX_SOURCE_BYTES = 10 * 1024 * 1024
@@ -90,13 +91,20 @@ def analyze_python_complexity(
     exclude_paths: tuple[Path, ...] = (),
     include_hidden: bool = True,
 ) -> tuple[list[Finding], AnalyzerState, str]:
-    source_files = [
+    python_files = [
         entry
         for entry in discover_files(
             root, excludes=excludes, include_hidden=include_hidden, exclude_paths=exclude_paths
         )
         if entry.path.suffix.lower() == ".py"
     ]
+    # Generated and vendored Python is not the team's code and is not graded.
+    source_files = [entry for entry in python_files if counts_as_team_code(entry.relative_path)]
+    not_graded = (
+        " " + not_graded_line(len(python_files) - len(source_files), "Python file(s)")
+        if len(source_files) != len(python_files)
+        else ""
+    )
     if not source_files:
         return (
             [],
@@ -104,7 +112,8 @@ def analyze_python_complexity(
             (
                 "No Python source files detected for the legacy Python complexity check; "
                 "multilingual measurements are reported separately by the language packs."
-            ),
+            )
+            + not_graded,
         )
 
     functions_analyzed = 0
@@ -184,4 +193,4 @@ def analyze_python_complexity(
     )
     if parse_errors:
         message += f" {len(parse_errors)} Python file(s) could not be parsed."
-    return findings, status, message
+    return findings, status, message + not_graded

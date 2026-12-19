@@ -1,6 +1,6 @@
 # Helm static chart metadata pack
 
-Uses PyYAML 6.0.4 (MIT) inert node composition for Chart.yaml and static chart YAML/JSON. Core detection recognizes chart filenames/paths and derives chart roots from inventoried Chart.yaml files. Arbitrary values.yaml files are not presumed Helm. Files containing unrendered `{{`, `{%` or `{#` template markers are explicitly partial/unavailable; no Helm template rendering, Go-template functions, lookup, plugins, chart downloads or target commands run.
+Uses PyYAML 6.0.4 (MIT) inert node composition for Chart.yaml and static chart YAML/JSON. Core detection recognizes chart filenames/paths and derives chart roots from inventoried Chart.yaml files. Arbitrary values.yaml files are not presumed Helm. Files containing unrendered `{{`, `{%` or `{#` template markers, including `templates/_*.tpl` define-block helpers, are `not_measured`: partial/unavailable, listed apart from real failures and never labelled malformed; no Helm template rendering, Go-template functions, lookup, plugins, chart downloads or target commands run.
 
 Metrics: documents = static nonempty mapping documents; dependencies = Chart.yaml `dependencies` entries. Other chart files have dependency count N/A. Resources are N/A because the pack does not render or interpret a chart as deployed Kubernetes resources. Commands are N/A. Chart.lock resolution, templated dependency activation, effective values and generated manifests remain unsupported.
 
