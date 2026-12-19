@@ -22,7 +22,10 @@ from codespyglass.insights.security_alerts import (
     alert_how,
     describe_sources,
     merge_sources,
+    not_graded_text,
+    rules_text,
     severity_text,
+    top_examples,
 )
 from codespyglass.insights.thresholds import Thresholds, default_thresholds
 
@@ -585,13 +588,19 @@ def _alert_signal(
     severity: dict[str, int] = {}
     secrets = 0
     ages: list[float] = []
+    examples: list[dict[str, Any]] = []
     for _, evidence in enabled:
         alerts = evidence["alerts"]
-        for name, count in (alerts.get("open_by_severity") or {}).items():
+        # Triaged facts grade application code only; older facts grade every open alert.
+        triaged = isinstance(alerts.get("graded_by_severity"), dict)
+        counted = alerts.get("graded_by_severity" if triaged else "open_by_severity") or {}
+        for name, count in counted.items():
             severity[name] = severity.get(name, 0) + int(count)
         secrets += int(alerts.get("open_secrets") or 0)
-        if isinstance(alerts.get("oldest_open_high_days"), (int, float)):
-            ages.append(float(alerts["oldest_open_high_days"]))
+        age = alerts.get("oldest_graded_high_days" if triaged else "oldest_open_high_days")
+        if isinstance(age, (int, float)):
+            ages.append(float(age))
+        examples.extend(alerts.get("examples") or [])
     critical, high = severity.get("critical", 0), severity.get("high", 0)
     age_warn = t.number("security_alerts.open_age_days_warn")
     oldest = max(ages) if ages else None
@@ -606,14 +615,18 @@ def _alert_signal(
             f"code-scanning alerts combined ({sum(severity.values())} open in all) and "
             f"{secrets} open secret-scanning alerts"
         )
+        rest, rules = not_graded_text(sources), rules_text(sources)
         detail = (
             f"Dependabot, code scanning or secret scanning is enabled on {len(enabled)} scanned "
             f"GitHub repositories with code; {counts}"
             + (
-                f". The oldest open high-severity or secret-scanning alert is {_days(oldest)} old."
+                f". The oldest graded high-severity or secret-scanning alert is {_days(oldest)} "
+                "old."
                 if oldest is not None
                 else "."
             )
+            + (f" {rest}." if rest else "")
+            + (f" {rules}." if rules else "")
         )
     else:
         detail = (
@@ -638,6 +651,7 @@ def _alert_signal(
         effort="M",
         anchor=ANCHOR,
         target=target,
+        examples=top_examples(examples)[:4],
     )
 
 
@@ -1355,7 +1369,10 @@ def _open_alerts_text(alerts: Mapping[str, Any]) -> str:
     """Open alerts per source; a combined count is only ever given as a labelled total."""
     sources = alerts.get("open_by_source")
     if isinstance(sources, list) and sources:
-        return f" Open alerts by source: {describe_sources(sources)}."
+        rest = not_graded_text(sources)
+        return f" Open alerts by source: {describe_sources(sources)}." + (
+            f" {rest}." if rest else ""
+        )
     severity = alerts.get("open_by_severity") or {}
     return (
         f" Open Dependabot and code-scanning alerts combined: {severity_text(severity)} "
