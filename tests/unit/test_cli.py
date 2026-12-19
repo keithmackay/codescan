@@ -3,7 +3,7 @@ from codespyglass.cli import main
 
 def test_version_prints_version(capsys):
     assert main(["--version"]) == 0
-    assert capsys.readouterr().out.strip() == "codespyglass 1.0.0"
+    assert capsys.readouterr().out.strip() == "codespyglass 1.1.0"
 
 
 def test_scan_help_is_available(capsys):
@@ -653,7 +653,7 @@ def test_installed_console_entrypoint_prints_version():
         [str(executable), "--version"], capture_output=True, text=True, check=False
     )
     assert result.returncode == 0
-    assert result.stdout.strip() == "codespyglass 1.0.0"
+    assert result.stdout.strip() == "codespyglass 1.1.0"
 
 
 def test_decrypt_identities_cli_prompts_and_emits_csv(tmp_path, capsys, monkeypatch):
