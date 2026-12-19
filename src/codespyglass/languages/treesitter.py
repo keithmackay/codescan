@@ -13,6 +13,7 @@ from time import monotonic
 from tree_sitter import Language, Node, Parser
 
 from codespyglass.languages.base import FunctionMetric
+from codespyglass.languages.chunking import blank_spans, comment_only, top_level_chunks
 
 _SAFE_PROGRESS_CALLBACK = sys.version_info >= (3, 14)
 _PARSE_TIMEOUT_SECONDS = 2
@@ -30,6 +31,22 @@ _PARSE_TIMEOUT_MAX_SECONDS = 30
 TOLERATED_UNPARSED_FRACTION = 0.02
 TOLERATED_UNPARSED_REGIONS = 5
 TOLERATED_REGION_MIN_BYTES = 16
+
+# When one unsupported construct makes error recovery swallow most of a file,
+# the failure is localised to whole top-level chunks (see chunking.py): failing
+# chunks are blanked and the file re-parsed. The blanked chunks are accepted as
+# recovered regions only while they are few and small. Ten per cent is five
+# times the general tolerance because each blanked chunk is a known statement
+# boundary, not an unbounded error-recovery guess. LOCALISE_MAX_CANDIDATES bounds
+# the full-file re-parses; LOCALISE_MAX_CHUNK_PARSES bounds per-chunk parses (more
+# chunks than that are merged into coarser ones). All of it runs inside the
+# file's single parse deadline.
+LOCALISED_MAX_FRACTION = 0.10
+LOCALISED_MAX_CHUNKS = 5
+LOCALISE_MAX_CANDIDATES = 16
+LOCALISE_MAX_CHUNK_PARSES = 400
+
+_UTF8_BOM = b"\xef\xbb\xbf"
 
 GRAMMARS = {
     "javascript": ("tree_sitter_javascript", "language"),
@@ -107,19 +124,27 @@ def parse_deadline_seconds(size: int) -> int:
     )
 
 
-def _parse(language_id: str, source: bytes, suffix: str) -> Node:
+def _mask_bom(source: bytes) -> bytes:
+    """Some grammars reject a UTF-8 BOM; spaces of the same length keep every offset."""
+    return b"   " + source[3:] if source.startswith(_UTF8_BOM) else source
+
+
+def _parse(language_id: str, source: bytes, suffix: str, deadline: float | None = None) -> Node:
     grammar = "tsx" if language_id == "typescript" and suffix == ".tsx" else language_id
     language = _language(grammar)
+    source = _mask_bom(source)
     seconds = parse_deadline_seconds(len(source))
+    stop_at = monotonic() + seconds
+    if deadline is not None:
+        stop_at = min(stop_at, deadline)
     if _SAFE_PROGRESS_CALLBACK:
         parser = Parser(language)
-        deadline = monotonic() + seconds
 
         def read_chunk(offset: int, point: object) -> bytes:
             return source[offset : offset + 8192]
 
         def should_stop(offset: int, has_error: bool) -> bool:
-            return monotonic() > deadline
+            return monotonic() > stop_at
 
         tree = parser.parse(read_chunk, progress_callback=should_stop)
     else:
@@ -127,9 +152,12 @@ def _parse(language_id: str, source: bytes, suffix: str) -> Node:
         # 3.14, then dereferences NULL on older versions. Keep the native deadline
         # through its supported legacy API instead of entering that callback.
         # Upstream: tree-sitter/py-tree-sitter v0.25.2, binding/parser.c.
+        micros = seconds * 1_000_000
+        if deadline is not None:
+            micros = min(micros, max(int((deadline - monotonic()) * 1_000_000), 1))
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", DeprecationWarning)
-            parser = Parser(language, timeout_micros=seconds * 1_000_000)
+            parser = Parser(language, timeout_micros=micros)
         tree = parser.parse(source)
     if tree is None:  # Only cancellation by the deadline returns no tree.
         raise ParseDeadlineExceeded(seconds)
@@ -164,12 +192,91 @@ def tolerable(recovery: ParseRecovery, size: int) -> bool:
 def parse_source_tolerant(
     language_id: str, source: bytes, suffix: str = ""
 ) -> tuple[Node, ParseRecovery]:
-    """Accept an error-recovered tree only when its unparsed regions are small and few."""
+    """Accept an error-recovered tree only when its unparsed regions are small and few.
+
+    A tree over the budget gets one more chance: the failure is localised to
+    whole top-level chunks (``_localise``). Otherwise the original rejection stands.
+    """
+    # One deadline covers the first parse and any localisation after it.
+    deadline = monotonic() + parse_deadline_seconds(len(source))
     root = _parse(language_id, source, suffix)
     recovery = error_recovery(root)
     if root.has_error and not (recovery.recovered and tolerable(recovery, len(source))):
-        raise SourceSyntaxUnavailable(recovery if recovery.recovered else None)
+        try:
+            localised = _localise(language_id, source, suffix, deadline)
+        except ParseDeadlineExceeded:
+            localised = None  # Localisation is best effort; the first verdict stands.
+        if localised is None:
+            raise SourceSyntaxUnavailable(recovery if recovery.recovered else None)
+        return localised
     return root, recovery
+
+
+def _coarsen(chunks: list[tuple[int, int]], limit: int) -> list[tuple[int, int]]:
+    """Merge neighbouring chunks so at most ``limit`` remain."""
+    if len(chunks) <= limit:
+        return chunks
+    size = -(-len(chunks) // limit)
+    return [
+        (chunks[index][0], chunks[min(index + size, len(chunks)) - 1][1])
+        for index in range(0, len(chunks), size)
+    ]
+
+
+def _region(source: bytes, start: int, end: int) -> tuple[int, int]:
+    """1-based first and last non-blank lines of a chunk."""
+    body = source[start:end]
+    leading = len(body) - len(body.lstrip())
+    trailing = len(body.rstrip())
+    first = source.count(b"\n", 0, start + leading) + 1
+    last = source.count(b"\n", 0, start + max(trailing - 1, leading)) + 1
+    return first, last
+
+
+def _localise(
+    language_id: str, source: bytes, suffix: str, deadline: float
+) -> tuple[Node, ParseRecovery] | None:
+    """Blame the top-level chunks the grammar cannot parse, or return None."""
+    size = len(source)
+    masked = _mask_bom(source)
+    chunks = _coarsen(top_level_chunks(masked), LOCALISE_MAX_CHUNK_PARSES)
+    if len(chunks) < 2:
+        return None
+    candidates = [
+        (start, end)
+        for start, end in chunks
+        if not comment_only(masked[start:end])
+        and _parse(language_id, masked[start:end], suffix, deadline).has_error
+    ]
+    if not candidates or len(candidates) > LOCALISE_MAX_CANDIDATES:
+        return None
+
+    def attempt(blamed: list[tuple[int, int]]) -> tuple[Node, ParseRecovery] | None:
+        root = _parse(language_id, blank_spans(masked, blamed), suffix, deadline)
+        residual = error_recovery(root)
+        if residual.recovered and not tolerable(residual, size):
+            return None
+        if root.has_error and not residual.recovered:
+            return None
+        return root, residual
+
+    result = attempt(candidates)
+    if result is None:
+        return None
+    # A chunk that only fails alone (a PowerShell param block, a lone `else`)
+    # is restored when the file still parses without blaming it.
+    blamed = list(candidates)
+    for chunk in candidates:
+        trial = [item for item in blamed if item != chunk]
+        retried = attempt(trial) if trial else None
+        if retried is not None:
+            blamed, result = trial, retried
+    weight = sum(max(end - start, TOLERATED_REGION_MIN_BYTES) for start, end in blamed)
+    if len(blamed) > LOCALISED_MAX_CHUNKS or weight > LOCALISED_MAX_FRACTION * size:
+        return None
+    root, residual = result
+    regions = tuple(sorted([*(_region(masked, *chunk) for chunk in blamed), *residual.regions]))
+    return root, ParseRecovery(regions, weight + residual.unparsed_bytes)
 
 
 def parse_source(language_id: str, source: bytes, suffix: str = "") -> Node:
