@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -24,6 +25,8 @@ from codespyglass.insights.dependency_usage import (
 from codespyglass.insights.github_signals import ALL_GROUPS as HOSTED_SIGNAL_GROUPS
 from codespyglass.insights.hosted import (
     DEFAULT_MAX_REQUESTS,
+    DEFAULT_MAX_RUNS,
+    DEFAULT_MAX_SECONDS,
     DEFAULT_REVIEW_THREAD_LIMIT,
     collect_hosted_activity,
 )
@@ -48,12 +51,19 @@ class InsightOptions:
     hosted_review_threads: int = DEFAULT_REVIEW_THREAD_LIMIT
     hosted_signals: tuple[str, ...] = HOSTED_SIGNAL_GROUPS
     hosted_max_requests: int = DEFAULT_MAX_REQUESTS
+    hosted_max_runs: int = DEFAULT_MAX_RUNS
+    hosted_max_seconds: int = DEFAULT_MAX_SECONDS
     llm_provider: str | None = None
     llm_model: str | None = None
     llm_excerpts: bool = False
     thresholds: Thresholds | None = None
     # File types left out of the work-mix estimate's default view (report filters still list them).
     work_mix_exclude: tuple[str, ...] = ()
+
+
+def _hosted_progress(message: str) -> None:
+    """Progress of a long hosted read, on standard error so the report output stays clean."""
+    print(f"codespyglass: {message}", file=sys.stderr, flush=True)
 
 
 def _function_metrics(language_files: Sequence[Mapping[str, Any]]) -> dict[str, int]:
@@ -225,6 +235,9 @@ def build_insights(
         azure_signals=options.hosted_signals,
         github_signals=options.hosted_signals,
         max_requests=options.hosted_max_requests,
+        max_runs=options.hosted_max_runs,
+        max_seconds=options.hosted_max_seconds,
+        progress=_hosted_progress,
     )
     local = _local_repository_facts(files, repository_paths)
     for row in hosted.get("repositories") or []:

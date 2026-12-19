@@ -46,6 +46,8 @@ from codespyglass.insights.ado_pipelines import (
 )
 from codespyglass.insights.hosted import (
     DEFAULT_MAX_REQUESTS,
+    DEFAULT_MAX_RUNS,
+    DEFAULT_MAX_SECONDS,
     GITHUB_API,
     GITHUB_LIMIT,
     GITHUB_NEXT,
@@ -71,6 +73,8 @@ MAX_RUN_SECONDS = 35 * 86400  # GitHub's workflow run time limit
 # check_suite_id, created, event, head_sha or status; paging just ends there. The response's
 # total_count still says how many matched, so a window is read in `created` date slices.
 RESULT_CAP = 1000
+# A long hosted read prints a progress line at most this often (seconds).
+PROGRESS_SECONDS = 30
 # A covered span this long or longer is a long window for default-branch health; a shorter one
 # (a partial read) is reported but not graded as the year's picture.
 LONG_WINDOW_DAYS = 90
@@ -357,7 +361,8 @@ GitHubTransport = AzureTransport  # (method, url, JSON body or None, token) -> J
 class _Session:
     """One hosted run's GitHub requests, drawn from one shared budget.
 
-    `stop` names what ended collection: "budget" (--hosted-max-requests), "reserve" (GitHub
+    `stop` names what ended collection: "budget" (--hosted-max-requests), "time"
+    (--hosted-max-seconds passed on `clock` since `started`), "reserve" (GitHub
     reported fewer requests left than the reserve) or "rate_limited" (GitHub refused). The
     response that crosses the budget or the reserve is still used. `cuts` counts the times a
     stop actually prevented a request, so a group is partial only when it lost something.
@@ -375,6 +380,38 @@ class _Session:
     reserve: int | None = None
     listings: dict[str, _PageSize] = field(default_factory=dict)  # this repository's lists
     touched: set[str] = field(default_factory=set)  # the lists the current group read
+    max_runs: int = DEFAULT_MAX_RUNS  # newest workflow runs read for pipeline statistics
+    max_seconds: int = DEFAULT_MAX_SECONDS
+    clock: Callable[[], float] = time.monotonic
+    started: float | None = None  # clock reading when the hosted stage began
+    progress: Callable[[str], None] | None = None
+    label: str = ""  # the repository being read, for progress lines
+    last_progress: float = 0.0
+
+    def __post_init__(self) -> None:
+        if self.started is None:
+            self.started = self.clock()
+        self.last_progress = self.started
+
+    def elapsed(self, now: float | None = None) -> float:
+        return (self.clock() if now is None else now) - (self.started or 0.0)
+
+    def time_up(self) -> bool:
+        """True once the time budget stopped collection (and record that stop)."""
+        if self.stop is None and self.elapsed() >= self.max_seconds:
+            self.stop = "time"
+        return self.stop == "time"
+
+    def _report_progress(self, group: str, now: float) -> None:
+        """A console line naming the group and the requests used, at most every 30 s."""
+        if self.progress is None or now - self.last_progress < PROGRESS_SECONDS:
+            return
+        self.last_progress = now
+        where = f"{self.label}, " if self.label else ""
+        self.progress(
+            f"GitHub delivery evidence: {where}{group}; {self.used:,} of {self.max_requests:,} "
+            f"requests used, {round(self.elapsed(now))} of {self.max_seconds:,} seconds."
+        )
 
     @property
     def total(self) -> int:
@@ -392,6 +429,8 @@ class _Session:
         """What stopped collection, for a reason: "stopped by <this>"."""
         if self.stop == "budget":
             return f"the request budget ({self.max_requests:,} requests, --hosted-max-requests)"
+        if self.stop == "time":
+            return f"the time budget ({self.max_seconds:,} seconds, --hosted-max-seconds)"
         if self.stop == "reserve":
             return (
                 f"the rate-limit reserve (GitHub reported {self.lowest_remaining or 0:,} left in "
@@ -405,6 +444,10 @@ class _Session:
         return self.stop_phrase()
 
     def _call(self, group: str, method: str, url: str, body: Mapping[str, Any] | None) -> Any:
+        now = self.clock()
+        self._report_progress(group, now)
+        if self.stop is None and self.elapsed(now) >= self.max_seconds:
+            self.stop = "time"
         if self.stop is None and self.used >= self.max_requests:
             self.stop = "budget"
         if self.stop is not None:
@@ -516,6 +559,7 @@ class _Session:
         listing: str | None = None,
         meta: dict[str, Any] | None = None,
         split_over: int | None = None,
+        limit: tuple[int, str] | None = None,
     ) -> tuple[list[Mapping[str, Any]], str | None]:
         """REST pages linked by the Link header's rel="next", read to the end of the list.
 
@@ -527,7 +571,9 @@ class _Session:
 
         `meta` receives the first page's `total_count`. With `split_over`, the list ends after
         its first page when that `total_count` is above `split_over` (GitHub would stop
-        returning rows there): the caller reads it in smaller parts.
+        returning rows there): the caller reads it in smaller parts. With `limit` (rows,
+        phrase), the list ends once that many rows were read and more remain, and the phrase
+        is returned as what stopped it.
         """
         rows: list[Mapping[str, Any]] = []
         url: str | None = path
@@ -558,6 +604,8 @@ class _Session:
             url = payload.get(GITHUB_NEXT) if isinstance(payload.get(GITHUB_NEXT), str) else None
             if url is None or (since is not None and _reaches_before(page, *since)):
                 return rows, None
+            if limit is not None and len(rows) >= limit[0]:
+                return rows, limit[1]
             if self.stopped:
                 return rows, self.cut()
         return rows, bound.phrase()
@@ -827,7 +875,8 @@ class _RunWindow:
     `runs` holds the runs of the newest contiguous span read in full (`covered_from` to the
     window's end), deduplicated by id; `seen` every run read, for last-run dates. `total` is
     GitHub's `total_count` for the whole window. `truncated` lists the days that alone held
-    more runs than GitHub returns for one query. `cut` is what stopped the reading, if anything.
+    more runs than GitHub returns for one query. `cut` is what stopped the reading, if anything;
+    `capped` is True when that was the run cap (--hosted-max-runs).
     """
 
     runs: list[Mapping[str, Any]]
@@ -836,6 +885,11 @@ class _RunWindow:
     total: int | None
     truncated: list[dict[str, Any]]
     cut: str | None
+    capped: bool = False
+
+
+def _cap_phrase(cap: int) -> str:
+    return f"the run cap ({cap:,} runs, --hosted-max-runs)"
 
 
 def _run_day(run: Mapping[str, Any]) -> date | None:
@@ -843,8 +897,30 @@ def _run_day(run: Mapping[str, Any]) -> date | None:
     return stamp.date() if stamp else None
 
 
+def _whole_days(
+    identified: Mapping[int, Mapping[str, Any]], end: date
+) -> tuple[dict[int, Mapping[str, Any]], date | None]:
+    """The runs of an interrupted newest-first slice on days read in full, and their first day.
+
+    Every day after the oldest run returned was read in full; nothing is when that oldest run
+    is on the slice's last day.
+    """
+    days = [day for row in identified.values() if (day := _run_day(row))]
+    oldest = min(days, default=None)
+    if oldest is None or oldest >= end:
+        return {}, None
+    whole = {
+        key: row for key, row in identified.items()
+        if (day := _run_day(row)) is not None and day > oldest
+    }  # fmt: skip
+    return whole, oldest + timedelta(days=1)
+
+
 def _read_runs(state: _Repository, query: str, since: date, today: date) -> _RunWindow:
     """The runs created from `since` to `today` (both whole days) that match `query`.
+
+    At most the newest `max_runs` of the session (--hosted-max-runs) are read: once that many
+    are kept, no further slice or page is asked for, and the span ends like a stopped read.
 
     The whole window is asked for first; a slice whose total_count is above RESULT_CAP is
     halved, the newer half read first, down to one day. A day still above it keeps the
@@ -861,14 +937,19 @@ def _read_runs(state: _Repository, query: str, since: date, today: date) -> _Run
     truncated: list[dict[str, Any]] = []
     cut: str | None = None
     first = True
+    cap = state.session.max_runs
+    cap_cut = _cap_phrase(cap)
     while stack:
+        if len(kept) >= cap:
+            cut = cap_cut  # the newest runs up to the cap were kept; older slices are not read
+            break
         start, end = stack.pop()
         meta: dict[str, Any] = {}
         url = f"{state.base}/actions/runs?per_page=100{query}&created={_iso(start)}..{_iso(end)}"
         try:
             rows, cut = state.session.pages(
                 "pipelines", url, "workflow_runs", listing=listing, meta=meta,
-                split_over=RESULT_CAP if start < end else None,
+                split_over=RESULT_CAP if start < end else None, limit=(cap - len(kept), cap_cut),
             )  # fmt: skip
         except _Stop:
             cut = state.session.stop_phrase()
@@ -879,15 +960,9 @@ def _read_runs(state: _Repository, query: str, since: date, today: date) -> _Run
             total = meta.get("total_count")
             first = False
         if cut is not None:
-            days = [day for row in identified.values() if (day := _run_day(row))]
-            oldest = min(days, default=None)
-            if oldest is not None and oldest < end:
-                # Newest first: every day after the oldest run returned was read in full.
-                kept.update(
-                    (key, row) for key, row in identified.items()
-                    if (day := _run_day(row)) is not None and day > oldest
-                )  # fmt: skip
-                covered = oldest + timedelta(days=1)
+            whole, begun = _whole_days(identified, end)
+            kept.update(whole)
+            covered = begun or covered
             break
         count = meta.get("total_count")
         # Without a total_count, a list that ends at exactly the limit is taken as cut there.
@@ -901,7 +976,9 @@ def _read_runs(state: _Repository, query: str, since: date, today: date) -> _Run
         kept.update(identified)
         covered = start
     truncated.sort(key=lambda row: str(row["day"]), reverse=True)
-    return _RunWindow(list(kept.values()), list(seen.values()), covered, total, truncated, cut)
+    return _RunWindow(
+        list(kept.values()), list(seen.values()), covered, total, truncated, cut, cut == cap_cut
+    )
 
 
 def _truncated_note(what: str, days: Sequence[Mapping[str, Any]]) -> str:
@@ -930,6 +1007,12 @@ def _span_note(read: _RunWindow, today: date, covered_days: int) -> str:
             "default-branch health are not given."
         )
     span = f"{read.covered_from.isoformat()} to {today.isoformat()}"
+    if read.capped:
+        return (
+            f"Run statistics and default-branch health cover the newest {len(read.runs):,} "
+            f"workflow runs over {covered_days} days ({span}){total} for the {WINDOW_DAYS}-day "
+            f"window; stopped by {read.cut}."
+        )
     return (
         f"Workflow runs created from {span} were read in full ({covered_days} of the "
         f"{WINDOW_DAYS}-day window; {len(read.runs):,} runs{total} for the window); stopped by "
@@ -1044,6 +1127,9 @@ def _pipelines(state: _Repository) -> tuple[dict[str, Any], str | None]:
             "runs_total": read.total,
             "runs_read": len(runs),
             "truncated_days": read.truncated,
+            "run_cap": state.session.max_runs,
+            "run_cap_reached": read.capped,
+            "incomplete_reason": None,
         },
         "liveness": liveness,
         "process_types": None,
@@ -1094,6 +1180,8 @@ def _pipelines(state: _Repository) -> tuple[dict[str, Any], str | None]:
             f"GitHub reported {read.total:,} workflow runs for the {WINDOW_DAYS}-day window "
             f"but returned {len(runs):,}.",
         )
+    if not complete:
+        data["window"]["incomplete_reason"] = notes[0] if notes else None
     return data, " ".join(notes) or None
 
 
@@ -2189,10 +2277,13 @@ def _run_group(state: _Repository, group: str) -> dict[str, Any]:
 def _collect_group(state: _Repository, group: str) -> dict[str, Any]:
     spec = GROUP_SPECS[group]
     entry: dict[str, Any] = {"title": spec.title, "permissions": list(spec.permissions)}
-    cuts = state.session.cuts
+    cuts, made = state.session.cuts, state.session.total
     try:
         data, note = _COLLECTORS[group](state)
     except _Stop:
+        if state.session.stop == "time" and state.session.total == made:
+            # The time ran out before this group's first request: it never started.
+            return {**entry, "status": "skipped", "reason": _skipped_reason(state.session)}
         return {**entry, "status": "unavailable", "reason": _stopped_reason(state.session)}
     except _MissingScope as missing:
         return {**entry, "status": "unavailable", "missing_scope": missing.scope,
@@ -2218,6 +2309,67 @@ def _collect_group(state: _Repository, group: str) -> dict[str, Any]:
 
 def _stopped_reason(session: _Session) -> str:
     return f"Not collected: stopped by {session.stop_phrase()} before this group was read."
+
+
+def _skipped_reason(session: _Session) -> str:
+    return f"Not collected: stopped by {session.stop_phrase()} before this group was started."
+
+
+def _group_stub(group: str, status: str, reason: str) -> dict[str, Any]:
+    spec = GROUP_SPECS[group]
+    return {"title": spec.title, "permissions": list(spec.permissions), "status": status,
+            "reason": reason}  # fmt: skip
+
+
+def _run_groups(state: _Repository, selected: Sequence[str]) -> dict[str, dict[str, Any]]:
+    """Each selected group in turn; once the time budget is spent the rest are skipped.
+
+    The group in progress when the time ran out keeps what it read and says so (partial).
+    """
+    results: dict[str, dict[str, Any]] = {}
+    for group in selected:
+        if state.session.time_up():
+            results[group] = _group_stub(group, "skipped", _skipped_reason(state.session))
+        else:
+            results[group] = _run_group(state, group)
+    return results
+
+
+def _unread_repository(
+    state: _Repository, selected: Sequence[str], status: str, reason: str
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The report entry and facts of a repository whose groups were not read."""
+    entry = {"label": state.label, "status": status, "reason": reason,
+             "groups": {group: _group_stub(group, status, reason) for group in selected}}  # fmt: skip
+    return entry, {"project": state.label, "status": status, "reason": reason}
+
+
+def _read_repository(
+    state: _Repository, selected: Sequence[str]
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """One repository's report entry and facts."""
+    session = state.session
+    session.label = state.label
+    if session.time_up():
+        return _unread_repository(state, selected, "skipped", _skipped_reason(session))
+    try:
+        _repository_info(state)
+    except (_Stop, HostedError) as error:
+        reason = _stopped_reason(session) if isinstance(error, _Stop) else str(error)
+        return _unread_repository(state, selected, "unavailable", reason)
+    results = _run_groups(state, selected)
+    facts = _repository_facts(state.label, state.info, results)
+    for result in results.values():
+        result.pop("per_repository", None)
+    statuses = {result["status"] for result in results.values()}
+    status = (
+        "completed"
+        if statuses <= {"completed"}
+        else "unavailable"
+        if statuses == {"unavailable"}
+        else "partial"
+    )
+    return {"label": state.label, "status": status, "groups": results}, facts
 
 
 _FACT_KEYS = {"pr_checks": ("into_default", "passed", "failing", "no_checks",
@@ -2277,15 +2429,27 @@ def collect_github_signals(
     thresholds: Thresholds | None = None,
     max_requests: int = DEFAULT_MAX_REQUESTS,
     prior_requests: int = 0,
+    max_runs: int = DEFAULT_MAX_RUNS,
+    max_seconds: int = DEFAULT_MAX_SECONDS,
+    clock: Callable[[], float] = time.monotonic,
+    started: float | None = None,
+    progress: Callable[[str], None] | None = None,
 ) -> tuple[dict[str, Any], dict[str, dict[str, Any]]]:
     """Run the selected groups once per GitHub repository (scanned path -> owner, name).
 
     Returns the report section and per scanned path facts. Repositories are labelled
     "repository 1", "repository 2" in scan order and never pooled. All requests draw from
     one budget of `max_requests`, of which `prior_requests` were already used by the run.
+    Pipeline statistics read at most the newest `max_runs` workflow runs. Requests stop once
+    `max_seconds` passed on `clock` since `started` (default: now); the group in progress is
+    then partial and the groups not started are skipped. `progress` receives a line naming
+    the group and the requests used at most every 30 seconds.
     """
     selected = [group for group in GROUPS if group in set(groups)]
-    session = _Session(token, transport, max_requests=max_requests, prior=prior_requests)
+    session = _Session(
+        token, transport, max_requests=max_requests, prior=prior_requests, max_runs=max_runs,
+        max_seconds=max_seconds, clock=clock, started=started, progress=progress,
+    )  # fmt: skip
     moment = now or datetime.now(UTC)
     t = thresholds or default_thresholds()
     started = time.monotonic()
@@ -2303,35 +2467,9 @@ def collect_github_signals(
             continue
         state = _Repository(owner, name, f"repository {len(seen) + 1}", session, moment, t)
         session.listings = {}
-        entry: dict[str, Any] = {"label": state.label}
-        try:
-            _repository_info(state)
-        except (_Stop, HostedError) as error:
-            reason = _stopped_reason(session) if isinstance(error, _Stop) else str(error)
-            entry.update(status="unavailable", reason=reason, groups={
-                group: {"title": GROUP_SPECS[group].title,
-                        "permissions": list(GROUP_SPECS[group].permissions),
-                        "status": "unavailable", "reason": reason}
-                for group in selected
-            })  # fmt: skip
-            section["repositories"].append(entry)
-            seen[key] = per_path[path] = {"project": state.label, "status": "unavailable",
-                                          "reason": reason}  # fmt: skip
-            continue
-        results = {group: _run_group(state, group) for group in selected}
-        seen[key] = per_path[path] = _repository_facts(state.label, state.info, results)
-        for result in results.values():
-            result.pop("per_repository", None)
-        statuses = {result["status"] for result in results.values()}
-        entry["status"] = (
-            "completed"
-            if statuses <= {"completed"}
-            else "unavailable"
-            if statuses == {"unavailable"}
-            else "partial"
-        )
-        entry["groups"] = results
+        entry, facts = _read_repository(state, selected)
         section["repositories"].append(entry)
+        seen[key] = per_path[path] = facts
     section["requests"] = {**dict(sorted(session.counts.items())), "total": session.total}
     section["hosts"] = sorted(host for host in session.hosts if host)
     section["lowest_rate_limit_remaining"] = session.lowest_remaining
@@ -2339,6 +2477,8 @@ def collect_github_signals(
         "max_requests": max_requests,
         "used": session.used,
         "stopped_by": session.stop,
+        "max_seconds": max_seconds,
+        "max_runs": max_runs,
         "rate_limit_reserve": session.reserve,
         "lowest_rate_limit_remaining": session.lowest_remaining,
     }
@@ -2404,13 +2544,17 @@ def limitations() -> list[str]:
             f"and a rate-limit reserve (10% of GitHub's hourly limit, at least {RATE_FLOOR}). "
             "A group that the budget, the reserve or the safety bound of "
             f"{MAX_LISTING_PAGES} pages per list (counted in rows at the list's first page "
-            "size) stopped is partial and says what it covered."
+            "size) stopped is partial and says what it covered. A time budget for the hosted "
+            "stage (--hosted-max-seconds) ends the reading the same way; groups not yet "
+            "started are skipped."
         ),
         (
             f"GitHub returns at most {RESULT_CAP:,} workflow runs for a filtered query; the "
             "run window is read in created-date slices, halved down to one day, within the "
-            "request budget. A day with more runs keeps its newest "
-            f"{RESULT_CAP:,} and is listed as truncated; when the budget stops the reading, "
+            "request budget and the run cap (--hosted-max-runs, newest runs first). A day "
+            "with more runs keeps its newest "
+            f"{RESULT_CAP:,} and is listed as truncated; when the budget or the cap stops the "
+            "reading, "
             "run statistics cover only the newest span read in full, and default-branch health "
             f"from a span shorter than {LONG_WINDOW_DAYS} days is not graded."
         ),

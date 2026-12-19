@@ -31,8 +31,12 @@ from codespyglass.insights.enrich import InsightOptions
 from codespyglass.insights.github_signals import ALL_GROUPS as HOSTED_SIGNAL_GROUPS
 from codespyglass.insights.hosted import (
     DEFAULT_MAX_REQUESTS,
+    DEFAULT_MAX_RUNS,
+    DEFAULT_MAX_SECONDS,
     DEFAULT_REVIEW_THREAD_LIMIT,
     MAX_REQUESTS_CEILING,
+    MAX_RUNS_CEILING,
+    MAX_SECONDS_CEILING,
 )
 from codespyglass.insights.hosted import PROVIDERS as HOSTED_PROVIDERS
 from codespyglass.insights.llm import PROVIDERS as LLM_PROVIDERS
@@ -109,14 +113,26 @@ def _non_negative_int(value: str) -> int:
     return parsed
 
 
-def _request_budget(value: str) -> int:
+def _bounded_int(value: str, ceiling: int) -> int:
     try:
         parsed = int(value)
     except ValueError as exc:
         raise argparse.ArgumentTypeError("must be a whole number") from exc
-    if not 1 <= parsed <= MAX_REQUESTS_CEILING:
-        raise argparse.ArgumentTypeError(f"must be between 1 and {MAX_REQUESTS_CEILING}")
+    if not 1 <= parsed <= ceiling:
+        raise argparse.ArgumentTypeError(f"must be between 1 and {ceiling}")
     return parsed
+
+
+def _request_budget(value: str) -> int:
+    return _bounded_int(value, MAX_REQUESTS_CEILING)
+
+
+def _run_cap(value: str) -> int:
+    return _bounded_int(value, MAX_RUNS_CEILING)
+
+
+def _time_budget(value: str) -> int:
+    return _bounded_int(value, MAX_SECONDS_CEILING)
 
 
 def _iso_datetime(value: str) -> datetime:
@@ -238,6 +254,26 @@ def build_parser() -> argparse.ArgumentParser:
         "reads its whole window unless this budget, or GitHub's remaining rate limit falling "
         "below 10%% of the hourly limit, stops it; a stopped group is partial and says what "
         "it covered",
+    )
+    scan.add_argument(
+        "--hosted-max-runs",
+        type=_run_cap,
+        default=DEFAULT_MAX_RUNS,
+        metavar="N",
+        help="with --hosted github, the most workflow runs read for pipeline statistics, "
+        f"newest first (default {DEFAULT_MAX_RUNS}, at most {MAX_RUNS_CEILING}); once reached, "
+        "the statistics cover the newest runs and the days they span, and the window says so",
+    )
+    scan.add_argument(
+        "--hosted-max-seconds",
+        type=_time_budget,
+        default=DEFAULT_MAX_SECONDS,
+        metavar="N",
+        help="with --hosted github, the most seconds the hosted stage spends on GitHub "
+        f"(default {DEFAULT_MAX_SECONDS}, at most {MAX_SECONDS_CEILING}). When it runs out, "
+        "groups already read are kept, the group in progress is partial and groups not "
+        "started are skipped, each with the reason; progress is printed to standard error "
+        "at most every 30 seconds",
     )
     scan.add_argument(
         "--hosted-signals",
@@ -1268,6 +1304,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                     hosted_review_threads=args.hosted_review_threads,
                     hosted_signals=args.hosted_signals,
                     hosted_max_requests=args.hosted_max_requests,
+                    hosted_max_runs=args.hosted_max_runs,
+                    hosted_max_seconds=args.hosted_max_seconds,
                     llm_provider=args.llm,
                     llm_model=args.llm_model,
                     llm_excerpts=args.llm_excerpts,

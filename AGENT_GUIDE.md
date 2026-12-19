@@ -186,6 +186,8 @@ Ask: *"This reads pull-request and issue timing, plus delivery evidence such as 
 | limit evidence groups | `--hosted-signals GROUPS`: `all` (default), `none`, or a comma list of `branch-policies,pipelines,tests,approvals,deploys,advanced-security,pr-checks,reviews,projects,governance` (the last four are GitHub only) |
 | Azure DevOps review-thread reads | `--hosted-review-threads N` (default 50, `0` skips) |
 | GitHub request budget | `--hosted-max-requests N` (default 2000, at most 50000): all GitHub requests of the scan; each group reads its whole window unless this budget or GitHub's rate-limit reserve (10% of the hourly limit) stops it |
+| GitHub run cap | `--hosted-max-runs N` (default 5000, at most 1000000): the newest workflow runs read for pipeline statistics; once reached, the statistics cover the newest N runs over the days they span (`window.run_cap_reached`, `window.incomplete_reason`) |
+| GitHub time budget | `--hosted-max-seconds N` (default 900, at most 86400): wall-clock seconds for the hosted stage; when spent, groups read are kept, the group in progress is `partial` and groups not started are `skipped`, each with the reason; progress goes to standard error at most every 30 seconds |
 
 Each group needs its own read permission. A group the credential lacks is reported "not collected", never as zero. Data-transfer detail: [GitHub](README.md#github-repositories), [Azure DevOps](docs/EXECUTIVE_BRIEF.md#azure-devops-setup-guide).
 
@@ -415,6 +417,7 @@ Offer next steps: rerun with an added option (advisory lookup, extra tools, host
 | Hosted result "No remote is configured" or "not in a supported form" | The repository has no GitHub or Azure DevOps Services `origin`. |
 | Hosted result partial with a rate-limit message | Rerun later; for Azure DevOps lower `--hosted-review-threads`. |
 | GitHub group partial: "stopped by the request budget" | Rerun with a larger `--hosted-max-requests` (the reason says what was read). "Stopped by the rate-limit reserve" means GitHub's hourly limit is nearly used: rerun after it resets. |
+| GitHub group partial or skipped: "stopped by the time budget" / pipelines "stopped by the run cap" | Rerun with a larger `--hosted-max-seconds` or `--hosted-max-runs`; the reason names the span and runs covered. |
 | AI review failed or partial | `claude` missing or signed out, key rejected, or timeout. The rest of the report is valid. See section 4. |
 | Extra tool unavailable | Not prepared. `codespyglass tools prepare ID`, rerun. |
 | Website check unavailable | Node.js 22.19 or newer missing, or `codespyglass web tools prepare` not run. |
@@ -434,7 +437,7 @@ Offer next steps: rerun with an added option (advisory lookup, extra tools, host
 | 6 | Advisories and licences | none / `--no-license-scan` / `--vulnerability-scan offline\|disabled` plus `--no-license-scan` | online (prepare `osv` first) |
 | 7 | Extra tools | `--extra-tool ID` | none |
 | 8 | Dates, excludes, hidden, thresholds, SQL | `--since` `--until` `--exclude` `--include-hidden` `--thresholds` `--sql-dialect` | none |
-| 9 | Hosted flow | `--hosted github\|azure-devops` [`--hosted-signals`] [`--hosted-review-threads`] [`--hosted-max-requests`] | off; budget 2000 |
+| 9 | Hosted flow | `--hosted github\|azure-devops` [`--hosted-signals`] [`--hosted-review-threads`] [`--hosted-max-requests`] [`--hosted-max-runs`] [`--hosted-max-seconds`] | off; budget 2000, 5000 runs, 900 s |
 | 10 | AI review | `--llm claude-cli\|anthropic-api` [`--llm-model`] [`--llm-excerpts`] | off; excerpts off |
 | 11 | Website | `codespyglass web ...` separately, or the person runs `codespyglass start` | off |
 | 12 | Output folder | `--output DIR` (outside target, new) | required |

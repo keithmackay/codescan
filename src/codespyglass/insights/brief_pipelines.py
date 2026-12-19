@@ -446,6 +446,13 @@ def _partial_span(result: Mapping[str, Any]) -> str:
         if truncated
         else ""
     )
+    if window.get("run_cap_reached"):
+        return (
+            f" Partial: these figures cover the newest {window.get('runs_read') or 0:,} runs over "
+            f"{window.get('covered_days')} days ({window.get('from') or 'no day'} to "
+            f"{window.get('to')}; run cap {window.get('run_cap') or 0:,}, --hosted-max-runs"
+            f"{hidden})."
+        )
     return (
         f" Partial: these figures cover {window.get('from') or 'no day'} to {window.get('to')} "
         f"({window.get('covered_days')} of the {window.get('requested_days')} requested days "
@@ -892,6 +899,8 @@ def unmeasured_notes(hosted: Mapping[str, Any] | None) -> list[str]:
                     f"{title} ({name}): {result.get('reason')}"
                     + (_grant(provider, missing) if missing else "")
                 ] = None
+            elif result.get("status") == "skipped":
+                notes[f"{title} ({name}) was skipped: {result.get('reason')}"] = None
             elif result.get("status") == "partial" and result.get("reason"):
                 notes[
                     f"{title} ({name}) is partial: {result['reason']}"
@@ -1111,6 +1120,7 @@ def _health_tile(found: Found, many: bool, t: Thresholds) -> dict[str, Any]:
         # Collection stopped after a short span: a share over a few days is not the year's
         # default-branch health, so it is reported without a grade.
         window = result.get("window") or {}
+        flag = "--hosted-max-runs" if window.get("run_cap_reached") else "--hosted-max-requests"
         return {
             "id": identifier,
             "title": "Default branch health",
@@ -1120,7 +1130,7 @@ def _health_tile(found: Found, many: bool, t: Thresholds) -> dict[str, Any]:
             f"{window.get('to')} ({window.get('covered_days', 0)} of the "
             f"{window.get('requested_days')} requested days) before collection stopped: {runs} "
             f"default-branch runs, {counts}. A span shorter than {LONG_WINDOW_DAYS} days is not "
-            "graded as default-branch health; rerun with a larger --hosted-max-requests.",
+            f"graded as default-branch health; rerun with a larger {flag}.",
             "tone": "neutral",
             "basis": "measured",
         }
