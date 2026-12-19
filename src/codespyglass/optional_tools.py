@@ -32,7 +32,7 @@ from urllib.parse import urlsplit
 
 from codespyglass.analyzers.inventory import FileInventory
 from codespyglass.discovery import DiscoveredFile, detect_language, discover_files
-from codespyglass.file_classification import classify_file, is_test_path
+from codespyglass.file_classification import classify_file, is_dockerfile_name, is_test_path
 from codespyglass.network_tls import https_handler
 from codespyglass.optional_tool_adapters import normalize_tool_output
 
@@ -267,7 +267,7 @@ def _matches(tool: str, relative: str) -> bool:
     if tool in {"ruff", "bandit"}:
         return suffix in {".py", ".pyi"}
     if tool == "hadolint":
-        return name.startswith("dockerfile") or name.endswith((".dockerfile", ".containerfile"))
+        return is_dockerfile_name(name)
     if tool == "osv":
         return (
             name

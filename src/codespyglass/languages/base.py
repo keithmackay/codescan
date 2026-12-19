@@ -6,6 +6,10 @@ from typing import Literal
 MetricState = Literal["completed", "partial", "failed", "unsupported", "not_applicable"]
 
 
+class SourceNotMeasured(ValueError):
+    """Valid source this pack deliberately does not measure (for example an unrendered template)."""
+
+
 @dataclass(frozen=True)
 class MetricValue:
     metric_id: str
