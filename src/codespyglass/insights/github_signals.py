@@ -45,7 +45,9 @@ from codespyglass.insights.ado_pipelines import (
     summarize_liveness,
 )
 from codespyglass.insights.hosted import (
+    DEFAULT_MAX_REQUESTS,
     GITHUB_API,
+    GITHUB_LIMIT,
     GITHUB_NEXT,
     GITHUB_REMAINING,
     GRAPHQL_URL,
@@ -59,14 +61,16 @@ from codespyglass.insights.thresholds import Thresholds, default_thresholds
 
 CONTRACT_VERSION = "1.0"
 WINDOW_DAYS = 365
-MAX_PAGES = 5
-MAX_RUN_PAGES = 10
-MAX_WORKFLOW_LOOKUPS = 20
-MAX_PULL_PAGES = 4
-MAX_COMMIT_PAGES = 3
+# Each list is read to the end of its stated window; the run's request budget
+# (--hosted-max-requests) and the rate-limit reserve are the working limits. This bound only
+# stops a pathological list from paging forever.
+MAX_LISTING_PAGES = 200
 MAX_RUN_SECONDS = 35 * 86400  # GitHub's workflow run time limit
 PULL_PAGE = 50
-RATE_FLOOR = 100  # stop when GitHub reports fewer requests or points left than this
+# Stop when GitHub reports fewer requests or GraphQL points left than the reserve: 10% of the
+# hourly limit, and never fewer than RATE_FLOOR, so other tools sharing the token keep room.
+RATE_FLOOR = 100
+RATE_RESERVE_SHARE = 10  # percent of the hourly limit
 
 GROUPS = (
     "branch-policies",
@@ -154,13 +158,20 @@ _STATUS_KINDS = (
 )
 _SEVERITIES = ("critical", "high", "medium", "low")
 
-_STOPPED = (
-    "Stopped: GitHub's rate limit was reached or nearly reached, so this group was not completed."
-)
+
+def _safety_bound() -> str:
+    return f"the safety bound of {MAX_LISTING_PAGES} pages per list"
+
+
+def rate_reserve(limit: object) -> int:
+    """Requests (or GraphQL points) CodeSpyglass leaves unused out of an hourly `limit`."""
+    if isinstance(limit, int) and limit > 0:
+        return max(RATE_FLOOR, limit * RATE_RESERVE_SHARE // 100)
+    return RATE_FLOOR
 
 
 class _Stop(Exception):
-    """Collection stops (rate limit); earlier groups keep their data."""
+    """Collection stops (request budget, rate-limit reserve or rate limit); earlier data stays."""
 
 
 class _MissingScope(HostedError):
@@ -176,36 +187,89 @@ GitHubTransport = AzureTransport  # (method, url, JSON body or None, token) -> J
 
 @dataclass
 class _Session:
+    """One hosted run's GitHub requests, drawn from one shared budget.
+
+    `stop` names what ended collection: "budget" (--hosted-max-requests), "reserve" (GitHub
+    reported fewer requests left than the reserve) or "rate_limited" (GitHub refused). The
+    response that crosses the budget or the reserve is still used. `cuts` counts the times a
+    stop actually prevented a request, so a group is partial only when it lost something.
+    """
+
     token: str
     transport: GitHubTransport
+    max_requests: int = DEFAULT_MAX_REQUESTS
+    prior: int = 0  # requests the run made before (the pull-request and issue flow)
     counts: Counter[str] = field(default_factory=Counter)
     hosts: set[str] = field(default_factory=set)
-    throttled: bool = False
+    stop: str | None = None
+    cuts: int = 0
     lowest_remaining: int | None = None
+    reserve: int | None = None
 
     @property
     def total(self) -> int:
         return sum(self.counts.values())
 
+    @property
+    def used(self) -> int:
+        return self.prior + self.total
+
+    @property
+    def stopped(self) -> bool:
+        return self.stop is not None
+
+    def stop_phrase(self) -> str:
+        """What stopped collection, for a reason: "stopped by <this>"."""
+        if self.stop == "budget":
+            return f"the request budget ({self.max_requests:,} requests, --hosted-max-requests)"
+        if self.stop == "reserve":
+            return (
+                f"the rate-limit reserve (GitHub reported {self.lowest_remaining or 0:,} left in "
+                f"the hour; CodeSpyglass leaves {self.reserve or RATE_FLOOR:,} unused)"
+            )
+        return "GitHub's rate limit (GitHub refused further requests)"
+
+    def cut(self) -> str:
+        """Record that a stop prevented a request and return what stopped it."""
+        self.cuts += 1
+        return self.stop_phrase()
+
     def _call(self, group: str, method: str, url: str, body: Mapping[str, Any] | None) -> Any:
-        if self.throttled:
+        if self.stop is None and self.used >= self.max_requests:
+            self.stop = "budget"
+        if self.stop is not None:
+            self.cuts += 1
             raise _Stop
         self.hosts.add(urllib.parse.urlsplit(url).hostname or "")
         self.counts[group] += 1
         try:
             payload = self.transport(method, url, body, self.token)
         except HostedRateLimited:
-            self.throttled = True
+            self.stop = "rate_limited"
+            self.cuts += 1
             raise _Stop from None
-        self._budget(payload.get(GITHUB_REMAINING))
+        self._observe(payload.get(GITHUB_REMAINING), payload.get(GITHUB_LIMIT))
+        if self.stop is None and self.used >= self.max_requests:
+            self.stop = "budget"  # use this response, then stop
         return payload
 
-    def _budget(self, remaining: object) -> None:
-        if isinstance(remaining, int):
-            low = self.lowest_remaining
-            self.lowest_remaining = remaining if low is None else min(low, remaining)
-            if remaining < RATE_FLOOR:
-                self.throttled = True  # use this response, then stop
+    def _observe(self, remaining: object, limit: object) -> None:
+        if not isinstance(remaining, int):
+            return
+        low = self.lowest_remaining
+        self.lowest_remaining = remaining if low is None else min(low, remaining)
+        reserve = rate_reserve(limit)
+        self.reserve = reserve if self.reserve is None else max(self.reserve, reserve)
+        if remaining < reserve and self.stop is None:
+            self.reserve = reserve
+            self.stop = "reserve"  # use this response, then stop
+
+    def optional_get(self, group: str, path: str) -> Mapping[str, Any] | None:
+        """A request whose group can do without it: None (and a cut) once collection stopped."""
+        if self.stopped:
+            self.cut()
+            return None
+        return self.get(group, path)
 
     def get(self, group: str, path: str) -> Mapping[str, Any]:
         url = path if path.startswith(GITHUB_API + "/") else GITHUB_API + path
@@ -220,35 +284,47 @@ class _Session:
                 found = re.search(r"\['([a-z:_]{1,40})'", str(error.get("message") or ""))
                 raise _MissingScope(found.group(1) if found else "a further")
             if isinstance(error, dict) and error.get("type") == "RATE_LIMITED":
-                self.throttled = True
+                self.stop = "rate_limited"
+                self.cuts += 1
                 raise _Stop
         data = payload.get("data")
         if not isinstance(data, dict):
             raise HostedError("GitHub returned an unexpected GraphQL response.")
         limit = data.get("rateLimit")
         if isinstance(limit, dict):
-            self._budget(limit.get("remaining"))
+            self._observe(limit.get("remaining"), limit.get("limit"))
         return data
 
     def pages(
-        self, group: str, path: str, key: str | None = None, limit: int = MAX_PAGES
-    ) -> tuple[list[Mapping[str, Any]], bool]:
-        """REST pages linked by the Link header's rel="next"."""
+        self,
+        group: str,
+        path: str,
+        key: str | None = None,
+        *,
+        since: tuple[str, datetime] | None = None,
+    ) -> tuple[list[Mapping[str, Any]], str | None]:
+        """REST pages linked by the Link header's rel="next", read to the end of the list.
+
+        `since` (field, start) ends a newest-first list once a page reaches back before the
+        start of its window. Returns the rows and None when the list (or its window) was read
+        completely, else what stopped it ("stopped by <this>").
+        """
         rows: list[Mapping[str, Any]] = []
         url: str | None = path
-        for _ in range(limit):
+        for _ in range(MAX_LISTING_PAGES):
             assert url is not None
             payload = self.get(group, url)
             block = payload.get(key) if key else payload.get("value")
             if not isinstance(block, list):
                 raise HostedError("GitHub returned an unexpected list response.")
-            rows.extend(row for row in block if isinstance(row, dict))
+            page = [row for row in block if isinstance(row, dict)]
+            rows.extend(page)
             url = payload.get(GITHUB_NEXT) if isinstance(payload.get(GITHUB_NEXT), str) else None
-            if url is None:
-                return rows, True
-            if self.throttled:
-                return rows, False
-        return rows, False
+            if url is None or (since is not None and _reaches_before(page, *since)):
+                return rows, None
+            if self.stopped:
+                return rows, self.cut()
+        return rows, _safety_bound()
 
 
 @dataclass
@@ -263,7 +339,8 @@ class _Repository:
     thresholds: Thresholds
     info: Mapping[str, Any] = field(default_factory=dict)
     _pulls: list[Mapping[str, Any]] | None = None
-    pulls_complete: bool = True
+    pulls_cut: str | None = None  # what stopped the merged pull-request list, if anything
+    pulls_oldest: date | None = None
     pulls_group: str = ""
 
     @property
@@ -281,9 +358,19 @@ class _Repository:
     def merged_pulls(self, group: str) -> list[Mapping[str, Any]]:
         """Merged pull requests in the window, newest created first; fetched once."""
         if self._pulls is None:
-            self._pulls, self.pulls_complete = _fetch_merged_pulls(self, group)
+            self._pulls, self.pulls_cut, self.pulls_oldest = _fetch_merged_pulls(self, group)
             self.pulls_group = group
         return self._pulls
+
+    def pulls_note(self) -> str | None:
+        """The partial reason for groups built on the merged pull requests, or None."""
+        if self.pulls_cut is None:
+            return None
+        days = self.thresholds.integer("pr_checks.window_days")
+        return _covered(
+            "Merged pull requests created", self.pulls_oldest, self.now.date(), days,
+            self.pulls_cut,
+        )  # fmt: skip
 
 
 def _q(value: str) -> str:
@@ -296,6 +383,18 @@ def _iso(day: date) -> str:
 
 def _github_time(value: object) -> datetime | None:
     return _time(value.replace("Z", "+00:00")) if isinstance(value, str) else None
+
+
+def _reaches_before(page: Sequence[Mapping[str, Any]], key: str, start: datetime) -> bool:
+    """True when a newest-first page holds a row dated before `start`: later pages are older."""
+    stamps = [stamp for row in page if (stamp := _github_time(row.get(key)))]
+    return bool(stamps) and min(stamps) < start
+
+
+def _covered(what: str, oldest: date | None, today: date, days: int, cut: str) -> str:
+    """A partial reason naming what was read of a window and what stopped the reading."""
+    span = f"from {oldest.isoformat()} to {today.isoformat()}" if oldest else "(none)"
+    return f"{what} {span} of the {days}-day window were read; stopped by {cut}."
 
 
 # --- branch-policies -----------------------------------------------------------------------
@@ -377,13 +476,15 @@ def _branch_policies(state: _Repository) -> tuple[dict[str, Any], str | None]:
     branch = _q(state.default_branch)
     info = state.session.get("branch-policies", f"{state.base}/branches/{branch}")
     protected = info.get("protected") is True
-    rule_rows, complete = state.session.pages(
+    rule_rows, rules_cut = state.session.pages(
         "branch-policies", f"{state.base}/rules/branches/{branch}?per_page=100"
     )
     rules = summarize_rules(rule_rows)
     classic: dict[str, Any] | None = None
     classic_state = "not_protected"
-    note = None if complete else "Only the first pages of ruleset rules were read."
+    note = (
+        None if rules_cut is None else f"Not every ruleset rule was read; stopped by {rules_cut}."
+    )
     if protected:
         try:
             raw = state.session.get("branch-policies", f"{state.base}/branches/{branch}/protection")
@@ -473,7 +574,7 @@ def _pipelines(state: _Repository) -> tuple[dict[str, Any], str | None]:
     silent_days = t.integer("ci_runs.silent_days")
     today = state.now.date()
     since = today - timedelta(days=WINDOW_DAYS)
-    workflows, workflows_complete = state.session.pages(
+    workflows, workflows_cut = state.session.pages(
         "pipelines", f"{state.base}/actions/workflows?per_page=100", "workflows"
     )
     files = {
@@ -484,18 +585,18 @@ def _pipelines(state: _Repository) -> tuple[dict[str, Any], str | None]:
     managed = [
         row for row in workflows if isinstance(row.get("id"), int) and row["id"] not in files
     ]
-    runs, runs_complete = state.session.pages(
+    # The created filter makes GitHub return the window only, so paging to the end reads all
+    # of it.
+    runs, runs_cut = state.session.pages(
         "pipelines",
         f"{state.base}/actions/runs?per_page=100&created=%3E%3D{_iso(since)}",
         "workflow_runs",
-        MAX_RUN_PAGES,
     )
     full_name = f"{state.owner}/{state.name}"
     default = state.default_branch
-    if runs_complete:
-        default_runs = [run for run in runs if _is_default_run(run, default, full_name, files)]
-    else:
-        # The window holds more runs than CodeSpyglass reads: ask for default-branch runs directly.
+    default_runs = [run for run in runs if _is_default_run(run, default, full_name, files)]
+    if runs_cut is not None and not state.session.stopped:
+        # Only the safety bound stopped the list: ask for default-branch runs directly.
         fetched, _ = state.session.pages(
             "pipelines",
             f"{state.base}/actions/runs?per_page=100&branch={_q(default)}"
@@ -511,10 +612,16 @@ def _pipelines(state: _Repository) -> tuple[dict[str, Any], str | None]:
             last[workflow] = max(last.get(workflow, stamp.date()), stamp.date())
     notes = []
     missing = [w for w, active in files.items() if active and w not in last]
-    for workflow in missing[:MAX_WORKFLOW_LOOKUPS]:
-        payload = state.session.get(
+    for looked, workflow in enumerate(missing):
+        payload = state.session.optional_get(
             "pipelines", f"{state.base}/actions/workflows/{workflow}/runs?per_page=1"
         )
+        if payload is None:
+            notes.append(
+                f"The last run was looked up for {looked} of {len(missing)} quiet workflows; "
+                f"stopped by {state.session.stop_phrase()}."
+            )
+            break
         newest = payload.get("workflow_runs")
         stamp = (
             _github_time(newest[0].get("created_at"))
@@ -523,8 +630,6 @@ def _pipelines(state: _Repository) -> tuple[dict[str, Any], str | None]:
         )
         if stamp is not None:
             last[workflow] = stamp.date()
-    if len(missing) > MAX_WORKFLOW_LOOKUPS:
-        notes.append(f"The last run was looked up for {MAX_WORKFLOW_LOOKUPS} quiet workflows only.")
     retention = _retention(state)
     events = Counter(str(run.get("event") or "unknown") for run in runs)
     queue = [
@@ -588,10 +693,16 @@ def _pipelines(state: _Repository) -> tuple[dict[str, Any], str | None]:
         "because GitHub updates old runs later). Log retention limits logs and artifacts, not "
         "the run records counted here.",
     }
-    if not workflows_complete:
-        notes.append("Only the first pages of workflows were read.")
-    if not runs_complete:
-        notes.append(f"Only the newest {MAX_RUN_PAGES * 100} runs in the window were read.")
+    if workflows_cut is not None:
+        notes.insert(0, f"Not every workflow was read; stopped by {workflows_cut}.")
+    if runs_cut is not None:
+        notes.insert(
+            0,
+            _covered(
+                "Workflow runs created", oldest.date() if oldest else None, today, WINDOW_DAYS,
+                runs_cut,
+            ),
+        )  # fmt: skip
     return data, " ".join(notes) or None
 
 
@@ -615,21 +726,21 @@ def _seconds(start: object, end: object) -> float | None:
 
 def _retention(state: _Repository) -> int | None:
     try:
-        payload = state.session.get(
+        payload = state.session.optional_get(
             "pipelines", f"{state.base}/actions/permissions/artifact-and-log-retention"
         )
     except HostedHttpError as error:
         if error.status in {403, 404}:
             return None  # needs Administration (Read); optional context only
         raise
-    days = payload.get("days")
+    days = payload.get("days") if payload is not None else None
     return days if isinstance(days, int) else None
 
 
 # --- merged pull requests: pr-checks and reviews ----------------------------------------------
 
 _PULLS_QUERY = """
-query($owner:String!,$name:String!,$cursor:String){ rateLimit{cost remaining}
+query($owner:String!,$name:String!,$cursor:String){ rateLimit{cost remaining limit}
 repository(owner:$owner,name:$name){ pullRequests(first:__PAGE__,after:$cursor,states:[MERGED],
 orderBy:{field:CREATED_AT,direction:DESC}){ pageInfo{hasNextPage endCursor}
 nodes{ createdAt mergedAt isCrossRepository baseRefName authorAssociation
@@ -642,11 +753,20 @@ reviewThreads(first:50){totalCount nodes{isResolved}} }}}}
 """.replace("__PAGE__", str(PULL_PAGE))
 
 
-def _fetch_merged_pulls(state: _Repository, group: str) -> tuple[list[Mapping[str, Any]], bool]:
+def _fetch_merged_pulls(
+    state: _Repository, group: str
+) -> tuple[list[Mapping[str, Any]], str | None, date | None]:
+    """Merged pull requests of the window, the stop (None when read to the window's start)
+    and the oldest creation date read."""
     start = state.now - timedelta(days=state.thresholds.integer("pr_checks.window_days"))
     nodes: list[Mapping[str, Any]] = []
     cursor: str | None = None
-    for _ in range(MAX_PULL_PAGES):
+    oldest: datetime | None = None
+
+    def done(cut: str | None) -> tuple[list[Mapping[str, Any]], str | None, date | None]:
+        return _in_window(nodes, start), cut, oldest.date() if oldest else None
+
+    for _ in range(MAX_LISTING_PAGES):
         data = state.session.graphql(
             group, _PULLS_QUERY, {"owner": state.owner, "name": state.name, "cursor": cursor}
         )
@@ -658,14 +778,18 @@ def _fetch_merged_pulls(state: _Repository, group: str) -> tuple[list[Mapping[st
         nodes.extend(page)
         info = block.get("pageInfo")
         created = [stamp for node in page if (stamp := _github_time(node.get("createdAt")))]
+        if created:
+            oldest = min(created) if oldest is None else min(oldest, *created)
         if not isinstance(info, dict) or not info.get("hasNextPage"):
-            return _in_window(nodes, start), True
+            return done(None)
         if created and max(created) < start:
-            return _in_window(nodes, start), True  # every later page was created earlier
+            return done(None)  # every later page was created earlier
         cursor = info.get("endCursor") if isinstance(info.get("endCursor"), str) else None
-        if cursor is None or state.session.throttled:
-            return _in_window(nodes, start), cursor is None
-    return _in_window(nodes, start), False
+        if cursor is None:
+            return done(None)
+        if state.session.stopped:
+            return done(state.session.cut())
+    return done(_safety_bound())
 
 
 def _in_window(nodes: Sequence[Mapping[str, Any]], start: datetime) -> list[Mapping[str, Any]]:
@@ -797,7 +921,7 @@ def _pr_checks(state: _Repository) -> tuple[dict[str, Any], str | None]:
         "counts as its latest attempt. Check and job names are matched for test wording in "
         "memory and never stored.",
     )
-    return data, None if state.pulls_complete else "Only the newest merged pull requests were read."
+    return data, state.pulls_note()
 
 
 def summarize_review_concerns(nodes: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
@@ -883,17 +1007,17 @@ def _reviews(state: _Repository) -> tuple[dict[str, Any], str | None]:
         "before the merge requested changes. Unresolved threads are read from the first 50 "
         "threads. Accounts are compared in memory only.",
     )
-    return data, None if state.pulls_complete else "Only the newest merged pull requests were read."
+    return data, state.pulls_note()
 
 
 # --- tests ---------------------------------------------------------------------------------
 
 _DEFAULT_COMMITS_QUERY = """
 query($owner:String!,$name:String!,$ref:String!,$since:GitTimestamp,$cursor:String){
-rateLimit{cost remaining}
+rateLimit{cost remaining limit}
 repository(owner:$owner,name:$name){ ref(qualifiedName:$ref){ target{ ... on Commit{
 history(first:100,since:$since,after:$cursor){ totalCount pageInfo{hasNextPage endCursor}
-nodes{ statusCheckRollup{ contexts(first:50){
+nodes{ committedDate statusCheckRollup{ contexts(first:50){
 nodes{ __typename ... on CheckRun{name status conclusion checkSuite{app{slug} workflowRun{event}}}
 ... on StatusContext{context state} }}}}}}}}}}
 """
@@ -953,10 +1077,11 @@ def _pull_request_run(context: Mapping[str, Any]) -> bool:
     return isinstance(event, str) and event.startswith("pull_request")
 
 
-def _default_commits(state: _Repository, since: str) -> tuple[list[Mapping[str, Any]], bool]:
+def _default_commits(state: _Repository, since: str) -> tuple[list[Mapping[str, Any]], str | None]:
+    """Default-branch commits since `since` (GitHub filters the window); None when all read."""
     commits: list[Mapping[str, Any]] = []
     cursor: str | None = None
-    for _ in range(MAX_COMMIT_PAGES):
+    for _ in range(MAX_LISTING_PAGES):
         data = state.session.graphql(
             "tests",
             _DEFAULT_COMMITS_QUERY,
@@ -977,20 +1102,20 @@ def _default_commits(state: _Repository, since: str) -> tuple[list[Mapping[str, 
             info.get("endCursor") if isinstance(info, dict) and info.get("hasNextPage") else None
         )
         if not isinstance(cursor, str):
-            return commits, True
-        if state.session.throttled:
-            return commits, False
-    return commits, False
+            return commits, None
+        if state.session.stopped:
+            return commits, state.session.cut()
+    return commits, _safety_bound()
 
 
 def _tests(state: _Repository) -> tuple[dict[str, Any], str | None]:
     days = state.thresholds.integer("pr_checks.window_days")
     since = (state.now - timedelta(days=days)).isoformat()
-    commits, complete = _default_commits(state, since)
+    commits, commits_cut = _default_commits(state, since)
     summary = summarize_test_checks(commits)
     pulls = summarize_pull_checks(state.merged_pulls("tests"), state.default_branch)
-    artifacts = state.session.get("tests", f"{state.base}/actions/artifacts?per_page=100")
-    rows = artifacts.get("artifacts")
+    artifacts = state.session.optional_get("tests", f"{state.base}/actions/artifacts?per_page=100")
+    rows = artifacts.get("artifacts") if artifacts is not None else None
     names = (
         [row.get("name") for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
     )
@@ -1002,7 +1127,7 @@ def _tests(state: _Repository) -> tuple[dict[str, Any], str | None]:
         coverage_apps=sorted(
             set(summary["coverage_apps"]) | (set(pulls["check_apps"]) & _COVERAGE_APPS)
         ),
-        artifacts_read=len(names),
+        artifacts_read=len(names) if artifacts is not None else None,
         report_artifacts=sum(
             isinstance(n, str) and bool(_REPORT_ARTIFACT.search(n)) for n in names
         ),
@@ -1017,8 +1142,20 @@ def _tests(state: _Repository) -> tuple[dict[str, Any], str | None]:
         "apps; and the newest 100 artifacts whose names suggest test or coverage reports. "
         "Names are matched in memory and never stored.",
     )
-    partial = f"Only the newest {MAX_COMMIT_PAGES * 100} default-branch commits were read."
-    return summary, None if complete else partial
+    notes = []
+    if commits_cut is not None:
+        dated = [stamp for c in commits if (stamp := _github_time(c.get("committedDate")))]
+        notes.append(
+            _covered(
+                "Default-branch commits", min(dated).date() if dated else None,
+                state.now.date(), days, commits_cut,
+            )
+        )  # fmt: skip
+    if state.pulls_note():
+        notes.append(str(state.pulls_note()))
+    if artifacts is None:
+        notes.append(f"Artifacts were not read; stopped by {state.session.stop_phrase()}.")
+    return summary, " ".join(notes) or None
 
 
 # --- approvals -------------------------------------------------------------------------------
@@ -1038,8 +1175,8 @@ def _approvals(state: _Repository) -> tuple[dict[str, Any], str | None]:
         }
         rules.update(kinds)
         production += bool(_PRODUCTION.search(str(row.get("name") or "")))
-    waiting, complete = state.session.pages(
-        "approvals", f"{state.base}/actions/runs?status=waiting&per_page=100", "workflow_runs", 2
+    waiting, waiting_cut = state.session.pages(
+        "approvals", f"{state.base}/actions/runs?status=waiting&per_page=100", "workflow_runs"
     )
     ages = [
         age
@@ -1063,7 +1200,8 @@ def _approvals(state: _Repository) -> tuple[dict[str, Any], str | None]:
         "deployment approval. Environment and reviewer names are not stored. Past approval "
         "waits are not read.",
     }
-    return data, None if complete else "Only the first pages of waiting runs were read."
+    note = f"Not every waiting run was read; stopped by {waiting_cut}." if waiting_cut else None
+    return data, note
 
 
 # --- deploys ---------------------------------------------------------------------------------
@@ -1081,15 +1219,22 @@ def _windows(days: Sequence[date], today: date) -> dict[str, dict[str, int]]:
 
 def _deploys(state: _Repository) -> tuple[dict[str, Any], str | None]:
     today = state.now.date()
-    rows, complete = state.session.pages(
-        "deploys", f"{state.base}/deployments?per_page=100", limit=3
+    start = state.now - timedelta(days=WINDOW_DAYS)
+    # Both lists are newest first; reading stops once a page reaches before the window.
+    rows, deployments_cut = state.session.pages(
+        "deploys", f"{state.base}/deployments?per_page=100", since=("created_at", start)
     )
     days = [stamp.date() for row in rows if (stamp := _github_time(row.get("created_at")))]
     names = {str(row.get("environment") or "") for row in rows}
     production = sum(bool(_PRODUCTION.search(str(row.get("environment") or ""))) for row in rows)
-    releases, releases_complete = state.session.pages(
-        "deploys", f"{state.base}/releases?per_page=100", limit=2
-    )
+    releases: list[Mapping[str, Any]] = []
+    releases_cut: str | None = None
+    if state.session.stopped:
+        releases_cut = state.session.cut()
+    else:
+        releases, releases_cut = state.session.pages(
+            "deploys", f"{state.base}/releases?per_page=100", since=("created_at", start)
+        )
     published = sorted(
         stamp.date()
         for row in releases
@@ -1118,10 +1263,18 @@ def _deploys(state: _Repository) -> tuple[dict[str, Any], str | None]:
         "invisible.",
     }
     notes = []
-    if not complete:
-        notes.append("Only the newest 300 deployments were read.")
-    if not releases_complete:
-        notes.append("Only the newest 200 releases were read.")
+    if deployments_cut is not None:
+        notes.append(
+            _covered(
+                "Deployments created", min(days) if days else None, today, WINDOW_DAYS,
+                deployments_cut,
+            )
+        )  # fmt: skip
+    if releases_cut is not None:
+        notes.append(
+            f"Releases of the {WINDOW_DAYS}-day window were not all read; stopped by "
+            f"{releases_cut}."
+        )
     return data, " ".join(notes) or None
 
 
@@ -1147,7 +1300,7 @@ def _alert_tool(
 ) -> tuple[dict[str, Any], str | None]:
     """One scanner: its state and, when readable, open alert counts by severity and age."""
     try:
-        rows, complete = state.session.pages(
+        rows, cut = state.session.pages(
             "advanced-security", f"{state.base}/{path}?state=open&per_page=100"
         )
     except HostedHttpError as error:
@@ -1168,7 +1321,8 @@ def _alert_tool(
             ages.append(age)
     return {
         "status": "enabled",
-        "complete": complete,
+        "complete": cut is None,
+        "cut": cut,
         "open": len(rows),
         "open_by_severity": dict(sorted(severity.items())),
         "oldest_open_high_days": round(max(ages), 1) if ages else None,
@@ -1186,6 +1340,9 @@ def _feature(settings: Mapping[str, Any] | None, key: str) -> str:
 def _advanced_security(state: _Repository) -> tuple[dict[str, Any], str | None]:
     raw = state.info.get("security_and_analysis")
     settings: Mapping[str, Any] | None = raw if isinstance(raw, dict) else None
+    if state.session.stopped:  # nothing read yet: the group is not collected at all
+        state.session.cut()
+        raise _Stop
     tools: dict[str, dict[str, Any]] = {}
     missing: list[str] = []
     for tool, path, permission in (
@@ -1193,6 +1350,10 @@ def _advanced_security(state: _Repository) -> tuple[dict[str, Any], str | None]:
         ("code_scanning", "code-scanning/alerts", CODE_SCANNING),
         ("secret_scanning", "secret-scanning/alerts", SECRET_SCANNING),
     ):
+        if state.session.stopped:
+            tools[tool] = {"status": "not_read", "complete": False,
+                           "cut": state.session.cut()}  # fmt: skip
+            continue
         tools[tool], lacking = _alert_tool(state, tool, path, permission)
         if lacking:
             missing.append(lacking)
@@ -1244,7 +1405,14 @@ def _advanced_security(state: _Repository) -> tuple[dict[str, Any], str | None]:
         "updates come from the repository's security settings, which only admins can see. "
         "Advisory, rule, secret and file details are not stored.",
     }
-    note = "Not readable with this token: " + ", ".join(missing) + "." if missing else None
+    notes = ["Not readable with this token: " + ", ".join(missing) + "."] if missing else []
+    for tool, entry in tools.items():
+        cut = entry.pop("cut", None)
+        if cut:
+            notes.append(
+                f"Open {tool.replace('_', ' ')} alerts were not all read; stopped by {cut}."
+            )
+    note = " ".join(notes) or None
     if missing:
         data["missing_scope"] = ", ".join(missing)
     return data, note
@@ -1253,7 +1421,7 @@ def _advanced_security(state: _Repository) -> tuple[dict[str, Any], str | None]:
 # --- projects --------------------------------------------------------------------------------
 
 _PLANNING_QUERY = """
-query($owner:String!,$name:String!){ rateLimit{cost remaining}
+query($owner:String!,$name:String!){ rateLimit{cost remaining limit}
 repository(owner:$owner,name:$name){ hasProjectsEnabled
 milestones(first:100,states:[OPEN,CLOSED]){totalCount nodes{state dueOn closedAt}}
 issues(first:100,orderBy:{field:CREATED_AT,direction:DESC}){totalCount
@@ -1266,7 +1434,7 @@ fieldValueByName(name:"Status"){ __typename ... on ProjectV2ItemFieldSingleSelec
 content{ __typename ... on Issue{state closedAt} ... on PullRequest{state closedAt} }"""
 _BOARDS_QUERY = (
     """
-query($owner:String!,$name:String!){ rateLimit{cost remaining}
+query($owner:String!,$name:String!){ rateLimit{cost remaining limit}
 repository(owner:$owner,name:$name){ projectsV2(first:10){ totalCount nodes{ id closed
 items(first:100){ totalCount pageInfo{hasNextPage endCursor} nodes{ """
     + _ITEM_FIELDS
@@ -1275,14 +1443,13 @@ items(first:100){ totalCount pageInfo{hasNextPage endCursor} nodes{ """
 )
 _ITEMS_PAGE_QUERY = (
     """
-query($board:ID!,$after:String){ rateLimit{cost remaining}
+query($board:ID!,$after:String){ rateLimit{cost remaining limit}
 node(id:$board){ ... on ProjectV2{ items(first:100,after:$after){
 pageInfo{hasNextPage endCursor} nodes{ """
     + _ITEM_FIELDS
     + """ }}}}}
 """
 )
-_BOARD_ITEM_PAGES = 5
 _ITEM_TYPES = {"ISSUE": "issue", "PULL_REQUEST": "pull_request", "DRAFT_ISSUE": "draft"}
 
 
@@ -1374,8 +1541,12 @@ def summarize_boards(
 
 def _more_items(
     state: _Repository, variables: Mapping[str, Any], projects: list[dict[str, Any]]
-) -> None:
-    """Page each board's items beyond the first 100, up to a few pages, merging in place."""
+) -> str | None:
+    """Page each board's items beyond the first 100, merging in place.
+
+    Returns what stopped a board's items short of the end (the first stop), else None.
+    """
+    cut: str | None = None
     for project in projects:
         block = project.get("items")
         info = block.get("pageInfo") if isinstance(block, dict) else None
@@ -1386,9 +1557,13 @@ def _more_items(
             and info.get("hasNextPage") is True
             and isinstance(info.get("endCursor"), str)
             and isinstance(project.get("id"), str)
-            and pages < _BOARD_ITEM_PAGES
-            and not state.session.throttled
         ):
+            if pages >= MAX_LISTING_PAGES:
+                cut = cut or _safety_bound()
+                break
+            if state.session.stopped:
+                cut = cut or state.session.cut()
+                break
             raw = state.session.graphql(
                 "projects",
                 _ITEMS_PAGE_QUERY,
@@ -1403,6 +1578,7 @@ def _more_items(
             info = more.get("pageInfo") if isinstance(more, dict) else None
             block["pageInfo"] = info
             pages += 1
+    return cut
 
 
 def _projects(state: _Repository) -> tuple[dict[str, Any], str | None]:
@@ -1442,8 +1618,11 @@ def _projects(state: _Repository) -> tuple[dict[str, Any], str | None]:
             block = (raw.get("repository") or {}).get("projectsV2")
             nodes = block.get("nodes") if isinstance(block, dict) else None
             projects = [n for n in nodes if isinstance(n, dict)] if isinstance(nodes, list) else []
-            _more_items(state, variables, projects)
+            items_cut = _more_items(state, variables, projects)
             boards = summarize_boards(projects, state.now, stale_days)
+            if items_cut is not None:
+                boards["status"] = "partial"
+                note = f"Not every project board item was read; stopped by {items_cut}."
             if isinstance(block, dict) and isinstance(block.get("totalCount"), int):
                 boards["linked_total"] = block["totalCount"]
         except _MissingScope as missing:
@@ -1468,8 +1647,8 @@ def _projects(state: _Repository) -> tuple[dict[str, Any], str | None]:
         "basis": "The newest 100 issues: whether each is in any project and has a milestone; "
         "milestone states and due-date adherence (closed within a day of the due date); and, "
         "with read:project, the repository's linked projects (up to 10; user-owned projects not "
-        "linked to the repository are not read) with up to "
-        f"{_BOARD_ITEM_PAGES * 100} items each: Status values grouped as to do, in progress, "
+        "linked to the repository are not read) with all of their "
+        "items: Status values grouped as to do, in progress, "
         "done, other or none, item types, the oldest item not done, done items closed in the "
         f"last 90 days, and not-done items untouched for {stale_days} days. Project, milestone "
         "and status names are not stored.",
@@ -1482,7 +1661,7 @@ def _projects(state: _Repository) -> tuple[dict[str, Any], str | None]:
 # --- governance ------------------------------------------------------------------------------
 
 _SECURITY_POLICY_QUERY = """
-query($owner:String!,$name:String!){ rateLimit{cost remaining}
+query($owner:String!,$name:String!){ rateLimit{cost remaining limit}
 repository(owner:$owner,name:$name){ isSecurityPolicyEnabled }}
 """
 
@@ -1556,10 +1735,11 @@ _COLLECTORS: dict[str, _Collector] = {
 def _run_group(state: _Repository, group: str) -> dict[str, Any]:
     spec = GROUP_SPECS[group]
     entry: dict[str, Any] = {"title": spec.title, "permissions": list(spec.permissions)}
+    cuts = state.session.cuts
     try:
         data, note = _COLLECTORS[group](state)
     except _Stop:
-        return {**entry, "status": "unavailable", "reason": _STOPPED}
+        return {**entry, "status": "unavailable", "reason": _stopped_reason(state.session)}
     except _MissingScope as missing:
         return {**entry, "status": "unavailable", "missing_scope": missing.scope,
                 "reason": f"Not collected: GitHub requires the {missing.scope} scope."}  # fmt: skip
@@ -1577,10 +1757,13 @@ def _run_group(state: _Repository, group: str) -> dict[str, Any]:
         return {**entry, "status": "unavailable", "reason": str(error)}
     except HostedError as error:
         return {**entry, "status": "unavailable", "reason": str(error)}
-    status = "partial" if note or state.session.throttled else "completed"
-    if state.session.throttled and not note:
-        note = "GitHub's remaining rate limit fell below the floor; later requests were not made."
-    return {**entry, "status": status, "reason": note, **data}
+    if state.session.cuts > cuts and not note:
+        note = f"Some requests were not made; stopped by {state.session.stop_phrase()}."
+    return {**entry, "status": "partial" if note else "completed", "reason": note, **data}
+
+
+def _stopped_reason(session: _Session) -> str:
+    return f"Not collected: stopped by {session.stop_phrase()} before this group was read."
 
 
 _FACT_KEYS = {"pr_checks": ("into_default", "passed", "failing", "no_checks",
@@ -1638,14 +1821,17 @@ def collect_github_signals(
     groups: Collection[str] = GROUPS,
     now: datetime | None = None,
     thresholds: Thresholds | None = None,
+    max_requests: int = DEFAULT_MAX_REQUESTS,
+    prior_requests: int = 0,
 ) -> tuple[dict[str, Any], dict[str, dict[str, Any]]]:
     """Run the selected groups once per GitHub repository (scanned path -> owner, name).
 
     Returns the report section and per scanned path facts. Repositories are labelled
-    "repository 1", "repository 2" in scan order and never pooled.
+    "repository 1", "repository 2" in scan order and never pooled. All requests draw from
+    one budget of `max_requests`, of which `prior_requests` were already used by the run.
     """
     selected = [group for group in GROUPS if group in set(groups)]
-    session = _Session(token, transport)
+    session = _Session(token, transport, max_requests=max_requests, prior=prior_requests)
     moment = now or datetime.now(UTC)
     t = thresholds or default_thresholds()
     started = time.monotonic()
@@ -1666,7 +1852,7 @@ def collect_github_signals(
         try:
             _repository_info(state)
         except (_Stop, HostedError) as error:
-            reason = _STOPPED if isinstance(error, _Stop) else str(error)
+            reason = _stopped_reason(session) if isinstance(error, _Stop) else str(error)
             entry.update(status="unavailable", reason=reason, groups={
                 group: {"title": GROUP_SPECS[group].title,
                         "permissions": list(GROUP_SPECS[group].permissions),
@@ -1694,6 +1880,13 @@ def collect_github_signals(
     section["requests"] = {**dict(sorted(session.counts.items())), "total": session.total}
     section["hosts"] = sorted(host for host in session.hosts if host)
     section["lowest_rate_limit_remaining"] = session.lowest_remaining
+    section["request_budget"] = {
+        "max_requests": max_requests,
+        "used": session.used,
+        "stopped_by": session.stop,
+        "rate_limit_reserve": session.reserve,
+        "lowest_rate_limit_remaining": session.lowest_remaining,
+    }
     section["elapsed_seconds"] = round(time.monotonic() - started, 1)
     states = {repository["status"] for repository in section["repositories"]}
     section["status"] = (
@@ -1751,7 +1944,10 @@ def limitations() -> list[str]:
             "and GitHub Enterprise Server were not verified live."
         ),
         (
-            f"GitHub collection stops when fewer than {RATE_FLOOR} requests or GraphQL points "
-            "remain in the hour, and reports the affected groups as partial."
+            "GitHub lists are read to the end of each group's window, within one budget of "
+            "API requests per run (--hosted-max-requests, pull requests and issues included) "
+            f"and a rate-limit reserve (10% of GitHub's hourly limit, at least {RATE_FLOOR}). "
+            "A group that the budget, the reserve or the safety bound of "
+            f"{MAX_LISTING_PAGES} pages per list stopped is partial and says what it covered."
         ),
     ]
