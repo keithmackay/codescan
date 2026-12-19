@@ -64,7 +64,7 @@ Show this list (ids and labels come from `src/codespyglass/sections.py`):
 |---|---|---|---|
 | `composition` | Composition | yes | Size, languages, code map |
 | `quality` | Code quality | yes | Complexity and maintainability |
-| `security` | Source security | yes | Static source patterns |
+| `security` | Source security | yes | Static source patterns, plus a local secret scan of files and recent Git history (`--secret-history-commits N`, default 500, `0` skips history; values are never stored) and a cryptography review |
 | `dependencies` | Dependencies and advisories | yes | Package inventory; advisory lookup is a separate online choice (step 6) |
 | `licenses` | Licenses | yes | Licence files and package licences |
 | `tests` | Testing | yes | Looks for tests and coverage files; never runs tests |
@@ -163,8 +163,9 @@ Tool ids: `scc`, `gitleaks`, `ruff`, `bandit`, `hadolint`, `osv`. Add `--extra-t
 - **Exclusions**: `--exclude 'GLOB'`, repeatable, `**` spans folders. OSV-Scanner applies its own ignore rules and does not use these.
 - **Hidden folders**: `--include-hidden` (conventional CI configuration is always included).
 - **Thresholds**: *"Do you have a thresholds file that changes how grades are decided?"* `--thresholds FILE`, a JSON object of threshold id to value. An unknown id stops the run before any analysis. See [Thresholds](docs/EXECUTIVE_BRIEF.md#thresholds).
-- **SQL**: `--sql-dialect NAME`. The tool never guesses a dialect from `.sql`; leave it out and the report shows the gap.
+- **SQL dialect** (ask when the target has `.sql` files and no dialect is set): *"The project has SQL files. Which database do they target: PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, SQLite, BigQuery, Snowflake, Redshift, Databricks, Spark SQL, Db2 or Teradata?"* Pass `--sql-dialect NAME` (`postgres`, `mysql`, `mariadb`, `tsql`, `oracle`, `sqlite`, `bigquery`, `snowflake`, `redshift`, `databricks`, `sparksql`, `db2`, `teradata`), or `--sql-dialect-for 'GLOB=NAME'` per folder when several are mixed. If the person does not know, leave it out: CodeSpyglass infers a dialect only when drivers, database images or dialect-only syntax clearly point to one, labels it `inferred` with the evidence, and otherwise leaves SQL unparsed and names the candidates and the flag in the report. `.sql` alone never selects a dialect.
 - **Git insights**: `--no-insights` omits the Git working-practice insights.
+- **Lookup time limit**: `--lookup-timeout SECONDS` (default 600) bounds the OSV-Scanner run and each deps.dev licence request; raise it only if a large tree reports that OSV-Scanner did not finish in time.
 
 ### Step 9. Hosted pull-request and issue flow (opt-in, online)
 
@@ -380,7 +381,7 @@ Read `insights.brief` with a JSON tool; do not print the whole file. It holds:
 - `actions[]`: ordered by `rank`, with `title`, `why`, `how`, `effort`.
 - `unmeasured[]`: what could not be assessed and why.
 
-Also read `analyzers[]` (`name`, `status` such as `completed`, `partial`, `skipped` or failed, `message`), `scope.analysis_profile`, and, if used, `insights.hosted` and `insights.llm` (each has `status` and `data_transfer`).
+Also read `analyzers[]` (`name`, `status` such as `completed`, `partial`, `skipped` or failed, `message`), `scope.analysis_profile`, `scope.sql_dialect` with `scope.sql_dialect_basis` (say when the dialect was `inferred` and what from; when it is `ambiguous` or `unselected`, say SQL was not analysed and offer a rerun with `--sql-dialect`), and, if used, `insights.hosted` and `insights.llm` (each has `status` and `data_transfer`).
 
 Tell the person, in this order and in plain language:
 
@@ -431,7 +432,7 @@ Offer next steps: rerun with an added option (advisory lookup, extra tools, host
 | 5 | Contributor mode | `--developer-pseudonyms` / `--no-developer-tracking` / `--encrypt-developer-identities` (person runs it) | pseudonyms |
 | 6 | Advisories and licences | none / `--no-license-scan` / `--vulnerability-scan offline\|disabled` plus `--no-license-scan` | online (prepare `osv` first) |
 | 7 | Extra tools | `--extra-tool ID` | none |
-| 8 | Dates, excludes, hidden, thresholds, SQL | `--since` `--until` `--exclude` `--include-hidden` `--thresholds` `--sql-dialect` | none |
+| 8 | Dates, excludes, hidden, thresholds, SQL dialect (ask if `.sql` files exist) | `--since` `--until` `--exclude` `--include-hidden` `--thresholds` `--sql-dialect` | none; SQL dialect inferred only when clear |
 | 9 | Hosted flow | `--hosted github\|azure-devops` [`--hosted-signals`] [`--hosted-review-threads`] | off |
 | 10 | AI review | `--llm claude-cli\|anthropic-api` [`--llm-model`] [`--llm-excerpts`] | off; excerpts off |
 | 11 | Website | `codespyglass web ...` separately, or the person runs `codespyglass start` | off |

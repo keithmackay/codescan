@@ -131,6 +131,11 @@ class ScanScope:
     conventional_ci_paths: tuple[str, ...] = ()
     conventional_ci_files_admitted: int = 0
     conventional_ci_files_excluded: int = 0
+    # How ``sql_dialect`` was chosen: explicit, inferred, ambiguous, unselected or
+    # not_applicable (no SQL files). Inferred dialects carry the signals they rest on.
+    sql_dialect_basis: str = "not_applicable"
+    sql_dialect_evidence: tuple[str, ...] = ()
+    sql_dialect_candidates: tuple[tuple[str, int], ...] = ()
 
 
 @dataclass(frozen=True)

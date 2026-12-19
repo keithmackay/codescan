@@ -33,8 +33,10 @@ from codespyglass.renderers.composition_formats import (
     group_composition_formats,
 )
 from codespyglass.renderers.line_units import LINE_UNITS_NOTE, format_kloc, format_line_prose
+from codespyglass.renderers.secrets_crypto import render_secrets_crypto_markdown
 from codespyglass.renderers.work_estimate import work_estimate_markdown
 from codespyglass.run_contact import RunContact, mailto_href
+from codespyglass.sql_dialect_inference import scope_dialect_text
 from codespyglass.subprojects import build_project_composition
 
 
@@ -499,6 +501,7 @@ def render_report(
     run_contact: RunContact | None = None,
     dependency_usage: Mapping[str, Any] | None = None,
     work_mix_estimate: Mapping[str, Any] | None = None,
+    secrets_crypto: Mapping[str, Any] | None = None,
 ) -> str:
     if project_structure is None:
         project_structure = build_project_composition(
@@ -515,6 +518,7 @@ def render_report(
             package_licenses=package_licenses,
             declared_package_licenses=declared_package_licenses,
             language_analysis=language_analysis,
+            secrets_crypto=secrets_crypto,
         )
     language_counts = Counter(item.language for item in items)
     loc_total = sum(item.loc for item in items)
@@ -659,7 +663,14 @@ def render_report(
             ),
             f"- Follow symlinks: {'yes' if scan_scope.follow_symlinks else 'no'}",
             f"- Git history window: since={scan_scope.history_since or 'unbounded'}, until={scan_scope.history_until or 'unbounded'}",
-            f"- Explicit SQL dialect: {scan_scope.sql_dialect or 'unknown/unselected'}; per-path overrides: "
+            "- SQL dialect: "
+            + scope_dialect_text(
+                scan_scope.sql_dialect,
+                scan_scope.sql_dialect_basis,
+                scan_scope.sql_dialect_evidence,
+                scan_scope.sql_dialect_candidates,
+            )
+            + "; per-path overrides: "
             + (
                 ", ".join(
                     _inline_code(pattern + "=" + dialect)
@@ -764,6 +775,9 @@ def render_report(
             lines.append(
                 f"| {_table_cell(layer)} | {values['files']} | {_table_cell(format_kloc(values['loc']))} |"
             )
+    lines.extend(
+        render_secrets_crypto_markdown(secrets_crypto, cell=_table_cell, code=_inline_code)
+    )
     lines.extend(["", "## Findings", ""])
     if findings:
         findings_by_category: dict[str, list[Finding]] = {}

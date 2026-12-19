@@ -71,7 +71,7 @@ snapshots:
             "pnpm-lock.yaml",
             "web/pnpm-lock.yaml",
         )
-        records, status, message = _deps_dev_http_batch_fallback(dependencies)
+        records, status, message, *_ = _deps_dev_http_batch_fallback(dependencies)
         return OsvScanResult(
             status, "online", licenses=records, license_status=status, license_message=message
         )

@@ -120,7 +120,8 @@ def test_other_hidden_files_stay_excluded(tmp_path, relative):
 
 
 def test_pruning_descends_only_toward_conventional_paths(tmp_path, monkeypatch):
-    root = _project(tmp_path)
+    # A subfolder keeps conftest's isolated home folder out of the walked tree.
+    root = _project(tmp_path / "project")
     (root / ".github" / "ISSUE_TEMPLATE").mkdir()
     (root / ".github" / "ISSUE_TEMPLATE" / "bug.yml").write_text("x: 1\n")
     (root / ".cache" / "deep").mkdir(parents=True)
