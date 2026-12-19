@@ -819,7 +819,8 @@ def _flow_rules() -> list[SignalRule]:
                 "A dependency cycle exists and the largest links fewer than "
                 f"{t.integer('architecture.large_cycle_modules')} modules."
             ),
-            "Needs at least one import relationship between modules.",
+            "Needs at least one production import relationship between modules; imports from "
+            "tests, build configuration and scripts/ or tools/ folders never close a cycle.",
         ),
         SignalRule(
             "architecture",
@@ -829,13 +830,16 @@ def _flow_rules() -> list[SignalRule]:
                 "The largest dependency cycle links at least "
                 f"{t.integer('architecture.large_cycle_modules')} modules."
             ),
-            "Needs at least one import relationship between modules.",
+            "Needs at least one production import relationship between modules; imports from "
+            "tests, build configuration and scripts/ or tools/ folders never close a cycle.",
         ),
         SignalRule(
             "architecture",
             "Module dependencies flow one way",
             5,
-            lambda t: "Import relationships exist between modules and contain no cycles.",
+            lambda t: (
+                "Production import relationships exist between modules and contain no cycles."
+            ),
         ),
         SignalRule(
             "architecture",

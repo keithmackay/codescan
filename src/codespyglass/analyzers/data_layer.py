@@ -6,8 +6,9 @@ import ast
 import re
 from pathlib import Path
 
-from codespyglass.analyzers.dependencies import Dependency
+from codespyglass.analyzers.dependencies import Dependency, team_dependencies
 from codespyglass.discovery import discover_files
+from codespyglass.file_classification import not_graded_suffix, team_code_entries
 from codespyglass.models import AnalyzerState, Evidence, Finding
 
 MAX_SOURCE_BYTES = 10 * 1024 * 1024
@@ -334,6 +335,7 @@ def analyze_data_layer(
     excludes: tuple[str, ...] = (),
     exclude_paths: tuple[Path, ...] = (),
 ) -> tuple[list[Finding], AnalyzerState, str]:
+    dependencies, dependencies_left_out = team_dependencies(dependencies)
     databases: list[Evidence] = []
     tenancy: list[Evidence] = []
     storage_shapes: list[Evidence] = []
@@ -355,9 +357,11 @@ def analyze_data_layer(
     parse_errors: list[str] = []
     source_count = 0
     sql_source_count = 0
-    for entry in discover_files(
-        root, excludes=excludes, include_hidden=True, exclude_paths=exclude_paths
-    ):
+    # Generated and vendored files are not the team's code; they are counted, not graded.
+    team_files, files_left_out = team_code_entries(
+        discover_files(root, excludes=excludes, include_hidden=True, exclude_paths=exclude_paths)
+    )
+    for entry in team_files:
         artifact = DATABASE_ARTIFACTS.get(entry.path.name.casefold())
         relative = entry.relative_path.casefold()
         if artifact:
@@ -497,5 +501,8 @@ def analyze_data_layer(
             f"{len(tenancy)} tenancy, {len(storage_shapes)} storage-shape, and "
             f"{len(type_candidates)} type-review evidence item(s); {len(parse_errors)} Python or SQL file(s) "
             "could not be parsed or read."
+        )
+        + not_graded_suffix(
+            (files_left_out, "file(s)"), (dependencies_left_out, "dependency record(s)")
         ),
     )

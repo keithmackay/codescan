@@ -10,11 +10,16 @@ import re
 from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import PurePosixPath
-from typing import Any
+from typing import Any, Protocol, TypeVar
 
 from codespyglass.analyzers.inventory import FileInventory
-from codespyglass.languages.source_origin import classify_source_origin
+from codespyglass.languages.source_origin import (
+    DECLARED_VENDORED_REASON,
+    classify_source_origin,
+    declared_vendored_patterns,
+)
 
 _CONTAINER_BUILD_NAMES = ("dockerfile", "containerfile")
 # A `Dockerfile.<variant>` whose variant (or its last dotted part) is one of these
@@ -460,6 +465,15 @@ class FileClassification:
     category_label: str
     basis: str
 
+    @property
+    def declared_vendored(self) -> bool:
+        """Third-party only because the user declared the path with ``--vendored``."""
+        return self.category == "third_party" and self.basis == DECLARED_VENDORED_REASON
+
+
+TEST_PARTS = frozenset({"test", "tests", "spec", "specs", "__tests__"})
+TEST_FILENAME_MARKER = re.compile(r"(?:^|[._-])(?:test|spec)(?:[._-]|$)", re.IGNORECASE)
+
 
 def _format_name(filename: str, language: str, binary: bool) -> str:
     suffix = PurePosixPath(filename).suffix
@@ -507,6 +521,31 @@ def _format_name(filename: str, language: str, binary: bool) -> str:
     return "Unrecognized"
 
 
+TEST_PATH = re.compile(
+    r"(^|/)(tests?|__tests__|specs?|e2e|testing)/|\.(test|spec)\.[A-Za-z]+$"
+    r"|_test\.(go|py|rs|rb)$|(^|/)test_[^/]*\.py$|Tests?\.(cs|java|kt)$",
+    re.IGNORECASE,
+)
+"""Paths that conventionally hold tests: test directories and test-file naming patterns."""
+
+
+def is_test_path(relative_path: str) -> bool:
+    """Conventional test location or test-file name; a path clue, not proof of contents.
+
+    True when either the ``TEST_PATH`` pattern or a test folder or file-name marker
+    (``TEST_PARTS``, ``TEST_FILENAME_MARKER``) matches.
+    """
+    normalized = relative_path.replace("\\", "/")
+    if TEST_PATH.search(normalized) is not None:
+        return True
+    path = PurePosixPath(normalized)
+    return bool(
+        TEST_PARTS.intersection(part.casefold() for part in path.parts[:-1])
+        or TEST_PARTS.intersection({path.name.casefold()})
+        or TEST_FILENAME_MARKER.search(path.stem)
+    )
+
+
 def classify_file(item: FileInventory) -> FileClassification:
     """Classify a measured inventory item using bounded name/path clues only."""
     path = item.path.replace("\\", "/")
@@ -543,7 +582,8 @@ def classify_file(item: FileInventory) -> FileClassification:
             file_format = "MSBuild up-to-date tracking"
         elif suffix == ".cache":
             file_format = ".NET build cache"
-    if origin == "vendor":
+    declared_vendored = origin == "vendor" and reason == DECLARED_VENDORED_REASON
+    if origin == "vendor" and not declared_vendored:
         return result("third_party", reason or "Conventional third-party directory path.")
     if origin == "generated":
         return result("generated_build", reason or "Conventional generated artifact filename/path.")
@@ -569,6 +609,10 @@ def classify_file(item: FileInventory) -> FileClassification:
             "generated_build",
             "Explicit generated/build/cache filename or output-directory convention.",
         )
+    if declared_vendored:
+        # After the generated/build rules, so build output inside a vendored copy stays
+        # generated (and out of dependency scope) like it would anywhere else.
+        return result("third_party", DECLARED_VENDORED_REASON)
     if item.is_binary or suffix in _ASSET_FORMATS:
         return result(
             "assets_binary",
@@ -610,6 +654,70 @@ def classify_file(item: FileInventory) -> FileClassification:
     return result("unknown", "No reviewed file-format or purpose rule matched this filename/path.")
 
 
+# Categories whose files are not the team's own code; see ``counts_as_team_code``.
+NOT_TEAM_CODE_CATEGORIES = frozenset({"generated_build", "third_party"})
+# Source origins that may be the team's code. ``unknown`` only marks a path outside the
+# bounded classification rules; it is kept rather than silently hiding findings.
+TEAM_CODE_ORIGINS = frozenset({"project", "unknown"})
+NOT_GRADED_NOTE = "in generated or vendored code (not graded)"
+
+
+@lru_cache(maxsize=65536)
+def _team_code_path(path: str, declared: tuple[str, ...]) -> bool:
+    # ``declared`` is part of the cache key: the declaration changes between scans.
+    probe = FileInventory(path, "", 0, 0, 0, 0)
+    return classify_file(probe).category not in NOT_TEAM_CODE_CATEGORIES
+
+
+def counts_as_team_code(path: str | None, source_origin: str | None = None) -> bool:
+    """The one rule for whether a file's code is judged as the team's own code.
+
+    Findings, examples, totals and grades that judge the team's code (complexity,
+    parse coverage, source security rules, data-shape and standards evidence) use
+    only files for which this is true. A file is excluded when its recorded
+    ``source_origin`` is ``generated`` or ``vendor``, when its path falls in the
+    generated/build or third-party category (conventional ``vendor/`` and
+    ``node_modules/`` folders, build output, minified files), or when it lies under
+    a folder declared with ``--vendored``. Raw per-file measurements are unaffected.
+    A missing path (repository-level evidence) counts.
+    """
+    if source_origin is not None and source_origin not in TEAM_CODE_ORIGINS:
+        return False
+    if not path:
+        return True
+    return _team_code_path(path.replace("\\", "/"), declared_vendored_patterns())
+
+
+class _HasRelativePath(Protocol):
+    @property
+    def relative_path(self) -> str: ...
+
+
+_Entry = TypeVar("_Entry", bound=_HasRelativePath)
+
+
+def team_code_entries(entries: Iterable[_Entry]) -> tuple[list[_Entry], int]:
+    """Split discovered files into the team's code and a count of the files left out."""
+    kept: list[_Entry] = []
+    left_out = 0
+    for entry in entries:
+        if counts_as_team_code(entry.relative_path):
+            kept.append(entry)
+        else:
+            left_out += 1
+    return kept, left_out
+
+
+def not_graded_line(count: int, noun: str) -> str:
+    """Informational text for excluded items; never used for severity or grades."""
+    return f"{count:,} more {noun} {NOT_GRADED_NOTE}."
+
+
+def not_graded_suffix(*counts: tuple[int, str]) -> str:
+    """`` N more <noun> ...`` sentences for nonzero counts, for analyzer status messages."""
+    return "".join(" " + not_graded_line(count, noun) for count, noun in counts if count)
+
+
 def classification_fields(item: FileInventory) -> dict[str, str]:
     """Additive normalized fields; leave the measured raw language unchanged."""
     selected = classify_file(item)
@@ -629,6 +737,7 @@ def category_classifier_metadata() -> dict[str, Any]:
         "limitations": [
             "Categories and formats are descriptive heuristics, not verified authorship, runtime use or parser support.",
             "Generated and third-party filename/path conventions take precedence over other purposes. Binary/asset flags precede manifest/documentation/source categories.",
+            "Paths declared with --vendored are third-party unless a generated/build convention matches first; the declaration is the user's, not a verified provenance.",
             "Source-code LOC excludes configuration/data, dependency/project metadata, documentation, generated/vendor artifacts, assets/binaries and unrecognized files; it is not an analyzer coverage denominator.",
         ],
     }

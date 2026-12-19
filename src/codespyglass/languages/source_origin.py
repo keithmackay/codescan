@@ -8,13 +8,52 @@ No source contents, filesystem access or package execution is used here.
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import PurePosixPath
 from typing import Literal
+
+from codespyglass.path_globs import matches_glob_subtree
 
 SourceOrigin = Literal["project", "generated", "vendor", "unknown"]
 _SCRIPT_SUFFIXES = {".js", ".mjs", ".cjs", ".jsx", ".ts", ".mts", ".cts", ".tsx"}
 _VENDOR_DIRECTORIES = {"node_modules", "vendor", "third_party", "third-party", "3rdparty"}
 _AUTHOR_DIRECTORIES = {"src", "source", "test", "tests", "spec", "specs"}
+DECLARED_VENDORED_REASON = "Declared vendored path (--vendored)."
+# Relative globs the user declared as vendored upstream copies, for the scan in progress.
+_DECLARED_VENDORED: ContextVar[tuple[str, ...]] = ContextVar(
+    "codespyglass_declared_vendored", default=()
+)
+
+
+@contextmanager
+def declared_vendored_paths(patterns: Iterable[str]) -> Iterator[tuple[str, ...]]:
+    """Treat paths matching ``patterns`` as vendored for the duration of one scan.
+
+    Patterns use ``--exclude`` semantics, relative to the scan root, and a folder
+    pattern covers its subtree. The previous declaration is restored on exit, so
+    nested child scans can declare their own re-rooted patterns.
+    """
+    selected = tuple(dict.fromkeys(pattern for pattern in patterns if pattern))
+    token = _DECLARED_VENDORED.set(selected)
+    try:
+        yield selected
+    finally:
+        _DECLARED_VENDORED.reset(token)
+
+
+def declared_vendored_patterns() -> tuple[str, ...]:
+    """The vendored globs declared for the scan in progress (empty outside a scan)."""
+    return _DECLARED_VENDORED.get()
+
+
+def is_declared_vendored(path: str | None) -> bool:
+    """Whether a scan-relative path lies under a folder the user declared vendored."""
+    patterns = _DECLARED_VENDORED.get()
+    if not patterns or not path:
+        return False
+    return matches_glob_subtree(path.replace("\\", "/"), patterns)
 
 
 def _dotnet_build_path(parts: tuple[str, ...]) -> bool:
@@ -61,7 +100,9 @@ def classify_source_origin(path: str) -> tuple[SourceOrigin, str | None]:
     """Return a label and fixed rule explanation, without guessing from code size.
 
     ``assets``, ``lib`` and ``build`` alone are deliberately insufficient: these
-    frequently contain maintained application source.
+    frequently contain maintained application source. Conventional generated and
+    third-party rules win; a path the user declared with ``--vendored`` is
+    ``vendor`` only when none of them matched.
     """
     normalized = path.replace("\\", "/")
     if not normalized:
@@ -118,4 +159,6 @@ def classify_source_origin(path: str) -> tuple[SourceOrigin, str | None]:
             for index in range(len(directories) - 2)
         ):
             return "generated", "Script in a conventional web build output directory."
+    if is_declared_vendored(normalized):
+        return "vendor", DECLARED_VENDORED_REASON
     return "project", None
