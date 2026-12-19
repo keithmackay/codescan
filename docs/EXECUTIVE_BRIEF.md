@@ -458,7 +458,17 @@ list (`listing`, `initial_page_size`, `final_page_size`, `page_size_reductions`,
 at 5 per page keeps the pages already read and makes its group `partial`, for example "Merged pull
 requests created from 2026-11-20 to 2026-12-17 of the 90-day window were read; stopped by GitHub
 timing out (HTTP 504) even at 5 per page (reduced from 50; GitHub ends queries that run past its
-time limit)." Other errors (any 4xx, and 500) are not retried.
+time limit)."
+
+A request that gets no HTTP response is handled the same way when the connection fails once made
+(a handshake failure, a reset or an early close, as an intermediary in front of GitHub does when
+it ends a long request; `last_cause` "a connection failure") or no response comes within the
+request timeout (`last_cause` "no response within the request timeout"). A list whose connection
+still fails at 5 per page keeps the pages already read and makes its group `partial`, for example
+"... stopped by connection failures: the connection to GitHub failed (a handshake failure, a reset
+or an early close) even at 5 per page (reduced from 50; an intermediary may end long requests that
+way)." A host name that does not resolve, a refused connection or a refused certificate is not
+retried, since a smaller page cannot help. Other errors (any 4xx, and 500) are not retried.
 
 | Group (`--hosted-signals`) | Permission (fine-grained) | Calls | Stored | In the brief |
 |---|---|---|---|---|

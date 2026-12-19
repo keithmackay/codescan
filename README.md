@@ -89,8 +89,11 @@ The hosted output records the requests used, the budget and the lowest remaining
 `github.request_budget`. When GitHub times out on a page (HTTP 502, 503 or 504, a GraphQL
 timeout error, or a body that is not valid JSON, as a gateway returns), CodeSpyglass asks for the same page again at half the size, down to 5 per page, and
 keeps the smaller size for the rest of that list; each retry counts against the budget. A group
-read that way lists it under `page_size_reductions`, and the brief says so. A list that still times
-out at 5 per page keeps the pages already read and makes its group `partial`.
+read that way lists it under `page_size_reductions`, and the brief says so. A connection that fails
+once made (a handshake failure, a reset or an early close, as an intermediary does when it ends a
+long request) or a request that gets no response within its timeout is handled the same way, with
+`last_cause` naming it. A list that still fails at 5 per page keeps the pages already read and makes
+its group `partial`.
 
 The GitHub CLI's default token covers everything except project boards. To add those, run
 `gh auth refresh -s read:project` (optional; verified live: with it CodeSpyglass reads the repository's

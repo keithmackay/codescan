@@ -78,6 +78,14 @@ ITEM_PAGE = 100
 TIMEOUT_STATUSES = frozenset({502, 503, 504})
 MIN_PAGE = 5
 MALFORMED = "a malformed response"
+# A request that got no HTTP response is asked for again at a smaller size too when the
+# connection failed once made (a handshake failure, a reset or an early close, as an
+# intermediary does when it ends a long request) or no response came within the request
+# timeout. A name that did not resolve, a refused connection or a refused certificate is not:
+# a smaller page cannot help.
+CONNECTION = "a connection failure"
+NO_RESPONSE = "no response within the request timeout"
+_NETWORK_CAUSES = {"connection": CONNECTION, "timeout": NO_RESPONSE}
 _GRAPHQL_TIMEOUT = re.compile(
     r"timeout|timed out|something went wrong while executing your query", re.IGNORECASE
 )
@@ -240,7 +248,8 @@ class _GitHubTimeout(HostedError):
 
 @dataclass
 class _PageSize:
-    """One list's page size: halved on each GitHub timeout down to a floor, then kept."""
+    """One list's page size: halved on each GitHub timeout or connection failure down to a
+    floor, then kept."""
 
     label: str
     initial: int
@@ -258,7 +267,8 @@ class _PageSize:
         return min(MIN_PAGE, self.initial)
 
     def shrink(self, cause: str) -> bool:
-        """Record a timeout; halve the size and return True, or False at the floor."""
+        """Record a timeout or connection failure; halve the size and return True, or False
+        at the floor."""
         self.timeouts += 1
         self.cause = cause
         if self.size <= self.floor:
@@ -275,6 +285,12 @@ class _PageSize:
                 f"malformed responses: GitHub returned a malformed response (not valid JSON) "
                 f"even at {self.size} per page (reduced from {self.initial}; a gateway answers "
                 "that way when a query runs past GitHub's time limit)"
+            )
+        if self.cause == CONNECTION:
+            return (
+                f"connection failures: the connection to GitHub failed (a handshake failure, a "
+                f"reset or an early close) even at {self.size} per page (reduced from "
+                f"{self.initial}; an intermediary may end long requests that way)"
             )
         return (
             f"GitHub timing out ({self.cause}) even at {self.size} per page (reduced from "
@@ -294,7 +310,8 @@ class _PageSize:
 
 
 class _ListTimedOut(HostedError):
-    """A list timed out at its smallest page size; pages read before it are kept."""
+    """A list timed out (or its connection kept failing) at its smallest page size; pages read
+    before it are kept."""
 
     def __init__(self, pages: _PageSize):
         super().__init__(f"Not collected: stopped by {pages.phrase()}.")
@@ -309,6 +326,8 @@ def _timeout_cause(error: HostedError) -> str | None:
         return MALFORMED
     if isinstance(error, HostedHttpError) and error.status in TIMEOUT_STATUSES:
         return f"HTTP {error.status}"
+    if isinstance(error, HostedHttpError) and error.status is None:
+        return _NETWORK_CAUSES.get(error.network or "")
     return None
 
 
@@ -475,7 +494,8 @@ class _Session:
         return [pages.record() for pages in found if pages.timeouts]
 
     def _retrying(self, pages: _PageSize, attempt: Callable[[int], Any]) -> Any:
-        """`attempt(size)`, asked again at half the size while GitHub times out.
+        """`attempt(size)`, asked again at half the size while GitHub times out or the
+        connection fails.
 
         Every attempt is a request against the budget. Raises _ListTimedOut at the floor, and
         _Stop when the budget or the reserve ends the retries.
@@ -2240,6 +2260,8 @@ def limitations() -> list[str]:
             "page, and the smaller size is kept for the rest of that list; each retry counts "
             "against the request budget. A group read that way lists it under "
             "page_size_reductions; a list that still timed out at the smallest size keeps the "
-            "pages already read and makes its group partial."
+            "pages already read and makes its group partial. A connection that fails once made "
+            "(a handshake failure, a reset or an early close) or a request that gets no "
+            "response within its timeout is handled the same way."
         ),
     ]

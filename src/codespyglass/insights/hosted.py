@@ -15,6 +15,8 @@ import base64
 import json
 import re
 import shutil
+import socket
+import ssl
 import subprocess
 import time
 import urllib.error
@@ -155,13 +157,23 @@ class HostedHttpError(HostedError):
     """An HTTP failure with its status (None for a timeout or network error).
 
     `type_key` carries the Azure DevOps error type from a small 400 body (for example
-    AdvSecNotEnabledException); the message itself stays sanitized.
+    AdvSecNotEnabledException); the message itself stays sanitized. `network` says how a
+    request with no HTTP response failed, where the transport classified it (see
+    `network_failure`).
     """
 
-    def __init__(self, message: str, status: int | None = None, type_key: str | None = None):
+    def __init__(
+        self,
+        message: str,
+        status: int | None = None,
+        type_key: str | None = None,
+        *,
+        network: str | None = None,
+    ):
         super().__init__(message)
         self.status = status
         self.type_key = type_key
+        self.network = network
 
     @property
     def denied(self) -> bool:
@@ -170,6 +182,26 @@ class HostedHttpError(HostedError):
     @property
     def transient(self) -> bool:
         return self.status is None or self.status >= 500
+
+
+def network_failure(error: BaseException) -> str:
+    """How a request that got no HTTP response failed.
+
+    "name resolution" (the host name did not resolve), "certificate" (the peer's certificate
+    was refused), "refused" (nothing accepted the connection), "timeout" (no response within
+    the request timeout) or "connection" (the connection failed once made: a handshake
+    failure, a reset, or the peer closing early).
+    """
+    reason = error.reason if isinstance(error, urllib.error.URLError) else error
+    if isinstance(reason, socket.gaierror):
+        return "name resolution"
+    if isinstance(reason, ssl.SSLCertVerificationError):
+        return "certificate"
+    if isinstance(reason, ConnectionRefusedError):
+        return "refused"
+    if isinstance(reason, TimeoutError):
+        return "timeout"
+    return "connection"
 
 
 def github_slug(remote_url: str) -> tuple[str, str] | None:
@@ -454,8 +486,10 @@ def _github_request(
         raise HostedHttpError(
             f"GitHub API request failed with HTTP {exc.code}.", exc.code, key
         ) from None
-    except (OSError, TimeoutError):
-        raise HostedHttpError("GitHub API request failed or timed out.") from None
+    except (OSError, TimeoutError) as exc:
+        raise HostedHttpError(
+            "GitHub API request failed or timed out.", network=network_failure(exc)
+        ) from None
     if len(raw) > MAX_RESPONSE_BYTES:
         raise HostedError("GitHub response exceeded the configured size limit.")
     try:
