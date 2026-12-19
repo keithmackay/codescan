@@ -588,6 +588,22 @@ def _module_map(graph: Mapping[str, Any]) -> str:
         )
     else:
         panel.append("<p>No dependency cycles between modules.</p>")
+    skipped = int((graph.get("non_production_edges") or {}).get("count") or 0)
+    if skipped:
+        panel.append(
+            f"<p>{skipped} further edge{'s' if skipped != 1 else ''} from tests, build "
+            "configuration and tooling scripts join these modules; not graded.</p>"
+        )
+    layering = graph.get("layering_notes") or []
+    if layering:
+        panel.append(
+            "<strong>Production code using a scripts or tools folder</strong><ul>"
+            + "".join(
+                f"<li>{_e(note['source'])} → {_e(note['target'])} ({_e(note['imports'])})</li>"
+                for note in layering[:5]
+            )
+            + "</ul>"
+        )
     if hubs and hubs[0].get("fan_in"):
         panel.append(
             "<strong>Most depended on</strong><ul>"

@@ -25,6 +25,7 @@ from codespyglass.insights.import_packages import (
     map_imports,
 )
 from codespyglass.insights.module_graph import ImportScan
+from codespyglass.insights.path_roles import is_tooling_config
 from codespyglass.scope import is_scope_category
 
 CONTRACT_VERSION = "1.0"
@@ -90,24 +91,6 @@ def _governing(path: str, directories: Iterable[str]) -> str | None:
         if inside and (best is None or len(directory) > len(best)):
             best = directory
     return best
-
-
-_TOOLING_CONFIG = re.compile(
-    r"(^|/)(?:"
-    r"(?:vitest|jest|playwright|cypress|webpack|vite|rollup|eslint|babel|tailwind|postcss|tsup)"
-    r"\.config(?:\.[^/.]+)+"
-    r"|karma\.conf(?:\.[^/.]+)+"
-    r"|\.eslintrc(?:\.[^/]+)?"
-    r"|conftest\.py|noxfile\.py|setup\.py|build\.rs"
-    r"|Gruntfile(?:\.[^/.]+)+|gulpfile(?:\.[^/.]+)+"
-    r")$",
-    re.IGNORECASE,
-)
-
-
-def is_tooling_config(path: str) -> bool:
-    """Well-known test/build tool configuration; labels an importing file, nothing else."""
-    return bool(_TOOLING_CONFIG.search(path))
 
 
 def _import_index(
