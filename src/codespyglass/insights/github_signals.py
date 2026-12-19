@@ -34,8 +34,10 @@ from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
+from codespyglass.insights import alert_context
 from codespyglass.insights.ado_pipelines import GROUPS as AZURE_GROUPS
 from codespyglass.insights.ado_pipelines import (
     _days_between,
@@ -354,6 +356,20 @@ class _Repository:
     pulls_cut: str | None = None  # what stopped the merged pull-request list, if anything
     pulls_oldest: date | None = None
     pulls_group: str = ""
+    checkout: Path | None = None  # the scanned checkout, for files read as data only
+    memo: dict[str, tuple[bool, Any]] = field(default_factory=dict)
+
+    def once(self, key: str, fetch: Callable[[], Any]) -> Any:
+        """A response (or HTTP refusal) shared by the groups that need it; read once."""
+        if key not in self.memo:
+            try:
+                self.memo[key] = (True, fetch())
+            except HostedHttpError as error:
+                self.memo[key] = (False, error)
+        ok, value = self.memo[key]
+        if not ok:
+            raise value
+        return value
 
     @property
     def base(self) -> str:
@@ -484,13 +500,30 @@ def _merge(rules: Mapping[str, Any], classic: Mapping[str, Any] | None) -> dict[
     return gates
 
 
-def _branch_policies(state: _Repository) -> tuple[dict[str, Any], str | None]:
-    branch = _q(state.default_branch)
-    info = state.session.get("branch-policies", f"{state.base}/branches/{branch}")
-    protected = info.get("protected") is True
-    rule_rows, rules_cut = state.session.pages(
-        "branch-policies", f"{state.base}/rules/branches/{branch}?per_page=100"
+def _branch(state: _Repository, group: str) -> Mapping[str, Any]:
+    path = f"{state.base}/branches/{_q(state.default_branch)}"
+    payload: Mapping[str, Any] = state.once(path, lambda: state.session.get(group, path))
+    return payload
+
+
+def _branch_rules(state: _Repository, group: str) -> tuple[list[Mapping[str, Any]], str | None]:
+    path = f"{state.base}/rules/branches/{_q(state.default_branch)}?per_page=100"
+    found: tuple[list[Mapping[str, Any]], str | None] = state.once(
+        path, lambda: state.session.pages(group, path)
     )
+    return found
+
+
+def _protection(state: _Repository, group: str) -> Mapping[str, Any]:
+    path = f"{state.base}/branches/{_q(state.default_branch)}/protection"
+    payload: Mapping[str, Any] = state.once(path, lambda: state.session.get(group, path))
+    return payload
+
+
+def _branch_policies(state: _Repository) -> tuple[dict[str, Any], str | None]:
+    info = _branch(state, "branch-policies")
+    protected = info.get("protected") is True
+    rule_rows, rules_cut = _branch_rules(state, "branch-policies")
     rules = summarize_rules(rule_rows)
     classic: dict[str, Any] | None = None
     classic_state = "not_protected"
@@ -499,7 +532,7 @@ def _branch_policies(state: _Repository) -> tuple[dict[str, Any], str | None]:
     )
     if protected:
         try:
-            raw = state.session.get("branch-policies", f"{state.base}/branches/{branch}/protection")
+            raw = _protection(state, "branch-policies")
             classic, classic_state = summarize_protection(raw), "protected"
         except HostedHttpError as error:
             if error.type_key == "not_protected":
@@ -1329,7 +1362,9 @@ def _alert_tool(
         for row in rows:
             by_tool.setdefault(tool_name(row) or "", []).append(row)
         summary["by_tool"] = {
-            name: _alert_counts(state, tool, group) for name, group in by_tool.items() if name
+            name: _without_records(_alert_counts(state, tool, group))
+            for name, group in by_tool.items()
+            if name
         }
     return {"status": "enabled", "complete": cut is None, "cut": cut, **summary}, None
 
@@ -1358,6 +1393,18 @@ def _alert_counts(
         ]  # fmt: skip
         summary.update(triage(records))
         summary["examples"] = alert_examples(records, state.label)
+    else:
+        records = [
+            {"source": tool, "severity": "secret",
+             "age_days": _days_between(_github_time(row.get("created_at")), state.now)}
+            for row in rows
+        ]  # fmt: skip
+    summary["records"] = records  # in memory only: popped before the facts are written
+    return summary
+
+
+def _without_records(summary: dict[str, Any]) -> dict[str, Any]:
+    summary.pop("records", None)
     return summary
 
 
@@ -1420,6 +1467,8 @@ def _advanced_security(state: _Repository) -> tuple[dict[str, Any], str | None]:
     for tool, entry in tools.items():
         if tool != "secret_scanning":
             severity.update(entry.get("open_by_severity") or {})
+    records = {tool: entry.pop("records", None) for tool, entry in tools.items()}
+    context = _alert_context(state, tools, records, settings)
     sources = source_entries(tools, tools["code_scanning"].pop("by_tool", None) or {})
     graded: Counter[str] = Counter()
     not_graded = {"open": 0, "critical_high": 0}
@@ -1485,6 +1534,7 @@ def _advanced_security(state: _Repository) -> tuple[dict[str, Any], str | None]:
         }
         if enabled
         else None,
+        "alert_context": context,
     }
     data = {
         **facts,
@@ -1506,7 +1556,8 @@ def _advanced_security(state: _Repository) -> tuple[dict[str, Any], str | None]:
         "file path, line, package, scope and age of up to "
         f"{EXAMPLE_CAP} application-code critical and high alerts are kept as examples. Push protection and Dependabot security "
         "updates come from the repository's security settings, which only admins can see. "
-        "Advisory text, alert messages, code, secret values and alert URLs are not stored.",
+        "Advisory text, alert messages, code, secret values and alert URLs are not stored. "
+        + ALERT_CONTEXT_BASIS,
     }
     notes = ["Not readable with this token: " + ", ".join(missing) + "."] if missing else []
     for tool, entry in tools.items():
@@ -1519,6 +1570,137 @@ def _advanced_security(state: _Repository) -> tuple[dict[str, Any], str | None]:
     if missing:
         data["missing_scope"] = ", ".join(missing)
     return data, note
+
+
+ALERT_CONTEXT_BASIS = (
+    "alert_context explains why alerts stay open. code_scanning_enforcement: whether a "
+    "required status check whose name reads as a code-scanning analysis (classic protection "
+    "or a ruleset) or a ruleset code_scanning rule (its tools and thresholds) makes analysis "
+    "results a merge requirement, whether administrators are held to classic protection "
+    "(ruleset bypass lists are not read), and the default setup's state, query suite and "
+    "schedule (GET /code-scanning/default-setup; advanced setup when code scanning has "
+    "analyses but default setup is not configured). dependabot_automation: whether "
+    "security updates are on (GET /automated-security-fixes, else the security settings), "
+    "the checkout's .github/dependabot.yml read as YAML data (never executed) with its update "
+    "directories, the open Dependabot alerts in manifests no update entry of a matching "
+    "ecosystem covers (by directory), and the open Dependabot pull requests on one page of "
+    "open pull requests with the alerts whose package one of them bumps (matched by package "
+    "name). alert_age: oldest and median open-alert age per source and severity. A block the "
+    "token cannot read is unavailable with the reason, never guessed."
+)
+
+
+def _optional_read(
+    state: _Repository, fetch: Callable[[], Any], permission: str
+) -> tuple[Any, str | None]:
+    """(response, None), or (None, why it could not be read): a refusal, a stop, an error."""
+    try:
+        return fetch(), None
+    except _Stop:
+        return None, f"Not read; stopped by {state.session.stop_phrase()}."
+    except HostedHttpError as error:
+        if error.status in {401, 403, 404}:
+            return None, (
+                f"Not readable with this token: GitHub answered HTTP {error.status} "
+                f"(needs {permission})."
+            )
+        return None, str(error)
+    except HostedError as error:
+        return None, str(error)
+
+
+def _optional_get(
+    state: _Repository, path: str, permission: str
+) -> tuple[Mapping[str, Any] | None, str | None]:
+    """One request the group can do without; a stop or refusal is a reason, not an error."""
+    payload, reason = _optional_read(
+        state,
+        lambda: state.session.optional_get("advanced-security", f"{state.base}/{path}"),
+        permission,
+    )
+    if payload is None and reason is None:
+        reason = f"Not read; stopped by {state.session.stop_phrase()}."
+    return payload, reason
+
+
+def _enforcement(state: _Repository, code_scanning: str) -> dict[str, Any]:
+    group = "advanced-security"
+    branch, branch_reason = _optional_read(state, lambda: _branch(state, group), METADATA)
+    rules, rules_reason = _optional_read(state, lambda: _branch_rules(state, group), METADATA)
+    rows = None if rules is None or rules[1] else rules[0]
+    if rules is not None and rules[1]:
+        rules_reason = f"Not every ruleset rule was read; stopped by {rules[1]}."
+    protected = branch.get("protected") is True if branch is not None else None
+    protection, protection_reason = None, branch_reason
+    if protected:
+        protection, protection_reason = _optional_read(
+            state, lambda: _protection(state, group), ADMINISTRATION
+        )
+    status_check = alert_context.required_check_block(branch, protection, branch_reason)
+    if code_scanning in {"not_enabled", "not_configured"}:
+        setup: dict[str, Any] = {"status": "completed", "type": "none", "query_suite": None,
+                                 "schedule": None, "languages": []}  # fmt: skip
+    else:
+        payload, setup_reason = _optional_read(
+            state, lambda: state.session.get(group, f"{state.base}/code-scanning/default-setup"),
+            f"{ADMINISTRATION} or {CODE_SCANNING}",
+        )  # fmt: skip
+        setup = alert_context.setup_block(payload, setup_reason, code_scanning)
+    return alert_context.enforcement(
+        status_check,
+        alert_context.ruleset_block(rows, rules_reason),
+        alert_context.admin_block(protected, protection, protection_reason),
+        setup,
+    )
+
+
+def _automation(
+    state: _Repository, status: str, records: Sequence[Mapping[str, Any]] | None,
+    settings: Mapping[str, Any] | None,
+) -> dict[str, Any]:  # fmt: skip
+    setting = _feature(settings, "dependabot_security_updates")
+    config = alert_context.read_config(state.checkout)
+    if status != "enabled":
+        off = f"Dependabot alerts are {status.replace('_', ' ')}."
+        updates = alert_context.security_updates_block(None, off, setting)
+        return {"security_updates": updates, "version_updates": _public_config(config),
+                "coverage": alert_context.unavailable(off),
+                "open_pull_requests": alert_context.unavailable(off)}  # fmt: skip
+    payload, reason = _optional_get(state, "automated-security-fixes", ADMINISTRATION)
+    pulls_block = alert_context.unavailable("No open Dependabot alerts.")
+    if records:
+        pulls, pulls_reason = _optional_get(state, "pulls?state=open&per_page=100", PULLS)
+        rows = pulls.get("value") if pulls is not None else None
+        more = pulls is not None and isinstance(pulls.get(GITHUB_NEXT), str)
+        pulls_block = alert_context.pull_request_block(
+            [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else None,
+            more, pulls_reason, records,
+        )  # fmt: skip
+    return {
+        "security_updates": alert_context.security_updates_block(payload, reason, setting),
+        "version_updates": _public_config(config),
+        "coverage": alert_context.coverage_block(config, records),
+        "open_pull_requests": pulls_block,
+    }
+
+
+def _public_config(config: Mapping[str, Any]) -> dict[str, Any]:
+    return {key: value for key, value in config.items() if key != "updates"}
+
+
+def _alert_context(
+    state: _Repository, tools: Mapping[str, Mapping[str, Any]],
+    records: Mapping[str, list[Mapping[str, Any]] | None], settings: Mapping[str, Any] | None,
+) -> dict[str, Any]:  # fmt: skip
+    every = [record for rows in records.values() for record in rows or []]
+    complete = all(entry.get("complete", True) for entry in tools.values())
+    return {
+        "code_scanning_enforcement": _enforcement(state, tools["code_scanning"]["status"]),
+        "dependabot_automation": _automation(
+            state, tools["dependabot"]["status"], records.get("dependabot"), settings
+        ),
+        "alert_age": alert_context.age_block(every, complete),
+    }
 
 
 # --- projects --------------------------------------------------------------------------------
@@ -1899,7 +2081,10 @@ def _repository_facts(
     facts["pipelines"] = pipelines.get("per_repository") if pipelines else None
     security = usable("advanced-security")
     facts["advanced_security"] = (
-        {key: security.get(key) for key in ("state", "visibility", "features", "alerts")}
+        {
+            key: security.get(key)
+            for key in ("state", "visibility", "features", "alerts", "alert_context")
+        }
         if security
         else None
     )
@@ -1926,12 +2111,15 @@ def collect_github_signals(
     thresholds: Thresholds | None = None,
     max_requests: int = DEFAULT_MAX_REQUESTS,
     prior_requests: int = 0,
+    checkouts: Mapping[str, Path] | None = None,
 ) -> tuple[dict[str, Any], dict[str, dict[str, Any]]]:
     """Run the selected groups once per GitHub repository (scanned path -> owner, name).
 
     Returns the report section and per scanned path facts. Repositories are labelled
     "repository 1", "repository 2" in scan order and never pooled. All requests draw from
     one budget of `max_requests`, of which `prior_requests` were already used by the run.
+    `checkouts` (scanned path -> local directory) lets files such as the Dependabot
+    configuration be read as data from the scanned checkout.
     """
     selected = [group for group in GROUPS if group in set(groups)]
     session = _Session(token, transport, max_requests=max_requests, prior=prior_requests)
@@ -1950,7 +2138,8 @@ def collect_github_signals(
         if key in seen:
             per_path[path] = seen[key]  # one repository scanned at two paths is read once
             continue
-        state = _Repository(owner, name, f"repository {len(seen) + 1}", session, moment, t)
+        state = _Repository(owner, name, f"repository {len(seen) + 1}", session, moment, t,
+                            checkout=(checkouts or {}).get(path))  # fmt: skip
         entry: dict[str, Any] = {"label": state.label}
         try:
             _repository_info(state)
