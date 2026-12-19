@@ -12,9 +12,16 @@ _OUT_OF_SCOPE_CATEGORIES = {"generated_build", "third_party"}
 
 
 def is_scope_category(relative_path: str) -> bool:
-    """False for generated/build and third-party output, which no dependency reader uses."""
+    """False for generated/build and third-party output, which no dependency reader uses.
+
+    A folder the user declared vendored (``--vendored``) is third-party for code
+    metrics but stays in dependency scope, so its lockfiles are still inventoried
+    and checked for known advisories. Conventional third-party output such as
+    ``third_party/`` or build output inside the vendored copy stays out.
+    """
     probe = FileInventory(relative_path, "", 0, 0, 0, 0)
-    return classify_file(probe).category not in _OUT_OF_SCOPE_CATEGORIES
+    selected = classify_file(probe)
+    return selected.declared_vendored or selected.category not in _OUT_OF_SCOPE_CATEGORIES
 
 
 def in_scope_paths(

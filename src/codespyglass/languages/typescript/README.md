@@ -2,8 +2,13 @@
 
 This pack uses `tree-sitter-typescript` 0.23.2 and Tree-sitter 0.25.2. Extensions
 are `.ts`, `.mts`, `.cts`, and `.tsx`; `.tsx` selects the TSX grammar. Declaration
-files such as `.d.ts` use the TypeScript grammar. Files must parse completely;
-error-recovered input is unavailable. No target code or project tooling runs.
+files such as `.d.ts` use the TypeScript grammar. The pinned grammar (the newest
+release on PyPI) cannot parse an import type query in some positions, such as
+`importOriginal<typeof import("./x")>()`, `x as unknown as import("./x").T[]` or
+`useQuery<import("./x").T[]>()`, nor a bare `&` in JSX text. Such small, bounded
+gaps are measured as `recovered`: functions containing them are excluded and the
+first unparsed line is reported ([parse status](../../../../docs/LANGUAGE_BUNDLE_SPEC.md#parse-status-and-recovered-files)). Other error-recovered input
+is unavailable. No target code or project tooling runs.
 
 `complexity.py` reuses the [JavaScript executable syntax profile](../javascript/README.md)
 so the same control structures receive the same measurements. Type declarations,

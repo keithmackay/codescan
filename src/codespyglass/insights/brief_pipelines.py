@@ -924,6 +924,19 @@ def _grant(provider: str, scope: str) -> str:
     return f" Grant {scope} to collect it."
 
 
+def _reduced_pages(result: Mapping[str, Any]) -> str:
+    """The lists a group read with a smaller page size, e.g. "merged pull requests 50 to 12
+    per page", or "" when none was reduced."""
+    rows = result.get("page_size_reductions")
+    parts = [
+        f"{row.get('listing')} {row.get('initial_page_size')} to {row.get('final_page_size')} "
+        "per page" + (" (still timing out at that size)" if row.get("floor_reached") else "")
+        for row in (rows if isinstance(rows, list) else [])
+        if isinstance(row, dict)
+    ]
+    return "; ".join(parts)
+
+
 def unmeasured_notes(hosted: Mapping[str, Any] | None) -> list[str]:
     """Delivery-evidence groups that were not collected, with the permission that would enable them."""
     notes: dict[str, None] = {}
@@ -948,6 +961,15 @@ def unmeasured_notes(hosted: Mapping[str, Any] | None) -> list[str]:
                     f"{title} ({name}) is partial: {result['reason']}"
                     + (_grant(provider, missing) if missing and provider == "github" else "")
                 ] = None
+            reduced = _reduced_pages(result)
+            if reduced and result.get("status") in {"completed", "partial"}:
+                causes = {row.get("last_cause") for row in result["page_size_reductions"]}
+                what = "returned malformed responses" if causes == {"a malformed response"} else (
+                    "timed out or returned malformed responses"
+                    if "a malformed response" in causes else "timed out"
+                )  # fmt: skip
+                notes[f"{title} ({name}) was read with smaller pages after {name} {what}: "
+                      f"{reduced}."] = None  # fmt: skip
     if any(
         isinstance(row.get("pipeline_evidence"), dict)
         and row["pipeline_evidence"].get("status") == "not_requested"

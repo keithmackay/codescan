@@ -16,6 +16,7 @@ from codespyglass.integrations.base import (
     IntegrationConfig,
     IntegrationResult,
 )
+from codespyglass.network_tls import tls_failure_message, urlopen_verified
 
 MAX_PAGES = 20
 PAGE_SIZE = 100
@@ -209,7 +210,7 @@ class BitbucketCloudAdapter:
             },
         )
         try:
-            with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:
+            with urlopen_verified(request, timeout=TIMEOUT_SECONDS) as response:
                 raw = response.read(MAX_RESPONSE_BYTES + 1)
             if len(raw) > MAX_RESPONSE_BYTES:
                 return {}, "partial", "Bitbucket response exceeded the configured size limit."
@@ -229,8 +230,15 @@ class BitbucketCloudAdapter:
                     "Bitbucket workspace or repository was not found or is inaccessible.",
                 )
             return {}, "partial", f"Bitbucket API request failed with HTTP {exc.code}."
-        except (OSError, TimeoutError):
-            return {}, "partial", "Bitbucket API request failed or timed out."
+        except (OSError, TimeoutError) as exc:
+            return (
+                {},
+                "partial",
+                (
+                    tls_failure_message("Bitbucket API", exc)
+                    or "Bitbucket API request failed or timed out."
+                ),
+            )
         except (json.JSONDecodeError, UnicodeDecodeError):
             return {}, "partial", "Bitbucket returned invalid JSON."
 

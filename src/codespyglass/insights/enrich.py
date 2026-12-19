@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from codespyglass.file_classification import counts_as_team_code
 from codespyglass.insights import llm
 from codespyglass.insights.brief import build_brief
 from codespyglass.insights.delivery import (
@@ -35,6 +36,7 @@ from codespyglass.insights.module_graph import (
 )
 from codespyglass.insights.thresholds import Thresholds, default_thresholds
 from codespyglass.priorities import CI_PATH_MARKERS
+from codespyglass.sql_dialect_inference import brief_coverage_gaps
 
 CONTRACT_VERSION = "1.0"
 
@@ -59,7 +61,9 @@ class InsightOptions:
 def _function_metrics(language_files: Sequence[Mapping[str, Any]]) -> dict[str, int]:
     worst: dict[str, int] = {}
     for row in language_files:
-        if row.get("source_origin") != "project":
+        if row.get("source_origin") != "project" or not counts_as_team_code(
+            str(row.get("path") or ""), "project"
+        ):
             continue
         scores = [
             int(function.get("cyclomatic") or 0)
@@ -262,6 +266,8 @@ def build_insights(
         knowledge=knowledge,
         hidden_coupling=hidden,
         thresholds=thresholds,
+        external_tool_runs=payload.get("external_tool_runs") or (),
+        coverage_gaps=brief_coverage_gaps(payload.get("scope") or {}),
     )
     _annotate_advisory_action(brief, usage)
     model = llm.not_requested()

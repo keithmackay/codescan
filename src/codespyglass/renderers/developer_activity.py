@@ -58,7 +58,7 @@ function buildDeveloperActivityView(report, product = '', selectedIds = null, mo
   const timeline = productTimeline.filter(record => selected.has(record.developer_id));
   const totals = {commits:0,file_change_entries:0,additions:0,deletions:0,binary_file_entries:0};
   const perDeveloper = new Map(developers.map(developer => [developer.id,0]));
-  repositoryRecords.forEach(record => { for (const key of Object.keys(totals)) totals[key] += count(record[key]); });
+  repositoryRecords.forEach(record => { for (const key of Object.keys(totals)) { if (totals[key] === null) continue; if (['additions','deletions'].includes(key) && record[key] === null) totals[key] = null; else totals[key] += count(record[key]); } });
   scopedRepositoryRecords.forEach(record => perDeveloper.set(record.developer_id,(perDeveloper.get(record.developer_id) || 0) + count(record.commits)));
   if (!measurementAvailable) for (const key of Object.keys(totals)) totals[key] = null;
   const monthlyPerDeveloper = new Map(); productTimeline.forEach(record => monthlyPerDeveloper.set(record.developer_id,(monthlyPerDeveloper.get(record.developer_id) || 0) + count(record.commits)));
@@ -738,6 +738,8 @@ def render_developer_activity(
                 ("path", "Repository"),
                 ("status", "Status"),
                 ("commits", "Observed commits"),
+                ("first_commit_at", "First commit read (UTC)"),
+                ("last_commit_at", "Last commit read (UTC)"),
                 ("shallow", "Shallow history"),
                 ("commit_limit_reached", "Commit cap reached"),
                 ("reason", "Coverage detail"),

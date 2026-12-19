@@ -8,15 +8,18 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
+from typing import Any
 
 from codespyglass.advisories import cve_ids
+from codespyglass.advisory_severity import display_bucket
 from codespyglass.analyzers.dependencies import Dependency
 from codespyglass.analyzers.inventory import FileInventory
 from codespyglass.analyzers.osv_scanner import PackageLicense, Vulnerability
 from codespyglass.analyzers.package_licenses import DeclaredPackageLicense
+from codespyglass.file_classification import counts_as_team_code
 from codespyglass.languages.registry import INFRASTRUCTURE_PACK_IDS
 from codespyglass.languages.runner import SourceAnalysis
 from codespyglass.models import AnalyzerStatus, Finding
@@ -180,6 +183,20 @@ RUBRICS = {
         "Only low-severity secret-handling review candidates remain.",
         "The checked scope contains no selected secret-like filenames; a content secret scan is still a separate control.",
     ),
+    "security.exposed_secrets": _criteria(
+        "A live-looking private key or cloud credential matches a confirmed key format in the working tree or scanned Git history; a match is not proof the credential is valid.",
+        "A live-looking credential matches another confirmed token, URL-credential or connection-string format.",
+        "Only heuristic candidates (secret-named literals or high-entropy values) or medium-severity confirmed formats remain outside test, example and placeholder use.",
+        "Only test, example or placeholder candidates remain, or the working tree is clean but Git history was not fully scanned.",
+        "The working tree and all reachable Git history were scanned with no candidate; the named rules do not detect every credential format.",
+    ),
+    "security.cryptography": _criteria(
+        "A weak cryptographic use is confirmed to protect production data or connections; a pattern match alone cannot trigger this level.",
+        "Outside tests and examples, TLS or certificate verification is disabled, a protocol older than TLS 1.2 is configured, an RSA or DH key is below 2048 bits, or a key, IV or salt is hard-coded.",
+        "Outside tests and examples, other weak or deprecated cryptography is used: MD5, SHA-1, DES/3DES, RC4, ECB mode, small curves, DSA or a non-cryptographic random source near key material.",
+        "Only quantum-vulnerable public-key use (RSA, ECDSA, ECDH, EdDSA, DH) that needs a migration plan, or weak use confined to tests and examples, remains.",
+        "Applicable source and configuration files were checked with no weak or quantum-vulnerable use found; this covers the catalogue's named rules only.",
+    ),
     "infrastructure.configuration": _criteria(
         "A critical infrastructure issue has explicit validated/confirmed evidence; a public literal alone is not enough.",
         "A selected high-severity, high-confidence infrastructure setting needs prompt review.",
@@ -233,8 +250,13 @@ def _origin(source: SourceAnalysis) -> str:
     return str(getattr(source, "source_origin", "project"))
 
 
+def _is_project_source(source: SourceAnalysis) -> bool:
+    # Priorities also set aside unknown-origin files, so they say "project" explicitly.
+    return _origin(source) == "project" and counts_as_team_code(source.path, _origin(source))
+
+
 def _project_sources(sources: Sequence[SourceAnalysis]) -> list[SourceAnalysis]:
-    return [source for source in sources if _origin(source) == "project"]
+    return [source for source in sources if _is_project_source(source)]
 
 
 def _references(findings: Sequence[Finding], analyzers: Sequence[str] = ()) -> list[str]:
@@ -290,14 +312,7 @@ def _assessment(
 
 
 def _severity(value: str | None) -> str:
-    normalized = (value or "unknown").strip().casefold()
-    return (
-        "medium"
-        if normalized == "moderate"
-        else normalized
-        if normalized in _SEVERITY
-        else "unknown"
-    )
+    return display_bucket(value)
 
 
 def _package_key(ecosystem: str, name: str, version: str) -> tuple[str, str, str]:
@@ -368,19 +383,31 @@ def _dependencies(
     vulnerabilities: Sequence[Vulnerability],
     analyzers: Sequence[AnalyzerStatus],
 ) -> PriorityAssessment:
-    groups = _advisory_groups(vulnerabilities)
+    all_groups = _advisory_groups(vulnerabilities)
+    # A group is first-party when any of its matches comes from a first-party lockfile;
+    # groups found only in folders declared with --vendored are reported apart.
+    first_party = [group for group in all_groups if not all(item.vendored for item in group)]
+    vendored = [group for group in all_groups if all(item.vendored for item in group)]
+    groups = first_party + vendored
     status = _status(analyzers, "vulnerability_lookup")
     complete = status == "completed" and _status(analyzers, "dependency_inventory") == "completed"
-    severities = Counter(
-        min((_severity(item.severity) for item in group), key=lambda value: _SEVERITY[value])
-        for group in groups
-    )
+
+    def severity_counts(selected: list[list[Vulnerability]]) -> Counter[str]:
+        return Counter(
+            min((_severity(item.severity) for item in group), key=lambda value: _SEVERITY[value])
+            for group in selected
+        )
+
+    severities = severity_counts(groups)
     refs = sorted({f"advisory:{item.advisory_id}" for group in groups for item in group})
     if status is not None:
         refs.append("analyzer:vulnerability_lookup")
     examples = []
     for group in groups[:10]:
-        item = min(group, key=lambda value: _SEVERITY[_severity(value.severity)])
+        item = min(
+            group,
+            key=lambda value: (value.vendored, _SEVERITY[_severity(value.severity)]),
+        )
         fixes = sorted({version for match in group for version in match.fixed_versions})
         fix_text = (
             "Published fixed version(s): " + ", ".join(fixes[:3])
@@ -396,11 +423,12 @@ def _dependencies(
             if identifiers
             else "No CVE ID was supplied; review the advisory. "
         )
+        where = " In vendored code (--vendored)." if item.vendored else ""
         examples.append(
             PriorityExample(
                 _path(item.source_path),
                 None,
-                f"{item.package} {item.version}: {_severity(item.severity)} advisory match. "
+                f"{item.package} {item.version}: {_severity(item.severity)} advisory match.{where} "
                 f"{identifier_text}{fix_text}",
                 f"advisory:{item.advisory_id}",
             )
@@ -418,6 +446,17 @@ def _dependencies(
             f"{severities['medium'] + severities['unknown']} medium or unclassified, {severities['low']} low."
         )
         action = "Update the affected packages to suitable supported fixed releases. Start with critical/high matches; check reachability, and remove or isolate a dependency when a fix is unavailable."
+        if vendored:
+
+            def split(selected: list[list[Vulnerability]]) -> str:
+                counts = severity_counts(selected)
+                return f"{len(selected)} ({counts['critical']} critical, {counts['high']} high)"
+
+            summary += (
+                f" By origin: {split(first_party)} in first-party dependencies and "
+                f"{split(vendored)} only in vendored code (folders declared with --vendored)."
+            )
+            action += " For matches in vendored code, update the vendored copy from a fixed upstream release."
     elif complete:
         level, summary = (
             5,
@@ -636,7 +675,7 @@ def _source_patterns(
         for source in _project_sources(sources)
         if (source.language in INFRASTRUCTURE_PACK_IDS) == infrastructure
     ]
-    excluded_paths = {source.path for source in sources if _origin(source) != "project"}
+    excluded_paths = {source.path for source in sources if not _is_project_source(source)}
     infrastructure_paths = {
         source.path for source in sources if source.language in INFRASTRUCTURE_PACK_IDS
     }
@@ -1047,6 +1086,205 @@ def _secrets(
     )
 
 
+def _review_part(review: Mapping[str, Any] | None, key: str) -> Mapping[str, Any] | None:
+    if not isinstance(review, Mapping):
+        return None
+    part = review.get(key)
+    return part if isinstance(part, Mapping) else None
+
+
+def _review_unavailable(review: Mapping[str, Any] | None) -> str:
+    reason = review.get("reason") if isinstance(review, Mapping) else None
+    return str(reason) if reason else "The check did not run in this scan."
+
+
+def _rows(part: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    rows = part.get("findings")
+    return [row for row in rows if isinstance(row, Mapping)] if isinstance(rows, list) else []
+
+
+def _row_line(row: Mapping[str, Any]) -> int | None:
+    line = row.get("line")
+    return line if type(line) is int and line > 0 else None
+
+
+def _exposed_secrets(review: Mapping[str, Any] | None) -> PriorityAssessment:
+    """Graded only from rows the native scanner produced; values are never present."""
+    part = _review_part(review, "secrets")
+    metric, title = "security.exposed_secrets", "Secrets in code and history"
+    refs = ["analyzer:secret_history", "analyzer:secret_scan"]
+    if part is None:
+        return _assessment(
+            metric,
+            title,
+            None,
+            f"Secret content scan unavailable: {_review_unavailable(review)} No green rating is assigned.",
+            "Run the scan with the security section selected to check file contents and Git history for credentials.",
+            refs if isinstance(review, Mapping) else [],
+            "Not scanned.",
+            confidence="unknown",
+        )
+    rows = _rows(part)
+    live = [row for row in rows if row.get("live_looking") is True]
+    working = _review_part(part, "working_tree") or {}
+    history = _review_part(part, "history") or {}
+    history_complete = history.get("state") in {"completed", "no_commits"}
+    level: int | None
+    if any(
+        row.get("confidence") == "confirmed_pattern" and row.get("severity") == "critical"
+        for row in live
+    ):
+        level = 1
+    elif any(
+        row.get("confidence") == "confirmed_pattern" and row.get("severity") == "high"
+        for row in live
+    ):
+        level = 2
+    elif live:
+        level = 3
+    elif rows:
+        level = 4
+    elif working.get("status") != "completed":
+        level = None
+    else:
+        level = 5 if history_complete else 4
+    if level is None:
+        summary = "The working-tree secret scan was incomplete and found no candidate; no green rating is assigned."
+    elif rows:
+        summary = (
+            f"{len(rows)} secret candidate(s): {len(live)} live-looking and "
+            f"{len(rows) - len(live)} marked test, example or placeholder. Values are never "
+            "recorded; a match is not proof a credential is valid."
+        )
+    else:
+        summary = "No secret candidate in the working tree. " + str(history.get("message", ""))
+    if live:
+        action = "Rotate or revoke each live-looking credential first, then remove it from the code and purge it from Git history; load secrets from a secrets manager."
+    elif rows:
+        action = "Confirm the marked rows privately, keep real values out of examples and scan the full history before release."
+    else:
+        action = "Keep secret scanning in CI or push protection, and scan the full history before release."
+    examples = [
+        PriorityExample(
+            _path(str(row.get("path") or "")),
+            _row_line(row),
+            f"{row.get('title')} ("
+            + ("Git history" if row.get("source") == "history" else "working tree")
+            + "); "
+            + (
+                "live-looking"
+                if row.get("live_looking") is True
+                else "test, example or placeholder"
+            )
+            + "; the value is not recorded.",
+            f"finding:{row.get('rule_id')}",
+        )
+        for row in rows[:10]
+    ]
+    return _assessment(
+        metric,
+        title,
+        level,
+        summary,
+        action,
+        sorted({*refs, *(f"finding:{row.get('rule_id')}" for row in rows)}),
+        f"{working.get('files_scanned', 0)} working-tree text file(s). "
+        f"{history.get('message', 'History state unknown.')}",
+        confidence="medium" if level is not None else "unknown",
+        examples=examples,
+    )
+
+
+def _cryptography(review: Mapping[str, Any] | None) -> PriorityAssessment:
+    part = _review_part(review, "cryptography")
+    metric, title = "security.cryptography", "Cryptography at risk"
+    if part is None:
+        return _assessment(
+            metric,
+            title,
+            None,
+            f"Cryptography review unavailable: {_review_unavailable(review)} No green rating is assigned.",
+            "Run the scan with the security section selected to inventory cryptographic use.",
+            ["analyzer:crypto_review"] if isinstance(review, Mapping) else [],
+            "Not scanned.",
+            confidence="unknown",
+        )
+    rows = _rows(part)
+    risky = [row for row in rows if row.get("category") in {"weak", "quantum_vulnerable"}]
+    real = [row for row in risky if row.get("test_or_example") is not True]
+    weak = [row for row in real if row.get("category") == "weak"]
+    level: int | None
+    if any(row.get("severity") == "high" for row in weak):
+        level = 2
+    elif weak:
+        level = 3
+    elif risky:
+        level = 4
+    elif part.get("status") == "completed":
+        level = 5
+    else:
+        level = None
+    quantum = sum(row.get("category") == "quantum_vulnerable" for row in real)
+    if level is None:
+        summary = (
+            "The cryptography review was incomplete and found no candidate; no green rating is assigned."
+            if part.get("files_scanned")
+            else "No applicable source or configuration file was checked; no green rating is assigned."
+        )
+    elif risky:
+        summary = (
+            f"{len(weak)} weak or deprecated use(s) and {quantum} quantum-vulnerable use(s) "
+            f"outside tests and examples; {len(risky) - len(real)} more in test or example paths. "
+            "Quantum-vulnerable use is a migration-planning item, not broken today."
+        )
+    else:
+        summary = (
+            "No weak or quantum-vulnerable use matched the catalogue's rules in the checked files."
+        )
+    if weak:
+        action = "Replace each weak use with the named replacement, keep TLS verification on and move keys out of code; add quantum-vulnerable uses to a post-quantum migration plan."
+    elif risky:
+        action = "Record quantum-vulnerable public-key uses in a cryptographic inventory and plan hybrid or post-quantum migration as platform support lands."
+    else:
+        action = "Keep the cryptographic inventory current as dependencies and guidance change."
+    ordered = sorted(
+        risky,
+        key=lambda row: (
+            row.get("test_or_example") is True,
+            row.get("category") != "weak",
+            {"high": 0, "medium": 1}.get(str(row.get("severity")), 2),
+        ),
+    )
+    examples = [
+        PriorityExample(
+            _path(str(row.get("path") or "")),
+            _row_line(row),
+            f"{row.get('algorithm')}: "
+            + (
+                "quantum-vulnerable, plan migration"
+                if row.get("category") == "quantum_vulnerable"
+                else "weak or deprecated"
+            )
+            + ("; test or example path" if row.get("test_or_example") is True else ""),
+            f"finding:{row.get('rule_id')}",
+        )
+        for row in ordered[:10]
+    ]
+    catalogue = _review_part(part, "catalogue") or {}
+    return _assessment(
+        metric,
+        title,
+        level,
+        summary,
+        action,
+        sorted({"analyzer:crypto_review", *(f"finding:{row.get('rule_id')}" for row in risky)}),
+        f"{part.get('files_scanned', 0)} source/configuration file(s) checked with catalogue "
+        f"{catalogue.get('version', 'unknown')} ({catalogue.get('reviewed', 'unknown')}).",
+        confidence="medium" if level is not None else "unknown",
+        examples=examples,
+    )
+
+
 def _limited_candidates(
     metric_id: str, title: str, candidates: Sequence[Finding], action: str, unavailable: str
 ) -> PriorityAssessment:
@@ -1119,6 +1357,7 @@ def build_priority_assessments(
     package_licenses: Sequence[PackageLicense] = (),
     declared_package_licenses: Sequence[DeclaredPackageLicense] = (),
     language_analysis: Sequence[SourceAnalysis] = (),
+    secrets_crypto: Mapping[str, Any] | None = None,
 ) -> list[PriorityAssessment]:
     """Build deterministic priorities from measured evidence, without changing raw results."""
     assessments = [
@@ -1130,6 +1369,8 @@ def build_priority_assessments(
         _ci(language_analysis, findings, analyzers),
         _documentation(findings, analyzers),
         _secrets(findings, analyzers),
+        _exposed_secrets(secrets_crypto),
+        _cryptography(secrets_crypto),
         _source_patterns(language_analysis, findings, analyzers, infrastructure=True),
         _limited_candidates(
             "data.type_review",
