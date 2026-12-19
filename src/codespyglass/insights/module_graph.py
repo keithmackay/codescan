@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from codespyglass.composition_graph import MAX_TOTAL_BYTES, _project, _read_source
+from codespyglass.composition_graph import _project, _read_source
 from codespyglass.insights.delivery import _TEST_PATH, FileStat
 from codespyglass.insights.path_roles import PRODUCTION, ROLES, TOOLING, source_role
 from codespyglass.languages.runner import MAX_SOURCE_BYTES
@@ -28,6 +28,8 @@ MAX_DEPTH = 5
 MIN_SPLIT_SHARE = 0.04
 MIN_CHILD_SHARE = 0.006
 MAX_FILES = 10_000
+# Total source bytes the module graph reads; independent of the composition graph caps.
+MAX_MODULE_GRAPH_BYTES = 128 * 1024 * 1024
 MAX_EXAMPLES = 3
 MAX_NAMESPACE_TARGETS = 8
 MAX_LAYERING_NOTES = 10
@@ -646,7 +648,7 @@ def collect_imports(
         if suffix not in SUPPORTED_SUFFIXES:
             scan.unsupported += 1
             continue
-        text = resolver.read(path) if total_bytes < MAX_TOTAL_BYTES else None
+        text = resolver.read(path) if total_bytes < MAX_MODULE_GRAPH_BYTES else None
         if text is None:
             scan.unreadable += 1
             continue
