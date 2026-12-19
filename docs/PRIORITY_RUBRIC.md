@@ -133,6 +133,30 @@ The engine selects the highest applicable concern (the lowest number), subject t
 | 4 | Only low-severity secret-handling review candidates remain. |
 | 5 | The checked scope contains no selected secret-like filenames; a content secret scan is still a separate control. |
 
+### `security.exposed_secrets`
+
+| Level | Criterion |
+| --- | --- |
+| 1 | A live-looking private key or cloud credential matches a confirmed key format in the working tree or scanned Git history; a match is not proof the credential is valid. |
+| 2 | A live-looking credential matches another confirmed token, URL-credential or connection-string format. |
+| 3 | Only heuristic candidates (secret-named literals or high-entropy values) or medium-severity confirmed formats remain outside test, example and placeholder use. |
+| 4 | Only test, example or placeholder candidates remain, or the working tree is clean but Git history was not fully scanned. |
+| 5 | The working tree and all reachable Git history were scanned with no candidate; the named rules do not detect every credential format. |
+
+This is the one deliberate exception to "syntax presence alone cannot reach level 1": a committed private key or cloud credential in a documented format is treated as exposed until someone privately confirms otherwise, because rotation is cheap and a missed live key is not. Rows from test, example or placeholder use never reach levels 1–3. An incomplete working-tree scan with no candidate stays ungraded; history that was not fully scanned (limit reached, shallow or partial clone, disabled, not a repository) caps a clean result at level 4.
+
+### `security.cryptography`
+
+| Level | Criterion |
+| --- | --- |
+| 1 | A weak cryptographic use is confirmed to protect production data or connections; a pattern match alone cannot trigger this level. |
+| 2 | Outside tests and examples, TLS or certificate verification is disabled, a protocol older than TLS 1.2 is configured, an RSA or DH key is below 2048 bits, or a key, IV or salt is hard-coded. |
+| 3 | Outside tests and examples, other weak or deprecated cryptography is used: MD5, SHA-1, DES/3DES, RC4, ECB mode, small curves, DSA or a non-cryptographic random source near key material. |
+| 4 | Only quantum-vulnerable public-key use (RSA, ECDSA, ECDH, EdDSA, DH) that needs a migration plan, or weak use confined to tests and examples, remains. |
+| 5 | Applicable source and configuration files were checked with no weak or quantum-vulnerable use found; this covers the catalogue's named rules only. |
+
+Quantum-vulnerable use is a migration-planning item, not a weakness today, so it never rates below level 4. MD5/SHA-1 and Requests/urllib3 TLS-verification matches already reported by the language security packs stay under `security.source_patterns` and are referenced, not counted again. No applicable source or configuration file leaves the metric ungraded. Both metrics were added to rubric 1.0 without changing any existing criterion.
+
 ### `infrastructure.configuration`
 
 | Level | Criterion |

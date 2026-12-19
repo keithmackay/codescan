@@ -109,11 +109,11 @@ BRIEF_STYLE = (
 .action>details{border:0;background:none;padding:0;margin:0;box-shadow:none}
 .more-actions>summary,.brief-more>summary{cursor:pointer;color:var(--blue);font-weight:600;margin:.6rem 0}
 .shop{display:grid;grid-template-columns:repeat(auto-fit,minmax(15rem,1fr));gap:.6rem}
-.shop details{background:var(--paper);border:1px solid var(--line);border-radius:10px;border-top:4px solid #9aa7b4}
-.shop details.t-good{border-top-color:#176b52}.shop details.t-ok{border-top-color:#4c8a3a}.shop details.t-warn{border-top-color:#c79a12}.shop details.t-bad{border-top-color:#8e2b24}
-.shop summary{padding:.6rem .8rem;cursor:pointer;list-style:none}.shop summary::-webkit-details-marker{display:none}
-.shop summary span{display:block;color:var(--muted);font-size:.78rem}.shop summary strong{display:block;font-size:1.08rem;margin-top:.1rem}
-.shop details p{margin:0;padding:0 .8rem .7rem;font-size:.85rem;color:var(--ink)}
+.shop-tile{background:var(--paper);border:1px solid var(--line);border-radius:10px;border-top:4px solid #9aa7b4}
+.shop-tile.t-good{border-top-color:#176b52}.shop-tile.t-ok{border-top-color:#4c8a3a}.shop-tile.t-warn{border-top-color:#c79a12}.shop-tile.t-bad{border-top-color:#8e2b24}
+.shop-head{padding:.6rem .8rem .3rem}
+.shop-head span{display:block;color:var(--muted);font-size:.78rem}.shop-head strong{display:block;font-size:1.08rem;margin-top:.1rem}
+.shop-tile p{margin:0;padding:0 .8rem .7rem;font-size:.85rem;color:var(--ink)}
 .module-map{background:var(--paper);border:1px solid var(--line);border-radius:12px;padding:.8rem}
 .module-map svg{width:100%;height:auto;display:block}
 .mm-layout{display:grid;grid-template-columns:minmax(0,3fr) minmax(15rem,1fr);gap:.8rem}
@@ -458,17 +458,17 @@ def _shop(brief: Mapping[str, Any], work_mix_section: bool = False) -> str:
         return ""
     more = ' <a href="#work-mix">Estimated work mix</a>' if work_mix_section else ""
     cards = "".join(
-        f'<details class="t-{_e(tile.get("tone"))}"><summary><span>{_e(tile.get("title"))}</span>'
-        f"<strong>{_e(tile.get('value'))}</strong></summary>"
+        f'<div class="shop-tile t-{_e(tile.get("tone"))}"><div class="shop-head">'
+        f"<span>{_e(tile.get('title'))}</span><strong>{_e(tile.get('value'))}</strong></div>"
         f"<p>{_e(tile.get('detail'))}{_basis_tag(tile.get('basis'))}"
-        f"{more if tile.get('id') == 'work-mix' else ''}</p></details>"
+        f"{more if tile.get('id') == 'work-mix' else ''}</p></div>"
         for tile in tiles
     )
     return (
         '<section id="shop-profile" aria-labelledby="shop-heading">'
         '<h3 id="shop-heading">How the team works</h3>'
         '<p class="brief-note">Read from Git history and, where selected, pull requests and '
-        "issues. Open a tile for the numbers behind it. These describe working patterns, not "
+        "issues. Each tile shows the numbers behind it. These describe working patterns, not "
         "individual performance.</p>"
         f'<div class="shop">{cards}</div></section>'
     )
@@ -639,6 +639,22 @@ def _module_map(graph: Mapping[str, Any]) -> str:
         )
     else:
         panel.append("<p>No dependency cycles between modules.</p>")
+    skipped = int((graph.get("non_production_edges") or {}).get("count") or 0)
+    if skipped:
+        panel.append(
+            f"<p>{skipped} further edge{'s' if skipped != 1 else ''} from tests, build "
+            "configuration and tooling scripts join these modules; not graded.</p>"
+        )
+    layering = graph.get("layering_notes") or []
+    if layering:
+        panel.append(
+            "<strong>Production code using a scripts or tools folder</strong><ul>"
+            + "".join(
+                f"<li>{_e(note['source'])} → {_e(note['target'])} ({_e(note['imports'])})</li>"
+                for note in layering[:5]
+            )
+            + "</ul>"
+        )
     if hubs and hubs[0].get("fan_in"):
         panel.append(
             "<strong>Most depended on</strong><ul>"

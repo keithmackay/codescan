@@ -57,6 +57,10 @@ from codespyglass.renderers.report_header import (
     render_report_header,
     source_scan_date_label,
 )
+from codespyglass.renderers.secrets_crypto import (
+    SECRETS_CRYPTO_STYLE,
+    render_secrets_crypto_html,
+)
 from codespyglass.renderers.section_navigation import NAVIGATION_STYLE, render_report_navigation
 from codespyglass.renderers.sortable_tables import (
     SORTABLE_TABLE_STYLE,
@@ -72,6 +76,7 @@ from codespyglass.renderers.system_sections import (
 from codespyglass.report_context import build_report_context
 from codespyglass.report_links import SiblingReportLink
 from codespyglass.run_contact import RunContact, RunContactError, parse_run_contact
+from codespyglass.sql_dialect_inference import scope_dialect_text
 from codespyglass.subprojects import SubprojectDiscovery
 
 MAX_HTML_EVIDENCE_PER_FINDING = 100
@@ -148,9 +153,19 @@ _GROUPS = (
         "security-privacy",
         "Security & privacy",
         "What evidence exists about secure implementation and data protection?",
-        ("security",),
-        ("source_security", "vulnerability_lookup"),
-        ("Python source-rule candidates", "Dependency vulnerability results"),
+        ("security", "secrets", "cryptography"),
+        (
+            "source_security",
+            "vulnerability_lookup",
+            "secret_scan",
+            "secret_history",
+            "crypto_review",
+        ),
+        (
+            "Python source-rule candidates",
+            "Dependency vulnerability results",
+            "Secret and cryptography review",
+        ),
     ),
     _MetricGroup(
         "performance-capacity",
@@ -273,7 +288,7 @@ _CATEGORY_TO_GROUP["repository_configuration"] = next(
 _GROUP_METHODS = {
     "functional-suitability": "The scan does not compare software behavior with product requirements, user goals, or business rules. Tests and API files are only clues; they cannot establish whether the product meets those needs.",
     "reliability-resilience": "The local scan does not measure uptime, failure rates, recovery time, fault tolerance, or production incidents. Test, CI, and configuration files provide context only.",
-    "security-privacy": "Selected Python syntax checks identify a small set of code patterns. Optional OSV-Scanner advisory checks depend on the scan mode and the dependencies it can identify. Neither confirms that vulnerable code can run in this application, be exploited, expose data, or breach privacy requirements.",
+    "security-privacy": "Selected Python syntax checks identify a small set of code patterns. A local secret and cryptography review matches versioned rules against file contents and recent Git history without recording any value. Optional OSV-Scanner advisory checks depend on the scan mode and the dependencies it can identify. Neither confirms that vulnerable code can run in this application, be exploited, expose data, or breach privacy requirements.",
     "performance-capacity": "The repository scan does not run representative workloads or measure latency, throughput, resource use, or capacity. Public-site lab/field measurements belong to the separate URL assessment tool.",
     "flexibility-scalability": "No validated local metric measures scalability, adaptation to changed requirements, or component replacement. Path, dependency, and deployment clues are descriptive only.",
     "maintainability-changeability": "Python functions are parsed for cyclomatic complexity, physical length, and nesting thresholds. Repository organization, TODO markers, documentation, and tests use file/path conventions. These are review signals; there is no cross-language maintainability grade.",
@@ -690,7 +705,7 @@ def render_html_report(
         '<meta name="viewport" content="width=device-width, initial-scale=1">',
         '<link rel="icon" href="data:,">',
         f"<title>CodeSpyglass report — {_e(root_label)}</title>",
-        f"<style>{_STYLE}{REPORT_HEADER_STYLE}{PRIORITY_STYLE}{NAVIGATION_STYLE}{NEARBY_STYLE if separate_evidence_page else EXPLORER_STYLE}{SYSTEM_STYLE}{GRAPH_STYLE}{SORTABLE_TABLE_STYLE}{DEVELOPER_STYLE}{EXTERNAL_TOOLS_STYLE}{BRIEF_STYLE if brief_markup else ''}</style>",
+        f"<style>{_STYLE}{REPORT_HEADER_STYLE}{PRIORITY_STYLE}{NAVIGATION_STYLE}{NEARBY_STYLE if separate_evidence_page else EXPLORER_STYLE}{SYSTEM_STYLE}{GRAPH_STYLE}{SORTABLE_TABLE_STYLE}{DEVELOPER_STYLE}{EXTERNAL_TOOLS_STYLE}{SECRETS_CRYPTO_STYLE}{BRIEF_STYLE if brief_markup else ''}</style>",
         "</head>",
         "<body>",
         '<a class="skip-link" href="#main">Skip to report content</a>',
@@ -723,6 +738,13 @@ def render_html_report(
             resolve_ref=resolve_priority_ref,
             include_ungraded=False,
             has_brief=bool(brief_markup),
+        ),
+        render_secrets_crypto_html(
+            saved_header.get("secrets_crypto_review"),
+            escape=_e,
+            finding_href=lambda rule_id: (
+                resolve_priority_ref(f"finding:{rule_id}") or "#evidence-explorer"
+            ),
         ),
         render_language_scorecards(project_structure, escape=_e),
         render_external_tool_results(external_tool_runs or (), escape=_e),
@@ -1346,7 +1368,31 @@ def render_html_report(
             '<div class="table-wrap" role="group" aria-label="Scan scope table" tabindex="0"><table><tbody>',
             f'<tr><th scope="row">Scan profile</th><td>{_e(scan_scope.analysis_profile)}</td></tr>',
             f'<tr><th scope="row">Hidden files included</th><td>{"Yes" if scan_scope.include_hidden else "No"}</td></tr>',
+            *(
+                [
+                    '<tr><th scope="row">Hidden CI configuration admitted by convention</th><td>'
+                    f"{scan_scope.conventional_ci_files_admitted} file(s)"
+                    + (
+                        f", {scan_scope.conventional_ci_files_excluded} more excluded by user patterns"
+                        if scan_scope.conventional_ci_files_excluded
+                        else ""
+                    )
+                    + f"; paths: {_scope_list(scan_scope.conventional_ci_paths)}</td></tr>"
+                ]
+                if scan_scope.conventional_ci_paths
+                else []
+            ),
             f'<tr><th scope="row">Symbolic links followed</th><td>{"Yes" if scan_scope.follow_symlinks else "No"}</td></tr>',
+            '<tr><th scope="row">SQL dialect</th><td>'
+            + _e(
+                scope_dialect_text(
+                    scan_scope.sql_dialect,
+                    scan_scope.sql_dialect_basis,
+                    scan_scope.sql_dialect_evidence,
+                    scan_scope.sql_dialect_candidates,
+                )
+            )
+            + "</td></tr>",
             f'<tr><th scope="row">Git history dates</th><td>Start: {_e(scan_scope.history_since or "no date limit")}; end: {_e(scan_scope.history_until or "no date limit")}</td></tr>',
             f'<tr><th scope="row">Files/folders excluded by user</th><td>{_scope_list(scan_scope.exclude_patterns)}</td></tr>',
             f'<tr><th scope="row">Folders skipped by default</th><td>{_scope_list(scan_scope.default_ignored_directories)}</td></tr>',

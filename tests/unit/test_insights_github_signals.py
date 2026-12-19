@@ -933,7 +933,7 @@ def test_transport_classifies_messages_without_keeping_bodies(monkeypatch):
     import urllib.request
 
     def respond(error):
-        def fake(request, timeout):
+        def fake(request, timeout, context):
             raise error
 
         return fake
@@ -959,12 +959,12 @@ def test_transport_classifies_messages_without_keeping_bodies(monkeypatch):
     headers = {"Link": f'<{BASE}/releases?page=2>; rel="next", <https://evil.example/x>; rel="last"',
                "X-RateLimit-Remaining": "4321"}  # fmt: skip
     monkeypatch.setattr(urllib.request, "urlopen",
-                        lambda request, timeout: _Response(b'[{"a": 1}]', headers))  # fmt: skip
+                        lambda request, timeout, context: _Response(b'[{"a": 1}]', headers))  # fmt: skip
     payload = _github_request("GET", BASE + "/releases", None, TOKEN)
     assert payload["value"] == [{"a": 1}] and payload[GITHUB_REMAINING] == 4321
     assert payload[GITHUB_NEXT] == f"{BASE}/releases?page=2"
     monkeypatch.setattr(urllib.request, "urlopen",
-                        lambda request, timeout: _Response(b"", {}, 204))  # fmt: skip
+                        lambda request, timeout, context: _Response(b"", {}, 204))  # fmt: skip
     assert "value" not in _github_request("GET", BASE + "/vulnerability-alerts", None, TOKEN)
 
 

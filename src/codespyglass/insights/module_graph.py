@@ -19,6 +19,7 @@ from typing import Any
 
 from codespyglass.composition_graph import MAX_TOTAL_BYTES, _project, _read_source
 from codespyglass.insights.delivery import _TEST_PATH, FileStat
+from codespyglass.insights.path_roles import PRODUCTION, ROLES, TOOLING, source_role
 from codespyglass.languages.runner import MAX_SOURCE_BYTES
 
 CONTRACT_VERSION = "1.0"
@@ -29,6 +30,8 @@ MIN_CHILD_SHARE = 0.006
 MAX_FILES = 10_000
 MAX_EXAMPLES = 3
 MAX_NAMESPACE_TARGETS = 8
+MAX_LAYERING_NOTES = 10
+ROOT_MODULE = "(root)"
 
 _JS = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".vue", ".svelte")
 _JS_TRY = ("", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".vue", ".svelte", ".d.ts")
@@ -506,9 +509,14 @@ def assign_modules(
     assigned: dict[str, tuple[str, str, str]] = {}
     for (project_path, prefix), paths in members.items():
         base = "" if project_path == "." else project_path
-        module = "/".join(part for part in (base, *prefix) if part) or "(root)"
+        module = "/".join(part for part in (base, *prefix) if part) or ROOT_MODULE
         for path in paths:
-            assigned[path] = (module, located[path][0], project_path)
+            if module == ROOT_MODULE and located[path][2]:
+                # A folder kept with the repository root still names its own module, so a
+                # top-level `scripts/` reads as `scripts`; `(root)` is files at the root only.
+                assigned[path] = (located[path][2][0], located[path][0], project_path)
+            else:
+                assigned[path] = (module, located[path][0], project_path)
     return assigned
 
 
@@ -694,6 +702,51 @@ _FAMILIES = {".rs": "rust", ".py": "python", ".go": "go"}
 _RUST_LOCAL_HEADS = frozenset({"crate", "self", "super", "std", "core", "alloc", "r", "br"})
 
 
+class _ModuleLinks:
+    """Cross-module imports, counted by the role of the importing file."""
+
+    def __init__(self) -> None:
+        self.imports: Counter[tuple[str, str]] = Counter()
+        self.roles: dict[tuple[str, str], Counter[str]] = defaultdict(Counter)
+        self.examples: dict[tuple[str, str], dict[str, list[dict[str, str]]]] = defaultdict(
+            lambda: defaultdict(list)
+        )
+        # Production files importing a `scripts/` or `tools/` file: a layering note.
+        self.tooling: dict[tuple[str, str], list[dict[str, str]]] = defaultdict(list)
+        self.tooling_counts: Counter[tuple[str, str]] = Counter()
+
+    def add_import(self, pair: tuple[str, str], path: str, target: str, role: str) -> None:
+        self.imports[pair] += 1
+        self.roles[pair][role] += 1
+        kept = self.examples[pair][role]
+        if len(kept) < MAX_EXAMPLES:
+            kept.append({"from": path, "to": target, "role": role})
+        if role == PRODUCTION and source_role(target) == TOOLING:
+            self.tooling_counts[pair] += 1
+            if len(self.tooling[pair]) < MAX_EXAMPLES:
+                self.tooling[pair].append({"from": path, "to": target})
+
+    def role_counts(self, pair: tuple[str, str]) -> dict[str, int]:
+        return {role: self.roles[pair][role] for role in ROLES if self.roles[pair][role]}
+
+    def examples_for(self, pair: tuple[str, str]) -> list[dict[str, str]]:
+        """Production examples first, so the reason an edge is graded is shown first."""
+        by_role = self.examples.get(pair) or {}
+        return [example for role in ROLES for example in by_role.get(role, [])][:MAX_EXAMPLES]
+
+    def layering_notes(self) -> list[dict[str, Any]]:
+        ranked = sorted(self.tooling_counts, key=lambda pair: (-self.tooling_counts[pair], pair))
+        return [
+            {
+                "source": source_id,
+                "target": target_id,
+                "imports": self.tooling_counts[(source_id, target_id)],
+                "examples": self.tooling[(source_id, target_id)],
+            }
+            for source_id, target_id in ranked[:MAX_LAYERING_NOTES]
+        ]
+
+
 def build_module_graph(
     root: Path,
     files: Sequence[Mapping[str, Any]],
@@ -724,6 +777,12 @@ def build_module_graph(
             "Import patterns are line-anchored heuristics, not a full parser; imports inside "
             "comments or strings can occasionally be counted."
         ),
+        (
+            "Cycles are computed over production code only. An import from a test file, a build "
+            "configuration (vite.config.*, webpack.config.* and similar) or a script under a "
+            "scripts/ or tools/ folder is kept on its edge but never closes a cycle; the role "
+            "is judged from the path alone."
+        ),
         "No source text is retained; only relative file paths and counts are recorded.",
     ]
     if not source:
@@ -733,53 +792,66 @@ def build_module_graph(
             "modules": [],
             "edges": [],
             "cycles": [],
+            "non_production_edges": {"count": 0, "by_role": {}},
+            "layering_notes": [],
             "coverage": {},
             "limitations": limitations,
         }
     assigned = scan.assigned
     unreadable, unsupported = scan.unreadable, scan.unsupported
-    import_counts: Counter[tuple[str, str]] = Counter()
-    examples: dict[tuple[str, str], list[dict[str, str]]] = defaultdict(list)
+    links = _ModuleLinks()
     internal: Counter[str] = Counter()
     resolved = unresolved = 0
     for path, targets in scan.targets.items():
         unresolved += scan.external_counts.get(path, 0)
         own = assigned[path][0]
+        role = source_role(path)
         for target in dict.fromkeys(targets):
             resolved += 1
             other = assigned[target][0]
             if other == own:
                 internal[own] += 1
                 continue
-            import_counts[(own, other)] += 1
-            if len(examples[(own, other)]) < MAX_EXAMPLES:
-                examples[(own, other)].append({"from": path, "to": target})
+            links.add_import((own, other), path, target, role)
 
     calls: Counter[tuple[str, str]] = Counter()
+    production_calls: Counter[tuple[str, str]] = Counter()
     for link in call_links:
         left, right = assigned.get(str(link.get("source"))), assigned.get(str(link.get("target")))
         if left and right and left[0] != right[0]:
-            calls[(left[0], right[0])] += int(link.get("calls") or 0)
+            count = int(link.get("calls") or 0)
+            calls[(left[0], right[0])] += count
+            if source_role(str(link.get("source"))) == PRODUCTION:
+                production_calls[(left[0], right[0])] += count
+    import_counts = links.imports
 
     members: dict[str, list[Mapping[str, Any]]] = defaultdict(list)
     for row in source:
         members[assigned[str(row["path"])][0]].append(row)
     pairs = sorted(set(import_counts) | set(calls))
     is_test = {module: bool(_TEST_PATH.search(module + "/")) for module in members}
+    # Only dependencies carried by production code close a cycle: an edge whose every
+    # reference comes from a test, a build configuration or a tooling script is reported
+    # separately and never graded.
+    production_weights = {
+        pair: links.roles[pair][PRODUCTION] + production_calls[pair]
+        for pair in pairs
+        if links.roles[pair][PRODUCTION] + production_calls[pair]
+    }
     cycles = _cycles(
         sorted(module for module in members if not is_test[module]),
-        (pair for pair in pairs if not is_test[pair[0]] and not is_test[pair[1]]),
+        (pair for pair in production_weights if not is_test[pair[0]] and not is_test[pair[1]]),
     )
-    pair_set = set(pairs)
     in_cycle = {
         (source_id, target_id)
         for component in cycles
         for source_id in component
         for target_id in component
-        if (source_id, target_id) in pair_set
+        if (source_id, target_id) in production_weights
     }
-    weights = {pair: import_counts[pair] + calls[pair] for pair in pairs}
-    feedback = {pair for component in cycles for pair in _feedback_edges(component, weights)}
+    feedback = {
+        pair for component in cycles for pair in _feedback_edges(component, production_weights)
+    }
     fan_in: Counter[str] = Counter(target for _, target in pairs)
     fan_out: Counter[str] = Counter(source_id for source_id, _ in pairs)
     modules: list[dict[str, Any]] = []
@@ -824,18 +896,30 @@ def build_module_graph(
             "target": target_id,
             "imports": import_counts[(source_id, target_id)],
             "calls": calls[(source_id, target_id)],
+            "production": (source_id, target_id) in production_weights,
+            "roles": links.role_counts((source_id, target_id)),
             "in_cycle": (source_id, target_id) in in_cycle,
             "feedback": (source_id, target_id) in feedback,
-            "examples": examples.get((source_id, target_id), []),
+            "examples": links.examples_for((source_id, target_id)),
         }
         for source_id, target_id in pairs
     ]
+    non_production = [pair for pair in pairs if pair not in production_weights]
     return {
         "version": CONTRACT_VERSION,
         "status": "completed" if not unreadable and not unsupported else "partial",
         "modules": modules,
         "edges": edges,
         "cycles": cycles,
+        "non_production_edges": {
+            "count": len(non_production),
+            "by_role": {
+                role: sum(1 for pair in non_production if links.roles[pair][role])
+                for role in ROLES
+                if role != PRODUCTION
+            },
+        },
+        "layering_notes": links.layering_notes(),
         "coverage": {
             "source_files": len(source),
             "files_read": len(source) - unreadable - unsupported,
