@@ -105,7 +105,7 @@ def test_license_fallback_after_scanner_error_uses_the_lookup_timeout(tmp_path, 
 
     def fallback(dependencies, **kwargs):
         fallback_kwargs.append(kwargs)
-        return [], "partial", "fallback ran"
+        return [], "partial", "fallback ran", []
 
     monkeypatch.setattr(subprocess, "run", fake_run)
     monkeypatch.setattr(
@@ -126,7 +126,7 @@ def test_license_only_route_uses_the_lookup_timeout(tmp_path, monkeypatch):
 
     def fallback(dependencies, **kwargs):
         fallback_kwargs.append(kwargs)
-        return [], "completed", "ok"
+        return [], "completed", "ok", []
 
     monkeypatch.setattr(
         "codespyglass.analyzers.osv_scanner._deps_dev_http_batch_fallback", fallback
