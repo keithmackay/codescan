@@ -47,6 +47,13 @@ from codespyglass.insights.hosted import (
 from codespyglass.insights.thresholds import ThresholdsError, merge_overrides
 from codespyglass.renderers.brief import render_brief
 
+
+@pytest.fixture(autouse=True)
+def _no_tls_retry_sleep(monkeypatch):
+    """Transport retries of transient TLS failures (network_tls) back off without waiting."""
+    monkeypatch.setattr("codespyglass.network_tls._sleep", lambda _seconds: None)
+
+
 NOW = datetime(2026, 12, 17, 12, tzinfo=UTC)
 TOKEN = "ghp-secret-token-123"
 OWNER, NAME = "acme", "widget"
@@ -1831,6 +1838,26 @@ _GRAPHQL_TIMEOUT_BODY = {
 }  # fmt: skip
 
 
+def _network_failures():
+    import socket
+    import ssl
+
+    return {
+        "eof": urllib.error.URLError(ssl.SSLEOFError(8, "EOF occurred in violation of protocol")),
+        "reset": ConnectionResetError(54, "Connection reset by peer"),
+        "handshake": urllib.error.URLError(ssl.SSLError(1, "handshake failure")),
+        "slow": TimeoutError("The read operation timed out"),
+        "dns": urllib.error.URLError(socket.gaierror(8, "nodename nor servname provided")),
+        "refused": urllib.error.URLError(ConnectionRefusedError(61, "Connection refused")),
+        "certificate": urllib.error.URLError(
+            ssl.SSLCertVerificationError(1, "certificate verify failed")
+        ),
+    }
+
+
+_NETWORK_FAILURES = _network_failures()
+
+
 class TimingOutGitHub(BusyGitHub):
     """Merged pull requests whose pages time out above `max_size` from row `fail_from` on.
 
@@ -1857,6 +1884,18 @@ class TimingOutGitHub(BusyGitHub):
         with mock.patch.object(urllib.request, "urlopen", lambda request, timeout, **_kwargs: page):
             return _github_request("POST", "https://api.github.com/graphql", {}, TOKEN)
 
+    @staticmethod
+    def unanswered(error):
+        """What the real transport makes of a request that got no HTTP response."""
+        import urllib.request
+        from unittest import mock
+
+        def fail(request, timeout, **_kwargs):
+            raise error
+
+        with mock.patch.object(urllib.request, "urlopen", fail):
+            return _github_request("POST", "https://api.github.com/graphql", {}, TOKEN)
+
     def __call__(self, method, url, body, token):
         query = (body or {}).get("query") or ""
         if not url.endswith("/graphql") or "pullRequests(" not in query:
@@ -1870,6 +1909,8 @@ class TimingOutGitHub(BusyGitHub):
                 return {**copy.deepcopy(_GRAPHQL_TIMEOUT_BODY), GITHUB_REMAINING: 4000}
             if self.failure == "html":
                 return self.malformed()
+            if self.failure in _NETWORK_FAILURES:
+                return self.unanswered(_NETWORK_FAILURES[self.failure])
             raise HostedHttpError(f"GitHub API request failed with HTTP {self.failure}.",
                                   self.failure)  # fmt: skip
         end = min(offset + size, self.total)
@@ -2079,6 +2120,129 @@ def test_safety_bound_reached_at_a_reduced_page_size_gives_rows_and_pages(tmp_pa
         "stopped by the safety bound of 150 rows per list (3 pages of 50; 150 rows read in 6 "
         "pages)."
     )
+
+
+# --- Connection failures: smaller pages, and the rows already read are kept (#32) -------------
+# A heavy page can fail at the connection (a handshake failure, a reset or an early close, as an
+# intermediary does when it ends a long request) instead of with an HTTP status.
+
+
+@pytest.mark.parametrize("failure", ["eof", "reset", "handshake"])
+def test_connection_failure_is_retried_at_a_smaller_page_size_and_completes(tmp_path, failure):
+    fake = TimingOutGitHub(total=150, max_size=25, failure=failure)
+    report = _budgeted(tmp_path, fake, groups=("pr-checks",))
+    checks = report["github"]["repositories"][0]["groups"]["pr-checks"]
+    assert checks["status"] == "completed" and checks["reason"] is None
+    assert checks["into_default"] == 150  # every row once: nothing lost, nothing doubled
+    assert fake.sizes == [50, 25, 25, 25, 25, 25, 25]
+    assert checks["page_size_reductions"] == [
+        {"listing": "merged pull requests", "initial_page_size": 50, "final_page_size": 25,
+         "page_size_reductions": 1, "timeouts": 1, "floor_reached": False,
+         "last_cause": "a connection failure"}
+    ]  # fmt: skip
+    assert report["github"]["request_budget"]["used"] == len(fake.calls) + 2 == 10
+    assert (
+        "Checks on merged pull requests (GitHub) was read with smaller pages after GitHub "
+        "dropped the connection: merged pull requests 50 to 25 per page."
+        in unmeasured_notes(report)
+    )
+
+
+def test_connection_failures_down_to_the_floor_keep_earlier_pages_and_make_the_group_partial(
+    tmp_path,
+):
+    fake = TimingOutGitHub(total=300, max_size=0, fail_from=100, failure="eof")
+    report = _budgeted(tmp_path, fake, groups=("pr-checks", "governance"))
+    groups = report["github"]["repositories"][0]["groups"]
+    checks = groups["pr-checks"]
+    assert checks["status"] == "partial" and checks["into_default"] == 100  # two pages kept
+    assert fake.sizes == [50, 50, 50, 25, 12, 6, 5]
+    assert checks["reason"] == (
+        "Merged pull requests created from 2026-11-20 to 2026-12-17 of the 90-day window were "
+        "read; stopped by connection failures: the connection to GitHub failed (a handshake "
+        "failure, a reset or an early close) even at 5 per page (reduced from 50; an "
+        "intermediary may end long requests that way)."
+    )
+    reduction = checks["page_size_reductions"][0]
+    assert (reduction["floor_reached"], reduction["last_cause"]) == (True, "a connection failure")
+    assert groups["governance"]["status"] == "completed"  # the run carries on
+    assert any(
+        "50 to 5 per page (the connection still failing at that size)" in note
+        for note in unmeasured_notes(report)
+    )
+
+
+def test_request_timeout_without_a_response_is_retried_at_a_smaller_page_size(tmp_path):
+    fake = TimingOutGitHub(total=300, max_size=0, fail_from=100, failure="slow")
+    report = _budgeted(tmp_path, fake, groups=("pr-checks",))
+    checks = report["github"]["repositories"][0]["groups"]["pr-checks"]
+    assert checks["status"] == "partial" and checks["into_default"] == 100
+    assert fake.sizes == [50, 50, 50, 25, 12, 6, 5]
+    assert checks["page_size_reductions"][0]["last_cause"] == (
+        "no response within the request timeout"
+    )
+    assert "GitHub timing out (no response within the request timeout)" in checks["reason"]
+
+
+@pytest.mark.parametrize("failure", ["dns", "refused", "certificate"])
+def test_network_failures_a_smaller_page_cannot_help_fail_once(tmp_path, failure):
+    fake = TimingOutGitHub(total=150, max_size=0, failure=failure)
+    report = _budgeted(tmp_path, fake, groups=("pr-checks",))
+    checks = report["github"]["repositories"][0]["groups"]["pr-checks"]
+    assert fake.sizes == [50]
+    assert checks["status"] == "unavailable"
+    # A refused certificate carries the trust-store explanation from network_tls (#4).
+    assert checks["reason"] == (
+        "GitHub API request failed or timed out."
+        if failure != "certificate"
+        else "GitHub API request failed: the server's TLS certificate could not be verified "
+        "against this computer's trusted roots (a TLS-inspection proxy may need its root "
+        "certificate installed in the system trust store)."
+    )
+    assert "page_size_reductions" not in checks
+
+
+def test_rest_list_connection_failure_resumes_from_the_same_row():
+    from codespyglass.insights.github_signals import _Session
+
+    rows = [{"id": i} for i in range(20)]
+    sizes = []
+
+    def transport(method, url, body, token):
+        query = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(url).query))
+        size, page = int(query["per_page"]), int(query.get("page", "1"))
+        sizes.append((size, page))
+        if size > 5 and page > 1:
+            raise HostedHttpError("GitHub API request failed or timed out.", network="connection")
+        payload = {"value": rows[(page - 1) * size : page * size], GITHUB_REMAINING: 4000}
+        if page * size < len(rows):
+            payload[GITHUB_NEXT] = f"{BASE}/releases?per_page={size}&page={page + 1}"
+        return payload
+
+    session = _Session(TOKEN, transport)
+    found, cut = session.pages("deploys", f"/repos/{OWNER}/{NAME}/releases?per_page=10")
+    assert cut is None and found == rows
+    assert sizes == [(10, 1), (10, 2), (5, 3), (5, 4)]
+    assert session.reduced_pages()[0]["last_cause"] == "a connection failure"
+
+
+def test_unclassified_network_errors_are_not_retried():
+    from codespyglass.insights.github_signals import _timeout_cause
+
+    assert _timeout_cause(HostedHttpError("Azure DevOps API request failed or timed out.")) is None
+    assert _timeout_cause(HostedHttpError("x", network="connection")) == "a connection failure"
+
+
+@pytest.mark.parametrize(
+    ("failure", "kind"),
+    [("eof", "connection"), ("reset", "connection"), ("handshake", "connection"),
+     ("slow", "timeout"), ("dns", "name resolution"), ("refused", "refused"),
+     ("certificate", "certificate")],
+)  # fmt: skip
+def test_network_failure_classification(failure, kind):
+    from codespyglass.insights.hosted import network_failure
+
+    assert network_failure(_NETWORK_FAILURES[failure]) == kind
 
 
 # --- GitHub's 1,000-result limit on filtered workflow-run queries (#29) ----------------------

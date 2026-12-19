@@ -955,11 +955,35 @@ def _reduced_pages(result: Mapping[str, Any]) -> str:
     rows = result.get("page_size_reductions")
     parts = [
         f"{row.get('listing')} {row.get('initial_page_size')} to {row.get('final_page_size')} "
-        "per page" + (" (still timing out at that size)" if row.get("floor_reached") else "")
+        "per page" + (_still(row.get("last_cause")) if row.get("floor_reached") else "")
         for row in (rows if isinstance(rows, list) else [])
         if isinstance(row, dict)
     ]
     return "; ".join(parts)
+
+
+_CONNECTION_CAUSE = "a connection failure"
+_MALFORMED_CAUSE = "a malformed response"
+
+
+def _still(cause: object) -> str:
+    """What a list was still doing at its smallest page size."""
+    if cause == _CONNECTION_CAUSE:
+        return " (the connection still failing at that size)"
+    return " (still timing out at that size)"
+
+
+def _reduction_causes(rows: Sequence[Any]) -> str:
+    """What made GitHub's lists shrink, e.g. "timed out or returned malformed responses"."""
+    causes = {row.get("last_cause") for row in rows if isinstance(row, dict)}
+    words = []
+    if causes - {_CONNECTION_CAUSE, _MALFORMED_CAUSE}:
+        words.append("timed out")
+    if _CONNECTION_CAUSE in causes:
+        words.append("dropped the connection")
+    if _MALFORMED_CAUSE in causes:
+        words.append("returned malformed responses")
+    return " or ".join(words) or "timed out"
 
 
 def unmeasured_notes(hosted: Mapping[str, Any] | None) -> list[str]:
@@ -988,11 +1012,7 @@ def unmeasured_notes(hosted: Mapping[str, Any] | None) -> list[str]:
                 ] = None
             reduced = _reduced_pages(result)
             if reduced and result.get("status") in {"completed", "partial"}:
-                causes = {row.get("last_cause") for row in result["page_size_reductions"]}
-                what = "returned malformed responses" if causes == {"a malformed response"} else (
-                    "timed out or returned malformed responses"
-                    if "a malformed response" in causes else "timed out"
-                )  # fmt: skip
+                what = _reduction_causes(result["page_size_reductions"])
                 notes[f"{title} ({name}) was read with smaller pages after {name} {what}: "
                       f"{reduced}."] = None  # fmt: skip
     if any(
