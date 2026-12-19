@@ -487,7 +487,7 @@ time limit)." Other errors (any 4xx, and 500) are not retried.
 | `tests` | Checks (Read), Actions (Read) | GraphQL default-branch history of the window (all commits, 100 per page) with check rollups; `GET /actions/artifacts` (newest 100) | test-like checks from non-pull-request runs and their failures; merged pull requests that passed a test-like check before merge; coverage apps; report-like artifact count | Test evidence tile only (heuristic) |
 | `approvals` | Actions (Read) | `GET /environments`, `GET /actions/runs?status=waiting` (all pages) | environments by protection rule type; runs waiting for approval and their age | "Deployment approvals hold releases for days" (shared); Deployment approvals tile when environments exist |
 | `deploys` | Deployments (Read), Contents (Read) | `GET /deployments` and `GET /releases`, newest first, paged back to the start of the 365-day window | deployment records and days in 30/90/365 days, environment count, production-like share; published releases | Deploy and release cadence tile only |
-| `advanced-security` | Dependabot, Code scanning and Secret scanning alerts (Read) | `GET /dependabot/alerts?state=open`, `GET /code-scanning/alerts?state=open`, `GET /secret-scanning/alerts?state=open` (all pages); one page of `GET /code-scanning/alerts?state=closed` (newest 100, optional: skipped when the budget or reserve stops collection) for each rule's dismissal history; push protection and security updates from the repository object (admin only) | each scanner's state (enabled, not enabled, not set up, not permitted); open alerts by severity per source (`alerts.open_by_source`: Dependabot, code scanning per tool name such as CodeQL, secret scanning), never merged into one count in a sentence; `alerts.open_by_severity` is the labelled combined Dependabot and code-scanning total; oldest open high or secret alert; per alert triage by location (see below): `alerts.graded_by_severity`, `alerts.oldest_graded_high_days`, `alerts.not_graded` (open, critical and high, and counts `by_reason`: test, script_tooling, generated, vendored, development_dependency), per source `graded`, `not_graded` and, for code scanning, `by_rule` (open, critical and high, in application code, and from the dismissal history `prior_closed`, `prior_dismissed_share`, `low_confidence`), `alerts.prior_dismissals` and `alerts.examples` | Security-alert signal (shared, only where enabled; graded on application-code alerts only; its action and advice name the sources the critical, high and secret alerts come from; its action lists up to four application-code critical and high alerts); "Free GitHub security features are on/off"; GitHub security features tile (open alerts by source) |
+| `advanced-security` | Dependabot, Code scanning and Secret scanning alerts (Read) | `GET /dependabot/alerts?state=open`, `GET /code-scanning/alerts?state=open`, `GET /secret-scanning/alerts?state=open` (all pages); one page of `GET /code-scanning/alerts?state=closed` (newest 100, optional: skipped when the budget or reserve stops collection) for each rule's dismissal history; push protection and security updates from the repository object (admin only); for the configuration behind the alerts (see below) `GET /code-scanning/default-setup` (only when code scanning has analyses), `GET /automated-security-fixes` and one page of `GET /pulls?state=open` (only when Dependabot is on and has open alerts), with the default branch, its ruleset rules and its protection shared with `branch-policies`; `.github/dependabot.yml` read from the scanned checkout | each scanner's state (enabled, not enabled, not set up, not permitted); open alerts by severity per source (`alerts.open_by_source`: Dependabot, code scanning per tool name such as CodeQL, secret scanning), never merged into one count in a sentence; `alerts.open_by_severity` is the labelled combined Dependabot and code-scanning total; oldest open high or secret alert; per alert triage by location (see below): `alerts.graded_by_severity`, `alerts.oldest_graded_high_days`, `alerts.not_graded` (open, critical and high, and counts `by_reason`: test, script_tooling, generated, vendored, development_dependency), per source `graded`, `not_graded` and, for code scanning, `by_rule` (open, critical and high, in application code, and from the dismissal history `prior_closed`, `prior_dismissed_share`, `low_confidence`), `alerts.prior_dismissals` and `alerts.examples`; `alert_context` (code-scanning enforcement, Dependabot automation and coverage, open-alert age; see below) | Security-alert signal (shared, only where enabled; graded on application-code alerts only; its action and advice name the sources the critical, high and secret alerts come from; its action lists up to four application-code critical and high alerts; its detail says whether code-scanning results are required to merge, whether Dependabot security updates are on and how many open Dependabot alerts no update configuration covers, and the open-alert age); "Free GitHub security features are on/off"; GitHub security features tile (open alerts by source) |
 | `projects` | Issues (Read); `read:project` for boards | GraphQL: milestones and the newest 100 issues' (and newest 100 open issues') project membership; up to 10 linked projects, all of their items (paged by cursor), with Status value, item type, dates and content state | issues and open issues in a project, issues with a milestone; milestones open, overdue and closed on time; board items by status group (to do, in progress, done, other, none) and type, share without a status, oldest not-done item, done in the last 90 days, stale not-done items | Projects and milestones tile only |
 | `governance` | Metadata (Read) | `GET /community/profile`, `GET /codeowners/errors`, GraphQL `isSecurityPolicyEnabled` | merge methods, auto-merge, branch deletion, discussions, community files present, CODEOWNERS present, security policy | Repository governance tile only |
 
@@ -523,6 +523,38 @@ tool, rule, package, ecosystem, scope, severity, age in days, alert number, path
 repository label); alert URLs are not kept because they name the owner and repository, which the
 report labels "repository 1". Alert paths are relative to the repository root, so a scan of a
 subfolder classifies them by the repository's layout.
+
+**The configuration behind open alerts (`alert_context`).** Each block is either read
+(`status: completed`) or `unavailable` with a `reason` (a refusal names the HTTP status and the
+permission, a budget or reserve stop says what stopped it); nothing is guessed.
+
+- `code_scanning_enforcement`: `required` (true when a branch rule makes analysis results a merge
+  requirement, false when both the status checks and the rulesets were read and neither does,
+  null otherwise); `required_status_check` (classic protection, or the branch object's summary
+  without Administration: `required`, `analysis_checks`, `required_checks`; a check counts as an
+  analysis when its name reads as one, such as CodeQL, code scanning, Analyze, SAST or Semgrep;
+  names are not stored); `ruleset` (active rules for the default branch: `code_scanning_rule`,
+  `tools` with each tool's `security_alerts_threshold` and `alerts_threshold`, `analysis_checks`
+  among ruleset required checks, `required`); `admin_bypass` (classic protection's
+  `admins_enforced` and `admins_can_bypass`; `not_applicable` without classic protection;
+  ruleset bypass lists are not read); `setup` (`type` default, advanced or none, and for default
+  setup its `query_suite`, `schedule` and `languages`).
+- `dependabot_automation`: `security_updates` (`enabled`, `paused`, `source` api or settings);
+  `version_updates` (`configured`, `entries`, `directories` up to 20 with `directories_total`,
+  `ecosystems`), from `.github/dependabot.yml` or `.yaml` in the scanned checkout, parsed as YAML
+  data and never executed; `coverage` (`open`, `covered`, `uncovered`, `uncovered_by_directory`
+  for up to 10 manifest directories, `uncovered_directories_total`): an alert is covered when an
+  update entry of a matching ecosystem names its manifest's directory (globs allowed; entries do
+  not recurse); `open_pull_requests` (`open` Dependabot pull requests on the newest page of open
+  pull requests, `alerts_with_pull_request` matched by package name, `sampled` when more pages
+  exist). Pull-request titles and branch names are read in memory only.
+- `alert_age`: per source (Dependabot, code scanning per tool, secret scanning) and severity, the
+  `open` count, `oldest_days` and `median_days` of the open alerts read.
+
+The brief connects them in generic wording, for example "Code scanning runs on every push and pull
+request to the default branch, but no branch rule requires its results" or "Dependabot security
+updates are disabled; most open Dependabot alerts (12 of 15) are in manifests no update
+configuration covers".
 
 **Quirks that shaped the design.**
 
