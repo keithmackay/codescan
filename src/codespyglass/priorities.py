@@ -19,6 +19,7 @@ from codespyglass.analyzers.dependencies import Dependency
 from codespyglass.analyzers.inventory import FileInventory
 from codespyglass.analyzers.osv_scanner import PackageLicense, Vulnerability
 from codespyglass.analyzers.package_licenses import DeclaredPackageLicense
+from codespyglass.file_classification import counts_as_team_code
 from codespyglass.languages.registry import INFRASTRUCTURE_PACK_IDS
 from codespyglass.languages.runner import SourceAnalysis
 from codespyglass.models import AnalyzerStatus, Finding
@@ -249,8 +250,13 @@ def _origin(source: SourceAnalysis) -> str:
     return str(getattr(source, "source_origin", "project"))
 
 
+def _is_project_source(source: SourceAnalysis) -> bool:
+    # Priorities also set aside unknown-origin files, so they say "project" explicitly.
+    return _origin(source) == "project" and counts_as_team_code(source.path, _origin(source))
+
+
 def _project_sources(sources: Sequence[SourceAnalysis]) -> list[SourceAnalysis]:
-    return [source for source in sources if _origin(source) == "project"]
+    return [source for source in sources if _is_project_source(source)]
 
 
 def _references(findings: Sequence[Finding], analyzers: Sequence[str] = ()) -> list[str]:
@@ -669,7 +675,7 @@ def _source_patterns(
         for source in _project_sources(sources)
         if (source.language in INFRASTRUCTURE_PACK_IDS) == infrastructure
     ]
-    excluded_paths = {source.path for source in sources if _origin(source) != "project"}
+    excluded_paths = {source.path for source in sources if not _is_project_source(source)}
     infrastructure_paths = {
         source.path for source in sources if source.language in INFRASTRUCTURE_PACK_IDS
     }
