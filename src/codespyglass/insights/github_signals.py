@@ -81,6 +81,13 @@ WINDOW_DAYS = 365
 # stops a pathological list from paging forever.
 MAX_LISTING_PAGES = 200
 MAX_RUN_SECONDS = 35 * 86400  # GitHub's workflow run time limit
+# GitHub returns at most 1,000 workflow runs for a query filtered by actor, branch,
+# check_suite_id, created, event, head_sha or status; paging just ends there. The response's
+# total_count still says how many matched, so a window is read in `created` date slices.
+RESULT_CAP = 1000
+# A covered span this long or longer is a long window for default-branch health; a shorter one
+# (a partial read) is reported but not graded as the year's picture.
+LONG_WINDOW_DAYS = 90
 PULL_PAGE = 50
 COMMIT_PAGE = 100
 ITEM_PAGE = 100
@@ -520,18 +527,26 @@ class _Session:
         key: str | None = None,
         *,
         since: tuple[str, datetime] | None = None,
+        listing: str | None = None,
+        meta: dict[str, Any] | None = None,
+        split_over: int | None = None,
     ) -> tuple[list[Mapping[str, Any]], str | None]:
         """REST pages linked by the Link header's rel="next", read to the end of the list.
 
         `since` (field, start) ends a newest-first list once a page reaches back before the
         start of its window. Returns the rows and None when the list (or its window) was read
         completely, else what stopped it ("stopped by <this>"). A page GitHub times out on is
-        asked for again with half the `per_page`, from the same row.
+        asked for again with half the `per_page`, from the same row; `listing` keys that page
+        size when one list is read as several queries (default: `path`).
+
+        `meta` receives the first page's `total_count`. With `split_over`, the list ends after
+        its first page when that `total_count` is above `split_over` (GitHub would stop
+        returning rows there): the caller reads it in smaller parts.
         """
         rows: list[Mapping[str, Any]] = []
         url: str | None = path
         initial = _per_page(path)
-        sizes = self.page_size(path, _rest_label(path), initial) if initial else None
+        sizes = self.page_size(listing or path, _rest_label(path), initial) if initial else None
         bound = _Bound(initial)
         while not bound.reached:
             assert url is not None
@@ -549,6 +564,11 @@ class _Session:
             page = [row for row in block if isinstance(row, dict)][skip:]
             rows.extend(page)
             bound.add(sizes.size if sizes else None, len(page))
+            total = payload.get("total_count")
+            if meta is not None and bound.pages == 1 and isinstance(total, int):
+                meta["total_count"] = total
+                if split_over is not None and total > split_over:
+                    return rows, None
             url = payload.get(GITHUB_NEXT) if isinstance(payload.get(GITHUB_NEXT), str) else None
             if url is None or (since is not None and _reaches_before(page, *since)):
                 return rows, None
@@ -845,6 +865,123 @@ def _run_rows(runs: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
     return rows
 
 
+@dataclass
+class _RunWindow:
+    """Workflow runs of one filtered query, read in `created` date slices, newest first.
+
+    `runs` holds the runs of the newest contiguous span read in full (`covered_from` to the
+    window's end), deduplicated by id; `seen` every run read, for last-run dates. `total` is
+    GitHub's `total_count` for the whole window. `truncated` lists the days that alone held
+    more runs than GitHub returns for one query. `cut` is what stopped the reading, if anything.
+    """
+
+    runs: list[Mapping[str, Any]]
+    seen: list[Mapping[str, Any]]
+    covered_from: date | None
+    total: int | None
+    truncated: list[dict[str, Any]]
+    cut: str | None
+
+
+def _run_day(run: Mapping[str, Any]) -> date | None:
+    stamp = _github_time(run.get("created_at"))
+    return stamp.date() if stamp else None
+
+
+def _read_runs(state: _Repository, query: str, since: date, today: date) -> _RunWindow:
+    """The runs created from `since` to `today` (both whole days) that match `query`.
+
+    The whole window is asked for first; a slice whose total_count is above RESULT_CAP is
+    halved, the newer half read first, down to one day. A day still above it keeps the
+    newest RESULT_CAP runs and is recorded as truncated. When the request budget, the
+    rate-limit reserve, a timeout or the safety bound stops a slice, the days after the oldest
+    run it returned were read in full (the list is newest first) and the reading ends there.
+    """
+    listing = f"{state.base}/actions/runs{query}"
+    stack = [(since, today)]
+    kept: dict[int, Mapping[str, Any]] = {}
+    seen: dict[int, Mapping[str, Any]] = {}
+    covered: date | None = None
+    total: int | None = None
+    truncated: list[dict[str, Any]] = []
+    cut: str | None = None
+    first = True
+    while stack:
+        start, end = stack.pop()
+        meta: dict[str, Any] = {}
+        url = f"{state.base}/actions/runs?per_page=100{query}&created={_iso(start)}..{_iso(end)}"
+        try:
+            rows, cut = state.session.pages(
+                "pipelines", url, "workflow_runs", listing=listing, meta=meta,
+                split_over=RESULT_CAP if start < end else None,
+            )  # fmt: skip
+        except _Stop:
+            cut = state.session.stop_phrase()
+            break
+        identified = {row["id"]: row for row in rows if isinstance(row.get("id"), int)}
+        seen.update(identified)
+        if first:
+            total = meta.get("total_count")
+            first = False
+        if cut is not None:
+            days = [day for row in identified.values() if (day := _run_day(row))]
+            oldest = min(days, default=None)
+            if oldest is not None and oldest < end:
+                # Newest first: every day after the oldest run returned was read in full.
+                kept.update(
+                    (key, row) for key, row in identified.items()
+                    if (day := _run_day(row)) is not None and day > oldest
+                )  # fmt: skip
+                covered = oldest + timedelta(days=1)
+            break
+        count = meta.get("total_count")
+        # Without a total_count, a list that ends at exactly the limit is taken as cut there.
+        capped = count > RESULT_CAP if isinstance(count, int) else len(rows) >= RESULT_CAP
+        if capped and start < end:
+            middle = start + (end - start) // 2
+            stack.extend([(start, middle), (middle + timedelta(days=1), end)])
+            continue
+        if capped:
+            truncated.append({"day": _iso(start), "runs_read": len(rows), "runs_total": count})
+        kept.update(identified)
+        covered = start
+    truncated.sort(key=lambda row: str(row["day"]), reverse=True)
+    return _RunWindow(list(kept.values()), list(seen.values()), covered, total, truncated, cut)
+
+
+def _truncated_note(what: str, days: Sequence[Mapping[str, Any]]) -> str:
+    """Names the days on which GitHub's per-query limit hid runs."""
+    shown = [
+        f"{row['day']} ({row['runs_read']:,} of "
+        + (f"{row['runs_total']:,}" if isinstance(row["runs_total"], int) else "more")
+        + ")"
+        for row in days[:5]
+    ]
+    more = f" and {len(days) - 5} more" if len(days) > 5 else ""
+    return (
+        f"GitHub returns at most {RESULT_CAP:,} {what} for one filtered query, and "
+        f"{len(days)} day(s) had more, so only the newest {RESULT_CAP:,} of each were read: "
+        f"{', '.join(shown)}{more}."
+    )
+
+
+def _span_note(read: _RunWindow, today: date, covered_days: int) -> str:
+    """The partial reason when a stop ended the reading of the workflow-run window."""
+    total = f" of the {read.total:,} GitHub reported" if isinstance(read.total, int) else ""
+    if read.covered_from is None:
+        return (
+            f"No part of the {WINDOW_DAYS}-day window of workflow runs was read in full "
+            f"({len(read.seen):,} runs read{total}); stopped by {read.cut}. Run statistics and "
+            "default-branch health are not given."
+        )
+    span = f"{read.covered_from.isoformat()} to {today.isoformat()}"
+    return (
+        f"Workflow runs created from {span} were read in full ({covered_days} of the "
+        f"{WINDOW_DAYS}-day window; {len(read.runs):,} runs{total} for the window); stopped by "
+        f"{read.cut}. Run statistics and default-branch health cover {span} only."
+    )
+
+
 def _pipelines(state: _Repository) -> tuple[dict[str, Any], str | None]:
     t = state.thresholds
     silent_days = t.integer("ci_runs.silent_days")
@@ -861,32 +998,36 @@ def _pipelines(state: _Repository) -> tuple[dict[str, Any], str | None]:
     managed = [
         row for row in workflows if isinstance(row.get("id"), int) and row["id"] not in files
     ]
-    # The created filter makes GitHub return the window only, so paging to the end reads all
-    # of it.
-    runs, runs_cut = state.session.pages(
-        "pipelines",
-        f"{state.base}/actions/runs?per_page=100&created=%3E%3D{_iso(since)}",
-        "workflow_runs",
-    )
+    read = _read_runs(state, "", since, today)
+    runs = read.runs  # statistics use the span read in full only
     full_name = f"{state.owner}/{state.name}"
     default = state.default_branch
     default_runs = [run for run in runs if _is_default_run(run, default, full_name, files)]
-    if runs_cut is not None and not state.session.stopped:
-        # Only the safety bound stopped the list: ask for default-branch runs directly.
-        fetched, _ = state.session.pages(
-            "pipelines",
-            f"{state.base}/actions/runs?per_page=100&branch={_q(default)}"
-            f"&created=%3E%3D{_iso(since)}",
-            "workflow_runs",
-        )
-        default_runs = [run for run in fetched if _is_default_run(run, default, full_name, files)]
+    notes = []
+    seen = list(read.seen)
+    if read.truncated and read.covered_from is not None and not state.session.stopped:
+        # Days above GitHub's per-query limit lost runs: read the default branch's own runs
+        # for the covered span, which are fewer, so its health is complete where possible.
+        branch = _read_runs(state, f"&branch={_q(default)}", read.covered_from, today)
+        seen.extend(branch.seen)
+        merged = {run["id"]: run for run in [*default_runs, *branch.runs]}
+        default_runs = [
+            run for run in merged.values() if _is_default_run(run, default, full_name, files)
+        ]
+        if branch.cut is not None:
+            begun = branch.covered_from.isoformat() if branch.covered_from else "(none)"
+            notes.append(
+                f"Default-branch runs were also read separately from {begun} to "
+                f"{today.isoformat()}; stopped by {branch.cut}."
+            )
+        if branch.truncated:
+            notes.append(_truncated_note("default-branch workflow runs", branch.truncated))
     last: dict[int, date] = {}
-    for run in runs:
+    for run in seen:
         stamp = _github_time(run.get("created_at"))
         workflow = run.get("workflow_id")
         if stamp is not None and isinstance(workflow, int):
             last[workflow] = max(last.get(workflow, stamp.date()), stamp.date())
-    notes = []
     missing = [w for w, active in files.items() if active and w not in last]
     for looked, workflow in enumerate(missing):
         payload = state.session.optional_get(
@@ -926,14 +1067,28 @@ def _pipelines(state: _Repository) -> tuple[dict[str, Any], str | None]:
         _run_rows(default_runs), {row["pipeline"]: "default" for row in _run_rows(default_runs)}
     )
     oldest = min((d for run in runs if (d := _github_time(run.get("created_at")))), default=None)
+    span_start = since if read.cut is None else read.covered_from
+    covered_days = min(WINDOW_DAYS, (today - span_start).days + 1) if span_start else 0
+    if read.cut is None:
+        window_from = oldest.date().isoformat() if oldest else None
+    else:
+        window_from = read.covered_from.isoformat() if read.covered_from else None
+    complete = (
+        read.cut is None and not read.truncated and (read.total is None or len(runs) >= read.total)
+    )
     liveness = summarize_liveness(files, last, today, silent_days)
     data: dict[str, Any] = {
         "source": "actions",
         "window": {
-            "from": oldest.date().isoformat() if oldest else None,
+            "from": window_from,
             "to": today.isoformat(),
             "requested_days": WINDOW_DAYS,
-            "long_window": True,
+            "covered_days": covered_days,
+            "long_window": covered_days >= LONG_WINDOW_DAYS,
+            "complete": complete,
+            "runs_total": read.total,
+            "runs_read": len(runs),
+            "truncated_days": read.truncated,
         },
         "liveness": liveness,
         "process_types": None,
@@ -958,7 +1113,10 @@ def _pipelines(state: _Repository) -> tuple[dict[str, Any], str | None]:
             ),
             "never_ran": sum(1 for w, on in files.items() if on and w not in last),
         },
-        "basis": f"GitHub Actions workflow runs created in the last {WINDOW_DAYS} days. A "
+        "basis": f"GitHub Actions workflow runs created in the last {WINDOW_DAYS} days, read "
+        f"in created-date slices because GitHub returns at most {RESULT_CAP:,} runs for one "
+        "filtered query; window.from is the start of the span read in full and every run "
+        "statistic covers that span only. A "
         "workflow is a file under .github/workflows; GitHub-managed dynamic workflows (for "
         "example Copilot code review or Dependabot updates) are counted separately and not "
         "judged for liveness. A workflow's last run is its newest run in the window, else its "
@@ -971,14 +1129,16 @@ def _pipelines(state: _Repository) -> tuple[dict[str, Any], str | None]:
     }
     if workflows_cut is not None:
         notes.insert(0, f"Not every workflow was read; stopped by {workflows_cut}.")
-    if runs_cut is not None:
+    if read.truncated:
+        notes.insert(0, _truncated_note("workflow runs", read.truncated))
+    if read.cut is not None:
+        notes.insert(0, _span_note(read, today, covered_days))
+    elif not read.truncated and not complete and isinstance(read.total, int):
         notes.insert(
             0,
-            _covered(
-                "Workflow runs created", oldest.date() if oldest else None, today, WINDOW_DAYS,
-                runs_cut,
-            ),
-        )  # fmt: skip
+            f"GitHub reported {read.total:,} workflow runs for the {WINDOW_DAYS}-day window "
+            f"but returned {len(runs):,}.",
+        )
     return data, " ".join(notes) or None
 
 
@@ -1473,9 +1633,11 @@ def _approvals(state: _Repository) -> tuple[dict[str, Any], str | None]:
         }
         rules.update(kinds)
         production += bool(_PRODUCTION.search(str(row.get("name") or "")))
+    counted: dict[str, Any] = {}
     waiting, waiting_cut = state.session.pages(
-        "approvals", f"{state.base}/actions/runs?status=waiting&per_page=100", "workflow_runs"
-    )
+        "approvals", f"{state.base}/actions/runs?status=waiting&per_page=100", "workflow_runs",
+        meta=counted,
+    )  # fmt: skip
     ages = [
         age
         for run in waiting
@@ -1499,6 +1661,16 @@ def _approvals(state: _Repository) -> tuple[dict[str, Any], str | None]:
         "waits are not read.",
     }
     note = f"Not every waiting run was read; stopped by {waiting_cut}." if waiting_cut else None
+    total = counted.get("total_count")
+    if note is None and isinstance(total, int) and total > len(waiting):
+        # The status filter caps the list at RESULT_CAP; waiting runs have no date to slice by
+        # that would be cheaper than the count GitHub already gives.
+        data["pending"] = total
+        note = (
+            f"{len(waiting):,} of the {total:,} runs waiting now were read: GitHub returns at "
+            f"most {RESULT_CAP:,} runs for a status-filtered query. The pending count is "
+            "GitHub's total; the pending ages cover the newest runs read."
+        )
     return data, note
 
 
@@ -2530,6 +2702,14 @@ def limitations() -> list[str]:
             "A group that the budget, the reserve or the safety bound of "
             f"{MAX_LISTING_PAGES} pages per list (counted in rows at the list's first page "
             "size) stopped is partial and says what it covered."
+        ),
+        (
+            f"GitHub returns at most {RESULT_CAP:,} workflow runs for a filtered query; the "
+            "run window is read in created-date slices, halved down to one day, within the "
+            "request budget. A day with more runs keeps its newest "
+            f"{RESULT_CAP:,} and is listed as truncated; when the budget stops the reading, "
+            "run statistics cover only the newest span read in full, and default-branch health "
+            f"from a span shorter than {LONG_WINDOW_DAYS} days is not graded."
         ),
         (
             "When GitHub times out on a page (HTTP 502, 503 or 504, a GraphQL timeout error, "

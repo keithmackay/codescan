@@ -265,7 +265,9 @@ def _pipeline_rules() -> list[SignalRule]:
     )
     health = (
         "Needs at least `ci_runs.min_runs` default-branch runs from Azure DevOps Analytics "
-        "(Read) or GitHub Actions run history; not graded from the Build API's recent runs."
+        "(Read) or GitHub Actions run history; not graded from the Build API's recent runs, "
+        "nor from a GitHub run window read in full for fewer than 90 days (a partial window of "
+        "90 days or more is graded and names the span it covers)."
     )
     checks = (
         "GitHub only (Pull requests, Checks and Commit statuses Read). Pull requests merged into "
