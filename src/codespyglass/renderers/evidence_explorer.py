@@ -273,7 +273,7 @@ _CONTROLLER = r"""
   const text = (tag, value, className) => { const node = document.createElement(tag); node.textContent = scalar(value); if (className) node.className = className; return node; };
   const button = (label, action) => { const node = text('button', label); node.type = 'button'; node.addEventListener('click', action); return node; };
   /*NEARBY_HELPERS*/
-  const severity = value => { const normalized = scalar(value || '').trim().toLowerCase(); return normalized === 'moderate' ? 'medium' : Object.hasOwn(severityRank, normalized) ? normalized : 'unknown'; };
+  const severity = value => { const normalized = scalar(value || '').trim().toLowerCase(); return normalized === 'moderate' ? 'medium' : normalized === 'none' ? 'low' : Object.hasOwn(severityRank, normalized) ? normalized : 'unknown'; };
   const origin = record => ['project','generated','vendor'].includes(record.source_origin) ? record.source_origin : 'unknown';
   const findingOrigins = {team:'project',vendored:'vendor',generated:'generated',unknown:'unknown'};
   const originNames = {project:'Team code',vendor:'Vendored',generated:'Generated',unknown:'Unknown origin'};

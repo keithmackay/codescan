@@ -77,7 +77,7 @@ third-party add-on yet; general inventory/credential checks can still apply.
 
 The wizard separately asks whether to include vulnerability and license checks.
 Those online checks send package names, versions and ecosystems to OSV.dev and
-deps.dev, not source files. Choose **No** for a local-only scan. Static extra
+deps.dev, and the public IDs of advisories without a severity to OSV.dev, not source files. Choose **No** for a local-only scan. Static extra
 checks run from CodeSpyglass-owned file copies using managed settings; native tools
 are not an operating-system sandbox. Downloads need internet access, but cached
 static tools can be reused offline.

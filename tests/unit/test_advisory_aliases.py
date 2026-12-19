@@ -12,6 +12,7 @@ from codespyglass import advisory_aliases
 from codespyglass.analyzers.osv_scanner import Vulnerability, run_osv_scanner
 from codespyglass.models import AnalyzerStatus
 from codespyglass.priorities import build_priority_assessments
+from codespyglass.renderers.html import render_html_report
 
 CRITICAL = "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
 
@@ -218,3 +219,47 @@ def test_any_rating_of_one_vulnerability_replaces_a_missing_one():
     assert row.level == 4
     assert "0 medium, 1 low, 0 unrated" in row.summary
     assert "low advisory match" in row.examples[0].detail
+
+
+def test_a_malformed_alias_record_never_discards_the_matches(tmp_path, monkeypatch):
+    _records(
+        monkeypatch,
+        {
+            "CVE-0000-0001": {"aliases": 5},
+            "CVE-0000-0002": RecursionError(),
+            "CVE-0000-0003": {"database_specific": {"severity": "HIGH"}},
+        },
+    )
+    result = _run(tmp_path, monkeypatch, _pysec("CVE-0000-0001", "CVE-0000-0002", "CVE-0000-0003"))
+    assert [item.severity for item in result.vulnerabilities] == ["high"]
+    assert "2 alias lookup(s) at OSV.dev did not complete" in result.message
+
+
+def test_an_in_scan_rating_does_not_hide_a_worse_alias(tmp_path, monkeypatch):
+    calls = _records(
+        monkeypatch, {"CVE-0000-0002": {"database_specific": {"severity": "CRITICAL"}}}
+    )
+    ghsa = {
+        "id": "GHSA-aaaa-bbbb-cccc",
+        "aliases": ["CVE-0000-0001"],
+        "database_specific": {"severity": "LOW"},
+    }
+    result = _run(tmp_path, monkeypatch, _pysec("CVE-0000-0001", "CVE-0000-0002"), ghsa)
+    assert calls == ["CVE-0000-0002"]
+    matches = {item.advisory_id: item.severity for item in result.vulnerabilities}
+    assert matches == {"PYSEC-0000-1": "critical", "GHSA-aaaa-bbbb-cccc": "low"}
+
+
+@pytest.mark.parametrize("status", ["completed", "partial"])
+def test_html_headline_names_unrated_matches(status):
+    match = Vulnerability(
+        "PYSEC-0000-1", [], "examplepkg", "PyPI", "2.4.0", [], [], None, None, None
+    )
+    html = render_html_report(
+        "demo",
+        [],
+        vulnerabilities=[match],
+        analyzers=[AnalyzerStatus("vulnerability_lookup", status)],
+    )
+    label = "Critical/high advisory matches" if status == "completed" else "Critical/high results"
+    assert f"{label}, 1 unrated" in html

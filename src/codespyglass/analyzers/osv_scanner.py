@@ -928,7 +928,8 @@ def run_osv_scanner(
             mode,
             scanner_version,
             vulnerabilities,
-            f"OSV-Scanner returned exit {result.returncode}; results may be incomplete.",
+            f"OSV-Scanner returned exit {result.returncode}; results may be incomplete."
+            + (f" {alias_note}" if alias_note else ""),
             licenses,
             license_message,
             license_status,

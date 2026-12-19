@@ -56,8 +56,8 @@ CVSS v3.x uses the standard v3.1 base-score formula. CVSS v4.0 is scored by a do
 
 Some databases publish advisories with no rating in any of these fields (many PyPA `PYSEC-` records, for example). CodeSpyglass then uses the alias records of the same vulnerability, and the highest rating found wins:
 
-1. Another match in the same scan that shares an ID or alias. This needs no request, so it also works offline.
-2. In online mode only, the OSV.dev record of each CVE or GHSA alias (`GET https://api.osv.dev/v1/vulns/<ID>`). Only the public advisory ID is sent. At most 200 IDs are looked up, for at most about 60 seconds, and lookups stop after three failures in a row. Withdrawn records are ignored.
+1. Other matches in the same scan that share an ID or alias. This needs no request, so it also works offline.
+2. In online mode only, the OSV.dev record of each CVE or GHSA alias that no rated match already covers (`GET https://api.osv.dev/v1/vulns/<ID>`). Only the public advisory ID is sent. At most 200 IDs are looked up, no new lookup starts after 60 seconds, and lookups stop after three failures in a row. Withdrawn records are ignored.
 
 A record rated this way names the alias record in `severity_advisory_id`; its `cvss_score`, `cvss_vector` and `severity_source` describe that record. An advisory that still has no rating is **unrated**: it is counted in its own bucket, never as medium, and the vulnerability priority treats it like a high match because it could be critical. The analyzer message states how many findings took an alias rating, how many remain unrated and how many lookups did not complete.
 

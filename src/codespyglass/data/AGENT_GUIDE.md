@@ -135,7 +135,7 @@ Ask: *"The contributors section counts commits by author. Choose one: (a) generi
 
 ### Step 6. Dependency advisory and licence lookup (only if `dependencies` or `licenses` is included)
 
-Ask: *"To find known vulnerabilities, the tool can send your dependencies' names, versions and ecosystems (not your source) to OSV.dev, and package metadata to deps.dev for licences. Do you want that?"*
+Ask: *"To find known vulnerabilities, the tool can send your dependencies' names, versions and ecosystems, and the public IDs of advisories that lack a severity (not your source), to OSV.dev, and package metadata to deps.dev for licences. Do you want that?"*
 
 | Choice | Flags | Sends |
 |---|---|---|

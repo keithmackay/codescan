@@ -2,10 +2,10 @@
 
 Some advisory databases (PyPA's ``PYSEC-`` records, for example) publish no severity,
 while the CVE or GHSA record for the same vulnerability has one. The rating is taken
-from, in order:
+from:
 
-1. another match in the same scan that names the same vulnerability (no request);
-2. in online mode only, the public OSV.dev record of each CVE or GHSA alias.
+1. other matches in the same scan that name the same vulnerability (no request);
+2. in online mode only, the public OSV.dev record of each remaining CVE or GHSA alias.
 
 The highest rating found wins. An advisory with no rated alias stays unrated. Only
 public advisory identifiers are sent, never package names, paths or source.
@@ -116,14 +116,23 @@ def _lookup_ratings(identifiers: Sequence[str]) -> tuple[dict[str, Rated], int]:
             break
         try:
             record = fetch_osv_record(identifier)
-        except (OSError, http.client.HTTPException, ValueError):
+            severity = (
+                AdvisorySeverity(None)
+                if record is None or record.get("withdrawn")
+                else advisory_severity(record)
+            )
+        except (
+            OSError,
+            http.client.HTTPException,
+            # A malformed record must not discard the matches already found.
+            ValueError,
+            TypeError,
+            RecursionError,
+        ):
             consecutive_failures += 1
             continue
         consecutive_failures = 0
         answered += 1
-        if record is None or record.get("withdrawn"):
-            continue
-        severity = advisory_severity(record)
         if severity.level is not None:
             ratings[identifier] = (identifier, severity)
     return ratings, len(identifiers) - answered
@@ -147,31 +156,31 @@ def rate_from_aliases(
         for identifier in _identifiers(item):
             in_scan.setdefault(identifier, []).append((item.advisory_id, rating))
 
-    def from_scan(item: Vulnerability) -> Rated | None:
+    ratings: dict[str, Rated] = {}
+    incomplete = 0
+    if online:
+        # An alias a rated match already covers needs no request.
+        wanted = {i for item in unrated for i in _lookup_ids(item) if i.upper() not in in_scan}
+        ratings, incomplete = _lookup_ratings(sorted(wanted))
+
+    def rating_for(item: Vulnerability) -> Rated | None:
         return _highest(
-            rated
-            for identifier in sorted(_identifiers(item))
-            for rated in in_scan.get(identifier, ())
+            [
+                *(
+                    rated
+                    for identifier in sorted(_identifiers(item))
+                    for rated in in_scan.get(identifier, ())
+                ),
+                *(ratings[identifier] for identifier in _lookup_ids(item) if identifier in ratings),
+            ]
         )
 
     result = [
         _with_rating(item, rated)
-        if item.severity is None and (rated := from_scan(item)) is not None
+        if item.severity is None and (rated := rating_for(item)) is not None
         else item
         for item in vulnerabilities
     ]
-    incomplete = 0
-    if online:
-        wanted = sorted({i for item in result if item.severity is None for i in _lookup_ids(item)})
-        ratings, incomplete = _lookup_ratings(wanted)
-        result = [
-            _with_rating(item, rated)
-            if item.severity is None
-            and (rated := _highest(ratings[i] for i in _lookup_ids(item) if i in ratings))
-            is not None
-            else item
-            for item in result
-        ]
 
     remaining = sum(item.severity is None for item in result)
     note = (
