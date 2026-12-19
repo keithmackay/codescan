@@ -32,6 +32,7 @@ from codespyglass.env_file import credential
 from codespyglass.insights.thresholds import Thresholds, default_thresholds
 from codespyglass.integrations.azure_devops_git import API_VERSION as AZURE_API_VERSION
 from codespyglass.integrations.azure_token import azure_devops_token
+from codespyglass.network_tls import tls_failure_message, urlopen_verified
 from codespyglass.repository_activity import _git
 
 CONTRACT_VERSION = "1.0"
@@ -288,7 +289,12 @@ def _azure_request(
         },
     )
     try:
-        with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:
+        with urlopen_verified(
+            # Every Azure DevOps POST here is a WIQL query or a work-item batch read.
+            request,
+            timeout=TIMEOUT_SECONDS,
+            read_only=True,
+        ) as response:
             raw = response.read(MAX_RESPONSE_BYTES + 1)
             throttled = response.headers.get("Retry-After") is not None
             continuation = response.headers.get("x-ms-continuationtoken")
@@ -310,8 +316,11 @@ def _azure_request(
             exc.code,
             _error_type(exc) if exc.code == 400 else None,
         ) from None
-    except (OSError, TimeoutError):
-        raise HostedHttpError("Azure DevOps API request failed or timed out.") from None
+    except (OSError, TimeoutError) as exc:
+        raise HostedHttpError(
+            tls_failure_message("Azure DevOps API", exc)
+            or "Azure DevOps API request failed or timed out."
+        ) from None
     if len(raw) > MAX_RESPONSE_BYTES:
         raise HostedError("Azure DevOps response exceeded the configured size limit.")
     try:
@@ -350,14 +359,16 @@ def _post(query: str, variables: Mapping[str, Any], token: str) -> Mapping[str, 
         },
     )
     try:
-        with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:
+        with urlopen_verified(request, timeout=TIMEOUT_SECONDS, read_only=True) as response:
             raw = response.read(MAX_RESPONSE_BYTES + 1)
     except urllib.error.HTTPError as exc:
         if exc.code in {401, 403}:
             raise HostedError("GitHub denied access; check the token's read permissions.") from None
         raise HostedError(f"GitHub API request failed with HTTP {exc.code}.") from None
-    except (OSError, TimeoutError):
-        raise HostedError("GitHub API request failed or timed out.") from None
+    except (OSError, TimeoutError) as exc:
+        raise HostedError(
+            tls_failure_message("GitHub API", exc) or "GitHub API request failed or timed out."
+        ) from None
     if len(raw) > MAX_RESPONSE_BYTES:
         raise HostedError("GitHub response exceeded the configured size limit.")
     try:
@@ -424,7 +435,9 @@ def _github_request(
         },
     )
     try:
-        with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:
+        with urlopen_verified(
+            request, timeout=TIMEOUT_SECONDS, read_only=url == GRAPHQL_URL
+        ) as response:
             raw = response.read(MAX_RESPONSE_BYTES + 1)
             status = response.status
             link = response.headers.get("Link") or ""
@@ -445,8 +458,10 @@ def _github_request(
         raise HostedHttpError(
             f"GitHub API request failed with HTTP {exc.code}.", exc.code, key
         ) from None
-    except (OSError, TimeoutError):
-        raise HostedHttpError("GitHub API request failed or timed out.") from None
+    except (OSError, TimeoutError) as exc:
+        raise HostedHttpError(
+            tls_failure_message("GitHub API", exc) or "GitHub API request failed or timed out."
+        ) from None
     if len(raw) > MAX_RESPONSE_BYTES:
         raise HostedError("GitHub response exceeded the configured size limit.")
     try:
