@@ -225,11 +225,10 @@ def test_control_characters_in_nul_rename_do_not_break_later_commit_or_leak_path
 
 
 def test_nul_rename_protocol_with_control_characters_is_safe_on_every_platform(
-    tmp_path, monkeypatch
+    tmp_path, fake_git_log
 ):
     repo = _repo(tmp_path)
     _commit(repo, "real.py")
-    original_git = activity._git
     timestamp = "2025-01-02T12:00:00Z"
     hostile = "new\tname\n.py"
 
@@ -247,10 +246,7 @@ def test_nul_rename_protocol_with_control_characters_is_safe_on_every_platform(
         + "1\t0\tnormal/next.py\0"
     )
 
-    def run(root, *args, **kwargs):
-        return _GitResult(0, output) if "log" in args else original_git(root, *args, **kwargs)
-
-    monkeypatch.setattr(activity, "_git", run)
+    fake_git_log(output)
     report = collect_developer_report(tmp_path, ["."]).report
     assert report["status"] == "partial"
     assert report["totals"]["commits"] == report["totals"]["file_change_entries"] == 3
@@ -421,10 +417,9 @@ def test_other_breakdown_caps_remain_partial_with_explicit_reasons(tmp_path, mon
     assert "developer-account collection limit" in limited["repositories"][0]["reason"]
 
 
-def test_malformed_history_resynchronizes_without_false_author_attribution(tmp_path, monkeypatch):
+def test_malformed_history_resynchronizes_without_false_author_attribution(tmp_path, fake_git_log):
     repo = _repo(tmp_path)
     _commit(repo, "real.py")
-    actual = activity._git
 
     def header(sha, name, email, timestamp, coauthors=""):
         return f"\0{sha}\0{name}\0{email}\0{timestamp}\0{coauthors}\0\n"
@@ -442,10 +437,7 @@ def test_malformed_history_resynchronizes_without_false_author_attribution(tmp_p
         ]
     )
 
-    def run(root, *args, **kwargs):
-        return _GitResult(0, output) if "log" in args else actual(root, *args, **kwargs)
-
-    monkeypatch.setattr(activity, "_git", run)
+    fake_git_log(output)
     report = collect_developer_report(tmp_path, ["."]).report
     assert report["status"] == "partial"
     assert report["totals"]["commits"] == 2
@@ -817,25 +809,27 @@ def test_malformed_coauthor_values_cannot_match_known_identity(identity):
 def test_coauthor_collection_uses_one_bounded_log_without_requesting_message_body(
     tmp_path, monkeypatch
 ):
+    from codespyglass import git_stream
+
     repo = _repo(tmp_path)
     _commit(repo, "main.py")
-    actual = activity._git
+    actual = git_stream.GitLogStream.__init__
     histories = []
 
-    def run(root, *args, **kwargs):
-        if "log" in args:
-            histories.append((args, kwargs))
-        return actual(root, *args, **kwargs)
+    def spy(self, root, args, **kwargs):
+        histories.append((args, kwargs))
+        actual(self, root, args, **kwargs)
 
-    monkeypatch.setattr(activity, "_git", run)
+    monkeypatch.setattr(git_stream.GitLogStream, "__init__", spy)
     report = collect_developer_report(tmp_path, ["."]).report
     assert report["totals"]["commits"] == 1 and len(histories) == 1
     args, kwargs = histories[0]
     format_argument = next(arg for arg in args if arg.startswith("--format="))
     assert "trailers:key=Co-authored-by" in format_argument
     assert "%B" not in format_argument and "%b" not in format_argument
-    assert kwargs["max_output_bytes"] == activity.MAX_GIT_OUTPUT_BYTES
-    assert kwargs["timeout"] <= activity.GIT_TIMEOUT_SECONDS
+    # Bounded by commit count and time, streamed rather than captured whole.
+    assert f"--max-count={activity.HISTORY_COMMIT_LIMIT}" in args
+    assert kwargs["timeout"] <= activity.HISTORY_TIMEOUT_SECONDS
 
 
 def test_coauthor_separator_policy_is_independent_of_repository_settings(tmp_path):

@@ -20,13 +20,34 @@ def render_advisory_preview(
     vulnerabilities: Sequence[Vulnerability], *, escape: Callable[[object], str], limit: int = 100
 ) -> str:
     e = escape
-    ordered = sorted(vulnerabilities, key=vulnerability_sort_key)
+    # First-party matches first, then those only in folders declared with --vendored.
+    ordered = sorted(
+        vulnerabilities, key=lambda item: (item.vendored, vulnerability_sort_key(item))
+    )
+    vendored = sum(item.vendored for item in ordered)
+    counts = (
+        f"{len(ordered) - vendored:,} first-party, {vendored:,} in vendored code"
+        if vendored
+        else f"{len(ordered):,}"
+    )
     out = [
         '<details id="known-vulnerability-results">',
-        f"<summary>Known vulnerability results ({len(ordered):,})</summary>",
+        f"<summary>Known vulnerability results ({counts})</summary>",
         (
             "<p>Critical matches appear first. CVE links open an NVD overview in a new tab. "
             "Review where the package is used before choosing a suitable fixed release.</p>"
+        ),
+        *(
+            [
+                (
+                    f"<p>{vendored:,} match(es) come from lockfiles in folders declared vendored "
+                    "(<code>--vendored</code>). They are listed after the first-party matches and "
+                    "labelled <strong>In vendored code</strong>: upstream code copied into the "
+                    "project, still shipped and still to be updated, but not written by the team.</p>"
+                )
+            ]
+            if vendored
+            else []
         ),
         f'<p><a href="#evidence-explorer" data-explorer-section="vulnerabilities">Browse all {len(ordered):,} advisory matches with search and filters</a></p>',
         '<div class="table-wrap" role="group" aria-label="Known vulnerability results table" tabindex="0">',
@@ -54,7 +75,8 @@ def render_advisory_preview(
                 f'<th scope="row">{e(item.package)}@{e(item.version)}<br><small>{e(item.ecosystem)}</small></th>',
                 f"<td>{e(item.severity or 'Not supplied')}</td><td>{cves}</td>",
                 f"<td>{e(', '.join(item.fixed_versions) or 'No fixed version supplied')}</td>",
-                f'<td><span class="path">{e(item.source_path or "Source manifest not supplied")}</span>',
+                f'<td><span class="path">{e(item.source_path or "Source manifest not supplied")}</span>'
+                + ("<br><strong>In vendored code</strong>" if item.vendored else ""),
                 f"<br>{primary}<details><summary>Why flagged and affected versions</summary>",
                 f"<p>{e(item.summary or 'No advisory description was supplied. Open the advisory overview for details.')}</p>",
                 f"<p><strong>Reported aliases:</strong> {e(', '.join(item.aliases) or 'None supplied')}</p>",

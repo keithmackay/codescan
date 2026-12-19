@@ -2,7 +2,7 @@
 
 This pack uses the pinned **SQLFluff 4.5.0** MIT-licensed raw lexer/parser. It never invokes SQLFluff CLI/config discovery, a templater, dbt, a database, project Python, SQL execution or an external process. UTF-8/BOM source is bounded at 2 MiB, 150,000 syntax segments and 10,000 outer statements. There is no hard wall-clock parser deadline; worker-level resource isolation remains separate core work.
 
-An explicit dialect is required. File suffix `.sql` alone proves no dialect; `.tsql`, `.pgsql`, `.psql`, `.pls`, `.plsql`, `.pks` and `.pkb` are recognized SQL artifacts but still need explicit grammar selection. Aliases such as `mssql`, `postgresql`, `plpgsql`, `plsql` and `spark` canonicalize to declared engines. No generic or nearest-dialect fallback occurs.
+A dialect is required. It is selected explicitly, or inferred by `codespyglass.sql_dialect_inference` only when strong local signals (a database driver dependency, a database server image, dialect-only syntax, a dialect-specific suffix) clearly point to one dialect; an inferred dialect is labelled `inferred` with its evidence, and an explicit selection always wins. File suffix `.sql` alone proves no dialect; `.tsql`, `.pgsql`, `.psql`, `.pls`, `.plsql`, `.pks` and `.pkb` are recognized SQL artifacts but still need explicit grammar selection. Aliases such as `mssql`, `postgresql`, `plpgsql`, `plsql` and `spark` canonicalize to declared engines. No generic or nearest-dialect fallback occurs.
 
 ## Dialects and scope
 

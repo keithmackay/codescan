@@ -46,9 +46,10 @@ def test_unselected_independent_collectors_are_never_invoked(tmp_path, monkeypat
         "analyze_repository": {"repository"},
         "analyze_python_complexity": {"quality"},
         "analyze_python_security": {"security"},
+        "review_secrets_and_crypto": {"security"},
         "analyze_license_files": {"licenses"},
         "analyze_tests_docs": {"tests", "documentation"},
-        "analyze_git_history": {"repository"},
+        "analyze_git_history_detail": {"repository"},
         "collect_repository_activity": {"repository"},
         "analyze_process_artifacts": {"repository"},
         "discover_dependencies": {"dependencies", "licenses", "architecture"},
@@ -176,7 +177,7 @@ def test_licenses_only_uses_metadata_without_invoking_advisory_scanner(tmp_path,
 
     def metadata(dependencies, **kwargs):
         metadata_requests.extend(dependencies)
-        return [], "completed", "Selected dependency license metadata collected."
+        return [], "completed", "Selected dependency license metadata collected.", []
 
     def no_process(*args, **kwargs):
         raise AssertionError("Advisory scanner process must not run")

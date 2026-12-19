@@ -23,6 +23,7 @@ from typing import Any, Protocol
 from urllib.parse import urlsplit
 
 from codespyglass.env_file import credential
+from codespyglass.network_tls import https_handler
 from codespyglass.repository_activity import _git, _repository_path
 
 MAX_GITHUB_LOOKUPS = 100
@@ -186,7 +187,7 @@ class GitHubCommitResolver:
             and all(33 <= ord(char) <= 126 for char in github_token)
             else None
         )
-        self._opener = opener or urllib.request.build_opener(_NoRedirect())
+        self._opener = opener or urllib.request.build_opener(https_handler(), _NoRedirect())
         self._clock = clock
         self._deadline = clock() + total_seconds
         self._maximum = max_lookups

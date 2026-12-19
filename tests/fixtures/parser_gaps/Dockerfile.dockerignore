@@ -1,0 +1,4 @@
+# Synthetic fixture: an ignore file named after a Dockerfile.
+node_modules
+*.log
+.git

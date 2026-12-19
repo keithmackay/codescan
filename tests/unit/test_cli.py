@@ -320,6 +320,84 @@ def test_agent_bundle_cli_writes_selective_redacted_artifact(tmp_path, capsys):
     assert "use --force" in capsys.readouterr().err
 
 
+def test_agent_bundle_cli_defaults_to_all_sections_and_applies_budget_options(tmp_path, capsys):
+    import json
+
+    source = tmp_path / "results.json"
+    source.write_text(
+        json.dumps(
+            {
+                "scan_id": "scan-1",
+                "findings": [
+                    {
+                        "id": f"FINDING-{index:03d}",
+                        "title": "Example",
+                        "summary": "Many files.",
+                        "evidence": [
+                            {"kind": "file", "path": f"src/file_{row:04d}.py"} for row in range(500)
+                        ],
+                    }
+                    for index in range(40)
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    output = tmp_path / "bundle.json"
+    assert main(["agent-bundle", str(source), "--output", str(output), "--max-examples", "3"]) == 0
+    bundle = json.loads(output.read_text(encoding="utf-8"))
+    assert bundle["included_sections"][0] == "brief"
+    assert "priorities" in bundle and "scope" in bundle
+    assert {len(item["evidence"]) for item in bundle["findings"]} == {3}
+    assert {item["evidence_omitted"] for item in bundle["findings"]} == {497}
+    capsys.readouterr()
+
+    assert (
+        main(
+            [
+                "agent-bundle",
+                str(source),
+                "--output",
+                str(output),
+                "--force",
+                "--section",
+                "findings",
+                "--max-bytes",
+                "1000",
+            ]
+        )
+        == 0
+    )
+    bundle = json.loads(output.read_text(encoding="utf-8"))
+    assert bundle["included_sections"] == ["findings"]
+    assert bundle["budget"]["within_budget"] is False
+    assert "larger than --max-bytes 1000" in capsys.readouterr().err
+
+    assert (
+        main(["agent-bundle", str(source), "--output", str(output), "--force", "--max-bytes", "5"])
+        == 2
+    )
+    assert "max bytes must be an integer" in capsys.readouterr().err
+
+
+def test_scan_rejects_output_holding_only_findings_markdown(capsys, tmp_path):
+    project = tmp_path / "project"
+    project.mkdir()
+    output = tmp_path / "out"
+    output.mkdir()
+    (output / "findings.md").write_text("keep existing", encoding="utf-8")
+
+    assert main(["scan", str(project), "--minimal", "--output", str(output)]) == 2
+    assert (output / "findings.md").read_text(encoding="utf-8") == "keep existing"
+    assert "findings.md" in capsys.readouterr().err
+    assert main(["scan", str(project), "--minimal", "--output", str(output), "--force"]) == 0
+    assert (
+        (output / "findings.md")
+        .read_text(encoding="utf-8")
+        .startswith("# CodeSpyglass findings: complete evidence")
+    )
+
+
 def test_scan_rejects_missing_path(capsys, tmp_path):
     missing = tmp_path / "missing"
     assert main(["scan", str(missing)]) == 2
@@ -408,6 +486,7 @@ def test_scan_writes_report_csv_and_json(tmp_path, capsys):
         "report.html",
         "evidence.html",
         "report.md",
+        "findings.md",
         "files.csv",
         "results.json",
     }

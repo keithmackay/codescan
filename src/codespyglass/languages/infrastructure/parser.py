@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass, field
 from importlib import import_module
 from pathlib import PurePosixPath
@@ -10,11 +11,19 @@ from typing import Any, NoReturn
 
 from tree_sitter import Node
 
-from codespyglass.languages.treesitter import parse_source
+from codespyglass.languages.base import SourceNotMeasured
+from codespyglass.languages.treesitter import CLEAN, ParseRecovery, parse_source_tolerant
 
 MAX_SOURCE_BYTES = 2 * 1024 * 1024
 MAX_NODES = 50_000
 MAX_DEPTH = 100
+# `ARG NAME=` (an empty default) is valid Dockerfile syntax that the pinned
+# grammar rejects. Rewriting the `=` to a space keeps every byte offset and line,
+# and `ARG NAME` declares the same build argument.
+_EMPTY_DOCKERFILE_ARG = re.compile(rb"(?im)^([ \t]*ARG[ \t]+[A-Za-z_][A-Za-z0-9_]*)=(?=[ \t]*\r?$)")
+HELM_TEMPLATE_REASON = (
+    "Helm template: templates are not rendered, so this file is not measured (it is not malformed)."
+)
 _STANDARD_TAGS = frozenset(
     {
         "tag:yaml.org,2002:" + name
@@ -67,6 +76,7 @@ class InfrastructureDocument:
     path: str = field(repr=False)
     documents: tuple[ConfigNode, ...] = field(default=(), repr=False)
     tree: Node | None = field(default=None, repr=False)
+    recovery: ParseRecovery = field(default=CLEAN, repr=False)
 
 
 def literal(node: ConfigNode | None) -> str | None:
@@ -177,11 +187,14 @@ def parse_document(
         # valid Dockerfile need not have one. Append it for parsing only: existing
         # byte offsets/lines are unchanged, and metrics still use original bytes.
         parse_bytes = source
-        if pack == "dockerfile" and source and not source.endswith(b"\n"):
-            parse_bytes += b"\n"
-        return InfrastructureDocument(pack, path, tree=parse_source(pack, parse_bytes, suffix))
+        if pack == "dockerfile":
+            parse_bytes = _EMPTY_DOCKERFILE_ARG.sub(rb"\1 ", parse_bytes)
+            if source and not source.endswith(b"\n"):
+                parse_bytes += b"\n"
+        tree, recovery = parse_source_tolerant(pack, parse_bytes, suffix)
+        return InfrastructureDocument(pack, path, tree=tree, recovery=recovery)
     if pack == "helm" and any(marker in content for marker in ("{{", "{%", "{#")):
-        raise ValueError("Helm templates are not rendered or assessed as manifests")
+        raise SourceNotMeasured(HELM_TEMPLATE_REASON)
     if pack == "ci" and filename.startswith("jenkinsfile"):
         raise ValueError("Jenkinsfile Groovy execution and parsing are not provided")
     documents = parse_yaml(

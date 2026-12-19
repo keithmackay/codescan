@@ -145,7 +145,7 @@ def test_azure_devops_token_is_sent_only_in_authorization_header(monkeypatch):
         def read(self, _limit):
             return b'{"value": []}'
 
-    def urlopen(request, timeout):
+    def urlopen(request, timeout, context):
         captured["auth"] = request.get_header("Authorization")
         captured["url"] = request.full_url
         captured["timeout"] = timeout
