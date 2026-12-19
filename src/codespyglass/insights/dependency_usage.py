@@ -26,7 +26,6 @@ from codespyglass.insights.import_packages import (
 )
 from codespyglass.insights.module_graph import ImportScan
 from codespyglass.insights.path_roles import is_tooling_config
-from codespyglass.scope import is_scope_category
 
 CONTRACT_VERSION = "1.0"
 MAX_FILES_PER_PACKAGE = 30
@@ -161,11 +160,8 @@ def build_dependency_usage(
     dependencies = [row for row in payload.get("dependencies") or [] if isinstance(row, dict)]
     vulnerabilities = [row for row in payload.get("vulnerabilities") or [] if isinstance(row, dict)]
     structure: Mapping[str, Any] = payload.get("project_structure") or {}
-    inventory = [
-        str(row.get("path"))
-        for row in payload.get("files") or []
-        if row.get("path") and is_scope_category(str(row.get("path")))
-    ]
+    # The same origin-independent scope as every dependency reader (codespyglass.scope).
+    inventory = [str(row.get("path")) for row in payload.get("files") or [] if row.get("path")]
 
     lockfiles_by_version: dict[str, set[str]] = defaultdict(set)
     lock_dirs: dict[str, set[str]] = defaultdict(set)

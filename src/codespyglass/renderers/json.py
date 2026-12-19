@@ -19,7 +19,11 @@ from codespyglass.analyzers.dependencies import Dependency
 from codespyglass.analyzers.inventory import FileInventory
 from codespyglass.analyzers.osv_scanner import MissingLicenseResponse, PackageLicense, Vulnerability
 from codespyglass.analyzers.package_licenses import DeclaredPackageLicense
-from codespyglass.file_classification import category_classifier_metadata, classification_fields
+from codespyglass.file_classification import (
+    CODE_ORIGINS,
+    category_classifier_metadata,
+    classification_fields,
+)
 from codespyglass.languages.profiles import PROFILE_METRICS
 from codespyglass.languages.registry import PACK_IDS, manifest
 from codespyglass.languages.runner import LIMITATIONS, SourceAnalysis, summaries
@@ -105,6 +109,11 @@ def render_results(
         "vulnerability_origin_counts": {
             "first_party": sum(not item.vendored for item in vulnerabilities),
             "vendored": sum(item.vendored for item in vulnerabilities),
+        },
+        # Every match counts; this splits the same total by the lockfile's origin label.
+        "vulnerability_code_origin_counts": {
+            origin: sum(item.code_origin == origin for item in vulnerabilities)
+            for origin in CODE_ORIGINS
         },
         "package_licenses": [item.to_dict() for item in package_licenses],
         "package_license_missing": [item.to_dict() for item in package_license_missing],

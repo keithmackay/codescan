@@ -7,6 +7,7 @@ from collections.abc import Callable, Sequence
 
 from codespyglass.advisories import advisory_url, vulnerability_sort_key
 from codespyglass.analyzers.osv_scanner import Vulnerability
+from codespyglass.renderers.origin_labels import origin_badge_html
 
 
 def advisory_anchor(item: Vulnerability) -> str:
@@ -20,7 +21,7 @@ def render_advisory_preview(
     vulnerabilities: Sequence[Vulnerability], *, escape: Callable[[object], str], limit: int = 100
 ) -> str:
     e = escape
-    # First-party matches first, then those only in folders declared with --vendored.
+    # Team matches first, then those only in vendored lockfiles; every match is counted.
     ordered = sorted(
         vulnerabilities, key=lambda item: (item.vendored, vulnerability_sort_key(item))
     )
@@ -40,10 +41,12 @@ def render_advisory_preview(
         *(
             [
                 (
-                    f"<p>{vendored:,} match(es) come from lockfiles in folders declared vendored "
-                    "(<code>--vendored</code>). They are listed after the first-party matches and "
+                    f"<p>{vendored:,} match(es) come from lockfiles in vendored folders "
+                    "(<code>--vendored</code> or a conventional third-party folder). They count in "
+                    "the totals, are listed after the first-party matches and are "
                     "labelled <strong>In vendored code</strong>: upstream code copied into the "
-                    "project, still shipped and still to be updated, but not written by the team.</p>"
+                    "project, still shipped and still to be updated, but not written by the team. "
+                    "Update or replace the upstream copy rather than editing it.</p>"
                 )
             ]
             if vendored
@@ -76,7 +79,12 @@ def render_advisory_preview(
                 f"<td>{e(item.severity or 'Not supplied')}</td><td>{cves}</td>",
                 f"<td>{e(', '.join(item.fixed_versions) or 'No fixed version supplied')}</td>",
                 f'<td><span class="path">{e(item.source_path or "Source manifest not supplied")}</span>'
-                + ("<br><strong>In vendored code</strong>" if item.vendored else ""),
+                + ("<br><strong>In vendored code</strong>" if item.vendored else "")
+                + (
+                    "<br>" + origin_badge_html(item.code_origin, item.code_origin_reason, e)
+                    if item.source_path and item.code_origin != "team"
+                    else ""
+                ),
                 f"<br>{primary}<details><summary>Why flagged and affected versions</summary>",
                 f"<p>{e(item.summary or 'No advisory description was supplied. Open the advisory overview for details.')}</p>",
                 f"<p><strong>Reported aliases:</strong> {e(', '.join(item.aliases) or 'None supplied')}</p>",

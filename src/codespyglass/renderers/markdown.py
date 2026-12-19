@@ -33,6 +33,7 @@ from codespyglass.renderers.composition_formats import (
 from codespyglass.renderers.line_units import LINE_UNITS_NOTE, format_kloc, format_line_prose
 from codespyglass.renderers.markdown_brief import render_markdown_brief
 from codespyglass.renderers.markdown_text import escape_markdown, inline_code
+from codespyglass.renderers.origin_labels import origin_text
 from codespyglass.renderers.priority_dashboard import priority_anchor
 from codespyglass.renderers.secrets_crypto import render_secrets_crypto_markdown
 from codespyglass.renderers.work_estimate import work_estimate_markdown
@@ -917,8 +918,9 @@ def render_report(
                 (
                     f"{len(vulnerabilities) - vendored_count:,} first-party match(es) and "
                     f"{vendored_count:,} match(es) in vendored code (lockfiles in folders declared "
-                    "with `--vendored`). Vendored matches are listed last and marked "
-                    '"in vendored code".'
+                    "with `--vendored` or conventional third-party folders), all included in the "
+                    'totals. Vendored matches are listed last and marked "in vendored code"; '
+                    "update or replace the upstream copy rather than editing it."
                 ),
                 "",
             ]
@@ -949,6 +951,11 @@ def render_report(
             source = _table_cell(
                 (item.source_path or "Not provided")
                 + (" (in vendored code)" if item.vendored else "")
+                + (
+                    f"; origin: {origin_text(item.code_origin, item.code_origin_reason)}"
+                    if item.source_path and item.code_origin != "team"
+                    else ""
+                )
             )
             lines.append(
                 f"| {advisory} | {cves} | {_table_cell(item.ecosystem + ':' + item.package)} | "

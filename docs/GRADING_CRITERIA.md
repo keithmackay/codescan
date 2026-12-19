@@ -99,9 +99,9 @@ These grade repository-level evidence (dependencies, tests, CI, documentation, s
 | Grade | Criterion |
 |---|---|
 | A | Applicable source and configuration files were checked with no weak or quantum-vulnerable use found; this covers the catalogue's named rules only. |
-| B | Only quantum-vulnerable public-key use (RSA, ECDSA, ECDH, EdDSA, DH) that needs a migration plan, or weak use confined to tests and examples, remains. |
-| C | Outside tests and examples, other weak or deprecated cryptography is used: MD5, SHA-1, DES/3DES, RC4, ECB mode, small curves, DSA or a non-cryptographic random source near key material. |
-| D | Outside tests and examples, TLS or certificate verification is disabled, a protocol older than TLS 1.2 is configured, an RSA or DH key is below 2048 bits, or a key, IV or salt is hard-coded. |
+| B | Only quantum-vulnerable public-key use (RSA, ECDSA, ECDH, EdDSA, DH) that needs a migration plan, or weak use confined to tests, examples, vendored or generated code, remains. |
+| C | In team or unknown-origin code outside tests and examples, other weak or deprecated cryptography is used: MD5, SHA-1, DES/3DES, RC4, ECB mode, small curves, DSA or a non-cryptographic random source near key material. |
+| D | In team or unknown-origin code outside tests and examples, TLS or certificate verification is disabled, a protocol older than TLS 1.2 is configured, an RSA or DH key is below 2048 bits, or a key, IV or salt is hard-coded. |
 | F | A weak cryptographic use is confirmed to protect production data or connections; a pattern match alone cannot trigger this level. |
 
 ### Data types to review (`data.type_review`)

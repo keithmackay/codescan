@@ -20,6 +20,9 @@ from codespyglass.analyzers.inventory import FileInventory
 from codespyglass.analyzers.osv_scanner import PackageLicense, Vulnerability
 from codespyglass.analyzers.package_licenses import DeclaredPackageLicense
 from codespyglass.file_classification import counts_as_team_code
+
+# Code copied from upstream or produced by a generator (see the cryptography grading rule).
+UPSTREAM_ORIGINS = frozenset({"vendored", "generated"})
 from codespyglass.languages.registry import INFRASTRUCTURE_PACK_IDS
 from codespyglass.languages.runner import SourceAnalysis
 from codespyglass.models import AnalyzerStatus, Finding
@@ -192,9 +195,9 @@ RUBRICS = {
     ),
     "security.cryptography": _criteria(
         "A weak cryptographic use is confirmed to protect production data or connections; a pattern match alone cannot trigger this level.",
-        "Outside tests and examples, TLS or certificate verification is disabled, a protocol older than TLS 1.2 is configured, an RSA or DH key is below 2048 bits, or a key, IV or salt is hard-coded.",
-        "Outside tests and examples, other weak or deprecated cryptography is used: MD5, SHA-1, DES/3DES, RC4, ECB mode, small curves, DSA or a non-cryptographic random source near key material.",
-        "Only quantum-vulnerable public-key use (RSA, ECDSA, ECDH, EdDSA, DH) that needs a migration plan, or weak use confined to tests and examples, remains.",
+        "In team or unknown-origin code outside tests and examples, TLS or certificate verification is disabled, a protocol older than TLS 1.2 is configured, an RSA or DH key is below 2048 bits, or a key, IV or salt is hard-coded.",
+        "In team or unknown-origin code outside tests and examples, other weak or deprecated cryptography is used: MD5, SHA-1, DES/3DES, RC4, ECB mode, small curves, DSA or a non-cryptographic random source near key material.",
+        "Only quantum-vulnerable public-key use (RSA, ECDSA, ECDH, EdDSA, DH) that needs a migration plan, or weak use confined to tests, examples, vendored or generated code, remains.",
         "Applicable source and configuration files were checked with no weak or quantum-vulnerable use found; this covers the catalogue's named rules only.",
     ),
     "infrastructure.configuration": _criteria(
@@ -385,7 +388,7 @@ def _dependencies(
 ) -> PriorityAssessment:
     all_groups = _advisory_groups(vulnerabilities)
     # A group is first-party when any of its matches comes from a first-party lockfile;
-    # groups found only in folders declared with --vendored are reported apart.
+    # groups found only in vendored lockfiles are counted too and labelled apart.
     first_party = [group for group in all_groups if not all(item.vendored for item in group)]
     vendored = [group for group in all_groups if all(item.vendored for item in group)]
     groups = first_party + vendored
@@ -423,7 +426,7 @@ def _dependencies(
             if identifiers
             else "No CVE ID was supplied; review the advisory. "
         )
-        where = " In vendored code (--vendored)." if item.vendored else ""
+        where = " In vendored code." if item.vendored else ""
         examples.append(
             PriorityExample(
                 _path(item.source_path),
@@ -454,7 +457,7 @@ def _dependencies(
 
             summary += (
                 f" By origin: {split(first_party)} in first-party dependencies and "
-                f"{split(vendored)} only in vendored code (folders declared with --vendored)."
+                f"{split(vendored)} only in vendored code (--vendored or conventional third-party folders)."
             )
             action += " For matches in vendored code, update the vendored copy from a fixed upstream release."
     elif complete:
@@ -1108,6 +1111,37 @@ def _row_line(row: Mapping[str, Any]) -> int | None:
     return line if type(line) is int and line > 0 else None
 
 
+_ORIGIN_WORDS = {"vendored": "vendored", "generated": "generated", "unknown": "unknown origin"}
+
+
+def _origin_note(row: Mapping[str, Any], prefix: str = ", ") -> str:
+    """``, vendored`` for rows outside team code; empty for team code and older rows."""
+    word = _ORIGIN_WORDS.get(str(row.get("origin")))
+    return f"{prefix}{word}" if word else ""
+
+
+def _origin_breakdown(counts: object, key: str) -> str:
+    """`` (3 team code, 2 vendored)`` from a complete per-origin count, when any is not team."""
+    values = counts.get(key) if isinstance(counts, Mapping) else None
+    if not isinstance(values, Mapping) or not any(
+        values.get(origin) for origin in ("vendored", "generated", "unknown")
+    ):
+        return ""
+    labels = {
+        "team": "team code",
+        "vendored": "vendored",
+        "generated": "generated",
+        "unknown": "unknown origin",
+    }
+    return (
+        " ("
+        + ", ".join(
+            f"{values[origin]} {label}" for origin, label in labels.items() if values.get(origin)
+        )
+        + ")"
+    )
+
+
 def _exposed_secrets(review: Mapping[str, Any] | None) -> PriorityAssessment:
     """Graded only from rows the native scanner produced; values are never present."""
     part = _review_part(review, "secrets")
@@ -1153,8 +1187,10 @@ def _exposed_secrets(review: Mapping[str, Any] | None) -> PriorityAssessment:
     elif rows:
         summary = (
             f"{len(rows)} secret candidate(s): {len(live)} live-looking and "
-            f"{len(rows) - len(live)} marked test, example or placeholder. Values are never "
-            "recorded; a match is not proof a credential is valid."
+            f"{len(rows) - len(live)} marked test, example or placeholder"
+            + _origin_breakdown(part.get("counts"), "by_origin")
+            + ". A secret is rated the same in team, vendored, generated or unknown-origin "
+            "code. Values are never recorded; a match is not proof a credential is valid."
         )
     else:
         summary = "No secret candidate in the working tree. " + str(history.get("message", ""))
@@ -1170,6 +1206,7 @@ def _exposed_secrets(review: Mapping[str, Any] | None) -> PriorityAssessment:
             _row_line(row),
             f"{row.get('title')} ("
             + ("Git history" if row.get("source") == "history" else "working tree")
+            + _origin_note(row)
             + "); "
             + (
                 "live-looking"
@@ -1212,7 +1249,12 @@ def _cryptography(review: Mapping[str, Any] | None) -> PriorityAssessment:
     rows = _rows(part)
     risky = [row for row in rows if row.get("category") in {"weak", "quantum_vulnerable"}]
     real = [row for row in risky if row.get("test_or_example") is not True]
-    weak = [row for row in real if row.get("category") == "weak"]
+    # Grading rule by origin: weak crypto in team code (and in unknown-origin code, which is
+    # never assumed to be someone else's) keeps the team-code levels; in vendored or
+    # generated copies it is at most level 4, with an update-upstream/regenerate action.
+    weak_all = [row for row in real if row.get("category") == "weak"]
+    weak = [row for row in weak_all if row.get("origin") not in UPSTREAM_ORIGINS]
+    weak_upstream = [row for row in weak_all if row.get("origin") in UPSTREAM_ORIGINS]
     level: int | None
     if any(row.get("severity") == "high" for row in weak):
         level = 2
@@ -1233,9 +1275,17 @@ def _cryptography(review: Mapping[str, Any] | None) -> PriorityAssessment:
         )
     elif risky:
         summary = (
-            f"{len(weak)} weak or deprecated use(s) and {quantum} quantum-vulnerable use(s) "
-            f"outside tests and examples; {len(risky) - len(real)} more in test or example paths. "
-            "Quantum-vulnerable use is a migration-planning item, not broken today."
+            f"{len(weak_all)} weak or deprecated use(s) and {quantum} quantum-vulnerable use(s) "
+            f"outside tests and examples; {len(risky) - len(real)} more in test or example paths"
+            + _origin_breakdown(part.get("counts"), "by_origin")
+            + ". "
+            + (
+                f"{len(weak_upstream)} weak use(s) are in vendored or generated code and rated "
+                "at most level 4. "
+                if weak_upstream
+                else ""
+            )
+            + "Quantum-vulnerable use is a migration-planning item, not broken today."
         )
     else:
         summary = (
@@ -1247,10 +1297,13 @@ def _cryptography(review: Mapping[str, Any] | None) -> PriorityAssessment:
         action = "Record quantum-vulnerable public-key uses in a cryptographic inventory and plan hybrid or post-quantum migration as platform support lands."
     else:
         action = "Keep the cryptographic inventory current as dependencies and guidance change."
+    if weak_upstream:
+        action += " For weak uses in vendored code, update or replace the upstream copy with a fixed release; for generated code, fix the generator or its source and regenerate."
     ordered = sorted(
         risky,
         key=lambda row: (
             row.get("test_or_example") is True,
+            row.get("origin") in UPSTREAM_ORIGINS,
             row.get("category") != "weak",
             {"high": 0, "medium": 1}.get(str(row.get("severity")), 2),
         ),
@@ -1265,7 +1318,8 @@ def _cryptography(review: Mapping[str, Any] | None) -> PriorityAssessment:
                 if row.get("category") == "quantum_vulnerable"
                 else "weak or deprecated"
             )
-            + ("; test or example path" if row.get("test_or_example") is True else ""),
+            + ("; test or example path" if row.get("test_or_example") is True else "")
+            + _origin_note(row, prefix="; "),
             f"finding:{row.get('rule_id')}",
         )
         for row in ordered[:10]

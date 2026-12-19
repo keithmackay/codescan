@@ -107,10 +107,17 @@ class CryptoResult:
     lines_truncated: int = 0
     files_not_reached: int = 0
     matches_dropped: int = 0
+    # Committed files in default-ignored folders could not be listed (timeout or Git error).
+    listing_incomplete: bool = False
 
     @property
     def status(self) -> Literal["completed", "partial", "skipped"]:
-        if self.skipped_size or self.unreadable or self.files_not_reached:
+        if (
+            self.skipped_size
+            or self.unreadable
+            or self.files_not_reached
+            or self.listing_incomplete
+        ):
             return "partial"
         return "completed" if self.files_scanned or self.key_material else "skipped"
 

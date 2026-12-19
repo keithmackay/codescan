@@ -500,7 +500,14 @@ def test_lockfiles_and_key_material_files(tmp_path):
         "cryptography"
     ]
     assert crypto["findings"] == []
-    assert crypto["key_material_files"] == [{"path": "certs/server.crt", "kind": "certificate"}]
+    assert crypto["key_material_files"] == [
+        {
+            "path": "certs/server.crt",
+            "kind": "certificate",
+            "origin": "team",
+            "origin_reason": "No generated, build-output or vendored path rule matched.",
+        }
+    ]
 
 
 # Review, priorities and determinism -------------------------------------------------

@@ -145,6 +145,68 @@ class DiscoveredFile:
     relative_path: str
 
 
+# Folders that only ever hold CodeSpyglass's own reports; never scanned in any form.
+OWN_OUTPUT_DIRECTORIES = frozenset({"codespyglass-output", LEGACY_OUTPUT_FOLDER})
+
+
+def relative_exclusions(root: Path, exclude_paths: tuple[Path, ...]) -> tuple[str, ...]:
+    """Scan-relative POSIX forms of absolute paths the scan leaves out (its own output)."""
+    resolved = root.resolve(strict=False)
+    found: list[str] = []
+    for excluded_path in exclude_paths:
+        try:
+            found.append(excluded_path.resolve(strict=False).relative_to(resolved).as_posix())
+        except ValueError:
+            continue
+    return tuple(found)
+
+
+def path_admitted(
+    relative_path: str,
+    *,
+    excludes: tuple[str, ...] = (),
+    include_hidden: bool = False,
+    excluded_relative: tuple[str, ...] = (),
+    skip_ignored_directories: bool = True,
+) -> bool:
+    """Whether ``discover_files`` would admit this relative path, without touching disk.
+
+    It applies the same rules in the same way: user ``--exclude`` globs to every
+    ancestor folder and to the file, hidden folders unless admitted by the CI
+    convention or ``--include-hidden``, and the scan's own excluded paths. With
+    ``skip_ignored_directories=False`` the default ignored folders (``vendor``,
+    ``node_modules``, ``dist`` and so on) are admitted, so reviews that must cover every
+    origin can reach them; the scan's own output folders always stay out. Readers
+    that do not walk the file tree (such as the Git-history secret scan) use this so
+    user excludes apply to them exactly as to the working tree.
+    """
+    normalized = relative_path.replace("\\", "/").strip("/")
+    if not normalized:
+        return False
+    parts = normalized.split("/")
+    patterns = tuple(pattern for pattern in excludes if pattern)
+    for index in range(1, len(parts)):
+        name = parts[index - 1]
+        directory = "/".join(parts[:index])
+        if name in OWN_OUTPUT_DIRECTORIES or name in {".git", ".hg", ".svn"}:
+            return False
+        if skip_ignored_directories and (name in IGNORED_DIRECTORIES or name.endswith(".egg-info")):
+            return False
+        if not include_hidden and not _hidden_path_admitted(directory, directory=True):
+            return False
+        if any(_matches_exclude(directory, pattern) for pattern in patterns):
+            return False
+        if any(directory == item or directory.startswith(item + "/") for item in excluded_relative):
+            return False
+    if not include_hidden and not _hidden_path_admitted(normalized, directory=False):
+        return False
+    if is_excluded_path(normalized, patterns):
+        return False
+    return not any(
+        normalized == item or normalized.startswith(item + "/") for item in excluded_relative
+    )
+
+
 def is_excluded_path(relative_path: str, patterns: tuple[str, ...]) -> bool:
     """Return whether a normalized relative path matches an exclude pattern."""
     return matches_any_glob(relative_path, patterns)

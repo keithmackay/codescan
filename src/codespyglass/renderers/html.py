@@ -623,7 +623,8 @@ def render_html_report(
     vendored_note = (
         f" Of these, {len(vendored_vulnerabilities):,} are in vendored code "
         f"({sum((item.severity or '').strip().casefold() in {'critical', 'high'} for item in vendored_vulnerabilities):,} critical/high), "
-        "from lockfiles in folders declared with --vendored."
+        "from lockfiles in vendored folders (--vendored or conventional third-party folders); "
+        "they are included in the totals."
         if vendored_vulnerabilities
         else ""
     )

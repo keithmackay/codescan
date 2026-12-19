@@ -12,7 +12,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import PurePosixPath
-from typing import Any, Protocol, TypeVar
+from typing import Any, Literal, Protocol, TypeVar
 
 from codespyglass.analyzers.inventory import FileInventory
 from codespyglass.languages.source_origin import (
@@ -561,7 +561,7 @@ def classify_file(item: FileInventory) -> FileClassification:
             "Unrecognized",
             "unknown",
             CATEGORY_LABELS["unknown"],
-            "Path is outside the bounded relative-path classification rules.",
+            _UNCLASSIFIABLE_BASIS,
         )
     filename = relative.name.casefold()
     suffix = PurePosixPath(filename).suffix
@@ -686,6 +686,52 @@ def counts_as_team_code(path: str | None, source_origin: str | None = None) -> b
     if not path:
         return True
     return _team_code_path(path.replace("\\", "/"), declared_vendored_patterns())
+
+
+CodeOrigin = Literal["team", "vendored", "generated", "unknown"]
+CODE_ORIGINS: tuple[CodeOrigin, ...] = ("team", "vendored", "generated", "unknown")
+CODE_ORIGIN_LABELS: dict[str, str] = {
+    "team": "Team code",
+    "vendored": "Vendored",
+    "generated": "Generated",
+    "unknown": "Unknown origin",
+}
+TEAM_CODE_REASON = "No generated, build-output or vendored path rule matched."
+_UNCLASSIFIABLE_BASIS = "Path is outside the bounded relative-path classification rules."
+_MISSING_PATH_REASON = "No file path is available to classify."
+
+
+@lru_cache(maxsize=65536)
+def _code_origin(path: str, declared: tuple[str, ...]) -> tuple[CodeOrigin, str]:
+    # ``declared`` is part of the cache key: the --vendored declaration changes between scans.
+    selected = classify_file(FileInventory(path, "", 0, 0, 0, 0))
+    if selected.category == "third_party":
+        return "vendored", selected.basis
+    if selected.category == "generated_build":
+        return "generated", selected.basis
+    if selected.basis == _UNCLASSIFIABLE_BASIS:
+        return "unknown", selected.basis
+    return "team", TEAM_CODE_REASON
+
+
+def code_origin(path: str | None) -> tuple[CodeOrigin, str]:
+    """Origin label and the classifier's reason for one scan-relative path.
+
+    The label is metadata for findings (secrets, cryptography, advisories); it never
+    decides whether a file is scanned. It uses the same classification as
+    ``counts_as_team_code``: third-party (conventional vendor folders or ``--vendored``)
+    is ``vendored``, generated/build output is ``generated``, a path outside the
+    bounded rules (or no path) is ``unknown`` rather than assumed team code.
+    """
+    if not path:
+        return "unknown", _MISSING_PATH_REASON
+    return _code_origin(path.replace("\\", "/"), declared_vendored_patterns())
+
+
+def origin_fields(path: str | None) -> dict[str, str]:
+    """``{"origin": ..., "origin_reason": ...}`` for a result row."""
+    origin, reason = code_origin(path)
+    return {"origin": origin, "origin_reason": reason}
 
 
 class _HasRelativePath(Protocol):

@@ -8,11 +8,12 @@ matched value, fragment or source line is kept.
 from __future__ import annotations
 
 import os
+import subprocess
 from collections import Counter, defaultdict
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
-from pathlib import Path, PurePosixPath
-from typing import Any
+from pathlib import Path
+from typing import Any, TypeVar
 
 from codespyglass.analyzers.crypto_review import (
     CATEGORIES,
@@ -35,14 +36,37 @@ from codespyglass.analyzers.secret_scan import (
     scan_working_tree,
     secret_rules,
 )
-from codespyglass.discovery import IGNORED_DIRECTORIES, is_excluded_path
+from codespyglass.discovery import path_admitted
+from codespyglass.file_classification import (
+    CODE_ORIGIN_LABELS,
+    CODE_ORIGINS,
+    code_origin,
+    origin_fields,
+)
+from codespyglass.git_stream import git_command, git_environment
 from codespyglass.models import AnalyzerState, AnalyzerStatus, Evidence, Finding
 
-CONTRACT_VERSION = "1.0"
+CONTRACT_VERSION = "1.1"
 MAX_SECRET_ROWS = 500
 MAX_CRYPTO_ROWS = 1_000
 MAX_KEY_MATERIAL_ROWS = 200
 MAX_EVIDENCE_PER_FINDING = 50
+# When rows are capped, each origin present keeps at least this many rows so no origin
+# disappears from a bounded table; complete per-origin counts are always reported.
+ROWS_KEPT_PER_ORIGIN = 5
+TRACKED_FILES_TIMEOUT_SECONDS = 30.0
+# Origins whose code is an upstream or generated copy rather than the team's own source.
+UPSTREAM_ORIGINS = frozenset({"vendored", "generated"})
+REMEDIATION_BY_ORIGIN = {
+    "vendored": (
+        "Vendored code: update or replace the upstream copy with a release that fixes this "
+        "(or report it upstream) rather than editing the copied file."
+    ),
+    "generated": (
+        "Generated code: fix the generator, template or source it is built from, then "
+        "regenerate; edits to generated output are overwritten."
+    ),
+}
 ANALYZER_NAMES = ("secret_scan", "secret_history", "crypto_review")
 _SEVERITY_RANK = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4}
 REMEDIATION = {
@@ -157,19 +181,177 @@ def _history_message(result: HistoryResult) -> str:
 def _path_filter(
     excludes: tuple[str, ...], include_hidden: bool, excluded_relative: tuple[str, ...]
 ) -> Callable[[str], bool]:
+    """The working tree's scope rules for paths that are read from Git, not the disk.
+
+    User excludes, hidden-folder rules and the scan's own output apply exactly as in
+    file discovery; vendored and generated folders (``vendor``, ``node_modules``,
+    ``dist`` and so on) are not skipped, because origin is a label, not a filter.
+    """
+    relative = tuple(item.strip("/") for item in excluded_relative if item.strip("/"))
+
     def allowed(path: str) -> bool:
-        parts = PurePosixPath(path).parts
-        if any(part in IGNORED_DIRECTORIES or part.endswith(".egg-info") for part in parts[:-1]):
-            return False
-        if not include_hidden and any(part.startswith(".") for part in parts):
-            return False
-        if any(
-            path == item or path.startswith(item.rstrip("/") + "/") for item in excluded_relative
-        ):
-            return False
-        return not is_excluded_path(path, excludes)
+        return path_admitted(
+            path,
+            excludes=excludes,
+            include_hidden=include_hidden,
+            excluded_relative=relative,
+            skip_ignored_directories=False,
+        )
 
     return allowed
+
+
+@dataclass(frozen=True)
+class TrackedFiles:
+    """Committed files in default-ignored folders that the file inventory does not walk."""
+
+    state: str
+    items: tuple[FileInventory, ...] = ()
+    unreadable: tuple[str, ...] = ()
+
+    @property
+    def message(self) -> str:
+        return {
+            "completed": (
+                f"{len(self.items)} committed file(s) in default-ignored folders such as "
+                "vendor/, node_modules/, dist/ and build/ were also reviewed."
+            ),
+            "not_repository": (
+                "The scan root is not a Git repository root, so committed files in "
+                "default-ignored folders such as vendor/ and node_modules/ were not listed or "
+                "reviewed."
+            ),
+            "timed_out": "Listing committed files timed out; default-ignored folders were not reviewed.",
+            "failed": "Committed files could not be listed; default-ignored folders were not reviewed.",
+        }[self.state]
+
+
+def tracked_files_outside_inventory(
+    root: Path,
+    items: Sequence[FileInventory],
+    *,
+    excludes: tuple[str, ...] = (),
+    include_hidden: bool = False,
+    excluded_relative: tuple[str, ...] = (),
+    timeout: float = TRACKED_FILES_TIMEOUT_SECONDS,
+) -> TrackedFiles:
+    """Committed files that discovery skipped only because of a default-ignored folder.
+
+    Discovery prunes ``vendor``, ``node_modules``, ``dist``, ``build`` and similar
+    folders for every analyzer. Committed code there is still exposed, so the secret and
+    cryptography reviews read it too. Untracked installs are not listed (they are not in
+    the repository); user excludes, hidden-folder rules and the scan's own output apply.
+    """
+    try:
+        completed = subprocess.run(
+            git_command(root, ["ls-files", "-z", "--cached", "--full-name", "--", "."]),
+            capture_output=True,
+            env=git_environment(),
+            timeout=timeout,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        return TrackedFiles("timed_out")
+    except OSError:
+        return TrackedFiles("failed")
+    if completed.returncode != 0:
+        return TrackedFiles("failed")
+    prefix_result = _git_prefix(root)
+    if prefix_result is None:
+        return TrackedFiles("failed")
+    allowed = _path_filter(excludes, include_hidden, excluded_relative)
+    inventoried = {item.path for item in items}
+    resolved = root.resolve()
+    found: list[FileInventory] = []
+    unreadable: list[str] = []
+    for raw in completed.stdout.split(b"\0"):
+        if not raw:
+            continue
+        full = raw.decode("utf-8", errors="replace")
+        if not full.startswith(prefix_result):
+            continue
+        relative = full[len(prefix_result) :]
+        if relative in inventoried or not allowed(relative):
+            continue
+        path = resolved / relative
+        if path.is_symlink() or not path.is_file():
+            continue
+        try:
+            size = path.stat().st_size
+        except OSError:
+            unreadable.append(relative)
+            continue
+        # Size only: the reviews read each file once and treat NUL bytes as binary.
+        found.append(FileInventory(relative, "", 0, 0, 0, size))
+    return TrackedFiles("completed", tuple(found), tuple(unreadable))
+
+
+def _git_prefix(root: Path) -> str | None:
+    try:
+        completed = subprocess.run(
+            git_command(root, ["rev-parse", "--show-prefix"]),
+            capture_output=True,
+            env=git_environment(),
+            timeout=20,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if completed.returncode != 0:
+        return None
+    return completed.stdout.decode("utf-8", errors="replace").strip()
+
+
+_Row = TypeVar("_Row")
+
+
+def balanced_rows(rows: Sequence[_Row], limit: int, origin_of: Callable[[_Row], str]) -> list[_Row]:
+    """The first ``limit`` rows in order, keeping a few rows of every origin present.
+
+    A bounded table never silently drops an origin: each origin keeps up to
+    ``ROWS_KEPT_PER_ORIGIN`` of its first rows, and the rest of the room goes to the
+    remaining rows in their original order.
+    """
+    if len(rows) <= limit:
+        return list(rows)
+    reserved: set[int] = set()
+    taken: Counter[str] = Counter()
+    for index, row in enumerate(rows):
+        origin = origin_of(row)
+        if taken[origin] < ROWS_KEPT_PER_ORIGIN:
+            taken[origin] += 1
+            reserved.add(index)
+    room = max(limit - len(reserved), 0)
+    chosen = set(sorted(reserved)[:limit])
+    for index in range(len(rows)):
+        if room <= 0:
+            break
+        if index not in chosen:
+            chosen.add(index)
+            room -= 1
+    return [rows[index] for index in sorted(chosen)]
+
+
+def origin_counts(paths: Iterable[str | None]) -> dict[str, int]:
+    """Every origin, in a fixed order, with its count (zeros included)."""
+    counts = Counter(code_origin(path)[0] for path in paths)
+    return {origin: counts.get(origin, 0) for origin in CODE_ORIGINS}
+
+
+def _origin_summary(paths: Iterable[str | None]) -> str:
+    counts = origin_counts(paths)
+    return ", ".join(
+        f"{count} {CODE_ORIGIN_LABELS[origin].lower()}" for origin, count in counts.items() if count
+    )
+
+
+def _row_origin(row: dict[str, Any]) -> str:
+    return str(row.get("origin", "unknown"))
+
+
+def _origin_detail(path: str | None) -> str:
+    origin, reason = code_origin(path)
+    return f"{CODE_ORIGIN_LABELS[origin]} ({reason})"
 
 
 def _secret_sort_key(match: SecretMatch) -> tuple[Any, ...]:
@@ -221,6 +403,7 @@ def _secret_row(match: SecretMatch) -> dict[str, Any]:
         "likely_placeholder": match.likely_placeholder,
         "test_or_example": match.test_or_example,
         "live_looking": match.live_looking,
+        **origin_fields(match.path),
     }
 
 
@@ -231,6 +414,7 @@ def _secret_detail(match: SecretMatch) -> str:
         else (f"line {match.line}" if match.line is not None else "file name")
     )
     flags = [
+        _origin_detail(match.path),
         "confirmed pattern" if match.confidence == "confirmed_pattern" else "heuristic",
         "live-looking" if match.live_looking else "test, example or placeholder",
     ]
@@ -259,7 +443,8 @@ def _secret_findings(matches: Sequence[SecretMatch], rules: SecretRules) -> list
                 summary=(
                     f"{len(group)} location(s) matched ({live} live-looking, "
                     f"{len(group) - live} marked test, example or placeholder; {history} only in "
-                    "Git history). The value is never recorded."
+                    f"Git history; {_origin_summary(match.path for match in group)}). A secret "
+                    "is rated the same in any origin. The value is never recorded."
                 ),
                 severity=first.severity if live else "low",
                 confidence="high" if first.confidence == "confirmed_pattern" else "low",
@@ -271,14 +456,17 @@ def _secret_findings(matches: Sequence[SecretMatch], rules: SecretRules) -> list
                         path=match.path,
                         detail=_secret_detail(match),
                     )
-                    for match in group[:MAX_EVIDENCE_PER_FINDING]
+                    for match in balanced_rows(
+                        group, MAX_EVIDENCE_PER_FINDING, lambda item: code_origin(item.path)[0]
+                    )
                 ],
                 limitations=[
                     *(
                         [
                             (
                                 f"{len(group) - MAX_EVIDENCE_PER_FINDING} further location(s) are in "
-                                "results.json (secrets_crypto_review)."
+                                "results.json (secrets_crypto_review); every origin keeps at least "
+                                f"{ROWS_KEPT_PER_ORIGIN} evidence entries here."
                             )
                         ]
                         if len(group) > MAX_EVIDENCE_PER_FINDING
@@ -305,6 +493,7 @@ def _crypto_row(match: CryptoMatch) -> dict[str, Any]:
         "key_bits": match.key_bits,
         "test_or_example": match.test_or_example,
         "likely_placeholder": match.likely_placeholder,
+        **origin_fields(match.path),
     }
 
 
@@ -318,14 +507,29 @@ def _crypto_findings(matches: Sequence[CryptoMatch]) -> list[Finding]:
         group = by_rule[rule_id]
         first = group[0]
         outside_tests = sum(not match.test_or_example for match in group)
+        # Weak crypto in vendored or generated copies is a lower priority (see the grading rule).
+        own_outside_tests = sum(
+            not match.test_or_example and code_origin(match.path)[0] not in UPSTREAM_ORIGINS
+            for match in group
+        )
         quantum = first.category == "quantum_vulnerable"
+        upstream = len(group) - sum(
+            code_origin(match.path)[0] not in UPSTREAM_ORIGINS for match in group
+        )
         findings.append(
             Finding(
                 id=rule_id,
                 category="cryptography",
                 title=first.title,
                 summary=(
-                    f"{len(group)} location(s) ({outside_tests} outside test and example paths). "
+                    f"{len(group)} location(s) ({outside_tests} outside test and example paths; "
+                    f"{_origin_summary(match.path for match in group)}). "
+                    + (
+                        "Matches in vendored or generated code are rated lower: update the "
+                        "upstream copy or regenerate it. "
+                        if upstream
+                        else ""
+                    )
                     + (
                         "Quantum-vulnerable public-key use to include in a post-quantum migration "
                         "plan; it is not broken today."
@@ -333,7 +537,7 @@ def _crypto_findings(matches: Sequence[CryptoMatch]) -> list[Finding]:
                         else f"Suggested replacement: {first.replacement}"
                     )
                 ),
-                severity=first.severity if outside_tests else "low",
+                severity=first.severity if own_outside_tests else "low",
                 confidence="medium" if first.confidence == "pattern" else "low",
                 evidence=[
                     Evidence(
@@ -343,9 +547,12 @@ def _crypto_findings(matches: Sequence[CryptoMatch]) -> list[Finding]:
                             f"line {match.line}; {match.algorithm}"
                             + (f"; {match.key_bits}-bit key" if match.key_bits else "")
                             + ("; test or example path" if match.test_or_example else "")
+                            + f"; {_origin_detail(match.path)}"
                         ),
                     )
-                    for match in group[:MAX_EVIDENCE_PER_FINDING]
+                    for match in balanced_rows(
+                        group, MAX_EVIDENCE_PER_FINDING, lambda item: code_origin(item.path)[0]
+                    )
                 ],
                 limitations=[
                     *(
@@ -373,6 +580,7 @@ def _secrets_section(
     merged: list[SecretMatch],
     repeated: int,
     include_hidden: bool,
+    tracked: TrackedFiles,
 ) -> dict[str, Any]:
     live = [match for match in merged if match.live_looking]
     by_category = Counter(match.category for match in merged)
@@ -400,6 +608,11 @@ def _secrets_section(
             "max_file_bytes": MAX_FILE_BYTES,
             "max_line_chars": MAX_LINE_CHARS,
             "include_hidden": include_hidden,
+            "ignored_folders": {
+                "state": tracked.state,
+                "files": len(tracked.items),
+                "message": tracked.message,
+            },
         },
         "history": {
             "state": history.state,
@@ -423,12 +636,17 @@ def _secrets_section(
             "working_tree": sum(m.source == "working_tree" for m in merged),
             "history_only": sum(m.source == "history" for m in merged),
             "by_category": dict(sorted(by_category.items())),
+            "by_origin": origin_counts(m.path for m in merged),
+            "live_looking_by_origin": origin_counts(m.path for m in live),
         },
-        "findings": [_secret_row(match) for match in merged[:MAX_SECRET_ROWS]],
+        "findings": balanced_rows(
+            [_secret_row(match) for match in merged], MAX_SECRET_ROWS, _row_origin
+        ),
         "findings_truncated": max(len(merged) - MAX_SECRET_ROWS, 0)
         + working.matches_dropped
         + history.matches_dropped,
         "remediation": REMEDIATION,
+        "remediation_by_origin": REMEDIATION_BY_ORIGIN,
         "limitations": limitations,
     }
 
@@ -494,6 +712,12 @@ def _crypto_section(
             ),
             "quantum_vulnerable": counts["quantum_vulnerable"],
             "post_quantum": counts["post_quantum"],
+            "by_origin": origin_counts(
+                m.path for m in matches if m.category in {"weak", "quantum_vulnerable"}
+            ),
+            "weak_outside_tests_by_origin": origin_counts(
+                m.path for m in matches if m.category == "weak" and not m.test_or_example
+            ),
         },
         "inventory": [
             {"algorithm": algorithm, "category": category, **values}
@@ -502,10 +726,14 @@ def _crypto_section(
                 key=lambda pair: (category_order[pair[0][1]], pair[0][0].casefold()),
             )
         ],
-        "key_material_files": [
-            {"path": path, "kind": kind}
-            for path, kind in sorted(result.key_material)[:MAX_KEY_MATERIAL_ROWS]
-        ],
+        "key_material_files": balanced_rows(
+            [
+                {"path": path, "kind": kind, **origin_fields(path)}
+                for path, kind in sorted(result.key_material)
+            ],
+            MAX_KEY_MATERIAL_ROWS,
+            _row_origin,
+        ),
         "key_material_total": len(result.key_material),
         "rules": {
             rule.id: {
@@ -518,8 +746,11 @@ def _crypto_section(
             for rule in applicable
             if rule.id in matched_rules
         },
-        "findings": [_crypto_row(match) for match in matches[:MAX_CRYPTO_ROWS]],
+        "findings": balanced_rows(
+            [_crypto_row(match) for match in matches], MAX_CRYPTO_ROWS, _row_origin
+        ),
         "findings_truncated": max(len(matches) - MAX_CRYPTO_ROWS, 0) + result.matches_dropped,
+        "remediation_by_origin": REMEDIATION_BY_ORIGIN,
         "related_existing_findings": related,
         "post_quantum_options": [
             {"file_type": key, "label": rules.label(key), **rules.post_quantum_options[key]}
@@ -547,13 +778,40 @@ def review_secrets_and_crypto(
     excludes: tuple[str, ...] = (),
     include_hidden: bool = False,
     excluded_relative: tuple[str, ...] = (),
+    history_excluded_relative: tuple[str, ...] | None = None,
+    root_is_git: bool | None = None,
     salt: bytes | None = None,
 ) -> SecretsCryptoReview:
-    """Run both local reviews over the inventoried scope; never executes or uploads anything."""
+    """Run both local reviews over every origin in scope; never executes or uploads anything.
+
+    ``items`` is the scan's inventory (user excludes, hidden folders and the scan's own
+    output already applied). Committed files in default-ignored folders are added, and
+    the history scan applies the same user excludes, so origin labels every finding
+    but never removes one. ``excluded_relative`` lists scan-relative paths the scan
+    leaves out (its output, a private mapping file, nested child projects).
+    """
     key = salt if salt is not None else os.urandom(32)
     secrets = secret_rules()
     crypto = crypto_rules()
-    working = scan_working_tree(root, items, rules=secrets, salt=key)
+    is_git = scan_git_history if root_is_git is None else root_is_git
+    tracked = (
+        tracked_files_outside_inventory(
+            root,
+            items,
+            excludes=excludes,
+            include_hidden=include_hidden,
+            excluded_relative=excluded_relative,
+        )
+        if is_git
+        else TrackedFiles("not_repository")
+    )
+    reviewed = [*items, *tracked.items]
+    history_excluded = (
+        excluded_relative if history_excluded_relative is None else history_excluded_relative
+    )
+    working = scan_working_tree(root, reviewed, rules=secrets, salt=key)
+    working.unreadable.extend(tracked.unreadable)
+    working.listing_incomplete = tracked.state in {"timed_out", "failed"}
     if history_commits <= 0:
         history = HistoryResult("disabled", history_commits)
     elif not scan_git_history:
@@ -564,11 +822,14 @@ def review_secrets_and_crypto(
             rules=secrets,
             salt=key,
             commit_limit=history_commits,
-            path_allowed=_path_filter(excludes, include_hidden, excluded_relative),
+            path_allowed=_path_filter(excludes, include_hidden, history_excluded),
         )
     merged, repeated = _merge_secret_matches(working, history)
-    crypto_result = scan_crypto(root, items, rules=crypto)
-    secrets_section = _secrets_section(secrets, working, history, merged, repeated, include_hidden)
+    crypto_result = scan_crypto(root, reviewed, rules=crypto)
+    crypto_result.listing_incomplete = working.listing_incomplete
+    secrets_section = _secrets_section(
+        secrets, working, history, merged, repeated, include_hidden, tracked
+    )
     crypto_section = _crypto_section(crypto, crypto_result, existing_findings)
     counts = secrets_section["counts"]
     secret_message = (
@@ -587,6 +848,7 @@ def review_secrets_and_crypto(
             if working.files_not_reached
             else ""
         )
+        + f" {tracked.message} Origin labels each finding; it never removes one."
     )
     crypto_status: AnalyzerState = crypto_result.status
     crypto_message = (
@@ -597,7 +859,7 @@ def review_secrets_and_crypto(
         if crypto_result.files_scanned
         else "No source or configuration file types covered by the cryptography catalogue "
         "were found."
-    )
+    ) + (f" {tracked.message}" if crypto_result.listing_incomplete else "")
     analyzers = [
         AnalyzerStatus("secret_scan", working.status, secret_message),
         AnalyzerStatus("secret_history", history.status, _history_message(history)),
