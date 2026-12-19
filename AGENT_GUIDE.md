@@ -64,7 +64,7 @@ Show this list (ids and labels come from `src/codespyglass/sections.py`):
 |---|---|---|---|
 | `composition` | Composition | yes | Size, languages, code map |
 | `quality` | Code quality | yes | Complexity and maintainability |
-| `security` | Source security | yes | Static source patterns |
+| `security` | Source security | yes | Static source patterns, plus a local secret scan of files and recent Git history (`--secret-history-commits N`, default 500, `0` skips history; values are never stored) and a cryptography review |
 | `dependencies` | Dependencies and advisories | yes | Package inventory; advisory lookup is a separate online choice (step 6) |
 | `licenses` | Licenses | yes | Licence files and package licences |
 | `tests` | Testing | yes | Looks for tests and coverage files; never runs tests |
@@ -165,6 +165,7 @@ Tool ids: `scc`, `gitleaks`, `ruff`, `bandit`, `hadolint`, `osv`. Add `--extra-t
 - **Thresholds**: *"Do you have a thresholds file that changes how grades are decided?"* `--thresholds FILE`, a JSON object of threshold id to value. An unknown id stops the run before any analysis. See [Thresholds](docs/EXECUTIVE_BRIEF.md#thresholds).
 - **SQL**: `--sql-dialect NAME`. The tool never guesses a dialect from `.sql`; leave it out and the report shows the gap.
 - **Git insights**: `--no-insights` omits the Git working-practice insights.
+- **Lookup time limit**: `--lookup-timeout SECONDS` (default 600) bounds the OSV-Scanner run and each deps.dev licence request; raise it only if a large tree reports that OSV-Scanner did not finish in time.
 
 ### Step 9. Hosted pull-request and issue flow (opt-in, online)
 

@@ -17,6 +17,11 @@ from typing import Literal, cast
 from codespyglass import TAGLINE, __version__, program_name
 from codespyglass.agent_bundle import AgentBundleError, create_agent_bundle
 from codespyglass.agent_commentary import AgentCommentaryError, create_agent_commentary
+from codespyglass.analyzers.osv_scanner import (
+    DEFAULT_LOOKUP_TIMEOUT_SECONDS,
+    MAX_LOOKUP_TIMEOUT_SECONDS,
+)
+from codespyglass.analyzers.secret_scan import DEFAULT_HISTORY_COMMITS
 from codespyglass.contact_prompt import (
     ContactPromptCancelled,
     collect_run_contact,
@@ -102,6 +107,18 @@ def _non_negative_int(value: str) -> int:
         raise argparse.ArgumentTypeError("must be a whole number") from exc
     if parsed < 0:
         raise argparse.ArgumentTypeError("must be zero or more")
+    return parsed
+
+
+def _lookup_timeout(value: str) -> int:
+    try:
+        parsed = int(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("must be a whole number of seconds") from exc
+    if not 1 <= parsed <= MAX_LOOKUP_TIMEOUT_SECONDS:
+        raise argparse.ArgumentTypeError(
+            f"must be between 1 and {MAX_LOOKUP_TIMEOUT_SECONDS} seconds"
+        )
     return parsed
 
 
@@ -269,6 +286,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="run a minimized scan without online OSV/license lookups or developer activity tracking",
     )
     scan.add_argument(
+        "--secret-history-commits",
+        type=_non_negative_int,
+        default=DEFAULT_HISTORY_COMMITS,
+        metavar="N",
+        help="check lines added in the N most recent non-merge commits for secrets "
+        f"(default {DEFAULT_HISTORY_COMMITS}; 0 skips the history scan; local only)",
+    )
+    scan.add_argument(
         "--since", type=_iso_date, help="include Git activity on or after this date (YYYY-MM-DD)"
     )
     scan.add_argument(
@@ -319,6 +344,14 @@ def build_parser() -> argparse.ArgumentParser:
         "--osv-scanner",
         default=None,
         help="OSV-Scanner executable name or path (default: osv-scanner on PATH, otherwise the binary from `codespyglass tools prepare osv`)",
+    )
+    scan.add_argument(
+        "--lookup-timeout",
+        type=_lookup_timeout,
+        default=DEFAULT_LOOKUP_TIMEOUT_SECONDS,
+        metavar="SECONDS",
+        help="time limit for the OSV-Scanner run and each deps.dev license request "
+        f"(default: {DEFAULT_LOOKUP_TIMEOUT_SECONDS}; at most {MAX_LOOKUP_TIMEOUT_SECONDS})",
     )
     scan.add_argument(
         "--license-scan",
@@ -1234,6 +1267,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 external_tools=tuple(dict.fromkeys(args.extra_tool)),
                 run_contact=contact,
                 report_sections=tuple(args.section) if args.section else None,
+                secret_history_commits=args.secret_history_commits,
                 insight_options=InsightOptions(
                     delivery=not (args.minimal or args.no_insights),
                     hosted=tuple(
@@ -1247,6 +1281,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     thresholds=thresholds,
                     work_mix_exclude=tuple(args.work_mix_exclude),
                 ),
+                lookup_timeout=args.lookup_timeout,
             )
         except FileExistsError as exc:
             print(f"codespyglass: {exc}", file=sys.stderr)

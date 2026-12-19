@@ -107,6 +107,13 @@ _NUGET_VERSION = re.compile(
 )
 
 
+DEFAULT_LOOKUP_TIMEOUT_SECONDS = 600
+"""Default limit for one OSV-Scanner run and each deps.dev HTTP license request."""
+
+MAX_LOOKUP_TIMEOUT_SECONDS = 86_400
+"""Upper bound accepted for ``--lookup-timeout`` (one day)."""
+
+
 def _deps_dev_identity(system: str, name: str, version: str) -> tuple[str, str, str]:
     """Apply only documented ecosystem aliases before verifying exact identity.
 
@@ -131,7 +138,7 @@ def _deps_dev_identity(system: str, name: str, version: str) -> tuple[str, str, 
 def _deps_dev_http_batch_fallback(
     dependencies: Sequence[Dependency],
     *,
-    timeout_seconds: int = 120,
+    timeout_seconds: int = DEFAULT_LOOKUP_TIMEOUT_SECONDS,
 ) -> tuple[list[PackageLicense], ScanStatus, str]:
     """Use deps.dev's HTTP batch API if OSV-Scanner's gRPC license lookup fails."""
     curl = shutil.which("curl")
@@ -539,7 +546,11 @@ def _osv_command(
 ) -> list[str]:
     flags = ["--no-ignore"] if no_ignore else []
     if major_version >= 2:
-        command = [executable, "scan", "source"]
+        # OSV-Scanner 2.x runs Go call analysis (govulncheck) by default, which loads and
+        # builds the scanned project's packages through the Go toolchain and may download
+        # modules. CodeSpyglass never builds or runs scanned code, so it is always disabled.
+        # 1.x only ran call analysis behind an opt-in experimental flag.
+        command = [executable, "scan", "source", "--no-call-analysis=all"]
         if mode == "offline":
             command.extend(["--offline", "--offline-vulnerabilities"])
         if include_licenses:
@@ -559,7 +570,7 @@ def run_osv_scanner(
     root: Path,
     executable: str | None = None,
     mode: Mode = "offline",
-    timeout_seconds: int = 120,
+    timeout_seconds: int = DEFAULT_LOOKUP_TIMEOUT_SECONDS,
     include_licenses: bool = False,
     dependencies: Sequence[Dependency] = (),
     include_vulnerabilities: bool = True,
@@ -640,7 +651,10 @@ def run_osv_scanner(
                 "partial",
                 mode,
                 scanner_version,
-                message="OSV-Scanner timed out.",
+                message=(
+                    f"OSV-Scanner did not finish within {timeout_seconds:,} seconds "
+                    "(set --lookup-timeout to allow longer)."
+                ),
                 executable_source=source,
             )
         except OSError:
@@ -719,7 +733,7 @@ def run_osv_scanner(
                 for marker in ("error", "failed", "unavailable", "timed out", "timeout")
             ):
                 licenses, license_status, license_message = _deps_dev_http_batch_fallback(
-                    dependencies
+                    dependencies, timeout_seconds=timeout_seconds
                 )
                 break
     notes = []
