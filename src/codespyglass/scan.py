@@ -90,6 +90,11 @@ from codespyglass.models import (
     MetricCoverage,
     ScanScope,
 )
+from codespyglass.optional_tools import (
+    DEFAULT_TOOL_MAX_BYTES,
+    DEFAULT_TOOL_MAX_FILES,
+    validate_tool_limits,
+)
 from codespyglass.priorities import build_priority_assessments
 from codespyglass.reachability_tools import relevant_reachability_tools
 from codespyglass.remediation import build_remediation_plan
@@ -147,6 +152,19 @@ def _with_declared_vendored(scan: Callable[P, None]) -> Callable[P, None]:
             scan(*args, **kwargs)
 
     return run
+
+
+_EXTERNAL_ATTRIBUTION = (
+    "Optional upstream evidence is attributed separately from CodeSpyglass metric ratings."
+)
+
+
+def _external_status_message(run: Mapping[str, Any]) -> str:
+    """The run's specific reason (limits and counts, coverage, omissions), then attribution."""
+    reason = run.get("reason")
+    if isinstance(reason, str) and reason.strip():
+        return f"{reason.strip()} {_EXTERNAL_ATTRIBUTION}"
+    return _EXTERNAL_ATTRIBUTION
 
 
 def _developer_reasons(report: Mapping[str, Any]) -> str:
@@ -403,10 +421,14 @@ def write_scan(
     insight_options: InsightOptions | None = None,
     sibling_links: Sequence[SiblingReportLink] = (),
     vendored: tuple[str, ...] = (),
+    tool_max_files: int = DEFAULT_TOOL_MAX_FILES,
+    tool_max_bytes: int = DEFAULT_TOOL_MAX_BYTES,
     lookup_timeout: int = DEFAULT_LOOKUP_TIMEOUT_SECONDS,
     secret_history_commits: int = DEFAULT_HISTORY_COMMITS,
 ) -> None:
     from codespyglass.sections import normalize_sections
+
+    validate_tool_limits(tool_max_files, tool_max_bytes)
 
     validate_graph_max_nodes(graph_max_nodes)
     if graph_max_bytes is not None:
@@ -585,6 +607,8 @@ def write_scan(
                 "resolve_github_handles": resolve_github_handles,
                 "external_tools": external_tools,
                 "external_tool_preparations": external_tool_preparations,
+                "tool_max_files": tool_max_files,
+                "tool_max_bytes": tool_max_bytes,
                 "run_contact": run_contact,
                 "insight_options": insight_options,
                 "secret_history_commits": secret_history_commits,
@@ -1479,6 +1503,8 @@ def write_scan(
                 excludes=excludes,
                 exclude_paths=analyzer_excluded_paths,
                 include_hidden=include_hidden,
+                max_files=tool_max_files,
+                max_bytes=tool_max_bytes,
             ),
             [
                 {
@@ -1543,7 +1569,7 @@ def write_scan(
                     AnalyzerState,
                     state if state in {"completed", "partial", "skipped", "failed"} else "partial",
                 ),
-                "Optional upstream evidence is attributed separately from CodeSpyglass metric ratings.",
+                _external_status_message(run),
             )
         )
     finished_at = datetime.now(UTC)

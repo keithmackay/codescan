@@ -260,6 +260,7 @@ def build_insights(
         knowledge=knowledge,
         hidden_coupling=hidden,
         thresholds=thresholds,
+        external_tool_runs=payload.get("external_tool_runs") or (),
         coverage_gaps=brief_coverage_gaps(payload.get("scope") or {}),
     )
     _annotate_advisory_action(brief, usage)
