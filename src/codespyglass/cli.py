@@ -15,6 +15,9 @@ from pathlib import Path
 from typing import Literal, cast
 
 from codespyglass import TAGLINE, __version__, program_name
+from codespyglass.agent_bundle import DEFAULT_MAX_BYTES as DEFAULT_BUNDLE_MAX_BYTES
+from codespyglass.agent_bundle import DEFAULT_MAX_EXAMPLES as DEFAULT_BUNDLE_MAX_EXAMPLES
+from codespyglass.agent_bundle import SECTIONS as BUNDLE_SECTIONS
 from codespyglass.agent_bundle import AgentBundleError, create_agent_bundle
 from codespyglass.agent_commentary import AgentCommentaryError, create_agent_commentary
 from codespyglass.analyzers.osv_scanner import (
@@ -489,9 +492,27 @@ def build_parser() -> argparse.ArgumentParser:
     )
     bundle.add_argument(
         "--section",
-        choices=("findings", "analyzers"),
+        choices=BUNDLE_SECTIONS,
         action="append",
-        help="include a report section; repeat to include both (default: findings only)",
+        help="include only this section; repeat for several (default: all sections)",
+    )
+    bundle.add_argument(
+        "--max-bytes",
+        type=int,
+        default=DEFAULT_BUNDLE_MAX_BYTES,
+        help=(
+            "size budget for the bundle in bytes; examples are reduced to fit "
+            f"(default: {DEFAULT_BUNDLE_MAX_BYTES})"
+        ),
+    )
+    bundle.add_argument(
+        "--max-examples",
+        type=int,
+        default=DEFAULT_BUNDLE_MAX_EXAMPLES,
+        help=(
+            "examples kept per finding, priority and vulnerability package before budget "
+            f"reductions (default: {DEFAULT_BUNDLE_MAX_EXAMPLES})"
+        ),
     )
     bundle.add_argument(
         "--finding-id",
@@ -1375,8 +1396,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             bundle_text = create_agent_bundle(
                 source,
                 finding_ids=args.finding_id,
-                sections=args.section or ("findings",),
+                sections=args.section or BUNDLE_SECTIONS,
                 include_developer_ids=args.include_developer_ids,
+                max_bytes=args.max_bytes,
+                max_examples=args.max_examples,
             )
         except (OSError, AgentBundleError) as exc:
             print(f"codespyglass: unable to create agent bundle: {exc}", file=sys.stderr)
@@ -1389,6 +1412,13 @@ def main(argv: Sequence[str] | None = None) -> int:
                 f"codespyglass: unable to write agent bundle: {type(exc).__name__}", file=sys.stderr
             )
             return 1
+        budget = json.loads(bundle_text).get("budget", {})
+        if not budget.get("within_budget", True):
+            print(
+                f"codespyglass: warning: the agent bundle is larger than --max-bytes "
+                f"{args.max_bytes}; narrow it with --section or --finding-id",
+                file=sys.stderr,
+            )
         print(f"Redacted agent bundle written to {args.output}")
         return 0
     if args.command == "agent-commentary":

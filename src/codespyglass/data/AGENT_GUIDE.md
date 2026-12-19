@@ -363,17 +363,30 @@ Output folder contents (overall layout):
 |---|---|
 | `report.html` | Start here. Offline report: graded brief, composition, analysis, what is missing. |
 | `evidence.html` | Searchable complete evidence, including every dependency advisory by severity. Keep it beside `report.html`. |
-| `report.md` | The assessment as text, starting with the same graded brief (grade, scorecard, fix order, To reach A). |
+| `report.md` | The assessment as text, starting with the same graded brief (grade, scorecard, fix order, To reach A): a summary with at most 20 examples per finding. |
+| `findings.md` | Every finding with its complete evidence list. Can be very large; do not load it whole. |
 | `files.csv` | File inventory: relative paths, languages, line counts. |
-| `results.json` | Full normalized results; your source for the summary. |
+| `results.json` | Full normalized results. Can be hundreds of megabytes on a large repository; query it, do not load it whole. |
 | `remediation.html` | Only when critical advisories matched: an action plan by project. |
 | `collection.json`, `subprojects/` | Only for `subprojects` or `both` layouts; `report.html` is then an index. |
 
 Open the report for the person: `open REPORT_DIR/report.html` (macOS), `xdg-open REPORT_DIR/report.html` (Linux), `start "" "REPORT_DIR\report.html"` (Windows). If you cannot, give the path. Reports describe the project's structure and findings; do not upload, email or share them. That is the person's decision.
 
-### Summarise from `results.json`
+### Read the agent bundle first
 
-Read `insights.brief` with a JSON tool; do not print the whole file. It holds:
+Do not read `report.md`, `findings.md` or `results.json` whole: on a large repository they run to megabytes and will not fit in your context. Create the agent bundle and read it instead. It is a redacted summary sized to fit (about 400 KB by default) and needs no network:
+
+```shell
+codespyglass agent-bundle REPORT_DIR/results.json --output REPORT_DIR/agent-bundle.json
+```
+
+It holds the executive brief (`brief`), the priority assessments (`priorities`), every finding with its first examples and a count of the rest (`evidence_total`, `evidence_omitted`), the vulnerabilities grouped by package and version (`vulnerabilities`), a dependency and licence summary (`dependencies`), the scope and analyzer coverage gaps (`scope`) and the analyzer statuses (`analyzers`). `budget` says whether examples were reduced to fit and by how much; a shown example list is not the complete list unless its omitted count is 0. `full_data.paths` names the `results.json` paths that hold the complete records for each section.
+
+For detail the bundle leaves out, query `results.json` at those paths with a JSON tool and print only what you need, for example `jq '.findings[] | select(.id == "QUALITY-COMPLEXITY-001") | .evidence[:50]' REPORT_DIR/results.json` or `jq '[.vulnerabilities[] | select(.severity == "CRITICAL")] | length' REPORT_DIR/results.json`. The bundle is written into the report folder; it stays on the machine, like the rest of the report.
+
+### Summarise from the bundle
+
+`brief` mirrors `insights.brief` in `results.json`. It holds:
 
 - `overall`: `grade` (A, B, C, D or F), `label`, `areas_graded` of `areas_total`, `basis` (a heuristic roll-up that excludes unmeasured areas rather than assuming them healthy) and `to_reach_a`.
 - `areas[]`: `title`, `grade`, `headline`, `to_reach_a.steps`.
@@ -381,7 +394,7 @@ Read `insights.brief` with a JSON tool; do not print the whole file. It holds:
 - `actions[]`: ordered by `rank`, with `title`, `why`, `how`, `effort`.
 - `unmeasured[]`: what could not be assessed and why.
 
-Also read `analyzers[]` (`name`, `status` such as `completed`, `partial`, `skipped` or failed, `message`), `scope.analysis_profile`, `scope.sql_dialect` with `scope.sql_dialect_basis` (say when the dialect was `inferred` and what from; when it is `ambiguous` or `unselected`, say SQL was not analysed and offer a rerun with `--sql-dialect`), and, if used, `insights.hosted` and `insights.llm` (each has `status` and `data_transfer`).
+If `brief.available` is false, the scan ran without insights; summarise from `priorities` instead. Also read `analyzers[]` (`name`, `status` such as `completed`, `partial`, `skipped` or failed, `message`), `scope.coverage_gaps`, `scope.scope.analysis_profile`, `scope.scope.sql_dialect` with `scope.scope.sql_dialect_basis` (say when the dialect was `inferred` and what from; when it is `ambiguous` or `unselected`, say SQL was not analysed and offer a rerun with `--sql-dialect`), and, if used, `insights.hosted` and `insights.llm` in `results.json` (each has `status` and `data_transfer`).
 
 Tell the person, in this order and in plain language:
 
@@ -391,7 +404,7 @@ Tell the person, in this order and in plain language:
 4. **What was not covered**, explicitly: every analyzer `skipped` for a reason other than "no supported files here", every `partial` or failed one, each `unmeasured` entry, hosted groups "not collected", and any skipped AI task. Give the tool's stated reason and how to enable it (missing OSV-Scanner, a credential scope, an excluded section, `--include-hidden`).
 5. **Where it came from**: grades are a heuristic roll-up of measured signals; anything from the AI review is AI-written and labelled; an advisory match shows a package is used, not that the vulnerable code is reached.
 
-Do not invent findings, soften "not measured" into "fine", or paste source, evidence tables or secrets into the chat. Point to `report.html` for detail, `evidence.html` for the full record, `remediation.html` when present, and [Grading criteria](docs/GRADING_CRITERIA.md) for what each grade means.
+Do not invent findings, soften "not measured" into "fine", or paste source, evidence tables or secrets into the chat. Point to `report.html` for detail, `evidence.html` for the full record, `findings.md` for every finding's complete evidence list, `remediation.html` when present, and [Grading criteria](docs/GRADING_CRITERIA.md) for what each grade means.
 
 Offer next steps: rerun with an added option (advisory lookup, extra tools, hosted flow, AI review), adjust thresholds, exclude a folder, include hidden folders, run the website check, or go through one area of the report together.
 
@@ -439,7 +452,7 @@ Offer next steps: rerun with an added option (advisory lookup, extra tools, host
 | 12 | Output folder | `--output DIR` (outside target, new) | required |
 | 13 | Credentials | the person runs `codespyglass credentials set NAME`, `gh auth login` or `az login` | none |
 | 14 | Confirm command and what is sent | wait for yes | |
-| 15 | Run, open, summarise from `results.json` | | |
+| 15 | Run, open, create the agent bundle, summarise from it (query `results.json` for detail) | `codespyglass agent-bundle REPORT_DIR/results.json --output REPORT_DIR/agent-bundle.json` | |
 
 **Do not:**
 
@@ -450,6 +463,7 @@ Offer next steps: rerun with an added option (advisory lookup, extra tools, host
 - enable an online feature the person did not choose, or pick `--pagespeed` or `--llm-excerpts` for them
 - use `--force` or `--include-hidden` without asking
 - call a skipped, partial or unavailable check "passed"
+- load `report.md`, `findings.md` or `results.json` whole into your context; read the agent bundle and query `results.json`
 - invent findings, or paste source or evidence into the chat
 - upload, email or publish a report
 
@@ -465,6 +479,7 @@ This guide mirrors behaviour defined in these files. Recheck it when they change
 - `src/codespyglass/insights/hosted.py` and `insights/llm.py`: hosted providers, token resolution, error wording, AI providers and defaults
 - `src/codespyglass/web_cli.py`, `install/bootstrap.sh`, `install/bootstrap.ps1`: website command and launcher behaviour
 - `insights.brief` in `results.json` ([Output schema](docs/OUTPUT_SCHEMA.md)): the fields the summary step reads
+- `src/codespyglass/agent_bundle.py` and [Agent bundle](docs/AGENT_BUNDLE.md): bundle sections, budget and `full_data` paths
 
 Status: checked against the command-line help and by running a minimal local scan unattended. It has not yet been trialled end to end with a third-party agent.
 
