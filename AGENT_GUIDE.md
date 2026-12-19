@@ -224,6 +224,8 @@ codespyglass web URL --output WEBOUT --device mobile --contact-name "NAME" --con
 
 Local Lighthouse and axe-core run by default. `--pagespeed` (or `--all`) additionally **sends the URL to Google**; ask separately and default to no. Without Node.js the checks are reported unavailable. One URL and device per run; no crawling or sign-in. See [Website assessment](docs/WEBSITE_ASSESSMENT.md).
 
+Each fix already shows why it was flagged (measured value against a fixed threshold, failing axe check names). Ask separately: *"Also keep page-specific evidence for each finding (element HTML excerpts, selectors and resource URLs) in the report? Nothing extra is sent anywhere, but the report then needs reviewing before it is shared."* Default **no**. Yes adds `--finding-detail`. The output folder holds `report.html`, `report.md` and `results.json`.
+
 ### Step 12. Output location
 
 Ask: *"Where should the report go? It must be outside the code folder."* Suggest `~/codespyglass-reports/PROJECT-YYYY-MM-DD`. Use a new folder per run: if it already holds the tool's files the scan stops with "output already contains CodeSpyglass artifacts ... (use --force)". Add `--force` only if the person agrees to overwrite that earlier report. (The guided flow's own default is `~/Library/Application Support/CodeSpyglass/reports` on macOS, `%APPDATA%\CodeSpyglass\reports` on Windows, `~/.config/codespyglass/reports` on Linux.)
@@ -454,7 +456,7 @@ Offer next steps: rerun with an added option (advisory lookup, extra tools, host
 | 8 | Dates, excludes, hidden, thresholds, SQL dialect (ask if `.sql` files exist) | `--since` `--until` `--exclude` `--include-hidden` `--thresholds` `--sql-dialect` | none; SQL dialect inferred only when clear |
 | 9 | Hosted flow | `--hosted github\|azure-devops` [`--hosted-signals`] [`--hosted-review-threads`] [`--hosted-max-requests`] [`--hosted-max-runs`] [`--hosted-max-seconds`] | off; budget 2000, 5000 runs, 900 s |
 | 10 | AI review | `--llm claude-cli\|anthropic-api` [`--llm-model`] [`--llm-excerpts`] | off; excerpts off |
-| 11 | Website | `codespyglass web ...` separately, or the person runs `codespyglass start` | off |
+| 11 | Website | `codespyglass web ...` [`--finding-detail`] separately, or the person runs `codespyglass start` | off; finding detail off |
 | 12 | Output folder | `--output DIR` (outside target, new) | required |
 | 13 | Credentials | the person runs `codespyglass credentials set NAME`, `gh auth login` or `az login` | none |
 | 14 | Confirm command and what is sent | wait for yes | |
@@ -466,7 +468,7 @@ Offer next steps: rerun with an added option (advisory lookup, extra tools, host
 - run, build, install or test the target's code, or install packages globally
 - write into the target folder, or leave `--output` unset
 - ask for, echo, log or store a token, key or seed, or read a `.env` file
-- enable an online feature the person did not choose, or pick `--pagespeed` or `--llm-excerpts` for them
+- enable an online feature the person did not choose, or pick `--pagespeed`, `--llm-excerpts` or `--finding-detail` for them
 - use `--force` or `--include-hidden` without asking
 - call a skipped, partial or unavailable check "passed"
 - load `report.md`, `findings.md` or `results.json` whole into your context; read the agent bundle and query `results.json`

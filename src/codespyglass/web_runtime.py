@@ -296,7 +296,13 @@ def prepare_runtime() -> dict[str, Any]:
 
 
 def run_browser_tools(
-    url: str, tools: list[str], device: str, proxy_url: str, *, browser: Path | None = None
+    url: str,
+    tools: list[str],
+    device: str,
+    proxy_url: str,
+    *,
+    browser: Path | None = None,
+    finding_detail: bool = False,
 ) -> dict[str, Any]:
     status = runtime_status()
     if not status["prepared"]:
@@ -307,6 +313,8 @@ def run_browser_tools(
         "tools": tools,
         "device": device,
         "proxy_server": proxy_url,
+        # Opt-in page-specific evidence; the runner rejects anything but a boolean.
+        "finding_detail": finding_detail is True,
     }
     if browser is not None:
         config["browser_executable_path"] = str(browser.resolve())

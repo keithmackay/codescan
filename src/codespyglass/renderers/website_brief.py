@@ -8,6 +8,8 @@ from collections.abc import Mapping, Sequence
 from html import escape
 from typing import Any
 
+from codespyglass.renderers.website_why import detail_included, detail_statement, why_html
+
 SEVERITY_ORDER = ("critical", "serious", "moderate", "minor", "unknown")
 _SEVERITY_WORDS = {
     "critical": "Must fix",
@@ -86,6 +88,7 @@ def build_website_brief(payload: Mapping[str, Any]) -> dict[str, Any]:
                     "affected_elements": finding.get("affected_elements"),
                     "help_url": finding.get("help_url"),
                     "source": label,
+                    "finding": finding,
                 }
             )
     fixes.sort(
@@ -123,6 +126,7 @@ def _fix(fix: Mapping[str, Any], safe_url: Any) -> str:
         f'<span class="wb-tag">{_e(fix["source"])}</span></summary>'
         f'<div class="wb-body"><p>{_e(fix.get("description"))}</p>'
         + (f"<p>{_e(affected)} affected element(s).</p>" if isinstance(affected, int) else "")
+        + why_html(fix.get("finding") or {})
         + (
             f'<p><a href="{_e(link)}" target="_blank" rel="noopener noreferrer">How to fix this</a></p>'
             if link
@@ -166,6 +170,7 @@ def render_website_brief(payload: Mapping[str, Any], safe_url: Any) -> str:
         else ""
     )
     incomplete = "".join(f"<li>{_e(item)}</li>" for item in brief["incomplete"])
+    statement = detail_statement(detail_included(payload))
     return (
         '<section class="wb" id="brief" aria-labelledby="wb-heading">'
         '<h2 id="wb-heading">At a glance</h2>'
@@ -183,11 +188,13 @@ def render_website_brief(payload: Mapping[str, Any], safe_url: Any) -> str:
         '<h3 id="wb-fix-heading">Fix in this order</h3>'
         + (
             f'<p class="wb-note">{len(fixes)} automated finding(s): {_e(count_text)}. Ordered by '
-            "severity, then by number of affected elements.</p>"
+            "severity, then by number of affected elements. Open a fix to see why it was "
+            "flagged for this site.</p>"
             f'<ol class="wb-fixes">{first}</ol>{more}'
             if fixes
             else '<p class="wb-note">No automated finding was reported.</p>'
         )
+        + (f'<p class="wb-note">{_e(statement)}</p>' if statement else "")
         + (
             f"<details><summary>Checks that did not complete ({len(brief['incomplete'])})</summary>"
             f"<ul>{incomplete}</ul></details>"

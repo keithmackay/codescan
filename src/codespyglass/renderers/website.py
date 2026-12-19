@@ -16,6 +16,12 @@ from codespyglass.renderers.report_header import (
     source_scan_date_label,
 )
 from codespyglass.renderers.website_brief import WEBSITE_BRIEF_STYLE, render_website_brief
+from codespyglass.renderers.website_why import (
+    WHY_STYLE,
+    detail_included,
+    detail_statement,
+    why_html,
+)
 from codespyglass.report_links import SiblingReportLink, render_sibling_links
 from codespyglass.run_contact import RunContactError, mailto_href, parse_run_contact
 
@@ -204,10 +210,11 @@ def _finding(row: Mapping[str, Any], tool: str, *, manual: bool = False) -> str:
     selectors = row.get("selectors")
     if isinstance(selectors, list) and selectors:
         out.append(
-            "<details><summary>Where to investigate on the page</summary><p>Structural selector hints may match more than one element. IDs, class names, attribute values and HTML excerpts are omitted by the adapters.</p><ul>"
+            "<details><summary>Where to investigate on the page</summary><p>Structural selector hints may match more than one element. IDs, class names and attribute values are omitted from these hints.</p><ul>"
             + "".join("<li><code>" + _e(selector) + "</code></li>" for selector in selectors)
             + "</ul></details>"
         )
+    out.append(why_html(row))
     url = _safe_url(row.get("help_url"), help_link=True)
     if url:
         out.append(
@@ -217,6 +224,17 @@ def _finding(row: Mapping[str, Any], tool: str, *, manual: bool = False) -> str:
         )
     out.append("</article>")
     return "".join(out)
+
+
+def _detail_note(payload: Mapping[str, Any]) -> str:
+    statement = detail_statement(detail_included(payload))
+    return (
+        '<p class="note" id="finding-detail-note"><strong>Finding detail:</strong> '
+        + _e(statement)
+        + "</p>"
+        if statement
+        else ""
+    )
 
 
 def _header(
@@ -275,6 +293,7 @@ def render_website_report(
         + REPORT_HEADER_STYLE
         + _STYLE
         + WEBSITE_BRIEF_STYLE
+        + WHY_STYLE
         + '</style></head><body><a class="skip" href="#main">Skip to assessment</a>',
         _header(payload, target_text, sibling_links),
         '<main id="main">'
@@ -287,6 +306,7 @@ def render_website_report(
         + "</strong> · Device: "
         + _e(payload.get("device", "Not recorded"))
         + "</p>",
+        _detail_note(payload),
         '<div class="cards"><div class="card"><strong>'
         + str(completed)
         + " / "

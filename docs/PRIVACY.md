@@ -87,6 +87,12 @@ Developer activity reports can contain stable pseudonymous developer IDs and agg
 
 The 2026-11-19 first-pass artifact check looked for email-like strings, home-directory paths, private-key markers, AWS access-key patterns, and bearer-token patterns in one generated self-scan. It found no matches. That check did not inspect encrypted identity maps, know organization-specific confidential names, detect every credential format, or establish that an artifact is safe to disclose. It supplements, but does not replace, the human sharing review above.
 
+## Website reports and opt-in finding detail
+
+A website assessment writes `report.html`, `report.md` and `results.json`. By default each finding explains why it was flagged using only numbers and fixed vocabulary: Lighthouse measured values in fixed numeric formats, a fixed "good" threshold table, reported savings, and axe-core check IDs with short explanations from a reviewed table. axe's own check messages are not copied, because they can include page data such as colors or text. Structural selector hints omit IDs, class names and attribute values. No page HTML, page text or resource URL is stored.
+
+`--finding-detail` (or answering yes to the interactive question) adds page-specific evidence for local Lighthouse and axe-core findings: element selectors, HTML excerpts of up to 200 characters, resource URLs, axe failure summaries and Lighthouse detail items (layout shift scores, resource sizes, long-task durations). The runner removes query strings, fragments and URL credentials, drops non-HTTP(S) URLs, replaces likely tokens and credential-named attribute values with `[redacted]`, removes control characters and bounds every value. These are pattern-based protections, not a guarantee: excerpts can still contain names, prices, internal identifiers or other text that was on the page. Nothing extra is sent to any service; the evidence stays in the local report files. Both reports and results.json say whether detail was included, so an absent excerpt is not mistaken for nothing found. Review the full report, including collapsed sections and the embedded JSON, before sharing a report made with this option. Hosted PageSpeed results never keep page evidence.
+
 
 ## Guided setup and optional native tools
 

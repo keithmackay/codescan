@@ -4,7 +4,7 @@ import { writeFile, stat, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { browserOptions, CHROMIUM, ConfigError, diagnoseNavigationFailure, LIMITS, normalizeAxe, normalizeLighthouse, resourceUrlAllowed, runAudit, selectorHint, serializeReport, validateConfig, VERSIONS } from '../runner.mjs';
+import { browserOptions, CHROMIUM, ConfigError, detailText, detailUrl, diagnoseNavigationFailure, LIGHTHOUSE_THRESHOLDS, lighthouseMeasurement, LIMITS, normalizeAxe, normalizeLighthouse, resourceUrlAllowed, runAudit, safeDisplayValue, selectorHint, serializeReport, validateConfig, VERSIONS } from '../runner.mjs';
 
 const config = {url:'https://example.com/page',tools:['axe','lighthouse'],device:'desktop',proxy_server:'http://127.0.0.1:49152'};
 const axe = {violations:[{id:'image-alt',help:'Images must have text alternatives',description:'Add useful alternative text.',impact:'critical',helpUrl:'https://dequeuniversity.com/rules/axe/4.14/image-alt?application=tool',node_count:23,nodes:[{target:['html > body > img#private-user[data-name="Private Person"]'],html:'PRIVATE_FULL_HTML',failureSummary:'PRIVATE_PAGE_CONTENT'}]}],incomplete:[{id:'color-contrast',help:'Check contrast',impact:'serious',nodes:[{target:['p.some-person']}]}]};
@@ -176,4 +176,136 @@ test('package lock pins every downloadable package with integrity; direct versio
   const lock=JSON.parse(await readFile(new URL('../package-lock.json',import.meta.url),'utf8'));
   assert.deepEqual(lock.packages[''].dependencies,{'axe-core':'4.14.1',lighthouse:'13.7.0',playwright:'1.65.2'});
   for(const [name,pkg] of Object.entries(lock.packages)){if(!name)continue;assert(pkg.version);assert(pkg.integrity?.startsWith('sha512-') || pkg.integrity?.startsWith('sha1-'));assert(pkg.resolved.startsWith('https://registry.npmjs.org/'));}
+});
+
+// Finding detail (#69): default "why" evidence and opt-in page-specific evidence.
+const hostileAxe={violations:[{id:'button-name',help:'Buttons must have discernible text',description:'Name the button.',impact:'critical',helpUrl:'https://dequeuniversity.com/rules/axe/4.14/button-name',node_count:9,nodes:Array.from({length:9},(_,index)=>({target:[`html > body > button#PRIVATE_ID_${index}[data-user="PRIVATE_ATTR"]`],any:[{id:'button-has-visible-text',message:'PRIVATE_MESSAGE'},{id:'aria-label'},{id:'aria-labelledby'},{id:'role-presentation'},'non-empty-title',{id:'NOT VALID <script>'},{id:'x'.repeat(81)},{id:'future-check'}],all:[],none:[{id:'focusable-no-name'}],html:`<button data-token="PRIVATE_TOKEN" onclick="x()" style="a"><script>alert(1)</script>\u0000\u001b[31m ${'word '.repeat(5000)}</button>`,failureSummary:'Fix any of the following:\n  Element has PRIVATE_TEXT at https://user:pw@cdn.example.com/a.js?session=PRIVATE_Q#frag contact me@example.com'}))}],incomplete:[]};
+test('axe default keeps per-element fixed check ids and explanations, never page text',()=>{
+  const result=normalizeAxe(hostileAxe),finding=result.findings[0],serialized=JSON.stringify(result);
+  assert.equal(result.finding_detail,false);
+  assert.equal(finding.elements.length,LIMITS.selectors);assert.equal(finding.affected_elements,9);
+  const element=finding.elements[0];
+  assert.equal(element.selector,'html > body > button[id][attribute]');
+  assert.deepEqual(element.fix_any,['button-has-visible-text','aria-label','aria-labelledby','role-presentation','non-empty-title','future-check']);
+  assert.deepEqual(element.fix_all,['focusable-no-name']);
+  assert.equal(finding.check_explanations['button-has-visible-text'],'Element does not have inner text that is visible to screen readers.');
+  assert.equal(finding.check_explanations['future-check'],null);
+  assert.equal(Object.keys(finding.check_explanations).length,7);
+  assert.equal(element.evidence,undefined);
+  for(const leak of ['PRIVATE_','<script','alert(','cdn.example.com','me@example.com','NOT VALID'])assert(!serialized.includes(leak),leak);
+  assert(result.limitations.some(note=>note.includes('was not collected')));
+});
+test('axe check lists are bounded and malformed nodes or check lists are ignored',()=>{
+  const many=Array.from({length:40},(_,index)=>({id:`check-${index}`}));
+  const result=normalizeAxe({violations:[{id:'r',nodes:[null,'text',{target:42,any:'not-a-list',all:many,none:many},{}]}],incomplete:[]});
+  const elements=result.findings[0].elements;
+  assert.equal(elements.length,1);assert.equal(elements[0].selector,null);assert.deepEqual(elements[0].fix_any,[]);
+  assert.equal(elements[0].fix_all.length,LIMITS.checksPerElement);
+  assert.deepEqual(normalizeAxe({violations:[{id:'r',nodes:{not:'array'}}],incomplete:[null]}).findings[0].elements,[]);
+});
+test('axe opt-in evidence keeps bounded sanitized selector, HTML and failure summary',()=>{
+  const result=normalizeAxe(hostileAxe,{detail:true}),element=result.findings[0].elements[0],evidence=element.evidence,serialized=JSON.stringify(result);
+  assert.equal(result.finding_detail,true);
+  assert.match(evidence.selector,/^html > body > button#PRIVATE_ID_0\[data-user=/);
+  assert(evidence.html.length<=LIMITS.detailHtml);assert(evidence.html.endsWith('…'));
+  assert(!/[\u0000-\u001f\u007f]/.test(evidence.html));assert(!evidence.html.includes('PRIVATE_TOKEN'));assert(evidence.html.includes('data-token="[redacted]"'));
+  assert(evidence.failure_summary.length<=LIMITS.detailSummary);assert(!/[\n\u0000]/.test(evidence.failure_summary));
+  assert(evidence.failure_summary.includes('https://cdn.example.com/a.js'));
+  for(const leak of ['session=','PRIVATE_Q','#frag','user:pw','me@example.com'])assert(!serialized.includes(leak),leak);
+  assert(result.limitations.some(note=>note.includes('must be reviewed before sharing')));
+});
+test('detail sanitizers drop non-web and credentialed URLs and redact token-like values',()=>{
+  assert.equal(detailUrl('javascript:alert(1)'),null);assert.equal(detailUrl('data:text/html,x'),null);
+  assert.equal(detailUrl('https://user:secret@example.com/x'),null);assert.equal(detailUrl('not a url'),null);
+  assert.equal(detailUrl('https://example.com/a.js?token=1#x'),'https://example.com/a.js');
+  assert(detailUrl('https://example.com/'+'a'.repeat(1000)).length<=LIMITS.detailUrl);
+  assert.equal(detailText('id abcdef0123456789ABCDEF0123456789 end',200),'id [redacted] end');
+  assert.equal(detailText('long-bem-class-name-without-digits-at-all',200),'long-bem-class-name-without-digits-at-all');
+  assert.equal(detailText(42,200),null);assert.equal(detailText('\u0000\u0001',200),null);
+});
+
+const lighthouseDetail={lhr:{categories:{performance:{score:.4}},audits:{
+  'cumulative-layout-shift':{id:'cumulative-layout-shift',title:'Cumulative Layout Shift',description:'d',score:.2,numericValue:0.3124,numericUnit:'unitless',displayValue:'0.312'},
+  'largest-contentful-paint':{id:'largest-contentful-paint',title:'LCP',score:.3,numericValue:4812.5,numericUnit:'millisecond',displayValue:'<img src=x onerror=alert(1)> PRIVATE_TEXT'},
+  'render-blocking-resources':{id:'render-blocking-resources',title:'Eliminate render-blocking resources',score:.5,numericValue:1230,numericUnit:'millisecond',displayValue:'Est savings of 1,230\u00a0ms',metricSavings:{LCP:900,FCP:1230,PRIVATE:5,TBT:-1},details:{type:'opportunity',overallSavingsMs:1230,overallSavingsBytes:'NaN',items:[{url:'https://cdn.example.com/app.css?v=PRIVATE_Q#x',wastedMs:600,totalBytes:12345},{url:'https://user:pw@cdn.example.com/a.js'},{url:'chrome-extension://abc/x.js',wastedMs:Infinity},null,'text']}},
+  'layout-shifts':{id:'layout-shifts',title:'Avoid large layout shifts',score:0,displayValue:'3 layout shifts found',details:{items:Array.from({length:12},(_,index)=>({score:0.1+index/100,node:{type:'node',selector:`div#PRIVATE_${index} > img`,snippet:`<img src="https://img.example.com/a.png?sig=PRIVATE_SIG" alt="\u0007x">`,nodeLabel:'PRIVATE_LABEL'}}))}},
+  'long-tasks':{id:'long-tasks',title:'Avoid long main-thread tasks',score:.5,displayValue:'2 long tasks found',details:{items:[{url:'https://example.com/main.js',duration:250.55,startTime:1000},{url:'https://example.com/b.js',duration:Infinity}]}},
+  'total-byte-weight':{id:'total-byte-weight',title:'Avoid enormous network payloads',score:.4,numericValue:5242880,numericUnit:'byte',displayValue:'Total size was 5,120\u00a0KiB',details:{items:[{url:'https://example.com/huge.mp4',totalBytes:4000000}]}},
+  'weird':{id:'weird',title:'Weird',score:.1,numericValue:'12',numericUnit:'millisecond',displayValue:'x'.repeat(500)},
+}}};
+test('lighthouse default measurement keeps validated values, thresholds and savings only',()=>{
+  const result=normalizeLighthouse(lighthouseDetail,{device:'mobile'}),rows=Object.fromEntries(result.findings.map(row=>[row.id,row])),serialized=JSON.stringify(result);
+  assert.equal(result.finding_detail,false);
+  assert.equal(rows['cumulative-layout-shift'].measurement.threshold.good_at_most,0.1);
+  assert.equal(rows['cumulative-layout-shift'].measurement.display_value,'0.312');assert.equal(rows['cumulative-layout-shift'].measurement.value,0.312);
+  const lcp=rows['largest-contentful-paint'].measurement;
+  assert.equal(lcp.display_value,'4.8 s');assert.equal(lcp.threshold.good_at_most,2500);assert.equal(lcp.threshold.display,'2.5 s');assert.equal(lcp.threshold.device,'mobile');assert.match(lcp.threshold.source_url,/^https:\/\/developer\.chrome\.com\//);
+  const blocking=rows['render-blocking-resources'].measurement;
+  assert.equal(blocking.display_value,'Est savings of 1,230 ms');assert.equal(blocking.savings_ms,1230);assert.equal(blocking.savings_bytes,null);assert.deepEqual(blocking.metric_savings,{FCP:1230,LCP:900});assert.equal(blocking.threshold,null);
+  assert.equal(rows['total-byte-weight'].measurement.unit,'bytes');assert.equal(rows['total-byte-weight'].measurement.display_value,'Total size was 5,120 KiB');
+  assert.equal(rows['layout-shifts'].measurement.display_value,'3 layout shifts found');assert.equal(rows['layout-shifts'].measurement.value,null);
+  assert.equal(rows.weird.measurement,null);
+  assert(rows['layout-shifts'].evidence===undefined);
+  for(const leak of ['PRIVATE','onerror','<img','cdn.example.com','img.example.com'])assert(!serialized.includes(leak),leak);
+  assert.equal(normalizeLighthouse(lighthouseDetail,{device:'desktop'}).findings.find(row=>row.id==='largest-contentful-paint').measurement.threshold.good_at_most,1200);
+});
+test('lighthouse display values must match fixed numeric patterns',()=>{
+  for(const ok of ['1.2\u00a0s','120 ms','0.031','Est savings of 12\u00a0KiB','Root document took 600 ms','1 element found','12 long tasks found','Failed with HTTP status 404'])assert.notEqual(safeDisplayValue(ok),null,ok);
+  for(const bad of ['Hello 12 ms','12 ms <b>','javascript:1','1 secret found','12 ms\nX','1'.repeat(200),null,12])assert.equal(safeDisplayValue(bad),null,String(bad));
+  assert.equal(lighthouseMeasurement(null),null);assert.equal(lighthouseMeasurement({id:'x'}),null);
+  assert.equal(lighthouseMeasurement({id:'first-contentful-paint',numericValue:-5,numericUnit:'millisecond'}),null);
+  assert.equal(lighthouseMeasurement({id:'speed-index',numericValue:950,numericUnit:'millisecond'}).display_value,'950 ms');
+  assert.equal(lighthouseMeasurement({id:'cumulative-layout-shift',numericValue:0.5,numericUnit:'millisecond'}).threshold,null);
+  assert.deepEqual(Object.keys(LIGHTHOUSE_THRESHOLDS).sort(),['cumulative-layout-shift','first-contentful-paint','largest-contentful-paint','speed-index','total-blocking-time']);
+});
+test('lighthouse opt-in evidence keeps bounded URLs, selectors, snippets and numeric item fields',()=>{
+  const result=normalizeLighthouse(lighthouseDetail,{detail:true}),rows=Object.fromEntries(result.findings.map(row=>[row.id,row])),serialized=JSON.stringify(result);
+  assert.equal(result.finding_detail,true);
+  assert.deepEqual(rows['render-blocking-resources'].evidence.items,[{url:'https://cdn.example.com/app.css',total_bytes:12345,wasted_ms:600}]);
+  assert.equal(rows['render-blocking-resources'].evidence.items_total,5);
+  const shifts=rows['layout-shifts'].evidence;
+  assert.equal(shifts.items.length,LIMITS.detailItems);assert.equal(shifts.items_total,12);
+  assert.equal(shifts.items[0].layout_shift_score,0.1);assert.equal(shifts.items[0].selector,'div#PRIVATE_0 > img');
+  assert.equal(shifts.items[0].html,'<img src="https://img.example.com/a.png" alt=" x">');
+  assert.deepEqual(rows['long-tasks'].evidence.items,[{url:'https://example.com/main.js',duration_ms:250.6,start_time_ms:1000},{url:'https://example.com/b.js'}]);
+  assert.equal(rows['cumulative-layout-shift'].evidence,undefined);
+  for(const leak of ['PRIVATE_Q','PRIVATE_SIG','PRIVATE_LABEL','user:pw','chrome-extension','\u0007'])assert(!serialized.includes(leak),leak);
+});
+test('finding_detail config is boolean-only and reaches the report and normalizers',async()=>{
+  assert.equal(validateConfig(config).finding_detail,false);
+  assert.equal(validateConfig({...config,finding_detail:true}).finding_detail,true);
+  for(const value of ['yes',1,null,{}])assert.throws(()=>validateConfig({...config,finding_detail:value}),ConfigError);
+  const plain=await runAudit({...config,tools:['axe']},adapters().deps);
+  assert.equal(plain.finding_detail,false);assert(!JSON.stringify(plain).includes('PRIVATE_'));
+  const detailed=await runAudit({...config,tools:['axe'],finding_detail:true},adapters().deps);
+  assert.equal(detailed.finding_detail,true);assert.equal(detailed.tools[0].finding_detail,true);
+  assert.match(detailed.tools[0].findings[0].elements[0].evidence.html,/PRIVATE_FULL_HTML/);
+});
+test('oversized opt-in evidence is dropped before any finding is omitted',()=>{
+  const rule={...hostileAxe.violations[0],help:'🟩'.repeat(40),description:'🟧'.repeat(40)};
+  const tool=normalizeAxe({violations:Array.from({length:100},()=>rule),incomplete:Array.from({length:100},()=>rule)},{detail:true});
+  const report={schema_version:'1.0',status:'completed',device:'mobile',finding_detail:true,tools:[tool],limitations:[]};
+  assert(Buffer.byteLength(JSON.stringify(report))>LIMITS.outputBytes);
+  const bounded=JSON.parse(serializeReport(report)),result=bounded.tools[0];
+  assert.equal(result.findings.length,100);assert.equal(result.manual_checks.length,100);
+  assert(result.coverage.evidence_omitted>0);assert(result.limitations.some(note=>note.includes('opt-in finding evidence was omitted')));
+  assert(result.findings[0].elements[0].fix_any.length>0);
+});
+test('normalized finding shapes match the published website results schema',async t=>{
+  let schema;
+  try{schema=JSON.parse(await readFile(new URL('../../../../../schemas/website-results-v1.schema.json',import.meta.url),'utf8'));}catch{t.skip('schema is only present in a source checkout');return;}
+  const defs=schema.$defs;
+  const check=(name,value)=>{
+    const definition=defs[name],keys=Object.keys(value);
+    for(const key of definition.required || [])assert(keys.includes(key),`${name} missing ${key}`);
+    if(definition.additionalProperties===false)for(const key of keys)assert(Object.hasOwn(definition.properties,key),`${name} unexpected ${key}`);
+  };
+  for(const detail of [false,true]){
+    for(const finding of [...normalizeAxe(hostileAxe,{detail}).findings,...normalizeLighthouse(lighthouseDetail,{detail}).findings]){
+      check('Finding',finding);
+      if(finding.measurement){check('Measurement',finding.measurement);if(finding.measurement.threshold)check('Threshold',finding.measurement.threshold);}
+      for(const element of finding.elements || []){check('AxeElement',element);if(element.evidence)check('AxeEvidence',element.evidence);}
+      if(finding.evidence){check('LighthouseEvidence',finding.evidence);for(const item of finding.evidence.items)check('LighthouseItem',item);}
+    }
+  }
 });

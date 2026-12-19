@@ -81,6 +81,13 @@ def main(argv: list[str] | None = None) -> int:
         type=Path,
         help="Explicit alternate Chromium executable; its actual version and comparison limits are recorded.",
     )
+    parser.add_argument(
+        "--finding-detail",
+        action="store_true",
+        help="Keep page-specific evidence for each local finding (element selectors, short "
+        "HTML excerpts, resource URLs without queries, axe failure summaries). Off by "
+        "default; review the report before sharing.",
+    )
     parser.add_argument("--open", action="store_true", help="Open the resulting local HTML report.")
     options = parser.parse_args(arguments)
     try:
@@ -109,6 +116,12 @@ def main(argv: list[str] | None = None) -> int:
                 options.pagespeed = input(
                     "Also send this public URL to Google PageSpeed Insights? [y/N]: "
                 ).strip().lower() in {"y", "yes"}
+                if not options.finding_detail:
+                    options.finding_detail = input(
+                        "Also keep page-specific evidence for each finding (element HTML "
+                        "excerpts, selectors and resource URLs) in the report? Review it "
+                        "before sharing. [y/N]: "
+                    ).strip().lower() in {"y", "yes"}
         elif options.use_saved_contact:
             contact = require_saved_run_contact()
         elif supplied_contact:
@@ -132,6 +145,7 @@ def main(argv: list[str] | None = None) -> int:
             contact=contact,
             pagespeed_key=os.environ.get("PAGESPEED_API_KEY"),
             browser=options.browser,
+            finding_detail=options.finding_detail,
         )
         report = write_website_report(payload, output)
         print("Website assessment: " + payload["status"])
