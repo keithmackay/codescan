@@ -11,6 +11,14 @@ thresholds is pending. Recorded as the interstitial Drop-in phase P37 in
 `report.html` now opens with a one-screen brief. Everything the report showed before is still
 there, collapsed under **Show the full assessment**.
 
+`report.md` starts with the same brief, right after its header, built from the same data: the
+overall grade and verdict, the unmeasured-areas caveat, the scorecard as a table, What is good,
+Biggest risks, Fix in this order (why, how, at most five start-here examples and a link to the
+evidence, which is the metric's own section of `report.md` when it has one and `report.html`
+otherwise), each area's **To reach A** steps with Now and A-level lines, and what the scan did not
+measure, including the hosted evidence not collected and why. The interactive parts (team tiles,
+module map, hotspots) stay in `report.html`. When no brief could be built, `report.md` says so.
+
 1. **Overall grade and one-line verdict**, A (healthy) to F (critical). The scale is A, B, C, D, F; there is no E. Results written before 2026-12-18 used E for the lowest grade, and a report re-rendered from such a `results.json` shows it as F.
 2. **Scorecard** for eight areas: security, testing, code health, architecture, delivery process,
    team and knowledge, dependencies, documentation. An area with no evidence shows `?` and is left

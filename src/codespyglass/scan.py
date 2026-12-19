@@ -1519,6 +1519,7 @@ def write_scan(
                 run_contact=run_contact,
                 dependency_usage=dependency_usage,
                 work_mix_estimate=((insights or {}).get("delivery") or {}).get("work_mix_estimate"),
+                insights=insights,
                 secrets_crypto=secrets_crypto.section,
             ),
             False,

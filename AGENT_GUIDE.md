@@ -363,7 +363,7 @@ Output folder contents (overall layout):
 |---|---|
 | `report.html` | Start here. Offline report: graded brief, composition, analysis, what is missing. |
 | `evidence.html` | Searchable complete evidence, including every dependency advisory by severity. Keep it beside `report.html`. |
-| `report.md` | The assessment as text. |
+| `report.md` | The assessment as text, starting with the same graded brief (grade, scorecard, fix order, To reach A). |
 | `files.csv` | File inventory: relative paths, languages, line counts. |
 | `results.json` | Full normalized results; your source for the summary. |
 | `remediation.html` | Only when critical advisories matched: an action plan by project. |
