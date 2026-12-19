@@ -5,6 +5,7 @@ from __future__ import annotations
 import sys
 import warnings
 from collections.abc import Iterator
+from dataclasses import dataclass
 from functools import cache
 from importlib import import_module
 from time import monotonic
@@ -15,6 +16,20 @@ from codespyglass.languages.base import FunctionMetric
 
 _SAFE_PROGRESS_CALLBACK = sys.version_info >= (3, 14)
 _PARSE_TIMEOUT_SECONDS = 2
+# Timeouts are generous: a deadline guards against pathological input, never a
+# performance target. Large files get more time, and a loaded machine still
+# finishes valid source well inside the cap.
+_PARSE_TIMEOUT_SECONDS_PER_CHUNK = 1
+_PARSE_TIMEOUT_CHUNK_BYTES = 256 * 1024
+_PARSE_TIMEOUT_MAX_SECONDS = 30
+
+# Error-recovered trees are accepted only while the unparsed part is small and
+# local. A region is one outermost ERROR or MISSING node. Each region weighs at
+# least TOLERATED_REGION_MIN_BYTES, so zero-width MISSING nodes still count and a
+# short file with any gap is rejected rather than measured.
+TOLERATED_UNPARSED_FRACTION = 0.02
+TOLERATED_UNPARSED_REGIONS = 5
+TOLERATED_REGION_MIN_BYTES = 16
 
 GRAMMARS = {
     "javascript": ("tree_sitter_javascript", "language"),
@@ -45,13 +60,60 @@ def _language(language_id: str) -> Language:
     return language if isinstance(language, Language) else Language(language)
 
 
-def parse_source(language_id: str, source: bytes, suffix: str = "") -> Node:
-    """Reject error-recovered trees instead of treating malformed files as measured."""
+class ParseDeadlineExceeded(ValueError):
+    """The parser deadline expired; the source was not judged malformed."""
+
+    def __init__(self, seconds: int) -> None:
+        super().__init__(f"parser deadline of {seconds} s expired")
+        self.seconds = seconds
+
+
+class SourceSyntaxUnavailable(ValueError):
+    """The grammar could not parse enough of the source to measure it."""
+
+    def __init__(self, recovery: ParseRecovery | None = None) -> None:
+        super().__init__("source syntax unavailable")
+        self.recovery = recovery
+
+
+@dataclass(frozen=True)
+class ParseRecovery:
+    """Where an accepted error-recovered tree could not be parsed (lines are 1-based)."""
+
+    regions: tuple[tuple[int, int], ...] = ()
+    unparsed_bytes: int = 0  # Weighted: each region counts at least TOLERATED_REGION_MIN_BYTES.
+
+    @property
+    def recovered(self) -> bool:
+        return bool(self.regions)
+
+    @property
+    def first_line(self) -> int | None:
+        return self.regions[0][0] if self.regions else None
+
+    def overlaps(self, start_line: int, end_line: int) -> bool:
+        return any(start <= end_line and start_line <= end for start, end in self.regions)
+
+
+CLEAN = ParseRecovery()
+
+
+def parse_deadline_seconds(size: int) -> int:
+    """Base deadline plus one second per whole 256 KiB, capped."""
+    chunks = max(size, 0) // _PARSE_TIMEOUT_CHUNK_BYTES
+    return min(
+        _PARSE_TIMEOUT_SECONDS + chunks * _PARSE_TIMEOUT_SECONDS_PER_CHUNK,
+        _PARSE_TIMEOUT_MAX_SECONDS,
+    )
+
+
+def _parse(language_id: str, source: bytes, suffix: str) -> Node:
     grammar = "tsx" if language_id == "typescript" and suffix == ".tsx" else language_id
     language = _language(grammar)
+    seconds = parse_deadline_seconds(len(source))
     if _SAFE_PROGRESS_CALLBACK:
         parser = Parser(language)
-        deadline = monotonic() + _PARSE_TIMEOUT_SECONDS
+        deadline = monotonic() + seconds
 
         def read_chunk(offset: int, point: object) -> bytes:
             return source[offset : offset + 8192]
@@ -67,11 +129,55 @@ def parse_source(language_id: str, source: bytes, suffix: str = "") -> Node:
         # Upstream: tree-sitter/py-tree-sitter v0.25.2, binding/parser.c.
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", DeprecationWarning)
-            parser = Parser(language, timeout_micros=_PARSE_TIMEOUT_SECONDS * 1_000_000)
+            parser = Parser(language, timeout_micros=seconds * 1_000_000)
         tree = parser.parse(source)
-    if tree is None or tree.root_node.has_error:
-        raise ValueError("source syntax unavailable")
+    if tree is None:  # Only cancellation by the deadline returns no tree.
+        raise ParseDeadlineExceeded(seconds)
     return tree.root_node
+
+
+def error_recovery(root: Node) -> ParseRecovery:
+    """Locate outermost ERROR/MISSING nodes, descending only into erroneous subtrees."""
+    if not root.has_error:
+        return CLEAN
+    nodes: list[Node] = []
+    pending = [root]
+    while pending:
+        node = pending.pop()
+        if node.type == "ERROR" or node.is_missing:
+            nodes.append(node)
+        elif node.has_error:
+            pending.extend(reversed(node.children))
+    nodes.sort(key=lambda item: item.start_byte)
+    regions = tuple((node.start_point.row + 1, node.end_point.row + 1) for node in nodes)
+    weight = sum(max(node.end_byte - node.start_byte, TOLERATED_REGION_MIN_BYTES) for node in nodes)
+    return ParseRecovery(regions, weight)
+
+
+def tolerable(recovery: ParseRecovery, size: int) -> bool:
+    return (
+        len(recovery.regions) <= TOLERATED_UNPARSED_REGIONS
+        and recovery.unparsed_bytes < TOLERATED_UNPARSED_FRACTION * size
+    )
+
+
+def parse_source_tolerant(
+    language_id: str, source: bytes, suffix: str = ""
+) -> tuple[Node, ParseRecovery]:
+    """Accept an error-recovered tree only when its unparsed regions are small and few."""
+    root = _parse(language_id, source, suffix)
+    recovery = error_recovery(root)
+    if root.has_error and not (recovery.recovered and tolerable(recovery, len(source))):
+        raise SourceSyntaxUnavailable(recovery if recovery.recovered else None)
+    return root, recovery
+
+
+def parse_source(language_id: str, source: bytes, suffix: str = "") -> Node:
+    """Reject error-recovered trees instead of treating malformed files as measured."""
+    root = _parse(language_id, source, suffix)
+    if root.has_error:
+        raise SourceSyntaxUnavailable()
+    return root
 
 
 def walk(root: Node) -> Iterator[Node]:
@@ -120,6 +226,8 @@ def measure(
     }
     for function in walk(root):
         if function.type not in function_types:
+            continue
+        if function.has_error:  # Error-recovered syntax inside: measured nowhere.
             continue
         body = function.child_by_field_name("body")
         if body is None:  # Abstract signatures and declarations have no executable body.

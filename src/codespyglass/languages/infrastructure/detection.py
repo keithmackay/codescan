@@ -2,6 +2,7 @@
 
 from pathlib import PurePosixPath
 
+from codespyglass.file_classification import is_dockerfile_name
 from codespyglass.languages.infrastructure.parser import literal, parse_yaml
 
 
@@ -15,7 +16,7 @@ def detect_pack(path: str, source: bytes) -> str | None:
         return "terraform"
     if filename.endswith(".bicep"):
         return "bicep"
-    if filename.startswith("dockerfile") or filename.endswith(".dockerfile"):
+    if is_dockerfile_name(filename):
         return "dockerfile"
     if (
         filename == "chart.yaml"

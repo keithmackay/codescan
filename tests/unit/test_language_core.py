@@ -41,7 +41,7 @@ def test_oversized_source_is_unknown_and_never_calls_parser(monkeypatch):
     def unexpected_parse(*_args, **_kwargs):
         raise AssertionError("oversized source must not reach the parser")
 
-    monkeypatch.setattr("codespyglass.languages.runner.parse_source", unexpected_parse)
+    monkeypatch.setattr("codespyglass.languages.runner.parse_source_tolerant", unexpected_parse)
     result = analyze_source("javascript", b" " * (MAX_SOURCE_BYTES + 1))
 
     assert result.status == "partial"

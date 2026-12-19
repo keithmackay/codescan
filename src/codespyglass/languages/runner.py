@@ -11,13 +11,23 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from importlib import import_module, metadata
 from pathlib import Path
-from typing import TypedDict, cast
+from typing import Literal, TypedDict, cast
 
 from codespyglass.analyzer_reasons import grouped_reasons
 from codespyglass.analyzers.inventory import FileInventory
 from codespyglass.discovery import is_excluded_path
-from codespyglass.file_classification import counts_as_team_code, not_graded_line
-from codespyglass.languages.base import FunctionMetric, MetricValue, SecurityRule, SecuritySignal
+from codespyglass.file_classification import (
+    counts_as_team_code,
+    is_dockerfile_name,
+    not_graded_line,
+)
+from codespyglass.languages.base import (
+    FunctionMetric,
+    MetricValue,
+    SecurityRule,
+    SecuritySignal,
+    SourceNotMeasured,
+)
 from codespyglass.languages.profiles import (
     MetricSummary,
     normalize_metrics,
@@ -32,10 +42,22 @@ from codespyglass.languages.registry import (
     manifest,
 )
 from codespyglass.languages.source_origin import SourceOrigin, classify_source_origin
-from codespyglass.languages.treesitter import parse_source
+from codespyglass.languages.treesitter import (
+    CLEAN,
+    ParseDeadlineExceeded,
+    ParseRecovery,
+    SourceSyntaxUnavailable,
+    parse_source_tolerant,
+)
 from codespyglass.models import AnalyzerState, AnalyzerStatus, Evidence, Finding
 
 MAX_SOURCE_BYTES = 2 * 1024 * 1024
+MALFORMED_REASON = "Source is malformed, unsupported, binary, or exceeded parser limits."
+# How the parser treated a file: "clean" (no syntax errors), "recovered" (measured;
+# small grammar-gap regions excluded), "not_measured" (valid source the pack does
+# not measure, such as an unrendered template), "deadline" (the parser deadline
+# expired) or "unparsed" (malformed, unsupported or binary). None when not parsed.
+ParseStatus = Literal["clean", "recovered", "not_measured", "deadline", "unparsed"]
 SQL_DIALECT_UNSELECTED = (
     "SQL dialect has not been selected; use --sql-dialect or --sql-dialect-for."
 )
@@ -66,8 +88,18 @@ class SourceAnalysis:
     parsed: bool = False
     source_origin: SourceOrigin = "project"
     source_origin_reason: str | None = None
+    parse_status: ParseStatus | None = None
+    unparsed_regions: int = 0
+    first_unparsed_line: int | None = None
     # SQL only: "explicit" (--sql-dialect or a --sql-dialect-for match) or "inferred".
     dialect_basis: str | None = None
+
+
+def recovery_note(regions: int, first_line: int | None) -> str:
+    return (
+        f"The grammar could not parse {regions} region(s), first at line {first_line}; "
+        "functions containing them are excluded from measurement."
+    )
 
 
 class PackSummary(TypedDict):
@@ -77,6 +109,8 @@ class PackSummary(TypedDict):
     files_total: int
     files_analyzed: int
     files_completed: int
+    files_recovered: int
+    files_not_measured: int
     metric_profile: str
     capabilities: dict[str, str]
     metrics: list[MetricSummary]
@@ -166,19 +200,40 @@ def analyze_source(
             source.decode("utf-8-sig")  # Never silently replace invalid bytes in syntax metrics.
             if b"\x00" in source:
                 raise ValueError("binary source is unsupported")
+            recovery: ParseRecovery = CLEAN
             if profile == "sql-static-v1":
                 parser_module = import_module(f"codespyglass.languages.{language_id}.parser")
                 tree = parser_module.parse(source, dialect=dialect)
             elif profile == "infrastructure-static-v1":
                 parser_module = import_module(f"codespyglass.languages.{language_id}.parser")
                 tree = parser_module.parse(source, suffix=suffix, path=path)
+                recovery = getattr(tree, "recovery", CLEAN)
+            elif language_id == "python":
+                tree = ast.parse(source.decode("utf-8-sig"))
             else:
-                tree = (
-                    ast.parse(source.decode("utf-8-sig"))
-                    if language_id == "python"
-                    else parse_source(language_id, source, suffix)
+                tree, recovery = parse_source_tolerant(language_id, source, suffix)
+        except (SyntaxError, ValueError, UnicodeError, RecursionError) as exc:
+            parse_status: ParseStatus = "unparsed"
+            reason = MALFORMED_REASON
+            rejected = exc.recovery if isinstance(exc, SourceSyntaxUnavailable) else None
+            metric_reason = "Source syntax or required dialect/context is unavailable."
+            if profile == "sql-static-v1" and dialect is None:
+                reason = SQL_DIALECT_UNSELECTED
+            elif isinstance(exc, SourceNotMeasured):
+                parse_status, reason, metric_reason = "not_measured", str(exc), str(exc)
+            elif isinstance(exc, ParseDeadlineExceeded):
+                parse_status = "deadline"
+                reason = (
+                    f"The parser deadline of {exc.seconds} s expired before parsing finished; "
+                    "the source was not judged malformed."
                 )
-        except (SyntaxError, ValueError, UnicodeError, RecursionError):
+                metric_reason = "The parser deadline expired before the source was parsed."
+            elif rejected is not None:
+                reason = (
+                    f"The grammar could not parse {len(rejected.regions)} region(s), first at "
+                    f"line {rejected.first_line}, which is more than CodeSpyglass measures around; "
+                    "the source is malformed or uses syntax the grammar does not support."
+                )
             return SourceAnalysis(
                 path,
                 language_id,
@@ -187,18 +242,15 @@ def analyze_source(
                 parser_version,
                 None,
                 None,
-                (
-                    SQL_DIALECT_UNSELECTED
-                    if profile == "sql-static-v1" and dialect is None
-                    else "Source is malformed, unsupported, binary, or exceeded parser limits."
-                ),
-                unavailable_metrics(
-                    config, "partial", "Source syntax or required dialect/context is unavailable."
-                ),
+                reason,
+                unavailable_metrics(config, "partial", metric_reason),
                 profile,
                 dialect,
                 source_origin=source_origin,
                 source_origin_reason=source_origin_reason,
+                parse_status=parse_status,
+                unparsed_regions=len(rejected.regions) if rejected else 0,
+                first_unparsed_line=rejected.first_line if rejected else None,
             )
         functions: list[FunctionMetric] | None = None
         signals: list[SecuritySignal] | None = None
@@ -218,6 +270,11 @@ def analyze_source(
         ):
             complexity = import_module(f"codespyglass.languages.{language_id}.complexity")
             functions = cast(list[FunctionMetric], complexity.measure_functions(tree, source))
+            if recovery.recovered:
+                # Only callables that contain no unparsed region are measured.
+                functions = [
+                    item for item in functions if not recovery.overlaps(item.line, item.end_line)
+                ]
         if include_structure and profile != "syntax-decisions-v1":
             measurements = import_module(f"codespyglass.languages.{language_id}.metrics")
             measured = cast(list[MetricValue], measurements.measure(tree, source))
@@ -260,6 +317,21 @@ def analyze_source(
         )
         if security_value is not None and security_value.value is None:
             signals = None
+        notes = (
+            [
+                _incomplete_metrics_reason(
+                    [
+                        value
+                        for value in values
+                        if value.status in {"partial", "failed"} and requested(value.metric_id)
+                    ]
+                )
+            ]
+            if partial
+            else []
+        )
+        if recovery.recovered:
+            notes.append(recovery_note(len(recovery.regions), recovery.first_line))
         return SourceAnalysis(
             path,
             language_id,
@@ -268,21 +340,16 @@ def analyze_source(
             parser_version,
             functions,
             signals,
-            _incomplete_metrics_reason(
-                [
-                    value
-                    for value in values
-                    if value.status in {"partial", "failed"} and requested(value.metric_id)
-                ]
-            )
-            if partial
-            else None,
+            " ".join(notes) or None,
             values,
             profile,
             getattr(tree, "dialect", dialect),
             True,
             source_origin,
             source_origin_reason,
+            "recovered" if recovery.recovered else "clean",
+            len(recovery.regions),
+            recovery.first_line,
         )
     except Exception as exc:  # noqa: BLE001 - isolate reviewed pack failures without leaking source
         return SourceAnalysis(
@@ -390,7 +457,7 @@ def analyze_languages(
                 ".template",
                 ".dockerfile",
             }
-            or Path(item.path).name.lower().startswith("dockerfile")
+            or is_dockerfile_name(Path(item.path).name)
             or Path(item.path).name.startswith("Jenkinsfile")
             or Path(item.path).name == "Chart.lock"
         )
@@ -526,6 +593,8 @@ def summaries(results: Sequence[SourceAnalysis]) -> list[PackSummary]:
         config = manifest(language_id)
         complete = [item for item in files if item.status == "completed"]
         parsed = [item for item in files if item.parsed or item.status == "completed"]
+        recovered = [item for item in files if item.parse_status == "recovered"]
+        not_measured = [item for item in files if item.parse_status == "not_measured"]
         function_files = [item for item in files if item.functions is not None]
         values = [value for item in function_files for value in (item.functions or [])]
         metric_rows = summarize_metrics(
@@ -553,6 +622,8 @@ def summaries(results: Sequence[SourceAnalysis]) -> list[PackSummary]:
                 "files_total": len(files),
                 "files_analyzed": len(parsed),
                 "files_completed": len(complete),
+                "files_recovered": len(recovered),
+                "files_not_measured": len(not_measured),
                 "metric_profile": config["metric_profile"],
                 "capabilities": {item["id"]: item["status"] for item in config["metrics"]},
                 "metrics": metric_rows,
@@ -566,6 +637,18 @@ def summaries(results: Sequence[SourceAnalysis]) -> list[PackSummary]:
             }
         )
     return rows
+
+
+def _parsed_message(row: PackSummary) -> str:
+    message = f"Parsed {row['files_analyzed']}/{row['files_total']} file(s)"
+    if row["files_recovered"]:
+        message += (
+            f"; {row['files_recovered']} recovered "
+            "(measured; regions the grammar could not parse excluded)"
+        )
+    if row["files_not_measured"]:
+        message += f"; {row['files_not_measured']} not measured (unrendered templates)"
+    return message
 
 
 def _status_message(
@@ -585,7 +668,7 @@ def _status_message(
             f"No files for the {row['name']} pack were found in the scan scope; nothing to parse."
         )
     message = (
-        f"Parsed {row['files_analyzed']}/{row['files_total']} file(s); "
+        f"{_parsed_message(row)}; "
         f"{row['metric_profile']}; per-metric applicability and coverage are reported separately."
     )
     if sql_note and row["language"] == "sql":
@@ -630,6 +713,61 @@ def _is_hotspot(value: FunctionMetric) -> bool:
     return value.cyclomatic > 10 or value.physical_lines > 50 or value.nesting > 4
 
 
+def _incomplete_finding(
+    language_id: str, files: Sequence[SourceAnalysis], skipped_elsewhere: int = 0
+) -> Finding | None:
+    """Real failures are listed apart from grammar-gap recoveries and unmeasured templates.
+
+    ``skipped_elsewhere`` counts incomplete generated or vendored files, which are noted
+    but never listed or graded.
+    """
+    not_measured = [item for item in files if item.parse_status == "not_measured"]
+    failed = [
+        item for item in files if item.status != "completed" and item.parse_status != "not_measured"
+    ]
+    recovered = [item for item in files if item.parse_status == "recovered"]
+    if not (failed or recovered or not_measured):
+        return None
+    parts = []
+    if failed:
+        parts.append(
+            f"Some source metrics were unavailable for {len(failed)}/{len(files)} file(s)."
+        )
+    if recovered:
+        parts.append(
+            f"{len(recovered)}/{len(files)} file(s) were measured with small regions the grammar "
+            "could not parse excluded; this is a parser limit, not a broken file."
+        )
+    if not_measured:
+        parts.append(
+            f"{len(not_measured)}/{len(files)} template file(s) are valid but not measured."
+        )
+    evidence = [Evidence("unparsed_source_file", item.path, item.reason) for item in failed]
+    evidence += [
+        Evidence(
+            "recovered_source_file",
+            item.path,
+            f"Grammar could not parse line {item.first_unparsed_line} "
+            f"({item.unparsed_regions} region(s)); measured without them.",
+        )
+        for item in recovered
+    ]
+    evidence += [
+        Evidence("not_measured_source_file", item.path, item.reason) for item in not_measured
+    ]
+    return Finding(
+        f"LANG-{language_id.upper()}-INCOMPLETE-001",
+        "code_quality",
+        f"{manifest(language_id)['name']} pack coverage is incomplete",
+        " ".join(parts),
+        evidence=evidence,
+        limitations=[
+            LIMITATIONS,
+            *([not_graded_line(skipped_elsewhere, "file(s)")] if skipped_elsewhere else []),
+        ],
+    )
+
+
 def pack_findings(
     results: Sequence[SourceAnalysis], *, include_security: bool = True
 ) -> list[Finding]:
@@ -646,28 +784,10 @@ def pack_findings(
             if item.language == language_id:
                 team = counts_as_team_code(item.path, item.source_origin)
                 (files if team else others).append(item)
-        skipped = [item for item in files if item.status != "completed"]
         skipped_elsewhere = sum(item.status != "completed" for item in others)
-        if skipped:
-            findings.append(
-                Finding(
-                    f"LANG-{language_id.upper()}-INCOMPLETE-001",
-                    "code_quality",
-                    f"{manifest(language_id)['name']} pack coverage is incomplete",
-                    f"Some source metrics were unavailable for {len(skipped)}/{len(files)} file(s).",
-                    evidence=[
-                        Evidence("unparsed_source_file", item.path, item.reason) for item in skipped
-                    ],
-                    limitations=[
-                        LIMITATIONS,
-                        *(
-                            [not_graded_line(skipped_elsewhere, "file(s)")]
-                            if skipped_elsewhere
-                            else []
-                        ),
-                    ],
-                )
-            )
+        incomplete = _incomplete_finding(language_id, files, skipped_elsewhere)
+        if incomplete is not None:
+            findings.append(incomplete)
         # Preserve legacy Python finding IDs; structured shared metrics still include Python.
         if language_id == "python" or not any(
             item.functions is not None or item.security is not None for item in files
