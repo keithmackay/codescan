@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from codespyglass.discovery import detect_language, discover_files
+from codespyglass.file_classification import is_dockerfile_name
 
 
 class RecommendationError(ValueError):
@@ -44,7 +45,7 @@ def _asset_types(paths: list[str]) -> set[str]:
             assets.add("javascript-typescript")
         if name.endswith((".tf", ".tf.json")):
             assets.add("terraform")
-        if name.startswith("dockerfile") or name.endswith((".dockerfile", ".containerfile")):
+        if is_dockerfile_name(name):
             assets.add("container-build")
         if name in {
             "docker-compose.yml",

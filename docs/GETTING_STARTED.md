@@ -146,7 +146,7 @@ Saved tokens and API keys, if you choose to save any, are in a `.env` file in th
 and `~/.config/codespyglass/.env` on Linux (or `$CODESPYGLASS_CONFIG_DIR/.env`). It is readable only by
 you. Delete it, or use `codespyglass credentials remove NAME`, to remove saved values.
 
-Each report contains **report.html**, **evidence.html**, **report.md**, **files.csv** and
+Each report contains **report.html**, **evidence.html**, **report.md**, **findings.md**, **files.csv** and
 **results.json**. Keep these files together when sharing the report. Critical advisory matches also create **remediation.html**, linked
 as **Action plan**. It groups the review and fixes by app/project, with clear
 review status and checks for each proposed fix. The HTML is the easiest starting point. Extra-tool evidence

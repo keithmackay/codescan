@@ -69,11 +69,15 @@ default branch), which workflows run and how often the default branch fails and 
 each merged pull request had passing checks before the merge, change requests and unresolved
 threads at merge, test-like checks and report artifacts (GitHub has no test-result API, so no pass
 rate is given), environment approvals, deployment records and releases, whether Dependabot alerts,
-secret scanning and code scanning are on with open alert counts by severity and age, projects and
+secret scanning and code scanning are on with open alert counts by source, severity and age
+(only alerts in application code are graded; those in tests, scripts, generated and vendored code
+are counted separately), projects and
 milestones, and governance settings (merge methods, CODEOWNERS, community profile). "Not enabled",
 "not permitted with this token" and "none found" are separate states; none is graded as zero.
 Logins, titles, branch names other than the default branch, workflow, job, environment, project
-and label names, and alert details are never stored. `--hosted-signals` limits the groups (for
+and label names, secret values, advisory text and alert URLs are never stored; only the rule,
+file path, line, package and age of up to ten application-code critical and high alerts per
+repository are kept, so they can be triaged first. `--hosted-signals` limits the groups (for
 example `--hosted-signals pr-checks,pipelines`, or `none`).
 
 Each group reads its whole window (for example every pull request merged in the last 90 days, or
@@ -89,8 +93,11 @@ The hosted output records the requests used, the budget and the lowest remaining
 `github.request_budget`. When GitHub times out on a page (HTTP 502, 503 or 504, a GraphQL
 timeout error, or a body that is not valid JSON, as a gateway returns), CodeSpyglass asks for the same page again at half the size, down to 5 per page, and
 keeps the smaller size for the rest of that list; each retry counts against the budget. A group
-read that way lists it under `page_size_reductions`, and the brief says so. A list that still times
-out at 5 per page keeps the pages already read and makes its group `partial`.
+read that way lists it under `page_size_reductions`, and the brief says so. A connection that fails
+once made (a handshake failure, a reset or an early close, as an intermediary does when it ends a
+long request) or a request that gets no response within its timeout is handled the same way, with
+`last_cause` naming it. A list that still fails at 5 per page keeps the pages already read and makes
+its group `partial`.
 
 GitHub returns at most 1,000 workflow runs for a query filtered by date, branch or status, and
 paging simply ends there. CodeSpyglass compares the response's `total_count` with the rows it read and
@@ -473,7 +480,7 @@ codespyglass packs validate sql --format json
 codespyglass scan PATH --minimal --sql-dialect postgres --sql-dialect-for 'legacy/**=tsql'
 ```
 
-`languages list|validate` remains supported. SQL is never assigned a dialect from `.sql` alone. HANA/Sybase and full procedural-body analysis remain explicit gaps; Helm/templates and project commands never execute. Hidden workflow files require `--include-hidden`. The [review backlog](docs/PROJECT_REVIEW_2026-11-29.md) retains licensing, platform/release and resource-isolation decisions.
+`languages list|validate` remains supported. SQL is never assigned a dialect from `.sql` alone. HANA/Sybase and full procedural-body analysis remain explicit gaps; Helm/templates and project commands never execute. Conventional CI configuration in hidden folders (`.github/workflows`, `.gitlab-ci.yml`, `.circleci` and similar) is analysed by default; other hidden files require `--include-hidden`. The [review backlog](docs/PROJECT_REVIEW_2026-11-29.md) retains licensing, platform/release and resource-isolation decisions.
 
 ## Command-line usage
 
@@ -485,16 +492,20 @@ codespyglass scan PATH --output OUTPUT_DIR
 codespyglass scan PATH --minimal --output OUTPUT_DIR
 # Unattended nested scan: choose system layout and activity presentation
 codespyglass scan PATH --report-layout overall --activity-view aggregate --save-project-preferences --output OUTPUT_DIR
+# Folders that are vendored copies of upstream projects: not the team's code, still checked for advisories
+codespyglass scan PATH --vendored upstream-sdk --vendored 'libs/**/flags-service' --output OUTPUT_DIR
 codespyglass integrate github OWNER/REPOSITORY --output hosted/github.json
 ```
 
-**Online lookups and profiles.** Without `--osv-scanner`, a scan uses `osv-scanner` from `PATH`, otherwise the binary from `codespyglass tools prepare osv`. Advanced `codespyglass scan` defaults enable online OSV vulnerability lookup, package-license metadata lookup, and pseudonymous developer activity. It prompts for an encryption seed; names and emails are written only to the separately encrypted identity map. Use `--minimal` to omit all three, or individual `--vulnerability-scan disabled`, `--no-license-scan` and `--no-developer-tracking` flags to tailor a scan. Reports label the profile (`full`, `custom` or `minimal`) and expose analyzer status so omitted or unavailable evidence is not mistaken for a clean result. Online lookups send dependency metadata to OSV.dev and deps.dev; see [privacy guidance](docs/PRIVACY.md) and [OSV-Scanner integration](docs/OSV_SCANNER.md).
+**Online lookups and profiles.** Without `--osv-scanner`, a scan uses `osv-scanner` from `PATH`, otherwise the binary from `codespyglass tools prepare osv`. Advanced `codespyglass scan` defaults enable online OSV vulnerability lookup, package-license metadata lookup, and pseudonymous developer activity. It prompts for an encryption seed; names and emails are written only to the separately encrypted identity map. Use `--minimal` to omit all three, or individual `--vulnerability-scan disabled`, `--no-license-scan` and `--no-developer-tracking` flags to tailor a scan. `--lookup-timeout SECONDS` (default 600) sets the time limit for the OSV-Scanner run and each deps.dev license request. Reports label the profile (`full`, `custom` or `minimal`) and expose analyzer status so omitted or unavailable evidence is not mistaken for a clean result. Online lookups send dependency metadata to OSV.dev and deps.dev; see [privacy guidance](docs/PRIVACY.md) and [OSV-Scanner integration](docs/OSV_SCANNER.md).
+
+`--exclude GLOB` removes matching paths from every file-based analyzer, including the dependency inventory and advisory results. When a folder is a vendored copy of an upstream project (for example `upstream-sdk/`, `flags-service/` or `upstream-proxy/` checked into the repository), use `--vendored GLOB` instead (repeatable, same glob syntax as `--exclude`; a folder pattern covers its subtree). Matching files are classified as third-party, so they leave code-quality, parse-coverage, source security, data-layer and standards findings (and their examples and totals), code-quality and risky-pattern priorities, developer activity, Git insights (hotspots, knowledge concentration, work mix) and project language metrics, as conventional `third_party/` folders do. Their dependency manifests and lockfiles stay in the dependency inventory and advisory lookup; every dependency and vulnerability record carries `origin` (`first_party` or `vendored`), and vendored advisories are counted and listed separately, labelled "in vendored code", in the HTML, Markdown and JSON reports. Build output and conventional third-party folders inside a vendored copy stay out of scope as usual. Raw per-file measurements for vendored and generated files remain in `results.json`; where a finding left such items out, one informational line such as "2 more function(s) in generated or vendored code (not graded)" says how many, without changing severity or grades. A nested project at or inside a vendored folder is vendored in full in its own report.
 
 **Optional tools.** Guided setup offers reviewed optional checks matched to the folder: Gitleaks and scc for general code, Ruff and Bandit for Python, Hadolint for Dockerfiles and managed OSV dependency checks. Tools are explicitly prepared with pinned hashes. Static extras run on bounded owned copies, while OSV uses the existing advisory adapter; project packages, builds, tests and plugins are not executed. Upstream findings remain attributed separately from CodeSpyglass ratings. See [native tool profiles](docs/NATIVE_TOOLS.md).
 
 **Run contact.** Interactive runs ask for a run contact before analysis: name and email are required; phone is optional. The assessment and evidence pages share the same project/date/contact header, including a mailto link and relative links to each other. Unattended scans can supply `--contact-name`, `--contact-email` and optional `--contact-phone`, or select the saved contact with `--use-saved-contact`. Contact configuration stays outside the scanned project and is excluded from benchmark previews.
 
-**Output.** An overall scan writes `report.html`, the separate complete browser `evidence.html`, `report.md`, `files.csv` and normalized `results.json`. Keep the bundle together when sharing. Critical advisory matches also produce a linked `remediation.html` action plan, grouped by app/project with explicit review status; see [review and sharing standards](docs/REMEDIATION.md). Nested scans offer `overall`, `subprojects` or `both` layouts and separate or aggregate repository activity. Interactive choices are remembered outside the target checkout; unattended scans use explicit flags or saved preferences. Separate layouts add a collection index and independent child report bundles. See [nested projects and saved preferences](docs/NESTED_PROJECTS.md). Review the [artifact-by-artifact privacy and sharing guidance](docs/PRIVACY.md) before emailing or uploading reports.
+**Output.** An overall scan writes `report.html`, the separate complete browser `evidence.html`, the summary `report.md`, `findings.md` (every finding with its complete evidence list), `files.csv` and normalized `results.json`. Keep the bundle together when sharing. Critical advisory matches also produce a linked `remediation.html` action plan, grouped by app/project with explicit review status; see [review and sharing standards](docs/REMEDIATION.md). Nested scans offer `overall`, `subprojects` or `both` layouts and separate or aggregate repository activity. Interactive choices are remembered outside the target checkout; unattended scans use explicit flags or saved preferences. Separate layouts add a collection index and independent child report bundles. See [nested projects and saved preferences](docs/NESTED_PROJECTS.md). Review the [artifact-by-artifact privacy and sharing guidance](docs/PRIVACY.md) before emailing or uploading reports.
 
 ## Reading the report
 
@@ -505,6 +516,8 @@ Metric priorities then use **1 red Must fix; 2 orange Strongly recommend fixing;
 **Composition.** Composition separates source code, configuration/data, dependency metadata, documentation, generated/build output, third-party files, assets/binary and genuinely unknown formats. All-file and classified source-code LOC remain separate, with per-project breakdowns and category links to the complete file inventory, largest first. Recognized formats do not imply analyzer coverage. Format tables show languages with CodeSpyglass rules and formats representing at least 1% of system LOC; an expandable Other row holds the rest, and complete detail stays in the JSON.
 
 **Dependencies and advisories.** Dependency and license inventory covers supported lockfiles, including v5/v6/v9 `pnpm-lock.yaml`; merged package coordinates retain all source manifests. See [dependency coverage and limits](docs/DEPENDENCIES.md). `evidence.html` opens with **Known dependency advisories by severity**: every advisory match, with no cap, in collapsed Critical, High, Medium, Low and Unclassified sections. Each row gives the package and version, ecosystem, advisory and CVE links, fixed versions (or "no fixed version recorded"), every lockfile or manifest it was found in, a one-line summary and the advisory's modified date. It also says which project files import the package ("Used by"), whether the dependency is direct or transitive (naming the direct dependency that brings it in, and whether it is development-only), and the section opens with the direct dependencies responsible. The action plan names the direct dependency to upgrade and the files to retest. An import shows use, not that vulnerable code is called; see [which files use each vulnerable package](docs/DEPENDENCIES.md#which-files-use-each-vulnerable-package-used-by). A skipped, failed, partial or not-run lookup is stated explicitly and is never shown as "No advisories matched". The report counts distinct package-version/advisory pairs, while the listing has one row per match record, so a match found in several lockfiles has a row for each.
+
+**Secrets and cryptography.** With the security section selected, a local scanner checks file contents and the lines added in the most recent 500 commits (`--secret-history-commits N`; `0` skips history) for credentials, and reviews cryptographic choices. Secrets are split into confirmed formats (private keys, cloud and service tokens, URL and connection-string passwords) and heuristics, with test, example and placeholder values marked; the matched value is never stored, only its location and a per-scan fingerprint. Cryptography findings separate weak or deprecated use (MD5, SHA-1, DES, RC4, ECB, short RSA/DH keys, old TLS, disabled verification, hard-coded keys) from quantum-vulnerable public-key use that needs a migration plan. The report states each rule catalogue's version and the Git history state. See [secrets and cryptography review](docs/SECURITY_ANALYSIS.md#secrets-and-cryptography-review).
 
 **Evidence browser.** The linked `evidence.html` embeds complete JSON behind searchable, filterable views and record details; readers can also load a local result file without uploading it. Displayed line counts use rounded thousands (k); raw data and scoring thresholds stay exact. Review HTML as carefully as full JSON before sharing.
 
@@ -520,7 +533,7 @@ Metric priorities then use **1 red Must fix; 2 orange Strongly recommend fixing;
 
 **Benchmarks.** The [public benchmark proposal](docs/PUBLIC_BENCHMARKS_PROPOSAL.md) describes opt-in aggregate comparisons of size, languages, quality, coverage and scan duration. CodeSpyglass does not publish benchmark contributions. Use `codespyglass benchmarks preview REPORT_DIR/results.json --output PRIVATE_DIR/benchmark-preview.json` to review the exact proposed fields in JSON and a readable HTML page, entirely locally. Public library, version and CVE records require a separate explicit selection and reviewed catalog; no upload occurs. See [benchmark preview instructions](docs/BENCHMARK_PREVIEW.md).
 
-**Agent bundles.** The `agent-bundle` command creates a selective, redacted JSON bundle without sending it anywhere; `agent-commentary` validates references and stores an attributed assistant response separately. See [agent bundle documentation](docs/AGENT_BUNDLE.md) and [commentary artifact and privacy](docs/AGENT_COMMENTARY.md).
+**Agent bundles.** The `agent-bundle` command creates a selective, redacted, size-bounded JSON bundle (brief, priorities, findings with their worst examples, vulnerabilities, dependency and licence summary, scope and analyzer status) without sending it anywhere; `agent-commentary` validates references and stores an attributed assistant response separately. See [agent bundle documentation](docs/AGENT_BUNDLE.md) and [commentary artifact and privacy](docs/AGENT_COMMENTARY.md).
 
 ## Documentation
 

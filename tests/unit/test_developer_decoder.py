@@ -309,13 +309,16 @@ def test_api_rejects_redirects_and_has_a_nonredirecting_default(monkeypatch):
     monkeypatch.setattr(
         decoder.urllib.request,
         "build_opener",
-        lambda handler: captured.append(handler) or Transport(),
+        lambda *handlers: captured.extend(handlers) or Transport(),
     )
     GitHubCommitResolver()
-    assert isinstance(captured[0], decoder.urllib.request.HTTPRedirectHandler)
+    # The default opener verifies against the OS trust store and refuses redirects.
+    assert any(isinstance(h, decoder.urllib.request.HTTPSHandler) for h in captured)
+    redirect = next(
+        h for h in captured if isinstance(h, decoder.urllib.request.HTTPRedirectHandler)
+    )
     assert (
-        captured[0].redirect_request(None, None, 302, "Redirect", {}, "https://evil.invalid")
-        is None
+        redirect.redirect_request(None, None, 302, "Redirect", {}, "https://evil.invalid") is None
     )
 
 

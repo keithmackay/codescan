@@ -30,6 +30,7 @@ RELEASE_GUIDE_FILES = (
     "AGENTS.md",
     "CLAUDE.md",
     "docs/AGENT_ASSISTANTS.md",
+    "docs/AGENT_BUNDLE.md",
     "docs/AGENT_INSTRUCTIONS.md",
     "docs/CLI.md",
     "docs/DEPENDENCIES.md",

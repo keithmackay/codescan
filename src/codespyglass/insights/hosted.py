@@ -15,6 +15,8 @@ import base64
 import json
 import re
 import shutil
+import socket
+import ssl
 import subprocess
 import time
 import urllib.error
@@ -32,6 +34,7 @@ from codespyglass.env_file import credential
 from codespyglass.insights.thresholds import Thresholds, default_thresholds
 from codespyglass.integrations.azure_devops_git import API_VERSION as AZURE_API_VERSION
 from codespyglass.integrations.azure_token import azure_devops_token
+from codespyglass.network_tls import tls_failure_message, urlopen_verified
 from codespyglass.repository_activity import _git
 
 CONTRACT_VERSION = "1.0"
@@ -161,13 +164,23 @@ class HostedHttpError(HostedError):
     """An HTTP failure with its status (None for a timeout or network error).
 
     `type_key` carries the Azure DevOps error type from a small 400 body (for example
-    AdvSecNotEnabledException); the message itself stays sanitized.
+    AdvSecNotEnabledException); the message itself stays sanitized. `network` says how a
+    request with no HTTP response failed, where the transport classified it (see
+    `network_failure`).
     """
 
-    def __init__(self, message: str, status: int | None = None, type_key: str | None = None):
+    def __init__(
+        self,
+        message: str,
+        status: int | None = None,
+        type_key: str | None = None,
+        *,
+        network: str | None = None,
+    ):
         super().__init__(message)
         self.status = status
         self.type_key = type_key
+        self.network = network
 
     @property
     def denied(self) -> bool:
@@ -176,6 +189,26 @@ class HostedHttpError(HostedError):
     @property
     def transient(self) -> bool:
         return self.status is None or self.status >= 500
+
+
+def network_failure(error: BaseException) -> str:
+    """How a request that got no HTTP response failed.
+
+    "name resolution" (the host name did not resolve), "certificate" (the peer's certificate
+    was refused), "refused" (nothing accepted the connection), "timeout" (no response within
+    the request timeout) or "connection" (the connection failed once made: a handshake
+    failure, a reset, or the peer closing early).
+    """
+    reason = error.reason if isinstance(error, urllib.error.URLError) else error
+    if isinstance(reason, socket.gaierror):
+        return "name resolution"
+    if isinstance(reason, ssl.SSLCertVerificationError):
+        return "certificate"
+    if isinstance(reason, ConnectionRefusedError):
+        return "refused"
+    if isinstance(reason, TimeoutError):
+        return "timeout"
+    return "connection"
 
 
 def github_slug(remote_url: str) -> tuple[str, str] | None:
@@ -301,7 +334,12 @@ def _azure_request(
         },
     )
     try:
-        with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:
+        with urlopen_verified(
+            # Every Azure DevOps POST here is a WIQL query or a work-item batch read.
+            request,
+            timeout=TIMEOUT_SECONDS,
+            read_only=True,
+        ) as response:
             raw = response.read(MAX_RESPONSE_BYTES + 1)
             throttled = response.headers.get("Retry-After") is not None
             continuation = response.headers.get("x-ms-continuationtoken")
@@ -323,8 +361,11 @@ def _azure_request(
             exc.code,
             _error_type(exc) if exc.code == 400 else None,
         ) from None
-    except (OSError, TimeoutError):
-        raise HostedHttpError("Azure DevOps API request failed or timed out.") from None
+    except (OSError, TimeoutError) as exc:
+        raise HostedHttpError(
+            tls_failure_message("Azure DevOps API", exc)
+            or "Azure DevOps API request failed or timed out."
+        ) from None
     if len(raw) > MAX_RESPONSE_BYTES:
         raise HostedError("Azure DevOps response exceeded the configured size limit.")
     try:
@@ -363,14 +404,16 @@ def _post(query: str, variables: Mapping[str, Any], token: str) -> Mapping[str, 
         },
     )
     try:
-        with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:
+        with urlopen_verified(request, timeout=TIMEOUT_SECONDS, read_only=True) as response:
             raw = response.read(MAX_RESPONSE_BYTES + 1)
     except urllib.error.HTTPError as exc:
         if exc.code in {401, 403}:
             raise HostedError("GitHub denied access; check the token's read permissions.") from None
         raise HostedError(f"GitHub API request failed with HTTP {exc.code}.") from None
-    except (OSError, TimeoutError):
-        raise HostedError("GitHub API request failed or timed out.") from None
+    except (OSError, TimeoutError) as exc:
+        raise HostedError(
+            tls_failure_message("GitHub API", exc) or "GitHub API request failed or timed out."
+        ) from None
     if len(raw) > MAX_RESPONSE_BYTES:
         raise HostedError("GitHub response exceeded the configured size limit.")
     try:
@@ -438,7 +481,9 @@ def _github_request(
         },
     )
     try:
-        with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:
+        with urlopen_verified(
+            request, timeout=TIMEOUT_SECONDS, read_only=url == GRAPHQL_URL
+        ) as response:
             raw = response.read(MAX_RESPONSE_BYTES + 1)
             status = response.status
             link = response.headers.get("Link") or ""
@@ -460,8 +505,11 @@ def _github_request(
         raise HostedHttpError(
             f"GitHub API request failed with HTTP {exc.code}.", exc.code, key
         ) from None
-    except (OSError, TimeoutError):
-        raise HostedHttpError("GitHub API request failed or timed out.") from None
+    except (OSError, TimeoutError) as exc:
+        raise HostedHttpError(
+            tls_failure_message("GitHub API", exc) or "GitHub API request failed or timed out.",
+            network=network_failure(exc),
+        ) from None
     if len(raw) > MAX_RESPONSE_BYTES:
         raise HostedError("GitHub response exceeded the configured size limit.")
     try:
@@ -1321,6 +1369,7 @@ def _github_pipeline_evidence(
     thresholds: Thresholds | None,
     flow_requests: int,
     limits: HostedLimits | None = None,
+    root: Path | None = None,
 ) -> dict[str, Any]:
     """Run the GitHub delivery-evidence groups once per repository and attach the facts.
 
@@ -1360,6 +1409,9 @@ def _github_pipeline_evidence(
             max_requests=max_requests, prior_requests=flow_requests, max_runs=limits.max_runs,
             max_seconds=limits.max_seconds, clock=limits.clock, started=limits.started,
             progress=limits.progress,
+            checkouts={path: root if path == "." else root / path for path in targets}
+            if root is not None
+            else None,
         )  # fmt: skip
         report["data_transfer"] += " " + data_transfer(section["hosts"])
         report["limitations"].extend(limitations())
@@ -1610,7 +1662,7 @@ def collect_hosted_activity(
     if "github" in selected:
         report["github"] = _github_pipeline_evidence(
             report, github_targets, credentials.get("github"), github_transport,
-            github_signals, moment, thresholds, calls["github"], limits,
+            github_signals, moment, thresholds, calls["github"], limits, root,
         )  # fmt: skip
     report["elapsed_seconds"] = round(time.monotonic() - started, 1)
     combined = _combined(pools, moment, thresholds)

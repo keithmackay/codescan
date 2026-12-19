@@ -6,8 +6,14 @@ import re
 from html.parser import HTMLParser
 from pathlib import Path
 
-from codespyglass.analyzers.dependencies import Dependency
+from codespyglass.analyzers.dependencies import Dependency, team_dependencies
 from codespyglass.discovery import discover_files
+from codespyglass.file_classification import (
+    TEST_PARTS,
+    is_test_path,
+    not_graded_suffix,
+    team_code_entries,
+)
 from codespyglass.models import AnalyzerState, Evidence, Finding
 
 ACCESSIBILITY_PACKAGES = {
@@ -40,7 +46,6 @@ ACCESSIBILITY_CONFIG_NAMES = {
 }
 
 ACCESSIBILITY_MARKERS = {"a11y", "accessibility"}
-TEST_PARTS = {"test", "tests", "spec", "specs", "__tests__"}
 USABILITY_MARKERS = (
     "usability",
     "user-research",
@@ -85,7 +90,6 @@ MAX_UNAVAILABLE_TEST_PATHS = 100
 MAX_CI_CONFIG_BYTES = 1024 * 1024
 MAX_CI_CONFIG_FILES = 500
 MAX_CI_CONFIG_SCAN_BYTES = 10 * 1024 * 1024
-TEST_FILENAME_MARKER = re.compile(r"(?:^|[._-])(?:test|spec)(?:[._-]|$)", re.IGNORECASE)
 CI_PATH_MARKERS = (
     ".github/workflows/",
     ".github/actions/",
@@ -266,10 +270,7 @@ class _ImageAlternativeParser(HTMLParser):
 
 
 def _is_test_file(relative_path: str) -> bool:
-    parts = Path(relative_path.casefold()).parts
-    return bool(
-        TEST_PARTS.intersection(parts) or TEST_FILENAME_MARKER.search(Path(relative_path).stem)
-    )
+    return is_test_path(relative_path)
 
 
 def _accessibility_test_calls(path: str, source: str) -> list[Evidence]:
@@ -318,6 +319,7 @@ def analyze_frontend_accessibility(
     excludes: tuple[str, ...] = (),
     exclude_paths: tuple[Path, ...] = (),
 ) -> tuple[list[Finding], AnalyzerState, str]:
+    dependencies, dependencies_left_out = team_dependencies(dependencies)
     accessibility: list[Evidence] = []
     usability: list[Evidence] = []
     source_issues: list[Evidence] = []
@@ -361,9 +363,11 @@ def analyze_frontend_accessibility(
                 )
             )
 
-    for entry in discover_files(
-        root, excludes=excludes, include_hidden=True, exclude_paths=exclude_paths
-    ):
+    # Generated and vendored files are not the team's code; they are counted, not graded.
+    team_files, files_left_out = team_code_entries(
+        discover_files(root, excludes=excludes, include_hidden=True, exclude_paths=exclude_paths)
+    )
+    for entry in team_files:
         relative = entry.relative_path.casefold()
         parts = Path(relative).parts
         filename = Path(relative).name
@@ -678,5 +682,8 @@ def analyze_frontend_accessibility(
             f"across {scanned_ci_count} inspected CI file(s), {len(usability)} usability artifact candidate(s), "
             f"{len(unparsed_html)} unavailable HTML file(s), and {unavailable_test_count} "
             f"uninspected test file(s), plus {unavailable_ci_count} uninspected CI file(s)."
+        )
+        + not_graded_suffix(
+            (files_left_out, "file(s)"), (dependencies_left_out, "dependency record(s)")
         ),
     )
